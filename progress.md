@@ -1,25 +1,21 @@
-# htmlgate 0.1.25 security audit progress
+# htmlgate 0.1.26 release progress
 
-Release target: `0.1.25` (baseline `0.1.24`, `main` at `d3d5880`). Branch `security/audit-remediation-3`.
+Release target: `0.1.26` (baseline `0.1.25`, Worker `7e55a509`). Branch `fix/pin-cf-cli`, merged as PR #42.
 
 ## Done
 
-- [x] Seeded-recall audit swarm over every layer, with oracles against real jose, workerd and Chromium, fresh refuting verifiers, and a Codex gpt-6.2-sol cross-check.
-- [x] P-15: token creation is bound to the sign-in time and refused after revoke-all (`migrations/0009_revocations.sql`).
-- [x] P-16: ASCII-only email fold in the Worker, config and setup.
-- [x] P-17: revoke-all requires one new version serving 100% after `TICKET_KEY` changes; its retries repeat the run's own target (`--config`, and `--local --persist-to` for a local run).
-- [x] Setup refuses a configured email with a non-ASCII capital (its 0.1.24 rows would be orphaned).
-- [x] A sign-in without `iat` never creates a token, even before any revoke-all.
-- [x] Docs: D1 restore replay, the `mfa: false` lifecycle, the Workers Logs credentials, the audit record, and the AGENTS.md security rules.
-- [x] Version synced to 0.1.25 and the Homebrew formula rebuilt.
-- [x] Local gates: full `pnpm run check`, lint, typecheck, `verify:model`, `mutate --check` and `--only` for the new anchors.
+- [x] Setup, token and site-deploy run the project's pinned `cf` (`1.0.0-beta.28`, `node_modules/.bin/cf`), never one found on PATH. This closes the 0.1.25 follow-up: setup failed under a global `cf` 0.15.0.
+- [x] Revoke-all trusts a new `TICKET_KEY` only from one secret-triggered deployment whose single new version serves 100%.
+- [x] Each revoke-all refusal fixture reaches its own safeguard, and the storage-creation `cf` path is tested; mutation anchors 289.
+- [x] Version synced to 0.1.26 and the Homebrew formula rebuilt (`0.1.26_1`).
 
 ## Release
 
-- [x] Full `pnpm run mutate` on `665282e`: all 283 planted violations caught.
-- [x] `mneves-security` deploy gate on `665282e`: WAIVED (SEC-02 until 2026-11-30), independent acceptance PASS.
-- [x] Deployed `665282e` to app.htmlgate.com with `pnpm run setup` (Worker version `7e55a509`, migration 0009 applied, rollback `44ceafb2`); live smoke 16/16.
-- [x] Bench: local and `--live` gave no verdict at host load 238 and 124; the release-validation bench on `main` passed.
-- [x] Pushed, tagged `v0.1.25`, merged PR #38 (`1a85fe1`); release-validation run 46084875162 passed; landing `--live` verified; `cli:install` verified the receipt and artifacts and reports 0.1.25.
-- [x] Staging: no staging Instance exists; the landing preview Worker has workers.dev and previews off and no cron.
-- [ ] Follow-up: setup fails under `cf` 0.15.0 (`zero-trust organization get` and `r2 buckets domains managed get` were renamed); this deploy ran with the `.nvmrc` Node and its `cf` 1.0.0-beta.28.
+- [x] `mneves-security` deploy gate on `0365ad6`: WAIVED (SEC-02 until 2026-12-30), independent acceptance PASS (Codex gpt-6.2-sol 6/6, after a test-coverage FAIL on `14c01cb`).
+- [x] CI candidate run 46178296868 on `0365ad6`: all 289 planted violations caught, bench within budget.
+- [x] Tagged `v0.1.26` on `0365ad6`; merged PR #42 (`58b0192`, same tree); release-validation run 46186705126 on `main` passed with the tag enforced.
+- [x] Deployed `58b0192` to app.htmlgate.com with `pnpm run setup` (Worker version `c91f1859`, no migrations, rollback `7e55a509`); live smoke 16/16.
+- [x] Landing `--live`: htmlgate.com, `/en/` and www show 0.1.26.
+- [x] Staging: no staging Instance exists.
+- [ ] `pnpm run cli:install`: Homebrew refuses while `rust` is pinned on the owner's Mac (installed 1.100.0, stable 1.100.1). The installed CLI is still 0.1.25; rerun after the owner unpins `rust`.
+- [ ] Bench: no local or `--live` verdict at the current host load; the release-validation bench passed.

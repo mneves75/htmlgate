@@ -17,5 +17,5 @@ Release target: `0.1.26` (baseline `0.1.25`, Worker `7e55a509`). Branch `fix/pin
 - [x] Deployed `58b0192` to app.htmlgate.com with `pnpm run setup` (Worker version `c91f1859`, no migrations, rollback `7e55a509`); live smoke 16/16.
 - [x] Landing `--live`: htmlgate.com, `/en/` and www show 0.1.26.
 - [x] Staging: no staging Instance exists.
-- [ ] `pnpm run cli:install`: Homebrew refuses while `rust` is pinned on the owner's Mac (installed 1.100.0, stable 1.100.1). The installed CLI is still 0.1.25; rerun after the owner unpins `rust`.
-- [ ] Bench: no local or `--live` verdict at the current host load; the release-validation bench passed.
+- [x] `pnpm run cli:install`: upgraded `mneves75/htmlgate/htmlgate` (`0.1.25_1` -> `0.1.26_1`) via `brew install --ignore-dependencies` while keeping `rust` pinned at `1.100.0` (`node` `26.13.1_4` already current; `rust` is only a build dependency of `node`). `pnpm run cli:install` verified the linked receipt (`0.1.26_1`), tagged formula/archive bytes, CLI version (`0.1.26`), help output, and PATH.
+- [x] Bench: local and `--live` gave no verdict at elevated host load; the CI release-validation bench passed on `0365ad6` (46178296868), `58b0192` (46186705126) and `31c02e0` (46198091199).

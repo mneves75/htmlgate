@@ -518,7 +518,6 @@ main.center { min-height: 100dvh; display: grid; place-items: center; padding: 1
   .state, .panel, .notice, .pass, .board, .button, button, #new-token, details.confirm summary, details.versions summary { border: 1px solid CanvasText; }
   .flap { background: none; clip-path: none; margin-right: 0; }
 }
-.row:nth-child(n+16), .metrics-row:nth-child(n+16) { content-visibility: auto; contain-intrinsic-block-size: auto 3.5rem; }
 @media print {
   .skip, .top nav, .actions-row, .bar, .older, .foot, details.confirm { display: none !important; }
   body { background: #fff; color: #000; }

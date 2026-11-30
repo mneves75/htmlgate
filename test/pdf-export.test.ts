@@ -137,6 +137,15 @@ describe("header HTML-to-PDF export for all Share content", () => {
     expect(pubBody).toContain(`<head><base data-htmlgate-base href="/p/${slug}/1/">`);
     expect(pubBody).toContain("window.print()");
 
+    // Site with no <head> and a <head> literal inside <script> must place <base> at top, never inside <script>!
+    const noHeadZip = writeZip([
+      { path: "index.html", data: enc.encode('<!doctype html><script>const x = "<head>";</script><h1>NoHead</h1>') },
+    ]);
+    const noHeadShare = await i.api("POST", "/api/shares?title=NoHead", noHeadZip, i.zipHeaders);
+    expect(noHeadShare.status).toBe(201);
+    const noHeadPdf = await (await i.call(`/s/${noHeadShare.json.slug}/pdf`, { as: AUTHOR })).text();
+    expect(noHeadPdf).toMatch(/^<!doctype html><base data-htmlgate-base href="\/f\/[A-Za-z0-9_-]+\/"><script>const x = "<head>";<\/script>/);
+
     // Public site HTML at /p/:slug/1/ NEVER gains allow-modals even if ?htmlgate_print=1 is passed
     const normalEntry = await i.call(`/p/${slug}/1/?htmlgate_print=1`);
     expect(normalEntry.status).toBe(200);

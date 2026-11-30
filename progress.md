@@ -7,7 +7,7 @@ Release target: `0.2.0` (baseline `0.1.26`, Worker `c91f1859`). Branch `feat/hil
 - [x] Hillclimb latency, wire bytes, Worker CPU, and CI/test speed:
   - D1 round trips cut from `31 waves / 32 calls` to `21 waves / 21 calls` across the 16 baseline routes (-32.3% waves / -34.4% calls); every `GET` route runs in 1 wave / 1 authenticated batch (`AUTH_DIGEST`).
   - `readConfig` 1-slot tuple cache (189x–405x faster), `ticket.ts` CryptoKey + AAD cache, single URL parse + zero-copy R2 raw streaming, slice-by-4 CRC-32 + parallel inflate with immediate sibling cancellation (7x–10.8x faster).
-  - Lossless CSS minification + resolved styleHash cache + below-the-fold `content-visibility: auto` (-11.7% raw / -13.9% Brotli Instance pages; -21.7% landing `style.css`; zero visual change).
+  - Lossless CSS minification + resolved styleHash cache + fast `escapeHtml()` (-11.7% raw / -13.9% Brotli Instance pages; -21.7% landing `style.css`; zero visual change).
   - Lazy global test setup + manifest-verified D1 template in `scripts/mutate.mjs` (-86.7% pure-unit mutation wall time) + pinned `actions/cache` in CI.
 - [x] Formalized all 5 core state machines in TLA+ with `everystate@0.4.3` (`StoreLifecycle`, `RevokeAllContainment`, `TicketAccess`, `SetupOwnership`, `ViewerExport`; 120,562 distinct states, 0 violations, 25/25 bug replays caught in ~3.6s CPU), deleting 688 lines of custom JS BFS.
 - [x] Added deterministic property-based test suite (`test/bug-properties.test.ts`) covering all historical bug classes.

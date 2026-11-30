@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyMutation } from "./mutation-reporter.mjs";
@@ -336,7 +336,7 @@ let failures = 0;
 let completed = 0;
 let d1Template;
 try {
-if (chosen.length > 1) {
+if (chosen.length > 1 && existsSync("migrations") && existsSync("node_modules/.bin/wrangler")) {
   const manifest = readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))
     .sort()

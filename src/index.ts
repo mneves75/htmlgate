@@ -259,10 +259,11 @@ const SITE_HEADERS = {
   "referrer-policy": "no-referrer",
 };
 
-const PRINT_HELPER = `<style data-htmlgate-print>@page{margin:12mm}@media print{html,body{height:auto!important;max-height:none!important;overflow:visible!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid}thead{display:table-header-group}tr,figure,pre,blockquote{break-inside:avoid}}</style><script data-htmlgate-print>(function(){var d=false;function cleanBase(){var b=document.querySelector("base[data-htmlgate-base]");if(b)b.remove();var ls=document.querySelectorAll("a[href],area[href]");for(var i=0;i<ls.length;i++){var p="";try{p=new URL(ls[i].href,location.href).pathname}catch(e){}if(p.indexOf("/f/")===0)ls[i].removeAttribute("href")}}function go(){if(d)return;d=true;var r=document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve();r.then(function(){setTimeout(function(){cleanBase();window.print()},120)},function(){cleanBase();window.print()})}if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true})})();</script>`;
+const PRINT_HELPER = `<style data-htmlgate-print>@page{margin:12mm}@media print{html,body{height:auto!important;max-height:none!important;overflow:visible!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid}thead{display:table-header-group}tr,figure,pre,blockquote{break-inside:avoid}}</style><script data-htmlgate-print>(function(){var d=false;function cleanBase(){var b=document.querySelector("base[data-htmlgate-base]");if(b)b.remove();var ls=document.querySelectorAll("a[href],a[xlink\\\\:href],area[href]");for(var i=0;i<ls.length;i++){var el=ls[i],h=typeof el.href==="string"?el.href:(el.href&&el.href.baseVal)||el.getAttribute("href")||el.getAttribute("xlink:href")||"",p="";try{p=new URL(h,location.href).pathname}catch(e){}if(p.indexOf("/f/")===0){el.removeAttribute("href");el.removeAttribute("xlink:href")}}}function go(){if(d)return;d=true;var r=document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve();r.then(function(){setTimeout(function(){cleanBase();window.print()},120)},function(){cleanBase();window.print()})}if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true})})();</script>`;
 
 const HTML_TOKEN_RE = /<!--[\s\S]*?-->|<(?:"[^"]*"|'[^']*'|[^>"'])*>/g;
 const HEAD_TAG_RE = /^<head(?:[\t\n\f\r ]|>)/i;
+const HEAD_STOP_RE = /^<(?:body|script|style)(?:[\t\n\f\r ]|>)/i;
 const DOCTYPE_RE = /^[\t\n\f\r ]*<!doctype[^>]*>/i;
 const BODY_CLOSE_RE = /<\/body[\t\n\f\r ]*>/gi;
 const HTML_CLOSE_RE = /<\/html[\t\n\f\r ]*>/gi;
@@ -278,6 +279,7 @@ function headInsertOffset(doc: string): number {
   HTML_TOKEN_RE.lastIndex = 0;
   for (let m = HTML_TOKEN_RE.exec(doc); m !== null; m = HTML_TOKEN_RE.exec(doc)) {
     if (HEAD_TAG_RE.test(m[0])) return m.index + m[0].length;
+    if (HEAD_STOP_RE.test(m[0])) break;
   }
   const dt = DOCTYPE_RE.exec(doc);
   return dt ? dt[0].length : 0;

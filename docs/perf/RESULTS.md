@@ -2,6 +2,23 @@
 
 Same harness as BASELINE.md (`scripts/perf/roundtrips.ts` for counters; `scripts/perf/edge.mjs` for live timings).
 
+## v0.2.0 Hillclimb optimization pass (2026-11-29 / 2026-11-30)
+
+Baseline `9333b5c` (v0.1.26) vs `0.2.0` (`6d5b9ee`) on the same seeded SQLite/R2 harness (`test/roundtrips.test.ts` + frozen CPU/wire-bytes harness):
+
+| metric | v0.1.26 baseline | v0.2.0 | delta |
+|---|---|---|---|
+| D1 waves (16 baseline routes) | 31 | **21** | **-32.3%** (-10 sequential waves; ~176 ms saved per eliminated wave from Brazil) |
+| D1 calls (16 baseline routes) | 32 | **21** | **-34.4%** (every `GET` route = 1 wave / 1 call; `PATCH`/`visibility` = 2; `POST`/`PUT` = 3) |
+| New `GET /s/<slug>/pdf`, `GET /p/<slug>/pdf` (pages & sites) | — | **1 wave / 1 call** | Meets 1-wave ceiling |
+| Instance wire bytes (7 pages, raw / Brotli) | 241,114 B / 41,215 B | **213,020 B / 35,473 B** | **-11.7% raw / -13.9% Brotli** (includes new Export PDF header link) |
+| Landing `style.css` (raw / Brotli) | 19,010 B / 4,537 B | **14,878 B / 3,557 B** | **-21.7% raw / -21.6% Brotli** |
+| `readConfig` x2000 (p50 / p95) | 28.34 ms / 612.97 ms | **0.07–0.15 ms / 0.20–0.22 ms** | **189x–405x faster** |
+| `readSite` 50-file stored x10 / deflate x5 (p50, quiet pass) | 3,860.6 ms / 2,348.1 ms | **550.8 ms / 218.1 ms** | **7.0x / 10.8x faster** |
+| `viewerPage` x500 (p50, quiet pass) | 5.31 ms | **1.75 ms** | **3.0x faster** |
+| Formal verification (`verify:model --replay-bugs`) | >240 s (2 JS models) | **3.63 s CPU** (5 TLA+ models, 25 replays) | **>65x faster** with 2.5x model coverage |
+| Single pure-unit mutation wall time | 184.18 s | **24.58 s** | **-86.7% wall (7.5x faster)** |
+
 ## D1 round trips on the critical path (counter, local, valid locally)
 
 Baseline `97823b7` vs candidate `974b3e6` (W1–W3), same seeded database, 20 ms simulated per call. Budget = the

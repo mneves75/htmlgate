@@ -1,3 +1,27 @@
+# Security audit, 2026-11-30
+
+Baseline: `main` at `9333b5c` (v0.1.26). Feature & remediation branch: `feat/hillclimb-formal-pdf`. Released in `0.2.0`.
+
+This full-layer source, formal, and runtime audit covered every layer of `htmlgate` (`src/`, `packages/cli/src/`, `site/`, `scripts/`, `migrations/`, `formal/`, `.github/workflows/`, and dependencies including `everystate@0.4.3`), combining TLA+ formal modeling (`everystate`), deterministic property testing (`test/bug-properties.test.ts`), real headless Chromium PDF verification, `pnpm audit --audit-level high` (0 vulnerabilities), and three independent cross-model adversarial review rounds (Codex `gpt-6.2-sol` high).
+
+| ID | Title | Status | Severity | CWE | Fix |
+|---|---|---|---|---|---|
+| A2-01 | `POST /erase` and `POST /tokens/:id/revoke` did not fence pre-`revoke-all` Access sign-ins against `revocations(at)` | Fixed | Medium | CWE-613 | `4de0b58`, `5278866` |
+| A2-02 (M1) | Initial Gated Site PDF redirect placed a live bearer ticket in the top-level URL (and Chromium PDF footers/links) | Fixed | Medium | CWE-598 | `5278866`, `1a933a1`, `6d5b9ee` |
+| A2-03 (M2) | A failed R2 prefix scan after `POST /erase` could leave untracked R2 objects with no persistent retry record | Fixed | Medium | CWE-459 | `5278866`, `1a933a1` |
+| A2-04 (M3) | Parallel ZIP inflate validation did not cancel sibling readers immediately on size-cap or stream failure | Fixed | Medium | CWE-409, CWE-400 | `5278866`, `1a933a1` |
+| A2-05 (M4) | Initial TLA+ Store/Revoke models omitted create/soft-delete/upload-fail/per-token identity and runner timeout hardening | Fixed | Medium | CWE-693 | `5278866`, `1a933a1` |
+| A2-06 | Pre-auth speculative queries on `GET /api/shares/:slug/versions` | Fixed | Low | CWE-400 | `5278866` |
+| A2-07 | Print HTML injection lowercasing offset shift, HTML comment/quoted-attribute `<head>` matching, and unbounded stream text read | Fixed | Low | CWE-116, CWE-400 | `5278866`, `1a933a1`, `6d5b9ee` |
+| A2-08 | Unverified D1 template reuse, narrow CI browser cache, candidate baseline test enforcement, and test fault-point reachability | Fixed | Low | CWE-345 | `5278866`, `1a933a1` |
+
+- **A2-01 (Revocation containment on Author forms):** discovered via TLA+ modeling (`RevokeAllContainment.tla`). `Store.eraseShare()` and `Store.revokeToken()` now fence destructive SQL with `${NOT_REVOKED_SINCE}` bound to `signedIn.issuedAt`, and `POST /erase` / `POST /tokens/:id/revoke` reject stale sign-ins with `403` before lookup or mutation.
+- **A2-02 (Credential-free direct Site PDF export):** Site PDFs are served directly (`200`) at `/(s|p)/<slug>/pdf` in 1 D1 wave (`Store.viewableVersion` extracts `index.html` metadata in SQL) with `<base data-htmlgate-base href="...">` (2-minute ticket for Gated sites). `?htmlgate_print=1` was removed so `allow-modals` never exists on `/f/` or `/p/<slug>/<n>/`. Right before `window.print()`, `cleanBase()` removes `<base data-htmlgate-base>` and strips any `a[href]`/`area[href]` whose resolved pathname starts with `/f/`.
+- **A2-03 (Persistent erase sweeps):** `migrations/0010_erase_sweeps.sql` adds `erase_sweeps(slug, due_at)`, populated atomically inside `Store.eraseShare()`, cleared only after `Store.eraseBodies()` completes the paginated R2 prefix sweep, and drained by `scheduled()` with 5-minute per-slug backoff on failure so one failing slug cannot head-of-line block later sweeps.
+- **A2-04 (ZIP inflate cancellation):** `src/zip.ts` bounds inflate concurrency to 4, tracks active `ReadableStreamDefaultReader` handles, cancels all siblings immediately via `abortBatch()` on oversize/corrupt/setup failure, and awaits `Promise.allSettled()` before rethrowing. *Residual:* `workerd`'s native `DecompressionStream` may still buffer internal codec chunks before JS reads them; uploads remain bounded by authenticated Publisher tokens, `WRITE_LIMIT`, and `SITE_LIMITS.zipBytes` (10 MiB).
+- **A2-05 (Formal gate):** all 5 TLA+ models (`StoreLifecycle`, `RevokeAllContainment`, `TicketAccess`, `SetupOwnership`, `ViewerExport`) verify 120,562 distinct states with 0 violations and catch 25/25 bug replays. `formal/verify.ts` strips `EVERYSTATE_BINARY`, enforces a 60s timeout (never misclassifying timeouts as caught replays), requires completion banners + positive state counts, and checks all `Store.eraseShare` statements and `serveShare` `PRINT_HEADERS` wiring.
+- **Residual risks:** (1) `everystate@0.4.3` is a dev-only native Rust binary exempt from pnpm's 7-day release-age wait (`pnpm-workspace.yaml`), lockfile-integrity-pinned with 0 install scripts and 0 advisories in `pnpm audit --audit-level high`. (2) Prior audit operational residuals (H1-1 URL normalization, H5-1 Access IdP pinning, P-17 ticket propagation/rollback window) continue to apply.
+
 # Security audit, 2026-11-27
 
 Baseline: `main` at `d3d5880` (v0.1.24). Remediation branch: `security/audit-remediation-3`. Released in 0.1.25.

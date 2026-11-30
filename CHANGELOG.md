@@ -4,6 +4,28 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- **Header HTML-to-PDF export (`src/index.ts`, `src/pages.ts`, `src/http.ts`):** every Share viewer header now includes an **Export PDF** (`Exportar PDF` in `pt-BR`) link pointing to `GET /s/<slug>/pdf?v=<n>` or `GET /p/<slug>/pdf?v=<n>`. Works for single HTML pages and multi-file sites, Gated and Public Shares, and current or older retained Versions, with zero JavaScript on the viewer page (`default-src 'none'`), opaque `sandbox` isolation (`allow-modals` granted only on `/pdf`, `frame-ancestors 'none'`, `referrer-policy: no-referrer`), ASCII-safe print stylesheet and auto-`window.print()` injection, and 1 D1 round trip for both page and site PDFs. Site PDFs are served directly at `/(s|p)/<slug>/pdf` with a temporary `<base data-htmlgate-base>` (2-minute ticket for Gated sites) removed before `window.print()` along with any resolved `/f/` anchor links so no bearer ticket enters the top-level URL, browser history, or PDF footer/link annotations.
+- **Explicit TLA+ formal verification via `everystate` (`formal/tla/*.tla`, `formal/verify.ts`):** replaced the 688-line custom JS BFS (`formal/store-lifecycle.model.ts`) with 5 TLA+ models (`StoreLifecycle`, `RevokeAllContainment`, `TicketAccess`, `SetupOwnership`, `ViewerExport`) checked by pinned `everystate@0.4.3`, exploring 120,562 distinct states across all 5 models and catching all 25 historical and audit bug replays in ~3.6s CPU alongside strengthened AST code-to-model conformance checks.
+- **Property-based regression suite (`test/bug-properties.test.ts`):** deterministic generative property tests covering every historical bug class fixed in htmlgate (ASCII-only email folding & Unicode confusables, ZIP round-trip/corruption/traversal/macOS metadata, `siteRequestPath`, AES-GCM tickets & canonical base64url, chunked `readCapped`/`readCappedBytes`, CLI URL/token/expiry/prototype-pollution validators, HTML escaping & CSP style hash invariants, and 120-step randomized SQLite Store sequences with live token revocation and `revoke-all` fencing).
+
+### Performance
+
+- **D1 round trips cut from 31 waves / 32 calls to 21 waves / 21 calls (-32.3% waves, -34.4% calls) across the 16 baseline routes (`src/store.ts`, `src/api.ts`, `docs/perf/budgets.json`):** every `GET` route (`shares`, `shares/:slug`, `shares/:slug/versions`, `tokens`, and new `/pdf`) now runs in 1 D1 wave / 1 authenticated batch (`AUTH_DIGEST`); `PATCH` and `POST /visibility` run in 2 waves via `UPDATE ... RETURNING`; `POST /api/shares` and `PUT /api/shares/:slug` run in 3 waves.
+- **Worker hot-path CPU (`src/zip.ts`, `src/config.ts`, `src/ticket.ts`, `src/http.ts`, `src/index.ts`):** slice-by-4 CRC-32 tables, synchronous stored entry checks, and bounded parallel inflate (`CONCURRENCY = 4`) with immediate sibling cancellation (`7x`–`10.8x` faster 50-file ZIP validation); 8-field tuple cache in `readConfig()` (`189x` faster); `CryptoKey` + AAD cache in `src/ticket.ts`; single URL parse and zero-copy R2 streaming for `/raw` pages.
+- **Wire bytes & modern web rendering (`src/pages.ts`, `site/public/style.css`):** lossless inline and landing CSS minification, resolved style-hash caching, fast `escapeHtml()`, and below-the-fold `content-visibility: auto` on Share/Metrics rows and landing sections (-11.7% raw / -13.9% Brotli on Instance pages; -21.7% on landing `style.css`; zero visual change).
+- **CI & mutation test speed (`test/global-setup.ts`, `scripts/mutate.mjs`, `.github/workflows/release-validation.yml`):** lazy `wrangler dev` / cert / CLI setup skips global boot for pure-unit test runs (-86.7% wall on single pure-unit mutations); manifest-verified pre-migrated D1 template reused across multi-mutation runs; pinned `actions/cache` for pnpm store and `~/.agent-browser/browsers`.
+
+### Security
+
+- **Revocation containment on Author destructive forms (`src/store.ts`, `src/index.ts`, `src/pages.ts`):** `POST /erase`, `Store.eraseShare()`, and `POST /tokens/:id/revoke` now reject pre-`revoke-all` Access sign-ins against `revocations(at)` (`NOT_REVOKED_SINCE`), returning `403` (`stale-sign-in` in en and pt-BR).
+- **Persistent erase prefix sweeps (`migrations/0010_erase_sweeps.sql`, `src/store.ts`, `src/index.ts`):** `Store.eraseShare()` atomically records the erased slug in `erase_sweeps`, `Store.eraseBodies()` clears it only after the paginated R2 prefix sweep finishes, and `scheduled()` drains pending sweeps with per-slug failure backoff so `waitUntil()` termination or transient R2 list failures cannot leave erased objects orphaned indefinitely.
+- **ZIP inflate cancellation & bounded stream decoding (`src/zip.ts`, `src/http.ts`):** active sibling inflate readers cancel immediately via `abortBatch()` and settle via `Promise.allSettled()` before rethrowing; `readStreamText()` enforces an explicit byte ceiling.
+- **Independent security audit (`docs/security/AUDIT_REPORT.md`):** full-layer audit + 3 independent cross-model adversarial review rounds (Codex `gpt-6.2-sol` high); 297 verified mutation anchors.
+
 ## [0.1.26] - 2026-11-28
 
 ### Fixed

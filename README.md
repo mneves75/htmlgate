@@ -18,9 +18,9 @@ Agent-first HTML hosting that you run in your own Cloudflare account. A Publishe
 
 | Path | Who | What |
 |---|---|---|
-| `/s/<slug>` and `/s/<slug>/raw` | people on the Allowlist, signed in | any Share |
+| `/s/<slug>`, `/s/<slug>/raw` and `/s/<slug>/pdf` | people on the Allowlist, signed in | any Share (viewer, raw HTML, or printable PDF export) |
 | `/f/<ticket>/<path>` | whoever holds the ticket, for up to an hour | a Gated site's files |
-| `/p/<slug>` and `/p/<slug>/raw` | anyone | Public Shares only |
+| `/p/<slug>`, `/p/<slug>/raw` and `/p/<slug>/pdf` | anyone | Public Shares only (viewer, raw HTML, or printable PDF export) |
 | `/p/<slug>/<version>/<path>` | anyone | a Public site's files |
 | `/api/*` | Publishers, with a token | the Publisher API |
 | `/`, `/tokens` and `/metrics` | signed in; the Shares list, tokens and view counts for the Author only | home (the Author's Shares), token management, views per Share |

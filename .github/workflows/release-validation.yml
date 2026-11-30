@@ -42,6 +42,15 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/pnpm/store
+            ~/.agent-browser
+            ~/Library/Caches/ms-playwright
+          key: ${{ runner.os }}-pnpm-browser-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-browser-
       - name: Install exact tools and frozen dependencies
         run: |
           npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1
@@ -72,7 +81,7 @@ jobs:
         run: pnpm run mutate --check | tee .scratch/ci-evidence/anchors.log
       - name: Full typecheck and integration tests
         if: ${{ inputs.mode != 'benchmark' && inputs.mode != 'candidate' }}
-        run: pnpm run check 2>&1 | tee .scratch/ci-evidence/check.log
+        run: (pnpm typecheck && pnpm test) 2>&1 | tee .scratch/ci-evidence/check.log
       - name: Full uninterrupted mutation gate
         if: ${{ inputs.mode != 'benchmark' }}
         run: pnpm run mutate 2>&1 | tee .scratch/ci-evidence/mutate.log

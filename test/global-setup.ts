@@ -2,7 +2,7 @@
 // Access team's certs endpoint, so the Worker's JWT check runs exactly as deployed.
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPair, exportJWK } from "jose";
@@ -33,14 +33,36 @@ export interface Instance {
 const WRANGLER = join(process.cwd(), "node_modules/.bin/wrangler");
 const cleanState = (state: string) => rmSync(state, { recursive: true, force: true, maxRetries: 3 });
 
+let processD1Template: string | undefined;
+
+function copyOrMigrateD1(state: string): void {
+  const externalTemplate = process.env.HTMLGATE_D1_TEMPLATE_DIR;
+  if (externalTemplate && existsSync(externalTemplate)) {
+    cpSync(externalTemplate, state, { recursive: true });
+    return;
+  }
+  if (!processD1Template || !existsSync(processD1Template)) {
+    const tpl = mkdtempSync(join(tmpdir(), "htmlgate-d1-tpl-"));
+    try {
+      execFileSync(WRANGLER, ["d1", "migrations", "apply", "htmlgate-dev", "--local", "--persist-to", tpl], {
+        stdio: "pipe",
+        env: { ...process.env, CI: "1" },
+      });
+    } catch (e) {
+      cleanState(tpl);
+      throw e;
+    }
+    processD1Template = tpl;
+    process.once("exit", () => cleanState(tpl));
+  }
+  cpSync(processD1Template, state, { recursive: true });
+}
+
 /** Runs the real Worker under `wrangler dev` with its own fresh local D1 and the given settings. */
 export async function startInstance(vars: Record<string, string>): Promise<Instance> {
   const state = mkdtempSync(join(tmpdir(), "htmlgate-test-"));
   try {
-    execFileSync(WRANGLER, ["d1", "migrations", "apply", "htmlgate-dev", "--local", "--persist-to", state], {
-      stdio: "pipe",
-      env: { ...process.env, CI: "1" },
-    });
+    copyOrMigrateD1(state);
     const extra = Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`]);
     // --test-scheduled: tests run the hourly cleanup on demand at /__scheduled (local dev only).
     return await wranglerDev(["--test-scheduled", ...extra], state);

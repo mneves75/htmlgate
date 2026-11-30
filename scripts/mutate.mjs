@@ -326,6 +326,14 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { interrupt
 async function gate() {
 let failures = 0;
 let completed = 0;
+let d1Template;
+if (chosen.length > 1) {
+  d1Template = mkdtempSync(join(tmpdir(), "htmlgate-d1-template-"));
+  execFileSync("node_modules/.bin/wrangler", ["d1", "migrations", "apply", "htmlgate-dev", "--local", "--persist-to", d1Template], {
+    stdio: "pipe",
+    env: { ...process.env, CI: "1" },
+  });
+}
 try {
 for (const [name, file, from, to, testFile] of chosen) {
   const original = readFileSync(file, "utf8");
@@ -345,7 +353,14 @@ for (const [name, file, from, to, testFile] of chosen) {
       execFileSync("node_modules/.bin/tsc", ["-p", "packages/cli", "--noEmit"], { stdio: "pipe" });
     }
     const run = spawnSync("node_modules/.bin/vitest", ["run", testFile, "--reporter", "./scripts/mutation-reporter.mjs"], {
-      encoding: "utf8", stdio: "pipe", env: { ...process.env, HTMLGATE_MUTATION_REPORT: reportFile, HTMLGATE_MUTATION_TEARDOWN: teardownFile },
+      encoding: "utf8",
+      stdio: "pipe",
+      env: {
+        ...process.env,
+        HTMLGATE_MUTATION_REPORT: reportFile,
+        HTMLGATE_MUTATION_TEARDOWN: teardownFile,
+        ...(d1Template ? { HTMLGATE_D1_TEMPLATE_DIR: d1Template } : {}),
+      },
     });
     if (run.error) throw run.error;
     let report;
@@ -369,6 +384,7 @@ for (const [name, file, from, to, testFile] of chosen) {
   if (result.state === "BROKEN") break;
 }
 } finally {
+  if (d1Template) rmSync(d1Template, { recursive: true, force: true });
   execFileSync("node_modules/.bin/tsc", ["-p", "packages/cli"], { stdio: "pipe" });
 }
 if (interrupted) {

@@ -3,8 +3,22 @@ import { VERSION } from "./version.ts";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
 
+const HTML_ESCAPE_RE = /[&<>"']/g;
+const HTML_ESCAPE_MAP: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
 function escapeHtml(s: string): SafeHtml {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!) as SafeHtml;
+  if (!/[&<>"']/.test(s)) return s as SafeHtml;
+  return s.replace(HTML_ESCAPE_RE, (c) => HTML_ESCAPE_MAP[c]!) as SafeHtml;
+}
+
+function minifyCss(raw: string): string {
+  return raw
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s*([{};,])\s*/g, "$1")
+    .replace(/;}/g, "}")
+    .replace(/([a-z0-9-])\s*:\s+/gi, "$1:")
+    .trim();
 }
 
 /** What a Share may do, in the viewer's iframe and as a top-level page. No allow-same-origin: issue #12. */
@@ -237,7 +251,7 @@ const ptBR: typeof en = {
 
 const STRINGS: Record<Language, typeof en> = { en, "pt-BR": ptBR };
 
-const CSS = `
+const CSS = minifyCss(`
 :root {
   color-scheme: light dark;
   --ground: light-dark(oklch(100% 0 0), oklch(15.5% .008 255));
@@ -500,7 +514,12 @@ main.center { min-height: 100dvh; display: grid; place-items: center; padding: 1
   .state, .panel, .notice, .pass, .board, .button, button, #new-token, details.confirm summary, details.versions summary { border: 1px solid CanvasText; }
   .flap { background: none; clip-path: none; margin-right: 0; }
 }
-`;
+.row:nth-child(n+16), .metrics-row:nth-child(n+16) { content-visibility: auto; contain-intrinsic-block-size: auto 3.5rem; }
+@media print {
+  .skip, .top nav, .actions-row, .bar, .older, .foot, details.confirm { display: none !important; }
+  body { background: #fff; color: #000; }
+}
+`);
 
 export interface PageResult {
   body: string;
@@ -508,9 +527,14 @@ export interface PageResult {
 }
 
 let cssHash: Promise<string> | undefined;
-function styleHash(): Promise<string> {
+let resolvedHash: string | undefined;
+function styleHash(): string | Promise<string> {
+  if (resolvedHash !== undefined) return resolvedHash;
   cssHash ??= crypto.subtle.digest("SHA-256", new TextEncoder().encode(CSS))
-    .then((d) => btoa(String.fromCharCode(...new Uint8Array(d))));
+    .then((d) => {
+      resolvedHash = btoa(String.fromCharCode(...new Uint8Array(d)));
+      return resolvedHash;
+    });
   return cssHash;
 }
 

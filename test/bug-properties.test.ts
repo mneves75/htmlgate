@@ -424,16 +424,24 @@ describe("property tests for all historical htmlgate bug classes", () => {
     };
 
     let deadTokenAttempts = 0;
+    let revocationChecked = false;
     for (let step = 0; step < 120; step++) {
       now += rng.int(10, 5000);
       if (step === 50 && tokens[0]!.alive) {
         expect(await store.revokeToken(author, tokens[0]!.id, now)).toBe(true);
         tokens[0]!.alive = false;
       }
+      if (step === 80) {
+        // Trigger a revocation marker mid-run unconditionally and prove pre-revocation mint & erase are fenced.
+        env.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at").run(now);
+        expect(await store.createToken("ffffffffffff", author, "stale", "d", now, now - 1)).toBe(false);
+        expect(await store.eraseShare(author, slugs[0]!, now - 1)).toBe("stale-sign-in");
+        revocationChecked = true;
+      }
       const s = rng.pick(slugs);
       expect(SLUG.test(s)).toBe(true);
       const tok = rng.pick(tokens);
-      const op = rng.int(0, 9);
+      const op = rng.int(0, 8);
       if (op === 0) {
         const exists = env.rows<{ slug: string }>("SELECT slug FROM shares WHERE slug = ?", s).length > 0;
         if (!exists) {
@@ -470,14 +478,10 @@ describe("property tests for all historical htmlgate bug classes", () => {
       } else if (op === 8) {
         const res = await store.eraseShare(author, s, now);
         if (res === "erased") await store.eraseBodies(s, []);
-      } else if (op === 9 && step === 80) {
-        // Trigger a revocation marker mid-run and prove pre-revocation mint & erase are fenced.
-        env.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at").run(now);
-        expect(await store.createToken("ffffffffffff", author, "stale", "d", now, now - 1)).toBe(false);
-        expect(await store.eraseShare(author, s, now - 1)).toBe("stale-sign-in");
       }
       assertInvariants();
     }
     expect(deadTokenAttempts).toBeGreaterThan(0);
+    expect(revocationChecked).toBe(true);
   });
 });

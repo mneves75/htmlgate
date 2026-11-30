@@ -9,7 +9,7 @@ import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { SHARE_SANDBOX, HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeNote, type PageResult, type Visitor } from "./pages";
 import { CLEANUP_BATCH, Store } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "./ticket";
-import { SITE_LIMITS, siteRequestPath } from "./zip";
+import { decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
 
 async function html(status: number, page: PageResult | Promise<PageResult>): Promise<Response> {
   const p = await page;
@@ -259,12 +259,12 @@ const SITE_HEADERS = {
   "referrer-policy": "no-referrer",
 };
 
-const PRINT_HELPER = `<style data-htmlgate-print>@page{margin:12mm}@media print{html,body{height:auto!important;max-height:none!important;overflow:visible!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid}thead{display:table-header-group}tr,figure,pre,blockquote{break-inside:avoid}}</style><script data-htmlgate-print>(function(){var d=false;function go(){if(d)return;d=true;var r=document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve();r.then(function(){setTimeout(function(){window.print()},120)},function(){window.print()})}if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true})})();</script>`;
+const PRINT_HELPER = `<style data-htmlgate-print>@page{margin:12mm}@media print{html,body{height:auto!important;max-height:none!important;overflow:visible!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid}thead{display:table-header-group}tr,figure,pre,blockquote{break-inside:avoid}}</style><script data-htmlgate-print>(function(){var d=false;function cleanBase(){var b=document.querySelector("base[data-htmlgate-base]");if(b)b.remove();var ls=document.querySelectorAll("a[href]");for(var i=0;i<ls.length;i++){var h=ls[i].getAttribute("href")||"";if(h.indexOf("/f/")===0)ls[i].removeAttribute("href")}}function go(){if(d)return;d=true;var r=document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve();r.then(function(){setTimeout(function(){cleanBase();window.print()},120)},function(){cleanBase();window.print()})}if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true})})();</script>`;
 
-const HEAD_OPEN_RE = /<head(?:\s[^>]*)?>/i;
-const DOCTYPE_RE = /^\s*<!doctype[^>]*>/i;
-const BODY_CLOSE_RE = /<\/body\s*>/gi;
-const HTML_CLOSE_RE = /<\/html\s*>/gi;
+const COMMENT_OR_HEAD_RE = /<!--[\s\S]*?-->|(<head(?:[\t\n\f\r ][^>]*)?>)/gi;
+const DOCTYPE_RE = /^[\t\n\f\r ]*<!doctype[^>]*>/i;
+const BODY_CLOSE_RE = /<\/body[\t\n\f\r ]*>/gi;
+const HTML_CLOSE_RE = /<\/html[\t\n\f\r ]*>/gi;
 
 function lastMatchIndex(doc: string, re: RegExp): number {
   re.lastIndex = 0;
@@ -273,19 +273,21 @@ function lastMatchIndex(doc: string, re: RegExp): number {
   return last;
 }
 
+function headInsertOffset(doc: string): number {
+  COMMENT_OR_HEAD_RE.lastIndex = 0;
+  for (let m = COMMENT_OR_HEAD_RE.exec(doc); m !== null; m = COMMENT_OR_HEAD_RE.exec(doc)) {
+    if (m[1] !== undefined) return m.index + m[0].length;
+  }
+  const dt = DOCTYPE_RE.exec(doc);
+  return dt ? dt[0].length : 0;
+}
+
 function withPrintHelper(doc: string, baseHref?: string): string {
   let out = doc;
   if (baseHref !== undefined) {
-    const baseTag = `<base href="${baseHref}">`;
-    const head = HEAD_OPEN_RE.exec(out);
-    if (head) {
-      const at = head.index + head[0].length;
-      out = out.slice(0, at) + baseTag + out.slice(at);
-    } else {
-      const dt = DOCTYPE_RE.exec(out);
-      const at = dt ? dt[0].length : 0;
-      out = out.slice(0, at) + baseTag + out.slice(at);
-    }
+    const baseTag = `<base data-htmlgate-base href="${baseHref}">`;
+    const at = headInsertOffset(out);
+    out = out.slice(0, at) + baseTag + out.slice(at);
   }
   const bodyEnd = lastMatchIndex(out, BODY_CLOSE_RE);
   if (bodyEnd !== -1) return out.slice(0, bodyEnd) + PRINT_HELPER + out.slice(bodyEnd);
@@ -318,11 +320,10 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
     if (!version) return null;
     if (version.kind === "site") {
       if (mode === "pdf") {
-        // Serve site PDF directly at /(s|p)/<slug>/pdf with <base href="..."> so the top-level URL
-        // (and any PDF footer Chromium prints) stays completely free of bearer tickets.
-        const file = await store.siteFile(cfg.author, slug, publicOnly, version.n, "index.html");
-        if (!file) return null;
-        const rawBytes = await store.siteBytes(file);
+        // Serve site PDF directly at /(s|p)/<slug>/pdf in 1 D1 wave with <base href="..."> so the top-level URL
+        // (and any PDF footer/links Chromium prints) stays completely free of bearer tickets.
+        if (version.index_entry === null) return null;
+        const rawBytes = await store.siteBytes({ key: version.body_key, entry: decodeEntry("index.html", version.index_entry) });
         if (rawBytes === null) return null;
         const doc = await readStreamText(rawBytes, SITE_LIMITS.fileBytes);
         if (doc === null) return null;

@@ -33,7 +33,7 @@ export interface Instance {
 const WRANGLER = join(process.cwd(), "node_modules/.bin/wrangler");
 const cleanState = (state: string) => rmSync(state, { recursive: true, force: true, maxRetries: 3 });
 
-let processD1Template: string | undefined;
+let processD1Template: { dir: string; manifest: string } | undefined;
 
 function migrationsManifest(): string {
   const dir = join(process.cwd(), "migrations");
@@ -53,7 +53,7 @@ function copyOrMigrateD1(state: string): void {
       return;
     }
   }
-  if (!processD1Template || !existsSync(processD1Template)) {
+  if (!processD1Template || processD1Template.manifest !== manifest || !existsSync(processD1Template.dir)) {
     const tpl = mkdtempSync(join(tmpdir(), "htmlgate-d1-tpl-"));
     try {
       execFileSync(WRANGLER, ["d1", "migrations", "apply", "htmlgate-dev", "--local", "--persist-to", tpl], {
@@ -65,10 +65,10 @@ function copyOrMigrateD1(state: string): void {
       cleanState(tpl);
       throw e;
     }
-    processD1Template = tpl;
+    processD1Template = { dir: tpl, manifest };
     process.once("exit", () => cleanState(tpl));
   }
-  cpSync(processD1Template, state, { recursive: true });
+  cpSync(processD1Template.dir, state, { recursive: true });
 }
 
 /** Runs the real Worker under `wrangler dev` with its own fresh local D1 and the given settings. */

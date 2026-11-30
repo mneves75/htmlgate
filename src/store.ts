@@ -422,8 +422,25 @@ export class Store {
     const due = (await this.db
       .prepare(`SELECT slug FROM erase_sweeps WHERE due_at <= ${CLOCK} ORDER BY due_at LIMIT 10`)
       .all<{ slug: string }>()).results;
-    for (const row of due) await this.eraseBodies(row.slug, []);
-    return due.length;
+    let done = 0;
+    let firstErr: unknown;
+    for (const row of due) {
+      try {
+        await this.eraseBodies(row.slug, []);
+        done++;
+      } catch (e) {
+        if (firstErr === undefined) firstErr = e;
+        console.error("erase sweep", row.slug, e);
+        // Back off failing slug so it does not head-of-line block later sweeps.
+        await this.db
+          .prepare(`UPDATE erase_sweeps SET due_at = ${CLOCK} + 300000 WHERE slug = ?`)
+          .bind(row.slug)
+          .run()
+          .catch(() => {});
+      }
+    }
+    if (firstErr !== undefined && done === 0) throw firstErr;
+    return done;
   }
 
   private listWhere(author: string, q: { tags: [string, string][]; public?: boolean }) {
@@ -511,10 +528,12 @@ export class Store {
 
   async viewableVersion(author: string, slug: string, publicOnly: boolean, n: number | null) {
     return this.db
-      .prepare(`SELECT v.n, v.kind, v.body_key FROM shares d JOIN versions v ON v.slug = d.slug AND v.n = COALESCE(?, d.latest_version)
+      .prepare(`SELECT v.n, v.kind, v.body_key,
+          CASE WHEN v.kind = 'site' THEN json_extract(v.files, '$."index.html"') END AS index_entry
+        FROM shares d JOIN versions v ON v.slug = d.slug AND v.n = COALESCE(?, d.latest_version)
         WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : ""}`)
       .bind(n, slug, author)
-      .first<{ n: number; kind: Kind; body_key: string }>();
+      .first<{ n: number; kind: Kind; body_key: string; index_entry: string | null }>();
   }
 
   async viewableWithVersions(author: string, slug: string, publicOnly: boolean) {

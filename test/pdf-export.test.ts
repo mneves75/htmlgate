@@ -90,7 +90,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
   test("multi-file sites export PDF directly at /(s|p)/:slug/pdf with <base href> so no ticket enters the top-level URL", async () => {
     const i = await startInstance({ ALLOWLIST: VIEWER });
     const zip = writeZip([
-      { path: "index.html", data: enc.encode("<!doctype html><html><head><link rel=stylesheet href=app.css></head><body><h1>Site</h1></body></html>") },
+      { path: "index.html", data: enc.encode("<!doctype html><!-- <head> fake comment --></head><html><head><link rel=stylesheet href=app.css></head><body><h1>Site</h1><a href=other.html>More</a></body></html>") },
       { path: "app.css", data: enc.encode("body { color: navy; }") },
       { path: "app.js", data: enc.encode("console.log('ok');") },
     ]);
@@ -107,8 +107,11 @@ describe("header HTML-to-PDF export for all Share content", () => {
     expect(gatedPdf.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(gatedPdf.headers.get("referrer-policy")).toBe("no-referrer");
     const gatedBody = await gatedPdf.text();
-    const baseMatch = /<head><base href="(\/f\/[A-Za-z0-9_-]+\/)">/.exec(gatedBody);
+    const baseMatch = /<head><base data-htmlgate-base href="(\/f\/[A-Za-z0-9_-]+\/)">/.exec(gatedBody);
     expect(baseMatch).not.toBeNull();
+    // Commented <head> before the real <head> must NOT trap the <base> tag!
+    expect(gatedBody).toContain("<!-- <head> fake comment -->");
+    expect(gatedBody).toContain("cleanBase()");
     expect(gatedBody).toContain("window.print()");
 
     // Subresources resolve cleanly via the injected <base href> and NEVER gain allow-modals even with ?htmlgate_print=1
@@ -131,7 +134,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
     expect(pubPdf.headers.get("content-security-policy")).toContain("allow-modals");
     expect(pubPdf.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     const pubBody = await pubPdf.text();
-    expect(pubBody).toContain(`<head><base href="/p/${slug}/1/">`);
+    expect(pubBody).toContain(`<head><base data-htmlgate-base href="/p/${slug}/1/">`);
     expect(pubBody).toContain("window.print()");
 
     // Public site HTML at /p/:slug/1/ NEVER gains allow-modals even if ?htmlgate_print=1 is passed

@@ -225,7 +225,7 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
   }
   const CONCURRENCY = 4;
   for (let i = 0; i < inflates.length; i += CONCURRENCY) {
-    const state = { aborted: false };
+    const state: VerifyBatchState = { aborted: false, readers: new Set() };
     const settled = await Promise.allSettled(
       inflates.slice(i, i + CONCURRENCY).map((e) => verifyBytes(zip.subarray(e.offset, e.offset + e.csize), e, e.crc, state)),
     );
@@ -272,38 +272,60 @@ function verifyBytesSync(stored: Uint8Array, e: SiteEntry, crc: number): void {
   assertSizeAndCrc(stored.byteLength, crc32(0xffffffff, stored), e, crc);
 }
 
-async function verifyBytes(stored: Uint8Array, e: SiteEntry, crc: number, state: { aborted: boolean }): Promise<void> {
+interface VerifyBatchState {
+  aborted: boolean;
+  readers: Set<ReadableStreamDefaultReader<Uint8Array>>;
+}
+
+function abortBatch(state: VerifyBatchState): void {
+  if (state.aborted) return;
+  state.aborted = true;
+  for (const r of state.readers) void r.cancel().catch(() => {});
+}
+
+async function verifyBytes(stored: Uint8Array, e: SiteEntry, crc: number, state: VerifyBatchState): Promise<void> {
+  if (state.aborted) return;
   let out = 0;
   let sum = 0xffffffff;
-  const body = new Blob([stored]).stream();
-  const reader = (e.method === 8 ? body.pipeThrough(new DecompressionStream("deflate-raw")) : body).getReader();
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
+    const body = new Blob([stored]).stream();
+    reader = (e.method === 8 ? body.pipeThrough(new DecompressionStream("deflate-raw")) : body).getReader();
+    state.readers.add(reader);
+    if (state.aborted) {
+      await reader.cancel().catch(() => {});
+      return;
+    }
     for (;;) {
       if (state.aborted) {
-        await reader.cancel();
+        await reader.cancel().catch(() => {});
         return;
       }
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done || state.aborted) break;
       out += value.byteLength;
       if (out > e.size) {
-        state.aborted = true;
-        await reader.cancel();
-        break;
+        abortBatch(state);
+        throw invalid(`${quoted(e.path)} says it is ${e.size} bytes but is not.`);
       }
       sum = crc32(sum, value);
     }
-  } catch {
-    state.aborted = true;
-    await reader.cancel().catch(() => {});
+  } catch (err) {
+    if (err instanceof SiteError) throw err;
+    if (state.aborted) return;
+    abortBatch(state);
     throw invalid(`${quoted(e.path)} is damaged: it does not inflate.`);
   } finally {
-    reader.releaseLock();
+    if (reader) {
+      state.readers.delete(reader);
+      reader.releaseLock();
+    }
   }
+  if (state.aborted) return;
   try {
     assertSizeAndCrc(out, sum, e, crc);
   } catch (err) {
-    state.aborted = true;
+    abortBatch(state);
     throw err;
   }
 }

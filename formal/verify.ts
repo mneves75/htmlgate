@@ -194,9 +194,12 @@ export function checkTlaModel(model: ModelName, variant: AnyBugVariant = "none",
       });
       return parseEverystateOutput(model, variant, stdout, true);
     } catch (err: unknown) {
-      const e = err as { status?: number; stdout?: string; stderr?: string };
+      const e = err as { status?: number; signal?: string; code?: string; stdout?: string; stderr?: string };
+      if (e.signal || e.code === "ETIMEDOUT") {
+        throw new Error(`everystate timed out or was killed (${e.signal ?? e.code}) on ${model} (${variant})`);
+      }
       const combined = `${e.stdout ?? ""}\n${e.stderr ?? ""}`;
-      if (e.status === 12 || /Error:\s+Invariant\s+[A-Za-z0-9_]+\s+is violated\./.test(combined)) {
+      if (e.status === 12 && /Error:\s+Invariant\s+[A-Za-z0-9_]+\s+is violated\./.test(combined)) {
         return parseEverystateOutput(model, variant, combined, false);
       }
       throw new Error(`everystate failed on ${model} (${variant}) with exit ${e.status ?? "unknown"}:\n${combined}`);
@@ -352,7 +355,7 @@ export function detectCodeDeviationsFromSource(
   const eraseShareBody = extractBody(store, "src/store.ts", "method", "eraseShare");
   const eraseOwnFenced = /const own = `SELECT slug FROM shares WHERE slug = \? AND author = \? AND \$\{NOT_REVOKED_SINCE\}`/.test(eraseShareBody);
   const eraseAllStmtsFenced = eraseOwnFenced
-    && eraseShareBody.includes("FROM versions WHERE slug IN (${own})")
+    && eraseShareBody.includes("INSERT INTO trash (body_key, size, due_at, nonce) SELECT body_key, MAX(size, ${VERSION_FLOOR}), ${CLOCK}, ${TRASH_NONCE} FROM versions WHERE slug IN (${own})")
     && eraseShareBody.includes("INSERT INTO erase_sweeps (slug, due_at) SELECT slug, ${CLOCK} FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}")
     && eraseShareBody.includes("DELETE FROM versions WHERE slug IN (${own})")
     && eraseShareBody.includes("DELETE FROM share_views WHERE slug IN (${own})")

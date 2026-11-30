@@ -216,8 +216,16 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
   }
 
   // Verify every non-directory entry (including skipped macOS metadata) and any directory carrying compressed bytes.
+  const inflates: Found[] = [];
   for (const e of found) {
-    if (!e.isDir || e.csize > 0) await verifyBytes(zip.subarray(e.offset, e.offset + e.csize), e, e.crc);
+    if (!e.isDir || e.csize > 0) {
+      if (e.method === 0) verifyBytesSync(zip.subarray(e.offset, e.offset + e.csize), e, e.crc);
+      else inflates.push(e);
+    }
+  }
+  const CONCURRENCY = 8;
+  for (let i = 0; i < inflates.length; i += CONCURRENCY) {
+    await Promise.all(inflates.slice(i, i + CONCURRENCY).map((e) => verifyBytes(zip.subarray(e.offset, e.offset + e.csize), e, e.crc)));
   }
   return files.map(({ path, offset, csize, size, method }) => ({ path, offset, csize, size, method }));
 }
@@ -250,6 +258,15 @@ export function siteRequestPath(rest: string): string | null {
   return path;
 }
 
+function assertSizeAndCrc(out: number, sum: number, e: SiteEntry, crc: number): void {
+  if (out !== e.size) throw invalid(`${quoted(e.path)} says it is ${e.size} bytes but is not.`);
+  if ((sum ^ 0xffffffff) >>> 0 !== crc) throw invalid(`${quoted(e.path)} is damaged: its checksum does not match.`);
+}
+
+function verifyBytesSync(stored: Uint8Array, e: SiteEntry, crc: number): void {
+  assertSizeAndCrc(stored.byteLength, crc32(0xffffffff, stored), e, crc);
+}
+
 async function verifyBytes(stored: Uint8Array, e: SiteEntry, crc: number): Promise<void> {
   let out = 0;
   let sum = 0xffffffff;
@@ -269,19 +286,38 @@ async function verifyBytes(stored: Uint8Array, e: SiteEntry, crc: number): Promi
   } catch {
     throw invalid(`${quoted(e.path)} is damaged: it does not inflate.`);
   }
-  if (out !== e.size) throw invalid(`${quoted(e.path)} says it is ${e.size} bytes but is not.`);
-  if ((sum ^ 0xffffffff) >>> 0 !== crc) throw invalid(`${quoted(e.path)} is damaged: its checksum does not match.`);
+  assertSizeAndCrc(out, sum, e, crc);
 }
 
-const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+const CRC_T0 = new Uint32Array(256);
+const CRC_T1 = new Uint32Array(256);
+const CRC_T2 = new Uint32Array(256);
+const CRC_T3 = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
   let c = n;
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
+  CRC_T0[n] = c >>> 0;
+}
+for (let n = 0; n < 256; n++) {
+  let c = CRC_T0[n]!;
+  c = CRC_T0[c & 0xff]! ^ (c >>> 8);
+  CRC_T1[n] = c >>> 0;
+  c = CRC_T0[c & 0xff]! ^ (c >>> 8);
+  CRC_T2[n] = c >>> 0;
+  c = CRC_T0[c & 0xff]! ^ (c >>> 8);
+  CRC_T3[n] = c >>> 0;
+}
 
 function crc32(sum: number, bytes: Uint8Array): number {
   let c = sum;
-  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
+  let i = 0;
+  const end4 = bytes.length - 3;
+  while (i < end4) {
+    c ^= bytes[i]! | (bytes[i + 1]! << 8) | (bytes[i + 2]! << 16) | (bytes[i + 3]! << 24);
+    c = (CRC_T3[c & 0xff]! ^ CRC_T2[(c >>> 8) & 0xff]! ^ CRC_T1[(c >>> 16) & 0xff]! ^ CRC_T0[(c >>> 24) & 0xff]!) >>> 0;
+    i += 4;
+  }
+  while (i < bytes.length) c = CRC_T0[(c ^ bytes[i++]!) & 0xff]! ^ (c >>> 8);
   return c >>> 0;
 }
 

@@ -262,7 +262,7 @@ const MUTATIONS = [
   ["revoke-all accepts an unexpected Access acknowledgement", "scripts/token.mjs", "Object.keys(result).length !== 0", "result.success === false", "test/setup-ownership.test.ts"],
   ["revoke-all accepts a missing D1 change count", "scripts/token.mjs", "!Number.isSafeInteger(count) || count < 0", "false", "test/setup-ownership.test.ts"],
   ["a zip directory may carry compressed content", "src/zip.ts", "if (isDir && (size !== 0 || (csize !== 0 && !(method === 8 && csize === 2))))", "if (isDir && size !== 0)", "test/zip.test.ts"],
-  ["skipped macOS zip entries bypass deflate verification", "src/zip.ts", "for (const e of found) {\n    if (!e.isDir || e.csize > 0) await verifyBytes(", "for (const e of files) {\n    if (!e.isDir) await verifyBytes(", "test/zip.test.ts"],
+  ["skipped macOS zip entries bypass deflate verification", "src/zip.ts", "  const inflates: Found[] = [];\n  for (const e of found) {\n    if (!e.isDir || e.csize > 0) {", "  const inflates: Found[] = [];\n  for (const e of files) {\n    if (!e.isDir) {", "test/zip.test.ts"],
   ["a macOS zip symlink bypasses mode checks", "src/zip.ts", "    if (mode !== 0) {", "    if (false) {", "test/zip.test.ts"],
   ["a zip may prepend polyglot bytes before entry 0", "src/zip.ts", "if ((byStart.length === 0 ? cdStart : byStart[0]!.start) !== 0)", "if (false)", "test/zip.test.ts"],
   ["a zip may smuggle an Info-ZIP Unicode Path extra header", "src/zip.ts", "if (id === EXTRA_UNICODE_PATH)", "if (false)", "test/zip.test.ts"],

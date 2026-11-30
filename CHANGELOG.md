@@ -24,7 +24,7 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 - **Revocation containment on Author destructive forms (`src/store.ts`, `src/index.ts`, `src/pages.ts`):** `POST /erase`, `Store.eraseShare()`, and `POST /tokens/:id/revoke` now reject pre-`revoke-all` Access sign-ins against `revocations(at)` (`NOT_REVOKED_SINCE`), returning `403` (`stale-sign-in` in en and pt-BR).
 - **Persistent erase prefix sweeps (`migrations/0010_erase_sweeps.sql`, `src/store.ts`, `src/index.ts`):** `Store.eraseShare()` atomically records the erased slug in `erase_sweeps`, `Store.eraseBodies()` clears it only after the paginated R2 prefix sweep finishes, and `scheduled()` drains pending sweeps with per-slug failure backoff so `waitUntil()` termination or transient R2 list failures cannot leave erased objects orphaned indefinitely.
 - **ZIP inflate cancellation & bounded stream decoding (`src/zip.ts`, `src/http.ts`):** active sibling inflate readers cancel immediately via `abortBatch()` and settle via `Promise.allSettled()` before rethrowing; `readStreamText()` enforces an explicit byte ceiling.
-- **Independent security audit (`docs/security/AUDIT_REPORT.md`):** full-layer audit + 3 independent cross-model adversarial review rounds (Codex `gpt-6.2-sol` high); 297 verified mutation anchors.
+- **Independent security audit (`docs/security/AUDIT_REPORT.md`):** full-layer audit + 5 independent cross-model adversarial review rounds (Codex `gpt-6.2-sol` high); 298 verified mutation anchors.
 
 ## [0.1.26] - 2026-11-28
 

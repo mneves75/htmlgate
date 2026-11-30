@@ -63,9 +63,11 @@ describe("an expired Share", () => {
 
     for (const path of [`/s/${slug}`, `/s/${slug}/raw`]) expect((await fetch(base + path, await asPerson(AUTHOR))).status).toBe(404);
     for (const path of [`/p/${slug}`, `/p/${slug}/raw`]) expect((await fetch(base + path)).status).toBe(404);
-    expect((await call("GET", `/api/shares/${slug}`)).status).toBe(404);
-    expect((await call("GET", `/api/shares/${slug}/versions`)).status).toBe(404);
-    expect((await call("GET", `/api/shares/${slug}/versions/1`)).status).toBe(404);
+    for (const p of [`/api/shares/${slug}`, `/api/shares/${slug}/versions`, `/api/shares/${slug}/versions/1`]) {
+      const res = await call("GET", p);
+      expect(res.status, p).toBe(404);
+      expect(res.json.error.code, p).toBe("not_found");
+    }
     expect((await call("PUT", `/api/shares/${slug}`, { html: page("c") })).status).toBe(404);
     expect((await call("PATCH", `/api/shares/${slug}`, { title: "no" })).status).toBe(404);
     expect((await call("POST", `/api/shares/${slug}/visibility`, { public: false })).status).toBe(404);

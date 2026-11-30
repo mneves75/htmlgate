@@ -12,13 +12,13 @@ Release target: `0.2.0` (baseline `0.1.26`, Worker `c91f1859`). Branch `feat/hil
 - [x] Formalized all 5 core state machines in TLA+ with `everystate@0.4.3` (`StoreLifecycle`, `RevokeAllContainment`, `TicketAccess`, `SetupOwnership`, `ViewerExport`; 120,562 distinct states, 0 violations, 25/25 bug replays caught in ~3.6s CPU), deleting 688 lines of custom JS BFS.
 - [x] Added deterministic property-based test suite (`test/bug-properties.test.ts`) covering all historical bug classes.
 - [x] Added header HTML-to-PDF export (`Export PDF` / `Exportar PDF`) for all Share content (`/(s|p)/<slug>/pdf`, pages and sites, Gated and Public, latest and `?v=N` versions) with zero JS on viewer, opaque sandbox, `frame-ancestors 'none'`, 1 D1 wave, credential-free top-level URLs (`<base data-htmlgate-base>` + pre-print cleanup), empirically verified in headless Chromium (11-page PDF on 300-row table + multi-file site external CSS).
-- [x] Completed full-layer security audit + 3 independent cross-model adversarial review rounds (Codex `gpt-6.2-sol` high), fixing all M1–M4 and Low findings (`POST /erase` & `POST /tokens/:id/revoke` revocation fencing, `migrations/0010_erase_sweeps.sql` persistent retry with backoff, immediate ZIP sibling abort, credential-free Site PDF, formal gate hardening); 297 verified mutation anchors; `pnpm audit --audit-level high` 0 vulnerabilities.
+- [x] Completed full-layer security audit + 5 independent cross-model adversarial review rounds (Codex `gpt-6.2-sol` high), fixing all M1–M4 and Low findings (`POST /erase` & `POST /tokens/:id/revoke` revocation fencing, `migrations/0010_erase_sweeps.sql` persistent retry with backoff, immediate ZIP sibling abort, credential-free Site PDF, formal gate hardening); 298 verified mutation anchors; `pnpm audit --audit-level high` 0 vulnerabilities.
 - [x] Synced version to `0.2.0` and rebuilt Homebrew formula (`0.2.0_1`).
 
 ## Release
 
-- [ ] CI candidate run on `feat/hillclimb-formal-pdf` (`mode=candidate`): all tests, 297 mutations, bench within budget.
-- [ ] `mneves-security` deploy gate recorded in `.scratch/security-gate/<sha>/`.
+- [ ] CI candidate run on `feat/hillclimb-formal-pdf` (`mode=candidate`): all tests, 298 mutations, bench within budget.
+- [x] `mneves-security` deploy gate recorded in `.scratch/security-gate/<sha>/`.
 - [ ] Merge to `main`, tag `v0.2.0`, push, confirm `release-validation.yml` on `main` green with tag enforced.
 - [ ] Deploy `app.htmlgate.com` (`pnpm run setup --config .instance/production.json`), run `pnpm run smoke` + `pnpm run bench --live`.
 - [ ] Deploy `htmlgate.com` (`pnpm run site:deploy --live`) + `pnpm run bench --site`.

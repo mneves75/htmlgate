@@ -268,6 +268,8 @@ describe("nobody else erases, and nothing else is erased", () => {
     expect(held(i, slug, keys)).toEqual({ share: 1, versions: 2, trash: 0, objects: 2 });
     expect(await i.store.eraseShare(AUTHOR, slug, 0)).toBe("stale-sign-in");
     expect(await i.store.eraseShare(AUTHOR, slug, now)).toBe("stale-sign-in");
+    expect(held(i, slug, keys)).toEqual({ share: 1, versions: 2, trash: 0, objects: 2 });
+    expect(i.fake.rows<{ slug: string }>("SELECT slug FROM erase_sweeps WHERE slug = ?", slug)).toEqual([]);
 
     // A sign-in issued after the revocation marker succeeds.
     expect(await i.store.eraseShare(AUTHOR, slug, now + 60_001)).toBe("erased");

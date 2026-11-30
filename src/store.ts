@@ -191,6 +191,29 @@ export class Store {
     };
   }
 
+  async useTokenWithVersions(digest: string, author: string, slug: string, now: number) {
+    const { token, extra } = await this.useTokenBatch(digest, now, [
+      this.db.prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
+        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${AUTH_DIGEST}`)
+        .bind(slug, author, digest, author),
+      this.db
+        .prepare(`SELECT v.n, v.kind, v.size, v.created_at, v.token_id, t.name AS token_name
+          FROM versions v JOIN shares d ON d.slug = v.slug LEFT JOIN tokens t ON t.id = v.token_id
+          WHERE v.slug = ? AND d.author = ? AND ${live("d.")} AND ${AUTH_DIGEST} ORDER BY v.n DESC`)
+        .bind(slug, author, digest, author),
+    ]);
+    return {
+      token,
+      share: (extra[0]?.results[0] as ShareRow | undefined) ?? null,
+      versions: (extra[1]?.results ?? []) as { n: number; kind: Kind; size: number; created_at: number; token_id: string; token_name: string | null }[],
+    };
+  }
+
+  async isSignInStale(signedInAt: number): Promise<boolean> {
+    if (signedInAt <= 0) return true;
+    return (await this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt).first()) !== null;
+  }
+
   async tokenLive(id: string): Promise<boolean> {
     return (await this.db.prepare("SELECT 1 AS n FROM tokens WHERE id = ? AND revoked_at IS NULL").bind(id).first()) !== null;
   }
@@ -218,7 +241,15 @@ export class Store {
   }
 
   /** `by` is the token that asked, when a token asked rather than the Author's signed-in page. */
-  async revokeToken(author: string, id: string, now: number, by: string | null = null): Promise<boolean> {
+  async revokeToken(author: string, id: string, now: number, by: string | null = null, signedInAt?: number): Promise<boolean> {
+    if (by === null && signedInAt !== undefined) {
+      if (!(signedInAt > 0)) return false;
+      const r = await this.db
+        .prepare(`UPDATE tokens SET revoked_at = ? WHERE id = ? AND author = ? AND revoked_at IS NULL AND ${NOT_REVOKED_SINCE}`)
+        .bind(now, id, author, signedInAt)
+        .run();
+      return r.meta.changes > 0;
+    }
     const r = await this.db
       .prepare(`UPDATE tokens SET revoked_at = ? WHERE id = ? AND author = ? AND revoked_at IS NULL AND (? IS NULL OR ${LIVE_TOKEN})`)
       .bind(now, id, author, by, by)
@@ -341,6 +372,8 @@ export class Store {
     const results = await this.db.batch([
       this.db.prepare(`INSERT INTO trash (body_key, size, due_at, nonce) SELECT body_key, MAX(size, ${VERSION_FLOOR}), ${CLOCK}, ${TRASH_NONCE} FROM versions WHERE slug IN (${own})
         ON CONFLICT (body_key) DO UPDATE SET due_at = excluded.due_at, size = MAX(trash.size, excluded.size), nonce = excluded.nonce`).bind(slug, author, signedInAt),
+      this.db.prepare(`INSERT INTO erase_sweeps (slug, due_at) SELECT slug, ${CLOCK} FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}
+        ON CONFLICT (slug) DO UPDATE SET due_at = excluded.due_at`).bind(slug, author, signedInAt),
       this.db.prepare(`DELETE FROM versions WHERE slug IN (${own})`).bind(slug, author, signedInAt),
       ...(legacy ? [this.db.prepare(`DELETE FROM versions_d1_legacy WHERE slug IN (${own})`).bind(slug, author, signedInAt)] : []),
       this.db.prepare(`DELETE FROM share_views WHERE slug IN (${own})`).bind(slug, author, signedInAt),
@@ -382,6 +415,15 @@ export class Store {
       const chunk = names.slice(i, i + CLEANUP_BATCH);
       await this.db.prepare(`DELETE FROM trash WHERE body_key IN (${chunk.map(() => "?").join(", ")})`).bind(...chunk).run();
     }
+    await this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug).run();
+  }
+
+  async drainEraseSweeps(): Promise<number> {
+    const due = (await this.db
+      .prepare(`SELECT slug FROM erase_sweeps WHERE due_at <= ${CLOCK} ORDER BY due_at LIMIT 10`)
+      .all<{ slug: string }>()).results;
+    for (const row of due) await this.eraseBodies(row.slug, []);
+    return due.length;
   }
 
   private listWhere(author: string, q: { tags: [string, string][]; public?: boolean }) {

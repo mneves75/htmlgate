@@ -2,7 +2,7 @@
 // Access team's certs endpoint, so the Worker's JWT check runs exactly as deployed.
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPair, exportJWK } from "jose";
@@ -35,11 +35,23 @@ const cleanState = (state: string) => rmSync(state, { recursive: true, force: tr
 
 let processD1Template: string | undefined;
 
+function migrationsManifest(): string {
+  const dir = join(process.cwd(), "migrations");
+  return readdirSync(dir)
+    .filter((n) => n.endsWith(".sql"))
+    .sort()
+    .map((f) => `${f}\0${readFileSync(join(dir, f), "utf8")}`)
+    .join("\0");
+}
+
 function copyOrMigrateD1(state: string): void {
+  const manifest = migrationsManifest();
   const externalTemplate = process.env.HTMLGATE_D1_TEMPLATE_DIR;
-  if (externalTemplate && existsSync(externalTemplate)) {
-    cpSync(externalTemplate, state, { recursive: true });
-    return;
+  if (externalTemplate && existsSync(join(externalTemplate, ".migrations-manifest"))) {
+    if (readFileSync(join(externalTemplate, ".migrations-manifest"), "utf8") === manifest) {
+      cpSync(externalTemplate, state, { recursive: true });
+      return;
+    }
   }
   if (!processD1Template || !existsSync(processD1Template)) {
     const tpl = mkdtempSync(join(tmpdir(), "htmlgate-d1-tpl-"));
@@ -48,6 +60,7 @@ function copyOrMigrateD1(state: string): void {
         stdio: "pipe",
         env: { ...process.env, CI: "1" },
       });
+      writeFileSync(join(tpl, ".migrations-manifest"), manifest);
     } catch (e) {
       cleanState(tpl);
       throw e;

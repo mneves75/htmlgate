@@ -223,9 +223,14 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
       else inflates.push(e);
     }
   }
-  const CONCURRENCY = 8;
+  const CONCURRENCY = 4;
   for (let i = 0; i < inflates.length; i += CONCURRENCY) {
-    await Promise.all(inflates.slice(i, i + CONCURRENCY).map((e) => verifyBytes(zip.subarray(e.offset, e.offset + e.csize), e, e.crc)));
+    const state = { aborted: false };
+    const settled = await Promise.allSettled(
+      inflates.slice(i, i + CONCURRENCY).map((e) => verifyBytes(zip.subarray(e.offset, e.offset + e.csize), e, e.crc, state)),
+    );
+    const failed = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) throw failed.reason;
   }
   return files.map(({ path, offset, csize, size, method }) => ({ path, offset, csize, size, method }));
 }
@@ -267,26 +272,40 @@ function verifyBytesSync(stored: Uint8Array, e: SiteEntry, crc: number): void {
   assertSizeAndCrc(stored.byteLength, crc32(0xffffffff, stored), e, crc);
 }
 
-async function verifyBytes(stored: Uint8Array, e: SiteEntry, crc: number): Promise<void> {
+async function verifyBytes(stored: Uint8Array, e: SiteEntry, crc: number, state: { aborted: boolean }): Promise<void> {
   let out = 0;
   let sum = 0xffffffff;
+  const body = new Blob([stored]).stream();
+  const reader = (e.method === 8 ? body.pipeThrough(new DecompressionStream("deflate-raw")) : body).getReader();
   try {
-    const body = new Blob([stored]).stream();
-    const reader = (e.method === 8 ? body.pipeThrough(new DecompressionStream("deflate-raw")) : body).getReader();
     for (;;) {
+      if (state.aborted) {
+        await reader.cancel();
+        return;
+      }
       const { done, value } = await reader.read();
       if (done) break;
       out += value.byteLength;
       if (out > e.size) {
+        state.aborted = true;
         await reader.cancel();
         break;
       }
       sum = crc32(sum, value);
     }
   } catch {
+    state.aborted = true;
+    await reader.cancel().catch(() => {});
     throw invalid(`${quoted(e.path)} is damaged: it does not inflate.`);
+  } finally {
+    reader.releaseLock();
   }
-  assertSizeAndCrc(out, sum, e, crc);
+  try {
+    assertSizeAndCrc(out, sum, e, crc);
+  } catch (err) {
+    state.aborted = true;
+    throw err;
+  }
 }
 
 const CRC_T0 = new Uint32Array(256);

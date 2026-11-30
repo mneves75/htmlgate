@@ -423,8 +423,13 @@ describe("property tests for all historical htmlgate bug classes", () => {
       }
     };
 
+    let deadTokenAttempts = 0;
     for (let step = 0; step < 120; step++) {
       now += rng.int(10, 5000);
+      if (step === 50 && tokens[0]!.alive) {
+        expect(await store.revokeToken(author, tokens[0]!.id, now)).toBe(true);
+        tokens[0]!.alive = false;
+      }
       const s = rng.pick(slugs);
       expect(SLUG.test(s)).toBe(true);
       const tok = rng.pick(tokens);
@@ -438,7 +443,7 @@ describe("property tests for all historical htmlgate bug classes", () => {
             tokenId: tok.id, now, limit: 10_000_000,
             expiry: rng.next() < 0.4 ? { at: now + 3000, set: true } : { at: null, set: false },
           });
-          if (!tok.alive) expect(res).toBe("gone");
+          if (!tok.alive) { expect(res).toBe("gone"); deadTokenAttempts++; }
         }
       } else if (op === 1) {
         const res = await store.addVersion({
@@ -446,16 +451,16 @@ describe("property tests for all historical htmlgate bug classes", () => {
           body: `<p>v${step}</p>`, kind: "page", files: null, size: 14,
           tokenId: tok.id, now, limit: 10_000_000, expiry: { at: null, set: false },
         });
-        if (!tok.alive) expect(res).toBe("gone");
+        if (!tok.alive) { expect(res).toBe("gone"); deadTokenAttempts++; }
       } else if (op === 2) {
         const ok = await store.updateFields(author, s, { title: `U${step}` }, tok.id, now);
-        if (!tok.alive) expect(ok).toBe(false);
+        if (!tok.alive) { expect(ok).toBe(false); deadTokenAttempts++; }
       } else if (op === 3) {
         const ok = await store.setPublic(author, s, rng.next() < 0.5, tok.id, now);
-        if (!tok.alive) expect(ok).toBe(false);
+        if (!tok.alive) { expect(ok).toBe(false); deadTokenAttempts++; }
       } else if (op === 4) {
         const ok = await store.deleteShare(author, s, tok.id, now);
-        if (!tok.alive) expect(ok).toBe(false);
+        if (!tok.alive) { expect(ok).toBe(false); deadTokenAttempts++; }
       } else if (op === 5) {
         await store.countView(s, "2026-11-29");
       } else if (op === 6) {
@@ -473,5 +478,6 @@ describe("property tests for all historical htmlgate bug classes", () => {
       }
       assertInvariants();
     }
+    expect(deadTokenAttempts).toBeGreaterThan(0);
   });
 });

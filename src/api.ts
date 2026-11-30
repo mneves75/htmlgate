@@ -22,7 +22,7 @@ type Fields = { html?: string; title?: string; description?: string | null; meta
 type Prefetched = {
   share?: ShareRow | null;
   list?: { total: number; rows: ShareRow[] };
-  versions?: Promise<{ rows: Awaited<ReturnType<Store["versions"]>> } | { error: unknown }>;
+  versions?: Awaited<ReturnType<Store["versions"]>>;
   tokens?: Awaited<ReturnType<Store["listTokens"]>>;
 };
 
@@ -55,21 +55,10 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
     token = r.token;
     prefetched.share = r.share;
   } else if (method === "GET" && a === "shares" && b !== undefined && SLUG.test(b) && c === "versions" && d === undefined) {
-    const shareRead = store.share(cfg.author, b).then((row) => ({ row }), (error: unknown) => ({ error }));
-    const verRead = store.versions(cfg.author, b).then((rows) => ({ rows }), (error: unknown) => ({ error }));
-    token = await store.useToken(digest, now);
-    if (token && token.author === cfg.author) {
-      const sr = await shareRead;
-      if ("error" in sr) {
-        await verRead;
-        throw sr.error;
-      }
-      prefetched.share = sr.row;
-      prefetched.versions = verRead;
-    } else {
-      void shareRead;
-      void verRead;
-    }
+    const r = await store.useTokenWithVersions(digest, cfg.author, b, now);
+    token = r.token;
+    prefetched.share = r.share;
+    prefetched.versions = r.versions;
   } else if (method === "GET" && a === "tokens" && b === undefined) {
     const r = await store.useTokenWithTokens(digest, cfg.author, now);
     token = r.token;
@@ -137,15 +126,14 @@ async function route(req: Request, store: Store, cfg: Config, token: TokenRow, u
         if (method === "PATCH") return await patch(req, store, cfg, token, b, url);
         if (method === "DELETE") return await remove(store, cfg, token, b);
       } else if (c === "versions" && d === undefined && method === "GET") {
-        const read = prefetched.versions ?? store.versions(cfg.author, b).then((rows) => ({ rows }), (error: unknown) => ({ error }));
-        if (prefetched.share !== undefined) {
+        let rows: Awaited<ReturnType<Store["versions"]>>;
+        if (prefetched.share !== undefined && prefetched.versions !== undefined) {
           if (!prefetched.share) throw notFound();
+          rows = prefetched.versions;
         } else {
           await mustShare(store, cfg, b);
+          rows = await store.versions(cfg.author, b);
         }
-        const versions = await read;
-        if ("error" in versions) throw versions.error;
-        const { rows } = versions;
         return json(200, { data: rows.map((v) => ({ n: v.n, kind: v.kind, size: v.size, created_at: v.created_at, token: { id: v.token_id, name: v.token_name } })) });
       } else if (c === "versions" && d !== undefined && POSITIVE.test(d) && method === "GET") {
         await mustShare(store, cfg, b);

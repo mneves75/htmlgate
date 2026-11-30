@@ -54,7 +54,8 @@ export type ViewerBugVariant =
   | "script-on-viewer"
   | "modals-on-raw"
   | "pdf-leaks-gated"
-  | "same-origin-share";
+  | "same-origin-share"
+  | "ticket-in-pdf-url";
 
 export type AnyBugVariant =
   | StoreBugVariant
@@ -131,6 +132,7 @@ export const HISTORICAL_VIEWER_BUGS: readonly { bug: ViewerBugVariant; expectedI
   { bug: "modals-on-raw", expectedInvariant: "ModalsOnlyOnExplicitPdfRoute", source: "allow-modals only on explicit /pdf export route, never /raw" },
   { bug: "pdf-leaks-gated", expectedInvariant: "NoUnauthorizedExport", source: "Public /p/:slug/pdf must never export Gated shares" },
   { bug: "same-origin-share", expectedInvariant: "ShareAlwaysOpaqueSandbox", source: "issue #12: Share content must stay opaque sandbox" },
+  { bug: "ticket-in-pdf-url", expectedInvariant: "NoTicketInPrintableUrl", source: "2026-11-30 audit M1: Gated Site PDF top-level URL must never carry a ticket" },
 ];
 
 export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; expectedInvariant: string; source: string }[] = [
@@ -146,6 +148,9 @@ function parseEverystateOutput(model: ModelName, variant: AnyBugVariant, output:
   const transitionsExplored = stats ? Number(stats[1]) : 0;
   const statesExplored = stats ? Number(stats[2]) : 0;
   if (ok) {
+    if (!output.includes("Model checking completed. No error has been found.") || statesExplored <= 0) {
+      throw new Error(`everystate produced incomplete completion output for ${model} (${variant}):\n${output}`);
+    }
     return { model, variant, ok: true, statesExplored, transitionsExplored };
   }
   const invMatch = /Error:\s+Invariant\s+([A-Za-z0-9_]+)\s+is violated\./.exec(output);
@@ -178,10 +183,14 @@ export function checkTlaModel(model: ModelName, variant: AnyBugVariant = "none",
       const cfg = readFileSync(baseCfgPath, "utf8").replace(/BugVariant\s*=\s*"[^"]*"/, `BugVariant = "${variant}"`);
       writeFileSync(cfgPath, cfg, "utf8");
     }
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.EVERYSTATE_BINARY;
     try {
       const stdout = execFileSync(EVERYSTATE, ["-workers", "auto", "-deadlock", "-config", cfgPath, tlaPath], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
+        env: cleanEnv,
+        timeout: 60_000,
       });
       return parseEverystateOutput(model, variant, stdout, true);
     } catch (err: unknown) {
@@ -341,15 +350,21 @@ export function detectCodeDeviationsFromSource(
   }
 
   const eraseShareBody = extractBody(store, "src/store.ts", "method", "eraseShare");
-  if (!eraseShareBody.includes("${NOT_REVOKED_SINCE}")
-    || !/DELETE FROM shares WHERE slug = \? AND author = \? AND \$\{NOT_REVOKED_SINCE\}/.test(eraseShareBody)
-    || !/\.bind\(slug,\s*author,\s*signedInAt\)/.test(eraseShareBody)) {
+  const eraseOwnFenced = /const own = `SELECT slug FROM shares WHERE slug = \? AND author = \? AND \$\{NOT_REVOKED_SINCE\}`/.test(eraseShareBody);
+  const eraseAllStmtsFenced = eraseOwnFenced
+    && eraseShareBody.includes("FROM versions WHERE slug IN (${own})")
+    && eraseShareBody.includes("INSERT INTO erase_sweeps (slug, due_at) SELECT slug, ${CLOCK} FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}")
+    && eraseShareBody.includes("DELETE FROM versions WHERE slug IN (${own})")
+    && eraseShareBody.includes("DELETE FROM share_views WHERE slug IN (${own})")
+    && /DELETE FROM shares WHERE slug = \? AND author = \? AND \$\{NOT_REVOKED_SINCE\}/.test(eraseShareBody)
+    && /\.bind\(slug,\s*author,\s*signedInAt\)/.test(eraseShareBody);
+  if (!eraseAllStmtsFenced) {
     findings.push({
       codeFile: "src/store.ts",
       symbol: "Store.eraseShare",
       model: "RevokeAllContainment",
       detectedVariant: "erase-skips-marker",
-      detail: "Store.eraseShare must fence every destructive statement with ${NOT_REVOKED_SINCE} bound to signedInAt.",
+      detail: "Store.eraseShare must fence every destructive statement and erase_sweeps insert with ${NOT_REVOKED_SINCE} bound to signedInAt.",
     });
   }
 
@@ -419,7 +434,7 @@ export function detectCodeDeviationsFromSource(
     const rawHeaders = extractBody(extra.index, "src/index.ts", "const", "RAW_HEADERS");
     const siteHeaders = extractBody(extra.index, "src/index.ts", "const", "SITE_HEADERS");
     const printHeaders = extractBody(extra.index, "src/index.ts", "const", "PRINT_HEADERS");
-    const printSiteHeaders = extractBody(extra.index, "src/index.ts", "const", "PRINT_SITE_HEADERS");
+    const serveShareFn = extractBody(extra.index, "src/index.ts", "function", "serveShare");
     if (rawHeaders.includes("allow-modals") || siteHeaders.includes("allow-modals")) {
       findings.push({
         codeFile: "src/index.ts",
@@ -433,16 +448,24 @@ export function detectCodeDeviationsFromSource(
       !printHeaders.includes("sandbox ${SHARE_SANDBOX} allow-modals")
       || printHeaders.includes("allow-same-origin")
       || !printHeaders.includes("frame-ancestors 'none'")
-      || !printSiteHeaders.includes("sandbox ${SHARE_SANDBOX} allow-modals")
-      || printSiteHeaders.includes("allow-same-origin")
-      || !printSiteHeaders.includes("frame-ancestors 'none'")
+      || !serveShareFn.includes('text(200, withPrintHelper(body), "text/html; charset=utf-8", PRINT_HEADERS)')
+      || !serveShareFn.includes('text(200, withPrintHelper(doc, baseHref), "text/html; charset=utf-8", PRINT_HEADERS)')
     ) {
       findings.push({
         codeFile: "src/index.ts",
-        symbol: "PRINT_HEADERS / PRINT_SITE_HEADERS",
+        symbol: "PRINT_HEADERS / serveShare",
         model: "ViewerExport",
         detectedVariant: "same-origin-share",
-        detail: "PRINT_HEADERS and PRINT_SITE_HEADERS must keep opaque sandbox (no allow-same-origin) and frame-ancestors 'none'.",
+        detail: "PRINT_HEADERS must keep opaque sandbox + frame-ancestors 'none' and serveShare must serve both page and site PDF responses directly with PRINT_HEADERS.",
+      });
+    }
+    if (serveShareFn.includes("htmlgate_print")) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "serveShare",
+        model: "ViewerExport",
+        detectedVariant: "ticket-in-pdf-url",
+        detail: "serveShare must serve Site PDFs directly with <base href> and never redirect to a ticket URL.",
       });
     }
   }

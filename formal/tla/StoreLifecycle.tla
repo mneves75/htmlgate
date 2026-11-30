@@ -2,7 +2,8 @@
 EXTENDS Naturals, FiniteSets
 
 \* Explicit state machine for htmlgate's D1 + R2 storage lifecycle (src/store.ts):
-\* Shares, Versions, R2 objects, trash reservations with (due_at, nonce/gen) CAS,
+\* Shares (absent/live/deleted/purged), CreateShare, AddVersion, UploadFail,
+\* SoftDeleteShare, Versions, R2 objects, trash reservations with (due_at, gen) CAS,
 \* concurrent writers, concurrent emptyTrash workers, hourly expiry, erasure, and views.
 
 CONSTANTS
@@ -11,7 +12,7 @@ CONSTANTS
   ReservationTtl, \* e.g. 1
   StorageLimit,   \* e.g. 3
   KeepVersions,   \* e.g. 1
-  MaxUploads,     \* e.g. 1 or 2
+  MaxUploads,     \* e.g. 2
   BugVariant      \* "none" or historical bug variant name
 
 VARIABLES
@@ -86,7 +87,7 @@ Reserve(w, s) ==
      /\ UNCHANGED <<clock, shareState, shareLatest, shareExpiry, versions, views, r2,
                     etPhase, etSnapKey, etSnapDue, etSnapGen, foreignViewsDel>>
 
-\* Writer Step 2: R2.put succeeds
+\* Writer Step 2a: R2.put succeeds
 UploadOk(w) ==
   /\ writerPhase[w] = "reserved"
   /\ r2' = r2 \cup {writerKey[w]}
@@ -112,8 +113,19 @@ DueNowTrash(curTrash, k, curClock) ==
         ELSE LET prev == CHOOSE t \in existing : TRUE IN prev.gen + 1
   IN without \cup {[key |-> k, dueAt |-> newDue, gen |-> newGen]}
 
-\* Writer Step 3: Commit addVersion (or fail -> dueNow)
-CommitVersion(w) ==
+\* Writer Step 2b: R2.put fails -> reservation marked due now for cleanup
+UploadFail(w) ==
+  /\ writerPhase[w] = "reserved"
+  /\ trash' = DueNowTrash(trash, writerKey[w], clock)
+  /\ writerPhase' = [writerPhase EXCEPT ![w] = "idle"]
+  /\ writerSlug' = [writerSlug EXCEPT ![w] = "S1"]
+  /\ writerKey' = [writerKey EXCEPT ![w] = 0]
+  /\ UNCHANGED <<clock, nextBodyId, shareState, shareLatest, shareExpiry,
+                 versions, views, r2,
+                 etPhase, etSnapKey, etSnapDue, etSnapGen, foreignViewsDel>>
+
+\* Writer Step 3: Commit createShare (when absent) or addVersion (when live), else dueNow
+CommitWrite(w) ==
   /\ writerPhase[w] = "uploaded"
   /\ LET s == writerSlug[w]
          k == writerKey[w]
@@ -122,7 +134,18 @@ CommitVersion(w) ==
            IF BugVariant = "claim-expired-reservation" THEN resRows /= {}
            ELSE \E t \in resRows : t.dueAt > clock
      IN
-     IF reserved /\ IsLive(s) THEN
+     IF reserved /\ shareState[s] = "absent" THEN
+       /\ shareState' = [shareState EXCEPT ![s] = "live"]
+       /\ shareLatest' = [shareLatest EXCEPT ![s] = 1]
+       /\ shareExpiry' = [shareExpiry EXCEPT ![s] = 0]
+       /\ versions' = versions \cup {[slug |-> s, n |-> 1, key |-> k]}
+       /\ trash' = trash \ resRows
+       /\ writerPhase' = [writerPhase EXCEPT ![w] = "idle"]
+       /\ writerSlug' = [writerSlug EXCEPT ![w] = "S1"]
+       /\ writerKey' = [writerKey EXCEPT ![w] = 0]
+       /\ UNCHANGED <<clock, nextBodyId, views, r2,
+                      etPhase, etSnapKey, etSnapDue, etSnapGen, foreignViewsDel>>
+     ELSE IF reserved /\ IsLive(s) THEN
        LET nextV == shareLatest[s] + 1
            newVer == [slug |-> s, n |-> nextV, key |-> k]
            pruned == {v \in versions : v.slug = s /\ v.n <= nextV - KeepVersions}
@@ -186,6 +209,13 @@ EmptyDeleteTrash(e) ==
      /\ UNCHANGED <<clock, nextBodyId, shareState, shareLatest, shareExpiry,
                     versions, views, r2, writerPhase, writerSlug, writerKey, foreignViewsDel>>
 
+\* Store.deleteShare(slug): soft delete (keeps versions until expiry or erase)
+SoftDeleteShare(s) ==
+  /\ IsLive(s)
+  /\ shareState' = [shareState EXCEPT ![s] = "deleted"]
+  /\ UNCHANGED <<clock, nextBodyId, shareLatest, shareExpiry, versions, trash, views, r2,
+                 writerPhase, writerSlug, writerKey, etPhase, etSnapKey, etSnapDue, etSnapGen, foreignViewsDel>>
+
 \* Store.expire(now): atomic D1 batch purging one expired Share with Versions
 ExpireShare(s) ==
   /\ shareExpiry[s] /= 0
@@ -196,7 +226,6 @@ ExpireShare(s) ==
          otherExpired == {o \in Slugs : o /= s /\ shareExpiry[o] /= 0 /\ shareExpiry[o] <= clock /\ \E v \in versions : v.slug = o}
      IN
      IF BugVariant = "expire-views-after-versions" THEN
-       \* Bug: deleting versions first makes the subsequent views subquery pick the NEXT expired share!
        /\ versions' = versions \ sVers
        /\ trash' = trash \cup {t \in newTrash : t.key \notin TrashKeys}
        /\ shareState' = [shareState EXCEPT ![s] = "purged"]
@@ -223,7 +252,7 @@ CountView(s) ==
                  versions, trash, r2, writerPhase, writerSlug, writerKey,
                  etPhase, etSnapKey, etSnapDue, etSnapGen, foreignViewsDel>>
 
-\* Store.eraseShare(slug): permanent deletion of share, versions, views; bodies queued in trash
+\* Store.eraseShare(slug): permanent deletion of share, versions, views; bodies queued in trash + erase_sweeps
 EraseShare(s) ==
   /\ shareState[s] /= "absent"
   /\ LET sVers == {v \in versions : v.slug = s}
@@ -242,10 +271,12 @@ Next ==
   \/ ClockTick
   \/ \E w \in {1, 2}, s \in Slugs : Reserve(w, s)
   \/ \E w \in {1, 2} : UploadOk(w)
-  \/ \E w \in {1, 2} : CommitVersion(w)
+  \/ \E w \in {1, 2} : UploadFail(w)
+  \/ \E w \in {1, 2} : CommitWrite(w)
   \/ \E e \in {1, 2} : EmptySelect(e)
   \/ \E e \in {1, 2} : EmptyDeleteR2(e)
   \/ \E e \in {1, 2} : EmptyDeleteTrash(e)
+  \/ \E s \in Slugs : SoftDeleteShare(s)
   \/ \E s \in Slugs : ExpireShare(s)
   \/ \E s \in Slugs : CountView(s)
   \/ \E s \in Slugs : EraseShare(s)

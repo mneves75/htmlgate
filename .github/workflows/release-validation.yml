@@ -46,7 +46,7 @@ jobs:
         with:
           path: |
             ~/Library/pnpm/store
-            ~/.agent-browser
+            ~/.agent-browser/browsers
             ~/Library/Caches/ms-playwright
           key: ${{ runner.os }}-pnpm-browser-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: |
@@ -80,7 +80,7 @@ jobs:
       - name: Check all mutation anchors
         run: pnpm run mutate --check | tee .scratch/ci-evidence/anchors.log
       - name: Full typecheck and integration tests
-        if: ${{ inputs.mode != 'benchmark' && inputs.mode != 'candidate' }}
+        if: ${{ inputs.mode != 'benchmark' }}
         run: (pnpm typecheck && pnpm test) 2>&1 | tee .scratch/ci-evidence/check.log
       - name: Full uninterrupted mutation gate
         if: ${{ inputs.mode != 'benchmark' }}

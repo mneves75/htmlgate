@@ -1,5 +1,6 @@
 // Header HTML-to-PDF export for all Share content: Gated & Public, single pages & multi-file sites,
-// latest & older Versions, en & pt-BR, preserving zero-script viewer CSP and opaque sandbox isolation.
+// latest & older Versions, en & pt-BR, preserving zero-script viewer CSP, opaque sandbox isolation,
+// and credential-free top-level printable URLs (no bearer ticket in printed PDF footers).
 import { afterAll, describe, expect, test } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
 import { AUTHOR, PAGE, startInstance, stopAccess, VIEWER } from "./reviewer-beta10-harness";
@@ -37,13 +38,14 @@ describe("header HTML-to-PDF export for all Share content", () => {
     expect(ptHtml).toContain(`href="/s/${ptShare.json.slug}/pdf?v=1" target="_blank" rel="noopener">Exportar PDF</a>`);
   });
 
-  test("single-page /pdf export injects print stylesheet + auto-print inside opaque sandbox without allow-same-origin", async () => {
+  test("single-page /pdf export injects print stylesheet + auto-print inside opaque sandbox without Unicode offset shifts", async () => {
     const i = await startInstance({ ALLOWLIST: VIEWER });
-    const htmlDoc = `<!doctype html><html><body><h1>Full Report</h1><script>var s = "</body>";</script><p>Tail</p></body></html>`;
+    // Includes U+0130 (Latin Capital I with Dot Above, whose .toLowerCase() changes string length!)
+    // and an earlier "</body>" literal inside <script> to prove ASCII-only last-match splicing.
+    const htmlDoc = `<!doctype html><html><body><h1>\u0130stanbul Report</h1><script>var s = "</body>";</script><p>Tail</p></body></html>`;
     const created = await i.api("POST", "/api/shares", { html: htmlDoc, title: "Report" });
     const slug = created.json.slug as string;
 
-    // Gated Share on /s/:slug/pdf works for Allowlist Viewer
     const res = await i.call(`/s/${slug}/pdf?v=1`, { as: VIEWER });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
@@ -56,7 +58,6 @@ describe("header HTML-to-PDF export for all Share content", () => {
     const body = await res.text();
     expect(body).toContain("data-htmlgate-print");
     expect(body).toContain("window.print()");
-    // lastIndexOf("</body>") keeps the earlier literal inside <script> untouched!
     expect(body).toContain(`var s = "</body>";</script><p>Tail</p><style data-htmlgate-print>`);
     expect(body.endsWith("</body></html>")).toBe(true);
 
@@ -86,7 +87,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
     expect(await fragPdf.text()).toContain("window.print()");
   });
 
-  test("multi-file sites export PDF via ?htmlgate_print=1 on HTML only; non-HTML assets never gain allow-modals or injection", async () => {
+  test("multi-file sites export PDF directly at /(s|p)/:slug/pdf with <base href> so no ticket enters the top-level URL", async () => {
     const i = await startInstance({ ALLOWLIST: VIEWER });
     const zip = writeZip([
       { path: "index.html", data: enc.encode("<!doctype html><html><head><link rel=stylesheet href=app.css></head><body><h1>Site</h1></body></html>") },
@@ -97,44 +98,44 @@ describe("header HTML-to-PDF export for all Share content", () => {
     expect(created.status).toBe(201);
     const slug = created.json.slug as string;
 
-    // Gated site /s/:slug/pdf redirects to /f/<ticket>/?htmlgate_print=1
-    const gatedRedir = await i.call(`/s/${slug}/pdf?v=1`, { as: VIEWER });
-    expect(gatedRedir.status).toBe(303);
-    const ticketLoc = gatedRedir.headers.get("location")!;
-    expect(ticketLoc).toMatch(/^\/f\/[A-Za-z0-9_-]+\/\?htmlgate_print=1$/);
+    // Gated site /s/:slug/pdf responds 200 directly (NO 303 redirect to /f/<ticket>!)
+    const gatedPdf = await i.call(`/s/${slug}/pdf?v=1`, { as: VIEWER });
+    expect(gatedPdf.status).toBe(200);
+    expect(gatedPdf.headers.get("location")).toBeNull();
+    expect(gatedPdf.headers.get("content-security-policy")).toContain("allow-modals");
+    expect(gatedPdf.headers.get("content-security-policy")).not.toContain("allow-same-origin");
+    expect(gatedPdf.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(gatedPdf.headers.get("referrer-policy")).toBe("no-referrer");
+    const gatedBody = await gatedPdf.text();
+    const baseMatch = /<head><base href="(\/f\/[A-Za-z0-9_-]+\/)">/.exec(gatedBody);
+    expect(baseMatch).not.toBeNull();
+    expect(gatedBody).toContain("window.print()");
 
-    const gatedEntry = await i.call(ticketLoc);
-    expect(gatedEntry.status).toBe(200);
-    expect(gatedEntry.headers.get("content-security-policy")).toContain("allow-modals");
-    expect(gatedEntry.headers.get("content-security-policy")).not.toContain("allow-same-origin");
-    expect(gatedEntry.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
-    expect(await gatedEntry.text()).toContain("window.print()");
-
-    // Non-HTML asset with ?htmlgate_print=1 MUST NOT gain allow-modals or HTML injection!
-    const ticketBase = ticketLoc.replace("?htmlgate_print=1", "");
-    const cssRes = await i.call(`${ticketBase}app.css?htmlgate_print=1`);
+    // Subresources resolve cleanly via the injected <base href> and NEVER gain allow-modals even with ?htmlgate_print=1
+    const ticketBase = baseMatch![1]!;
+    const cssRes = await i.call(`${ticketBase}app.css`);
     expect(cssRes.status).toBe(200);
     expect(cssRes.headers.get("content-security-policy")).not.toContain("allow-modals");
     expect(await cssRes.text()).toBe("body { color: navy; }");
 
-    const jsRes = await i.call(`${ticketBase}app.js?htmlgate_print=1`);
-    expect(jsRes.status).toBe(200);
-    expect(jsRes.headers.get("content-security-policy")).not.toContain("allow-modals");
-    expect(await jsRes.text()).toBe("console.log('ok');");
+    const ticketHtml = await i.call(`${ticketBase}?htmlgate_print=1`);
+    expect(ticketHtml.status).toBe(200);
+    expect(ticketHtml.headers.get("content-security-policy")).not.toContain("allow-modals");
+    expect(await ticketHtml.text()).not.toContain("data-htmlgate-print");
 
-    // Public site /p/:slug/pdf redirects to /p/:slug/1/?htmlgate_print=1
+    // Public site /p/:slug/pdf responds 200 directly with <base href="/p/:slug/1/">
     expect((await i.api("POST", `/api/shares/${slug}/visibility`, { public: true })).status).toBe(200);
-    const pubRedir = await i.call(`/p/${slug}/pdf`);
-    expect(pubRedir.status).toBe(303);
-    expect(pubRedir.headers.get("location")).toBe(`/p/${slug}/1/?htmlgate_print=1`);
+    const pubPdf = await i.call(`/p/${slug}/pdf`);
+    expect(pubPdf.status).toBe(200);
+    expect(pubPdf.headers.get("location")).toBeNull();
+    expect(pubPdf.headers.get("content-security-policy")).toContain("allow-modals");
+    expect(pubPdf.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    const pubBody = await pubPdf.text();
+    expect(pubBody).toContain(`<head><base href="/p/${slug}/1/">`);
+    expect(pubBody).toContain("window.print()");
 
-    const pubEntry = await i.call(`/p/${slug}/1/?htmlgate_print=1`);
-    expect(pubEntry.status).toBe(200);
-    expect(pubEntry.headers.get("content-security-policy")).toContain("allow-modals");
-    expect(await pubEntry.text()).toContain("window.print()");
-
-    // Regular public site HTML without ?htmlgate_print=1 does NOT get allow-modals or injection
-    const normalEntry = await i.call(`/p/${slug}/1/`);
+    // Public site HTML at /p/:slug/1/ NEVER gains allow-modals even if ?htmlgate_print=1 is passed
+    const normalEntry = await i.call(`/p/${slug}/1/?htmlgate_print=1`);
     expect(normalEntry.status).toBe(200);
     expect(normalEntry.headers.get("content-security-policy")).not.toContain("allow-modals");
     expect(await normalEntry.text()).not.toContain("data-htmlgate-print");
@@ -145,16 +146,13 @@ describe("header HTML-to-PDF export for all Share content", () => {
     const created = await i.api("POST", "/api/shares", { html: PAGE, title: "Ephemeral" });
     const slug = created.json.slug as string;
 
-    // /pdf does not count as a view
     expect((await i.call(`/s/${slug}/pdf`, { as: VIEWER, headers: { "sec-fetch-dest": "document" } })).status).toBe(200);
     expect(i.fake.rows("SELECT * FROM share_views WHERE slug = ?", slug)).toEqual([]);
 
-    // Non-GET refused
     expect((await i.call(`/s/${slug}/pdf`, { method: "POST", as: AUTHOR })).status).toBe(404);
     expect((await i.call(`/p/${slug}/pdf`, { method: "POST" })).status).toBe(404);
     expect((await i.call(`/s/${slug}/pdf?v=99`, { as: AUTHOR })).status).toBe(404);
 
-    // Deleted Share returns 404
     expect((await i.api("DELETE", `/api/shares/${slug}`)).status).toBe(204);
     expect((await i.call(`/s/${slug}/pdf`, { as: AUTHOR })).status).toBe(404);
   });

@@ -149,18 +149,33 @@ describe("a token revoked right after it authenticates", () => {
   test("a write that fails in storage answers 401 too, for an existing and a missing Share alike", async () => {
     const slug = (await i.api("POST", "/api/shares", { html: PAGE, title: "kept" })).json.slug as string;
     const statuses: Record<string, number> = {};
-    for (const [name, target] of [["existing", slug], ["missing", "Missing00000"]] as const) {
-      const { token, id } = await freshToken();
-      revokeOnAuth(i, id);
-      i.fake.hooks.failBucketPut = true;
-      try {
-        statuses[name] = (await i.call(`/api/shares/${target}`, {
-          method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ html: "<p>late</p>" }),
-        })).status;
-      } finally {
-        i.fake.hooks.failBucketPut = false;
+    let bucketPutAttempted = false;
+    const origPut = i.fake.bucket.put.bind(i.fake.bucket);
+    i.fake.bucket.put = (async (...args: Parameters<typeof origPut>) => {
+      bucketPutAttempted = true;
+      return origPut(...args);
+    }) as typeof origPut;
+    try {
+      for (const [name, target] of [["existing", slug], ["missing", "Missing00000"]] as const) {
+        const { token, id, revoke } = await freshToken();
+        i.fake.hooks.failBucketPut = true;
+        try {
+          if (name === "existing") {
+            statuses[name] = (await heldWrite("PUT", `/api/shares/${target}`, { html: "<p>late</p>" }, token, revoke)).status;
+          } else {
+            revokeOnAuth(i, id);
+            statuses[name] = (await i.call(`/api/shares/${target}`, {
+              method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ html: "<p>late</p>" }),
+            })).status;
+          }
+        } finally {
+          i.fake.hooks.failBucketPut = false;
+        }
       }
+    } finally {
+      i.fake.bucket.put = origPut;
     }
+    expect(bucketPutAttempted, "the existing-Share PUT reached R2 put failure").toBe(true);
     expect(statuses).toEqual({ existing: 401, missing: 401 });
   });
 
@@ -209,11 +224,30 @@ describe("a token revoked right after it authenticates", () => {
     const token = newToken();
     const id = randomHex(6);
     await full.store.createToken(id, AUTHOR, "full", await sha256Hex(token), Date.now(), Date.now());
-    revokeOnAuth(full, id);
-    const res = await full.call(`/api/shares/${slug}`, {
-      method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ html: PAGE }),
-    });
-    expect(full.fake.hooks.between, "the token was revoked during authentication").toBeUndefined();
+    // Revoke after the auth+share prefetch so replace() genuinely reaches reserve() and hits the storage cap!
+    let reserveChecked = false;
+    const origPrepare = full.env.DB.prepare.bind(full.env.DB);
+    full.env.DB.prepare = ((sql: string) => {
+      if (sql.includes("INSERT INTO trash (body_key, size, due_at, nonce) SELECT")) reserveChecked = true;
+      return origPrepare(sql);
+    }) as typeof origPrepare;
+    const bytes = new TextEncoder().encode(JSON.stringify({ html: PAGE }));
+    let started!: () => void;
+    const reading = new Promise<void>((r) => (started = r));
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(c) { started(); await released; c.enqueue(bytes); c.close(); },
+    }, { highWaterMark: 0 });
+    const pending = full.call(`/api/shares/${slug}`, {
+      method: "PUT", body: stream, duplex: "half",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    } as RequestInit);
+    await reading;
+    await full.store.revokeToken(AUTHOR, id, Date.now());
+    release();
+    const res = await pending;
+    expect(reserveChecked, "the PUT genuinely hit the storage quota reserve check").toBe(true);
     expect(res.status).toBe(401);
   });
 });

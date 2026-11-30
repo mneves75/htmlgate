@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyMutation } from "./mutation-reporter.mjs";
@@ -165,13 +165,13 @@ const MUTATIONS = [
   ["a deleted Share's site files stay readable", "src/store.ts", "AND ${live(\"d.\")} ${publicOnly ? \"AND d.public = 1\" : \"\"}`)\n      .bind(n, path, slug, author)", "${publicOnly ? \"AND d.public = 1\" : \"\"}`)\n      .bind(n, path, slug, author)", "test/sites.test.ts"],
   ["an expired ticket still opens files", "src/index.ts", "  if (t.exp <= now) {", "  if (false) {", "test/sites.test.ts"],
   ["a ticket outlives its person's place on the Allowlist", "src/index.ts", "  if (!t || !cfg.allowlist.has(t.email)) return notFound(cfg.language);", "  if (!t) return notFound(cfg.language);", "test/sites.test.ts"],
-  ["a ticket opens another Version", "src/index.ts", "serveSiteFile(env, cfg, t.slug, t.n, rest, false, print)", "serveSiteFile(env, cfg, t.slug, 1, rest, false, print)", "test/sites.test.ts"],
+  ["a ticket opens another Version", "src/index.ts", "serveSiteFile(env, cfg, t.slug, t.n, rest, false)", "serveSiteFile(env, cfg, t.slug, 1, rest, false)", "test/sites.test.ts"],
   ["pdf export drops the sandbox header", "src/index.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,", "const PRINT_HEADERS = {\n  \"content-security-policy\": \"frame-ancestors 'none'\",", "test/pdf-export.test.ts"],
   ["pdf export allows framing", "src/index.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors *`,", "test/pdf-export.test.ts"],
   ["pdf export sends a referrer", "src/index.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,\n  \"referrer-policy\": \"no-referrer\",\n};", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,\n};", "test/pdf-export.test.ts"],
   ["pdf export skips print helper injection", "src/index.ts", "return body === null ? null : text(200, withPrintHelper(body), \"text/html; charset=utf-8\", PRINT_HEADERS);", "return body === null ? null : text(200, body, \"text/html; charset=utf-8\", PRINT_HEADERS);", "test/pdf-export.test.ts"],
-  ["site non-HTML files get allow-modals in print mode", "src/index.ts", "if (print && type.startsWith(\"text/html\")) {", "if (print) {", "test/pdf-export.test.ts"],
-  ["site pdf export omits ?htmlgate_print=1 redirect", "src/index.ts", "return to === null ? null : redirect(mode === \"pdf\" ? `${to}?htmlgate_print=1` : to);", "return to === null ? null : redirect(to);", "test/pdf-export.test.ts"],
+  ["site pdf export drops base href", "src/index.ts", "return baseHref === null ? null : text(200, withPrintHelper(doc, baseHref), \"text/html; charset=utf-8\", PRINT_HEADERS);", "return baseHref === null ? null : text(200, withPrintHelper(doc), \"text/html; charset=utf-8\", PRINT_HEADERS);", "test/pdf-export.test.ts"],
+  ["erase drops persistent erase_sweeps ledger", "src/store.ts", "      this.db.prepare(`INSERT INTO erase_sweeps (slug, due_at) SELECT slug, ${CLOCK} FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}\n        ON CONFLICT (slug) DO UPDATE SET due_at = excluded.due_at`).bind(slug, author, signedInAt),\n", "", "test/erase.test.ts"],
   ["a ticket is not bound to its Instance", "src/ticket.ts", "`htmlgate ticket 1 ${aud}`", "`htmlgate ticket 1`", "test/sites.test.ts"],
   ["an encoded slash passes in a site's path", "src/zip.ts", "  if (decoded.some((p) => p.includes(\"/\"))) return null;\n", "", "test/sites.test.ts"],
   ["a zip may climb out with ..", "src/zip.ts", "s === \"\" || s === \".\" || s === \"..\"", "s === \"\" || s === \".\"", "test/zip.test.ts"],
@@ -335,14 +335,20 @@ async function gate() {
 let failures = 0;
 let completed = 0;
 let d1Template;
+try {
 if (chosen.length > 1) {
+  const manifest = readdirSync("migrations")
+    .filter((n) => n.endsWith(".sql"))
+    .sort()
+    .map((f) => `${f}\0${readFileSync(join("migrations", f), "utf8")}`)
+    .join("\0");
   d1Template = mkdtempSync(join(tmpdir(), "htmlgate-d1-template-"));
   execFileSync("node_modules/.bin/wrangler", ["d1", "migrations", "apply", "htmlgate-dev", "--local", "--persist-to", d1Template], {
     stdio: "pipe",
     env: { ...process.env, CI: "1" },
   });
+  writeFileSync(join(d1Template, ".migrations-manifest"), manifest);
 }
-try {
 for (const [name, file, from, to, testFile] of chosen) {
   const original = readFileSync(file, "utf8");
   const count = original.split(from).length - 1;

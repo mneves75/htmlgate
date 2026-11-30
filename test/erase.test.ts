@@ -272,5 +272,11 @@ describe("nobody else erases, and nothing else is erased", () => {
     // A sign-in issued after the revocation marker succeeds.
     expect(await i.store.eraseShare(AUTHOR, slug, now + 60_001)).toBe("erased");
     expect(held(i, slug, keys)).toEqual({ share: 0, versions: 0, trash: 2, objects: 2 });
+    // Erase also persists an erase_sweeps record so scheduled cleanup retries untracked R2 objects if waitUntil fails.
+    expect(i.fake.rows<{ slug: string }>("SELECT slug FROM erase_sweeps WHERE slug = ?", slug)).toEqual([{ slug }]);
+    await i.fake.bucket.put(`bodies/${slug}/untracked-orphan`, "orphan");
+    expect(await i.store.drainEraseSweeps()).toBe(1);
+    expect(i.fake.objects.has(`bodies/${slug}/untracked-orphan`)).toBe(false);
+    expect(i.fake.rows<{ slug: string }>("SELECT slug FROM erase_sweeps WHERE slug = ?", slug)).toEqual([]);
   });
 });

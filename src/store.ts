@@ -42,6 +42,8 @@ export type Body = { body: string; kind: "page"; files: null } | { body: Uint8Ar
 
 const SHARE_COLUMNS = `d.slug, d.author, d.title, d.description, d.tags, d.public, d.latest_version,
   d.created_at, d.updated_at, d.changed_by, t.name AS changed_by_name, d.changed_at, d.expires_at`;
+const SHARE_RETURNING = `slug, author, title, description, tags, public, latest_version,
+  created_at, updated_at, changed_by, changed_at, expires_at`;
 
 const RESERVATION_TTL_MS = 60 * 60 * 1000;
 const CLOCK = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
@@ -55,6 +57,7 @@ const RESERVED = `EXISTS (SELECT 1 FROM trash WHERE body_key = ? AND due_at > ${
 // A token is checked before its request's body is read, so every write it authorizes re-checks at commit that the
 // token is still live: revocation also stops a write still in flight.
 const LIVE_TOKEN = "EXISTS (SELECT 1 FROM tokens WHERE id = ? AND revoked_at IS NULL)";
+const AUTH_DIGEST = "EXISTS (SELECT 1 FROM tokens WHERE digest = ? AND author = ? AND revoked_at IS NULL)";
 // revoke-all records its time on D1's clock before it revokes the tokens; a sign-in issued at or before it mints nothing.
 const NOT_REVOKED_SINCE = "NOT EXISTS (SELECT 1 FROM revocations WHERE at >= ?)";
 const FIELDS = "title = COALESCE(?, title), description = CASE WHEN ? = 1 THEN ? ELSE description END, tags = COALESCE(?, tags)";
@@ -89,9 +92,11 @@ export class Store {
       .bind(key, Math.max(size, VERSION_FLOOR)).run();
   }
 
-  private async commit(key: string, cost: number, statements: D1PreparedStatement[]): Promise<boolean> {
+  private async commit(key: string, cost: number, statements: D1PreparedStatement[], out?: { results?: D1Result[] }): Promise<boolean> {
     const claim = this.db.prepare(`DELETE FROM trash WHERE body_key = ? AND ${WROTE}`).bind(key, key);
-    const inserted = (await this.db.batch([...statements, claim]))[0]?.meta.changes ?? 0;
+    const results = await this.db.batch([...statements, claim]);
+    const inserted = results[0]?.meta.changes ?? 0;
+    if (out) out.results = results;
     if (inserted === 0) await this.dueNow(key, cost);
     return inserted > 0;
   }
@@ -129,19 +134,61 @@ export class Store {
   }
 
   async useToken(digest: string, now: number): Promise<TokenRow | null> {
+    return (await this.useTokenBatch(digest, now, [])).token;
+  }
+
+  private async useTokenBatch(digest: string, now: number, extra: D1PreparedStatement[]): Promise<{ token: TokenRow | null; extra: D1Result[] }> {
     const find = this.db.prepare("SELECT id, author, name FROM tokens WHERE digest = ? AND revoked_at IS NULL").bind(digest);
     try {
-      const [found] = await this.db.batch<TokenRow>([
+      const results = await this.db.batch([
         find,
         this.db
           .prepare("UPDATE tokens SET last_used_at = ? WHERE digest = ? AND (last_used_at IS NULL OR last_used_at < ?) AND revoked_at IS NULL")
           .bind(now, digest, now - 60_000),
+        ...extra,
       ]);
-      return found?.results[0] ?? null;
+      return { token: (results[0]?.results[0] as TokenRow | undefined) ?? null, extra: results.slice(2) };
     } catch (e) {
-      if ((await find.first<TokenRow>()) === null) return null;
+      if ((await find.first<TokenRow>()) === null) return { token: null, extra: [] };
       throw e;
     }
+  }
+
+  async useTokenWithShare(digest: string, author: string, slug: string, now: number): Promise<{ token: TokenRow | null; share: ShareRow | null }> {
+    const { token, extra } = await this.useTokenBatch(digest, now, [
+      this.db.prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
+        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${AUTH_DIGEST}`)
+        .bind(slug, author, digest, author),
+    ]);
+    return { token, share: (extra[0]?.results[0] as ShareRow | undefined) ?? null };
+  }
+
+  async useTokenWithShares(digest: string, author: string, q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number }, now: number) {
+    const { w, args } = this.listWhere(author, q);
+    const { token, extra } = await this.useTokenBatch(digest, now, [
+      this.db.prepare(`SELECT COUNT(*) AS n FROM shares d WHERE ${w} AND ${AUTH_DIGEST}`).bind(...args, digest, author),
+      this.db
+        .prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
+          WHERE ${w} AND ${AUTH_DIGEST} ORDER BY d.${q.sort} DESC, d.slug LIMIT ? OFFSET ?`)
+        .bind(...args, digest, author, q.pageSize, (q.page - 1) * q.pageSize),
+    ]);
+    return {
+      token,
+      total: (extra[0]?.results[0] as { n: number } | undefined)?.n ?? 0,
+      rows: (extra[1]?.results ?? []) as ShareRow[],
+    };
+  }
+
+  async useTokenWithTokens(digest: string, author: string, now: number) {
+    const { token, extra } = await this.useTokenBatch(digest, now, [
+      this.db
+        .prepare(`SELECT id, name, created_at, last_used_at, revoked_at FROM tokens WHERE author = ? AND ${AUTH_DIGEST} ORDER BY created_at DESC, id`)
+        .bind(author, digest, author),
+    ]);
+    return {
+      token,
+      tokens: (extra[0]?.results ?? []) as { id: string; name: string; created_at: number; last_used_at: number | null; revoked_at: number | null }[],
+    };
   }
 
   async tokenLive(id: string): Promise<boolean> {
@@ -216,14 +263,15 @@ export class Store {
 
   async addVersion(input: Body & {
     author: string; slug: string; title?: string; description?: string | null; tags?: string;
-    size: number; tokenId: string; now: number; limit: number; expiry: Expiry;
+    size: number; tokenId: string; now: number; limit: number; expiry: Expiry; out?: { share?: ShareRow };
   }): Promise<Written> {
-    const { author, slug, title, description, tags, size, tokenId, now, limit, expiry } = input;
+    const { author, slug, title, description, tags, size, tokenId, now, limit, expiry, out } = input;
     const pruned = `slug = ? AND n <= (SELECT latest_version FROM shares WHERE slug = ?) - ${KEEP_VERSIONS}`;
     const cost = costOf(size, input.files);
     const key = await this.putBody(slug, input, cost, limit);
     if (key === null) return "full";
-    const written = await this.commit(key, cost, [
+    const batchOut: { results?: D1Result[] } = {};
+    const stmts: D1PreparedStatement[] = [
       this.db.prepare(`INSERT INTO versions (slug, n, body_key, size, created_at, token_id, kind, files)
           SELECT slug, latest_version + 1, ?, ?, ?, ?, ?, ? FROM shares WHERE slug = ? AND author = ? AND ${live()} AND ${RESERVED} AND ${LIVE_TOKEN}`)
         .bind(key, size, now, tokenId, input.kind, input.files, slug, author, key, tokenId),
@@ -233,29 +281,43 @@ export class Store {
       this.db.prepare(`INSERT INTO trash (body_key, size, due_at, nonce) SELECT body_key, MAX(size, ${VERSION_FLOOR}), ?, ${TRASH_NONCE} FROM versions WHERE ${pruned} AND ${WROTE} ON CONFLICT (body_key) DO NOTHING`)
         .bind(now, slug, slug, key),
       this.db.prepare(`DELETE FROM versions WHERE ${pruned} AND ${WROTE}`).bind(slug, slug, key),
-    ]);
+    ];
+    if (out) {
+      stmts.push(
+        this.db.prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by WHERE d.slug = ? AND d.author = ? AND ${WROTE}`)
+          .bind(slug, author, key),
+      );
+    }
+    const written = await this.commit(key, cost, stmts, out ? batchOut : undefined);
+    if (written && out) out.share = batchOut.results?.[4]?.results[0] as ShareRow | undefined;
     return written ? "written" : "gone";
   }
 
-  async updateFields(author: string, slug: string, fields: ShareFields, tokenId: string, now: number): Promise<boolean> {
+  async updateFields(author: string, slug: string, fields: ShareFields, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }): Promise<boolean> {
     const { title, description, tags, expiresAt } = fields;
     const set = expiresAt !== undefined ? 1 : 0;
     const r = await this.db
       .prepare(`UPDATE shares SET ${FIELDS}, expires_at = CASE WHEN ? = 1 THEN ? ELSE expires_at END, expiry_set = MAX(expiry_set, ?),
-        updated_at = ?, changed_by = ?, changed_at = ? WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN}`)
+        updated_at = ?, changed_by = ?, changed_at = ? WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
       .bind(title ?? null, description !== undefined ? 1 : 0, description ?? null, tags ?? null,
         set, expiresAt ?? null, set, now, tokenId, now, slug, author, tokenId)
-      .run();
-    return r.meta.changes > 0;
+      .run<Omit<ShareRow, "changed_by_name">>();
+    const row = r.results[0];
+    if (!row) return false;
+    if (out) out.share = { ...row, changed_by_name: out.tokenName ?? null };
+    return true;
   }
 
-  async setPublic(author: string, slug: string, value: boolean, tokenId: string, now: number): Promise<boolean> {
+  async setPublic(author: string, slug: string, value: boolean, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }): Promise<boolean> {
     const r = await this.db
       .prepare(`UPDATE shares SET public = ?, changed_by = ?, changed_at = ?
-        WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN}`)
+        WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
       .bind(value ? 1 : 0, tokenId, now, slug, author, tokenId)
-      .run();
-    return r.meta.changes > 0;
+      .run<Omit<ShareRow, "changed_by_name">>();
+    const row = r.results[0];
+    if (!row) return false;
+    if (out) out.share = { ...row, changed_by_name: out.tokenName ?? null };
+    return true;
   }
 
   async deleteShare(author: string, slug: string, tokenId: string, now: number): Promise<boolean> {
@@ -319,7 +381,7 @@ export class Store {
     }
   }
 
-  async listShares(author: string, q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number }) {
+  private listWhere(author: string, q: { tags: [string, string][]; public?: boolean }) {
     const where = ["d.author = ?", live("d.")];
     const args: (string | number)[] = [author];
     for (const [k, v] of q.tags) {
@@ -330,7 +392,11 @@ export class Store {
       where.push("d.public = ?");
       args.push(q.public ? 1 : 0);
     }
-    const w = where.join(" AND ");
+    return { w: where.join(" AND "), args };
+  }
+
+  async listShares(author: string, q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number }) {
+    const { w, args } = this.listWhere(author, q);
     const [count, rows] = await this.db.batch<{ n: number } & ShareRow>([
       this.db.prepare(`SELECT COUNT(*) AS n FROM shares d WHERE ${w}`).bind(...args),
       this.db

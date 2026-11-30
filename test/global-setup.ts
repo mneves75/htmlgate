@@ -2,7 +2,7 @@
 // Access team's certs endpoint, so the Worker's JWT check runs exactly as deployed.
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPair, exportJWK } from "jose";
@@ -139,20 +139,46 @@ export const settings = (teamUrl: string, over: Record<string, string> = {}): Re
   ...over,
 });
 
+function requestedTestNeeds(): { cli: boolean; certs: boolean; instance: boolean } {
+  const explicit = process.argv.slice(2).filter((a) => !a.startsWith("-") && /\.test\.ts$/.test(a));
+  if (explicit.length === 0) return { cli: true, certs: true, instance: true };
+  let cli = false;
+  let certs = false;
+  let instance = false;
+  for (const file of explicit) {
+    if (!existsSync(file)) return { cli: true, certs: true, instance: true };
+    const src = readFileSync(file, "utf8");
+    const usesHelpers = /from\s+["']\.\/(?:reviewer-)?helpers["']/.test(src);
+    if (usesHelpers || /inject\(\s*["'](?:base|state)["']\s*\)/.test(src)) instance = true;
+    if (instance || /inject\(\s*["'](?:teamUrl|privateJwk)["']\s*\)/.test(src)) certs = true;
+    if (usesHelpers || /packages\/cli\/dist|cli-(?:brew|release-tags|site|metadata|config)|reviewer-beta10-cli/.test(src) || /cli/.test(file)) cli = true;
+  }
+  return { cli, certs, instance };
+}
+
 export default async function setup(project: TestProject) {
-  // Every run tests the CLI as the source stands now, mutations included.
-  execFileSync(join(process.cwd(), "node_modules/.bin/tsc"), ["-p", "packages/cli"], { stdio: "pipe" });
-  const certs = await startCerts();
-  const instance = await startInstance(settings(certs.teamUrl)).catch(async (error: unknown) => {
-    await certs.close();
-    throw error;
-  });
-  project.provide("base", instance.base);
-  project.provide("state", instance.state);
-  project.provide("teamUrl", certs.teamUrl);
-  project.provide("privateJwk", JSON.stringify(certs.priv));
+  const needs = requestedTestNeeds();
+  // Every run that exercises the CLI tests it as the source stands now, mutations included.
+  if (needs.cli) {
+    execFileSync(join(process.cwd(), "node_modules/.bin/tsc"), ["-p", "packages/cli"], { stdio: "pipe" });
+  }
+  const certs = needs.certs ? await startCerts() : null;
+  const instance = needs.instance && certs
+    ? await startInstance(settings(certs.teamUrl)).catch(async (error: unknown) => {
+      await certs.close();
+      throw error;
+    })
+    : null;
+  if (instance) {
+    project.provide("base", instance.base);
+    project.provide("state", instance.state);
+  }
+  if (certs) {
+    project.provide("teamUrl", certs.teamUrl);
+    project.provide("privateJwk", JSON.stringify(certs.priv));
+  }
   return async () => {
-    try { await instance.stop(); } finally { await certs.close(); }
+    try { await instance?.stop(); } finally { await certs?.close(); }
     if (process.env.HTMLGATE_MUTATION_TEARDOWN) writeFileSync(process.env.HTMLGATE_MUTATION_TEARDOWN, "complete");
   };
 }

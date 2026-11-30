@@ -90,7 +90,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
   test("multi-file sites export PDF directly at /(s|p)/:slug/pdf with <base href> so no ticket enters the top-level URL", async () => {
     const i = await startInstance({ ALLOWLIST: VIEWER });
     const zip = writeZip([
-      { path: "index.html", data: enc.encode("<!doctype html><!-- <head> fake comment --></head><html><head><link rel=stylesheet href=app.css></head><body><h1>Site</h1><a href=other.html>More</a></body></html>") },
+      { path: "index.html", data: enc.encode('<!doctype html><!-- <head> fake comment --><html data-x="<head>"><head><link rel=stylesheet href=app.css></head><body><h1>Site</h1><a href=other.html>More</a></body></html>') },
       { path: "app.css", data: enc.encode("body { color: navy; }") },
       { path: "app.js", data: enc.encode("console.log('ok');") },
     ]);
@@ -109,8 +109,8 @@ describe("header HTML-to-PDF export for all Share content", () => {
     const gatedBody = await gatedPdf.text();
     const baseMatch = /<head><base data-htmlgate-base href="(\/f\/[A-Za-z0-9_-]+\/)">/.exec(gatedBody);
     expect(baseMatch).not.toBeNull();
-    // Commented <head> before the real <head> must NOT trap the <base> tag!
-    expect(gatedBody).toContain("<!-- <head> fake comment -->");
+    // Commented or quoted-attribute <head> before the real <head> must NOT trap the <base> tag!
+    expect(gatedBody).toContain('<!-- <head> fake comment --><html data-x="<head>"><head><base data-htmlgate-base href="');
     expect(gatedBody).toContain("cleanBase()");
     expect(gatedBody).toContain("window.print()");
 

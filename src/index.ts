@@ -3,7 +3,7 @@
 import { person } from "./access";
 import { handleApi } from "./api";
 import { readConfig, type Config, type Env, type Language } from "./config";
-import { bytes, contentTypeFor, copyResponse, fail, readCapped, redirect, stream, text } from "./http";
+import { bytes, contentTypeFor, copyResponse, fail, readCapped, readStreamText, redirect, stream, text } from "./http";
 import { POSITIVE, SLUG, newToken, randomHex, sha256Hex } from "./ids";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { SHARE_SANDBOX, HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeNote, type PageResult, type Visitor } from "./pages";
@@ -22,7 +22,9 @@ const ROBOTS = "User-agent: *\nAllow: /p/\nDisallow: /\n";
 
 const CARD_IMAGE = /^\/p\/([A-Za-z0-9]{12})\/card\.jpg$/;
 const OG_IMAGE_TYPE = "image/jpeg";
-const VIEW = /^\/(s|p)\/([A-Za-z0-9]{12})(\/raw)?$/;
+const VIEW = /^\/(s|p)\/([A-Za-z0-9]{12})(\/raw|\/pdf)?$/;
+type ShareMode = "viewer" | "raw" | "pdf";
+const shareMode = (suffix: string | undefined): ShareMode => (suffix === "/pdf" ? "pdf" : suffix === "/raw" ? "raw" : "viewer");
 const METRICS_SHARES = 500;
 const dayFrom = (ms: number, offsetDays: number) => new Date(ms + offsetDays * 86_400_000).toISOString().slice(0, 10);
 const PUBLIC_FILE = /^\/p\/([A-Za-z0-9]{12})\/([1-9][0-9]{0,8})\/(.*)$/;
@@ -106,17 +108,19 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   const view = VIEW.exec(path);
   if (view && view[1] === "p") {
     if (req.method !== "GET") return notFound(cfg.language, { signInPath: `/s/${view[2]}` });
-    const res = await serveShare(env, cfg, url, "p", view[2]!, !!view[3], null);
-    return res === null ? notFound(cfg.language, { signInPath: `/s/${view[2]}` }) : counted(req, env, ctx, view[2]!, !!view[3], res);
+    const mode = shareMode(view[3]);
+    const res = await serveShare(env, cfg, url, "p", view[2]!, mode, null);
+    return res === null ? notFound(cfg.language, { signInPath: `/s/${view[2]}` }) : counted(req, env, ctx, view[2]!, mode !== "viewer", res);
   }
   const pub = PUBLIC_FILE.exec(path);
   if (pub) {
     if (req.method !== "GET") return notFound(cfg.language, { signInPath: `/s/${pub[1]}` });
-    return (await serveSiteFile(env, cfg, pub[1]!, Number(pub[2]), pub[3]!, true)) ?? notFound(cfg.language, { signInPath: `/s/${pub[1]}` });
+    const print = url.searchParams.get("htmlgate_print") === "1";
+    return (await serveSiteFile(env, cfg, pub[1]!, Number(pub[2]), pub[3]!, true, print)) ?? notFound(cfg.language, { signInPath: `/s/${pub[1]}` });
   }
   if (path === "/p" || path.startsWith("/p/") || path === "/robots.txt") return notFound(cfg.language);
   const ticket = TICKET_FILE.exec(path);
-  if (ticket) return req.method === "GET" ? await serveTicketFile(req, env, cfg, ticket[1]!, ticket[2]!) : await notFound(cfg.language);
+  if (ticket) return req.method === "GET" ? await serveTicketFile(req, env, cfg, url, ticket[1]!, ticket[2]!) : await notFound(cfg.language);
   if (path.startsWith("/f/")) return notFound(cfg.language);
 
   const signedIn = await person(req, cfg);
@@ -138,8 +142,9 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   }
 
   if (view && req.method === "GET") {
-    const res = await serveShare(env, cfg, url, "s", view[2]!, !!view[3], who);
-    return res === null ? lost() : counted(req, env, ctx, view[2]!, !!view[3], res);
+    const mode = shareMode(view[3]);
+    const res = await serveShare(env, cfg, url, "s", view[2]!, mode, who);
+    return res === null ? lost() : counted(req, env, ctx, view[2]!, mode !== "viewer", res);
   }
 
   if (path === "/erase") {
@@ -199,7 +204,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   return lost();
 }
 
-const SHARE_INPUT = /^(?:(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s]+)?\/[sp]\/)?([A-Za-z0-9]{12})(?:\/raw)?\/?(?:[?#]\S*)?$/;
+const SHARE_INPUT = /^(?:(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s]+)?\/[sp]\/)?([A-Za-z0-9]{12})(?:\/(?:raw|pdf))?\/?(?:[?#]\S*)?$/;
 const shareSlug = (input: string): string | null => SHARE_INPUT.exec(input.trim())?.[1] ?? null;
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -232,6 +237,13 @@ const RAW_HEADERS = {
   "referrer-policy": "no-referrer",
 };
 
+// Explicit HTML-to-PDF export view: preserves the opaque sandbox (no allow-same-origin),
+// forbids framing, and grants allow-modals ONLY here so window.print() can trigger Save as PDF.
+const PRINT_HEADERS = {
+  "content-security-policy": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,
+  "referrer-policy": "no-referrer",
+};
+
 // A site's files (plan 009). The document loading them runs in an opaque origin, so every load is cross-origin; the URL
 // itself is the permission (a ticket, or a Public Share's), so letting any origin read the answer grants nothing more.
 // The sandbox is on every file, so an HTML or SVG file opened on its own is sandboxed too.
@@ -241,6 +253,22 @@ const SITE_HEADERS = {
   "access-control-allow-origin": "*",
   "referrer-policy": "no-referrer",
 };
+
+const PRINT_SITE_HEADERS = {
+  ...SITE_HEADERS,
+  "content-security-policy": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,
+};
+
+const PRINT_HELPER = `<style data-htmlgate-print>@page{margin:12mm}@media print{html,body{height:auto!important;max-height:none!important;overflow:visible!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid}thead{display:table-header-group}tr,figure,pre,blockquote{break-inside:avoid}}</style><script data-htmlgate-print>(function(){var d=false;function go(){if(d)return;d=true;var r=document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve();r.then(function(){setTimeout(function(){window.print()},120)},function(){window.print()})}if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true})})();</script>`;
+
+function withPrintHelper(doc: string): string {
+  const lower = doc.toLowerCase();
+  const bodyEnd = lower.lastIndexOf("</body>");
+  if (bodyEnd !== -1) return doc.slice(0, bodyEnd) + PRINT_HELPER + doc.slice(bodyEnd);
+  const htmlEnd = lower.lastIndexOf("</html>");
+  if (htmlEnd !== -1) return doc.slice(0, htmlEnd) + PRINT_HELPER + doc.slice(htmlEnd);
+  return doc + PRINT_HELPER;
+}
 
 function noReferrer(res: Response): Response {
   const headers = new Headers(res.headers);
@@ -255,18 +283,23 @@ async function siteUrl(cfg: Config, slug: string, n: number, who: string | null)
   return `/f/${await sealTicket(key, cfg.aud, { slug, n, email: who, exp: Date.now() + TICKET_TTL_MS })}/`;
 }
 
-async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", slug: string, raw: boolean, who: string | null): Promise<Response | null> {
+async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", slug: string, mode: ShareMode, who: string | null): Promise<Response | null> {
   if (!SLUG.test(slug)) return null;
   const v = url.searchParams.get("v");
   if (v !== null && !POSITIVE.test(v)) return null;
   const store = new Store(env.DB, env.BODIES);
   const publicOnly = prefix === "p";
-  if (raw) {
+  if (mode !== "viewer") {
     const version = await store.viewableVersion(cfg.author, slug, publicOnly, v === null ? null : Number(v));
     if (!version) return null;
     if (version.kind === "site") {
       const to = await siteUrl(cfg, slug, version.n, who);
-      return to === null ? null : redirect(to);
+      return to === null ? null : redirect(mode === "pdf" ? `${to}?htmlgate_print=1` : to);
+    }
+    if (mode === "pdf") {
+      const body = await store.body(version.body_key);
+      if (body === null) console.error("missing body", version.body_key);
+      return body === null ? null : text(200, withPrintHelper(body), "text/html; charset=utf-8", PRINT_HEADERS);
     }
     const body = await store.bodyStream(version.body_key);
     if (body === null) console.error("missing body", version.body_key);
@@ -323,17 +356,23 @@ function network(address: string): string {
   return nums.slice(0, 4).map((n) => n.toString(16)).join(":") + "::/64";
 }
 
-async function serveSiteFile(env: Env, cfg: Config, slug: string, n: number, rest: string, publicOnly: boolean): Promise<Response | null> {
+async function serveSiteFile(env: Env, cfg: Config, slug: string, n: number, rest: string, publicOnly: boolean, print = false): Promise<Response | null> {
   const path = siteRequestPath(rest);
   if (path === null) return null;
   const store = new Store(env.DB, env.BODIES);
   const file = await store.siteFile(cfg.author, slug, publicOnly, n, path);
   if (!file) return null;
   const bytes = await store.siteBytes(file);
-  return bytes === null ? null : stream(bytes, contentTypeFor(path), SITE_HEADERS);
+  if (bytes === null) return null;
+  const type = contentTypeFor(path);
+  if (print && type.startsWith("text/html")) {
+    const doc = await readStreamText(bytes);
+    return text(200, withPrintHelper(doc), type, PRINT_SITE_HEADERS);
+  }
+  return stream(bytes, type, SITE_HEADERS);
 }
 
-async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: string, rest: string): Promise<Response> {
+async function serveTicketFile(req: Request, env: Env, cfg: Config, url: URL, sealed: string, rest: string): Promise<Response> {
   const key = await importTicketKey(cfg.ticketKey);
   if (!key) return fail(503, "server_misconfigured", "This Instance's ticket key is malformed. The Operator must run setup.");
   const t = await openTicket(key, cfg.aud, sealed);
@@ -346,5 +385,6 @@ async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: stri
     if (!live) return notFound(cfg.language);
     return redirect(`/s/${t.slug}`);
   }
-  return (await serveSiteFile(env, cfg, t.slug, t.n, rest, false)) ?? notFound(cfg.language);
+  const print = url.searchParams.get("htmlgate_print") === "1";
+  return (await serveSiteFile(env, cfg, t.slug, t.n, rest, false, print)) ?? notFound(cfg.language);
 }

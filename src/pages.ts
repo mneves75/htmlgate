@@ -114,6 +114,7 @@ const en = {
   updatedAt: "Updated ",
   expiresAt: "Expires ",
   openTab: "Open in a new tab",
+  exportPdf: "Export PDF",
   publicLink: "Public link",
   older: (n: number, latest: number) => `You are viewing v${n}. The latest is v${latest}.`,
   showLatest: "Show the latest",
@@ -223,6 +224,7 @@ const ptBR: typeof en = {
   updatedAt: "Atualizado em ",
   expiresAt: "Expira em ",
   openTab: "Abrir em nova aba",
+  exportPdf: "Exportar PDF",
   publicLink: "Link público",
   older: (n: number, latest: number) => `Você está vendo a v${n}. A mais recente é a v${latest}.`,
   showLatest: "Ver a mais recente",
@@ -856,6 +858,7 @@ export function viewerPage(lang: Language, d: { slug: string; title: string; des
     return `<li><a href="${href}"${n === shown ? ' aria-current="page"' : ""}>${label}</a></li>`;
   }).join("");
   const raw = `/${prefix}/${d.slug}/raw?v=${shown}`;
+  const pdf = `/${prefix}/${d.slug}/pdf?v=${shown}`;
   const mark = prefix === "s" ? `<a class="brand" href="/" aria-label="${t.homeOf}">${MARK}</a>` : MARK;
   return layout(lang, d.title, `<a class="skip" href="#share">${t.skipShare}</a>
 <header class="bar">
@@ -868,6 +871,7 @@ ${d.expires_at === null ? "" : timeTag(d.expires_at, t.expiresAt)}
 <nav aria-label="${t.versions}"><ul>${items}</ul></nav>
 </details>
 <a class="open" href="${raw}" target="_blank" rel="noopener">${t.openTab}</a>
+<a class="open" href="${pdf}" target="_blank" rel="noopener">${t.exportPdf}</a>
 ${erase && d.public === 1 ? `<a class="open" href="/p/${d.slug}${shown === latest ? "" : `?v=${shown}`}">${t.publicLink}</a>` : ""}
 <span class="ver">v${VERSION}</span>
 ${erase ? `<details class="confirm">

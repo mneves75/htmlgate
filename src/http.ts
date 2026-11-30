@@ -89,6 +89,26 @@ export async function readCappedBytes(req: Request, max: number): Promise<Uint8A
   return all;
 }
 
+export async function readStreamText(body: ReadableStream<Uint8Array>): Promise<string> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.byteLength;
+  }
+  if (chunks.length === 1) return DEC.decode(chunks[0]!);
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return DEC.decode(all);
+}
+
 export class HttpError extends Error {
   constructor(public status: number, public code: string, message: string) {
     super(message);

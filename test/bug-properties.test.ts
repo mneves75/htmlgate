@@ -134,7 +134,7 @@ describe("property tests for all historical htmlgate bug classes", () => {
 
         const flipped = zip.slice();
         const pos = rng.int(0, flipped.byteLength - 1);
-        flipped[pos] ^= 0xff;
+        flipped[pos] = flipped[pos]! ^ 0xff;
         // Almost any flip breaks signatures, CRC, offsets, or sizes.
         let threw = false;
         try {
@@ -253,7 +253,7 @@ describe("property tests for all historical htmlgate bug classes", () => {
             controller.close();
           },
         }),
-      });
+      } as RequestInit);
       const outBytes = await readCappedBytes(makeReq(), max);
       if (total > max) {
         expect(outBytes).toBeNull();
@@ -352,11 +352,11 @@ describe("property tests for all historical htmlgate bug classes", () => {
           { slug: "AbCdEf012345", title: evil, description: evil, public: 0, updated_at: Date.now(), expires_at: null },
           "s",
           1,
-          [{ n: 1, created_at: Date.now() }],
+          [1],
+          1,
           "/s/AbCdEf012345/raw",
           true,
-          undefined,
-          true,
+          "https://app.example.com",
         ),
         tokensPage(visitor, [{ id: "0123456789ab", name: evil, created_at: Date.now(), last_used_at: null, revoked_at: null }]),
         metricsPage(visitor, [{ slug: "AbCdEf012345", title: evil, public: 0, latest_version: 1, updated_at: Date.now(), changed_by_name: null }], new Map()),

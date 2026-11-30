@@ -416,6 +416,35 @@ export function detectCodeDeviationsFromSource(
         detail: "POST /erase must pass signedIn.issuedAt to store.eraseShare().",
       });
     }
+    const rawHeaders = extractBody(extra.index, "src/index.ts", "const", "RAW_HEADERS");
+    const siteHeaders = extractBody(extra.index, "src/index.ts", "const", "SITE_HEADERS");
+    const printHeaders = extractBody(extra.index, "src/index.ts", "const", "PRINT_HEADERS");
+    const printSiteHeaders = extractBody(extra.index, "src/index.ts", "const", "PRINT_SITE_HEADERS");
+    if (rawHeaders.includes("allow-modals") || siteHeaders.includes("allow-modals")) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "RAW_HEADERS / SITE_HEADERS",
+        model: "ViewerExport",
+        detectedVariant: "modals-on-raw",
+        detail: "RAW_HEADERS and SITE_HEADERS must never grant allow-modals.",
+      });
+    }
+    if (
+      !printHeaders.includes("sandbox ${SHARE_SANDBOX} allow-modals")
+      || printHeaders.includes("allow-same-origin")
+      || !printHeaders.includes("frame-ancestors 'none'")
+      || !printSiteHeaders.includes("sandbox ${SHARE_SANDBOX} allow-modals")
+      || printSiteHeaders.includes("allow-same-origin")
+      || !printSiteHeaders.includes("frame-ancestors 'none'")
+    ) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "PRINT_HEADERS / PRINT_SITE_HEADERS",
+        model: "ViewerExport",
+        detectedVariant: "same-origin-share",
+        detail: "PRINT_HEADERS and PRINT_SITE_HEADERS must keep opaque sandbox (no allow-same-origin) and frame-ancestors 'none'.",
+      });
+    }
   }
 
   if (extra?.pages) {

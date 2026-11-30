@@ -175,7 +175,17 @@ export const settings = (teamUrl: string, over: Record<string, string> = {}): Re
 });
 
 function requestedTestNeeds(): { cli: boolean; certs: boolean; instance: boolean } {
-  const explicit = process.argv.slice(2).filter((a) => !a.startsWith("-") && /\.test\.ts$/.test(a));
+  const args = process.argv.slice(2);
+  if (args.some((a) => a === "--exclude" || a.startsWith("--exclude="))) return { cli: true, certs: true, instance: true };
+  const explicit: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a.startsWith("-")) {
+      if (a === "-c" || a === "--config" || a === "-r" || a === "--reporter" || a === "-t" || a === "--testNamePattern") i++;
+      continue;
+    }
+    if (/\.test\.ts$/.test(a)) explicit.push(a);
+  }
   if (explicit.length === 0) return { cli: true, certs: true, instance: true };
   let cli = false;
   let certs = false;

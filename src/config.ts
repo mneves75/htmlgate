@@ -37,7 +37,36 @@ const TEAM_URL = /^(https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](
 // The fold src/access.ts applies to a sign-in's email, ASCII letters only, so both sides spell an address alike.
 const fold = (email: string) => email.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
 
+let cachedEnv: readonly [
+  string | undefined, string | undefined, string | undefined, string | undefined,
+  string | undefined, string | undefined, string | undefined, string | undefined,
+] | undefined;
+let cachedConfig: Config | null = null;
+
 export function readConfig(env: Env): Config | null {
+  if (
+    cachedEnv !== undefined
+    && env.ACCESS_TEAM_URL === cachedEnv[0]
+    && env.ACCESS_AUD === cachedEnv[1]
+    && env.AUTHOR_EMAIL === cachedEnv[2]
+    && env.ALLOWLIST === cachedEnv[3]
+    && env.STORAGE_LIMIT_BYTES === cachedEnv[4]
+    && env.LANGUAGE === cachedEnv[5]
+    && env.TICKET_KEY === cachedEnv[6]
+    && env.EXPIRY_DAYS === cachedEnv[7]
+  ) {
+    return cachedConfig;
+  }
+  const parsed = parseConfig(env);
+  cachedEnv = [
+    env.ACCESS_TEAM_URL, env.ACCESS_AUD, env.AUTHOR_EMAIL, env.ALLOWLIST,
+    env.STORAGE_LIMIT_BYTES, env.LANGUAGE, env.TICKET_KEY, env.EXPIRY_DAYS,
+  ];
+  cachedConfig = parsed;
+  return parsed;
+}
+
+function parseConfig(env: Env): Config | null {
   const teamUrl = env.ACCESS_TEAM_URL?.trim().replace(/\/+$/, "");
   const aud = env.ACCESS_AUD?.trim();
   const author = env.AUTHOR_EMAIL === undefined ? undefined : fold(env.AUTHOR_EMAIL);

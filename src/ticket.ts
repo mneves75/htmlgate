@@ -11,20 +11,41 @@ export interface Ticket {
 
 export const TICKET_KEY_FORMAT = /^[A-Za-z0-9_-]{43}$/;
 const SEALED = /^[A-Za-z0-9_-]{40,1024}$/;
-const aad = (aud: string) => new TextEncoder().encode(`htmlgate ticket 1 ${aud}`);
+const ENC = new TextEncoder();
+const DEC = new TextDecoder();
+let cachedAud: string | undefined;
+let cachedAad: Uint8Array | undefined;
+const aad = (aud: string) => {
+  if (aud === cachedAud && cachedAad) return cachedAad;
+  cachedAud = aud;
+  cachedAad = ENC.encode(`htmlgate ticket 1 ${aud}`);
+  return cachedAad;
+};
+let cachedKeyRaw: string | undefined;
+let cachedKey: Promise<CryptoKey> | undefined;
 
 export function isTicketKey(raw: string): boolean {
   return TICKET_KEY_FORMAT.test(raw) && fromCanonicalBase64url(raw)?.length === 32;
 }
 
 export async function importTicketKey(raw: string): Promise<CryptoKey | null> {
+  if (raw === cachedKeyRaw && cachedKey) return cachedKey;
   if (!isTicketKey(raw)) return null;
-  return crypto.subtle.importKey("raw", fromCanonicalBase64url(raw)!, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const key = crypto.subtle.importKey("raw", fromCanonicalBase64url(raw)!, "AES-GCM", false, ["encrypt", "decrypt"]);
+  cachedKeyRaw = raw;
+  cachedKey = key;
+  key.catch(() => {
+    if (cachedKey === key) {
+      cachedKeyRaw = undefined;
+      cachedKey = undefined;
+    }
+  });
+  return key;
 }
 
 export async function sealTicket(key: CryptoKey, aud: string, t: Ticket): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const plain = new TextEncoder().encode(JSON.stringify([t.slug, t.n, t.email, t.exp]));
+  const plain = ENC.encode(JSON.stringify([t.slug, t.n, t.email, t.exp]));
   const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad(aud) }, key, plain));
   const out = new Uint8Array(iv.length + sealed.length);
   out.set(iv);
@@ -44,7 +65,7 @@ export async function openTicket(key: CryptoKey, aud: string, sealed: string): P
   }
   let v: unknown;
   try {
-    v = JSON.parse(new TextDecoder().decode(plain));
+    v = JSON.parse(DEC.decode(plain));
   } catch {
     return null;
   }
@@ -56,18 +77,18 @@ export async function openTicket(key: CryptoKey, aud: string, sealed: string): P
 }
 
 function toBase64url(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function fromCanonicalBase64url(s: string): Uint8Array | null {
   if (s.length % 4 === 1) return null;
-  let bytes: Uint8Array;
+  let bin: string;
   try {
-    bytes = Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
   } catch {
     return null;
   }
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return toBase64url(bytes) === s ? bytes : null;
 }

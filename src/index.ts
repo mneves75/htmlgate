@@ -32,14 +32,15 @@ const TICKET_REDIRECT_GRACE_MS = 24 * 60 * 60 * 1000;
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url);
     let res: Response;
     try {
-      res = await route(req, env, ctx);
+      res = await route(req, env, ctx, url);
     } catch (e) {
       console.error("unhandled", e);
       res = fail(500, "internal_error", "Something went wrong on this Instance.");
     }
-    return new URL(req.url).pathname.startsWith("/f/") ? noReferrer(res) : res;
+    return url.pathname.startsWith("/f/") ? noReferrer(res) : res;
   },
 
   /**
@@ -74,8 +75,7 @@ async function drain(step: () => Promise<number>, rounds: number): Promise<void>
   }
 }
 
-async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const url = new URL(req.url);
+async function route(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
   const path = url.pathname;
 
   const insecure = cleartext(req, url);
@@ -266,9 +266,9 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
       const to = await siteUrl(cfg, slug, version.n, who);
       return to === null ? null : redirect(to);
     }
-    const body = await store.body(version.body_key);
+    const body = await store.bodyStream(version.body_key);
     if (body === null) console.error("missing body", version.body_key);
-    return body === null ? null : text(200, body, "text/html; charset=utf-8", RAW_HEADERS);
+    return body === null ? null : stream(body, "text/html; charset=utf-8", RAW_HEADERS);
   }
   const found = await store.viewableWithVersions(cfg.author, slug, publicOnly);
   if (!found) return null;

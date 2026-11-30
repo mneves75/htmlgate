@@ -62,9 +62,11 @@ export function contentTypeFor(path: string): string {
   return TYPES[ext] ?? "application/octet-stream";
 }
 
+const DEC = new TextDecoder();
+
 export async function readCapped(req: Request, max: number): Promise<string | null> {
   const bytes = await readCappedBytes(req, max);
-  return bytes === null ? null : new TextDecoder().decode(bytes);
+  return bytes === null ? null : DEC.decode(bytes);
 }
 
 export async function readCappedBytes(req: Request, max: number): Promise<Uint8Array | null> {

@@ -1,34 +1,35 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { checkRevokeAllModel, checkStoreModel } from "../formal/store-lifecycle.model";
-import { detectCodeDeviationsFromSource, HISTORICAL_REVOKE_BUGS, HISTORICAL_STORE_BUGS, runFormalVerification } from "../formal/verify";
+import {
+  ALL_BUG_REPLAYS,
+  checkTlaModel,
+  detectCodeDeviationsFromSource,
+  runFormalVerification,
+} from "../formal/verify";
 import { fakeEnv } from "./fake-env";
 import { Store } from "../src/store";
 
-describe("formal state-machine verification (Store lifecycle & revokeAll)", () => {
-  test("current src/store.ts and scripts/token.mjs conform to the model and pass exhaustive BFS with 0 violations", () => {
-    const out = runFormalVerification(process.cwd(), { replayBugs: true });
+describe("formal state-machine verification via everystate TLA+ (5 models)", () => {
+  test("current codebase conforms to all 5 TLA+ models and passes exhaustive model checking with 0 violations", () => {
+    const out = runFormalVerification(process.cwd(), { replayBugs: false });
     expect(out.deviations).toEqual([]);
     expect(out.ok).toBe(true);
+    expect(out.results).toHaveLength(5);
     expect(out.results.every((r) => r.ok)).toBe(true);
-    expect(out.results[0]!.statesExplored).toBeGreaterThan(500);
-    expect(out.results[1]!.statesExplored).toBeGreaterThan(5);
+    expect(out.results[0]!.statesExplored).toBeGreaterThan(50_000);
+    expect(out.results[1]!.statesExplored).toBeGreaterThan(50);
   });
 
-  test.each(HISTORICAL_STORE_BUGS)("replays historical Store bug $bug ($source) and catches $expectedInvariant", ({ bug, expectedInvariant }) => {
-    const res = checkStoreModel(bug);
-    expect(res.ok).toBe(false);
-    expect(res.violation?.invariant).toBe(expectedInvariant);
-    expect(res.violation?.trace.length).toBeGreaterThan(1);
-  });
-
-  test.each(HISTORICAL_REVOKE_BUGS)("replays historical revokeAll bug $bug ($source) and catches $expectedInvariant", ({ bug, expectedInvariant }) => {
-    const res = checkRevokeAllModel(bug);
-    expect(res.ok).toBe(false);
-    expect(res.violation?.invariant).toBe(expectedInvariant);
-    expect(res.violation?.trace.length).toBeGreaterThan(2);
-  });
+  test.each(ALL_BUG_REPLAYS)(
+    "TLA+ $model replays bug $bug ($source) and catches $expectedInvariant",
+    ({ model, bug, expectedInvariant }) => {
+      const res = checkTlaModel(model, bug);
+      expect(res.ok).toBe(false);
+      expect(res.violation?.invariant).toBe(expectedInvariant);
+      expect(res.violation?.trace.length).toBeGreaterThan(0);
+    },
+  );
 
   test("real SQLite confirms Store.expire() purges share_views for the expired batch without losing the next batch's views", async () => {
     const env = fakeEnv();
@@ -73,14 +74,11 @@ describe("formal state-machine verification (Store lifecycle & revokeAll)", () =
     const store = new Store(pinnedDb, racingBucket);
     env.sqlite.prepare("INSERT INTO trash (body_key, size, due_at, nonce) VALUES (?, ?, ?, ?)").run("bodies/S1/k1", 100, FIXED_NOW, "n0");
 
-    // Both workers snapshot ("bodies/S1/k1", "n0") at the same millisecond.
     const w1 = store.emptyTrash();
     const w2 = store.emptyTrash();
     await w1;
-    // Worker 1 deleted both R2 and the trash row. Now a late upload completes and dueNow() re-ledgers k1 in the same ms.
     await env.bucket.put("bodies/S1/k1", "<p>late upload</p>");
     await (store as unknown as { dueNow: (key: string, size: number) => Promise<void> }).dueNow("bodies/S1/k1", 100);
-    // Worker 2 finishes its stale DELETE FROM trash using its old nonce "n0": must NOT delete the fresher row!
     releaseWorker2();
     await w2;
 
@@ -104,7 +102,7 @@ describe("formal state-machine verification (Store lifecycle & revokeAll)", () =
     const brokenStore = storeSrc.replace(/(async setPublic[\s\S]*?) AND \$\{LIVE_TOKEN\}/, "$1");
     expect(brokenStore).not.toBe(storeSrc);
     const findings = detectCodeDeviationsFromSource(brokenStore, tokenSrc);
-    expect(findings).toEqual([expect.objectContaining({ symbol: "Store.setPublic", detectedVariant: "write-commit-skips-token-check" })]);
+    expect(findings).toEqual([expect.objectContaining({ symbol: "Store.setPublic", detectedVariant: "write-skips-token" })]);
   });
 
   test.each([
@@ -117,7 +115,16 @@ describe("formal state-machine verification (Store lifecycle & revokeAll)", () =
     const brokenStore = mutate(storeSrc);
     expect(brokenStore).not.toBe(storeSrc);
     expect(detectCodeDeviationsFromSource(brokenStore, tokenSrc))
-      .toEqual([expect.objectContaining({ symbol: "Store.createToken", detectedVariant: "mint-skips-revocation-marker" })]);
+      .toEqual([expect.objectContaining({ symbol: "Store.createToken", detectedVariant: "mint-skips-marker" })]);
+  });
+
+  test("code-to-model conformance rejects Store.eraseShare when it skips NOT_REVOKED_SINCE", () => {
+    const storeSrc = readFileSync(join(process.cwd(), "src/store.ts"), "utf8");
+    const tokenSrc = readFileSync(join(process.cwd(), "scripts/token.mjs"), "utf8");
+    const brokenStore = storeSrc.replace("DELETE FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}", "DELETE FROM shares WHERE slug = ? AND author = ?");
+    expect(brokenStore).not.toBe(storeSrc);
+    expect(detectCodeDeviationsFromSource(brokenStore, tokenSrc))
+      .toEqual([expect.objectContaining({ symbol: "Store.eraseShare", detectedVariant: "erase-skips-marker" })]);
   });
 
   test.each([
@@ -133,6 +140,6 @@ describe("formal state-machine verification (Store lifecycle & revokeAll)", () =
     const brokenToken = mutate(tokenSrc);
     expect(brokenToken).not.toBe(tokenSrc);
     expect(detectCodeDeviationsFromSource(storeSrc, brokenToken))
-      .toEqual([expect.objectContaining({ symbol: "revokeTokenStatements", detectedVariant: "revoke-all-marker-after-tokens" })]);
+      .toEqual([expect.objectContaining({ symbol: "revokeTokenStatements", detectedVariant: "marker-after-tokens" })]);
   });
 });

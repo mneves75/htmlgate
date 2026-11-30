@@ -36,6 +36,7 @@
     "@types/node": "24.19.0",
     "agent-browser": "0.39.1",
     "cf": "1.0.0-beta.28",
+    "everystate": "0.4.3",
     "typescript": "7.0.2",
     "typescript-classic": "npm:typescript@6.0.3",
     "vitest": "4.1.12",

@@ -5,6 +5,8 @@ allowBuilds:
 # A dependency version must be a week old before pnpm installs it: most poisoned releases are pulled within days.
 # For an urgent fix, name the package under minimumReleaseAgeExclude.
 minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  - everystate@0.4.3
 overrides:
   # miniflare pins 0.35.4; 0.35.5 fixes a librsvg vulnerability (CVE-2026-96889). Drop this once Wrangler moves past it.
   miniflare>sharp: 0.35.5

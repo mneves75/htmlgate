@@ -334,18 +334,21 @@ export class Store {
     return row !== null;
   }
 
-  async eraseShare(author: string, slug: string): Promise<boolean> {
-    const own = "SELECT slug FROM shares WHERE slug = ? AND author = ?";
+  async eraseShare(author: string, slug: string, signedInAt: number): Promise<"erased" | "not-found" | "stale-sign-in"> {
+    if (signedInAt <= 0) return "stale-sign-in";
+    const own = `SELECT slug FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`;
     const legacy = await this.hasLegacyD1BodiesTable();
     const results = await this.db.batch([
       this.db.prepare(`INSERT INTO trash (body_key, size, due_at, nonce) SELECT body_key, MAX(size, ${VERSION_FLOOR}), ${CLOCK}, ${TRASH_NONCE} FROM versions WHERE slug IN (${own})
-        ON CONFLICT (body_key) DO UPDATE SET due_at = excluded.due_at, size = MAX(trash.size, excluded.size), nonce = excluded.nonce`).bind(slug, author),
-      this.db.prepare(`DELETE FROM versions WHERE slug IN (${own})`).bind(slug, author),
-      ...(legacy ? [this.db.prepare(`DELETE FROM versions_d1_legacy WHERE slug IN (${own})`).bind(slug, author)] : []),
-      this.db.prepare(`DELETE FROM share_views WHERE slug IN (${own})`).bind(slug, author),
-      this.db.prepare("DELETE FROM shares WHERE slug = ? AND author = ?").bind(slug, author),
+        ON CONFLICT (body_key) DO UPDATE SET due_at = excluded.due_at, size = MAX(trash.size, excluded.size), nonce = excluded.nonce`).bind(slug, author, signedInAt),
+      this.db.prepare(`DELETE FROM versions WHERE slug IN (${own})`).bind(slug, author, signedInAt),
+      ...(legacy ? [this.db.prepare(`DELETE FROM versions_d1_legacy WHERE slug IN (${own})`).bind(slug, author, signedInAt)] : []),
+      this.db.prepare(`DELETE FROM share_views WHERE slug IN (${own})`).bind(slug, author, signedInAt),
+      this.db.prepare(`DELETE FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`).bind(slug, author, signedInAt),
+      this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt),
     ]);
-    return results.at(-1)!.meta.changes > 0;
+    if (results.at(-2)!.meta.changes > 0) return "erased";
+    return (results.at(-1)!.results?.length ?? 0) > 0 ? "stale-sign-in" : "not-found";
   }
 
   async eraseTarget(author: string, slug: string): Promise<{ title: string; keys: string[] } | null> {

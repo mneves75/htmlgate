@@ -162,7 +162,7 @@ describe("expiry", () => {
     await store.countView(live, "2026-01-01");
     expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM share_views WHERE slug = ?", live).n).toBe(1);
     // A view racing an erasure: the page was read, the Author erased the Share, then the count arrives.
-    await store.eraseShare(AUTHOR, live);
+    await store.eraseShare(AUTHOR, live, now);
     await store.countView(live, "2026-01-01");
     expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM share_views WHERE slug = ?", live).n).toBe(0);
     // And a Share whose date has passed counts nothing, so no row outlives the cleanup that will never see it.

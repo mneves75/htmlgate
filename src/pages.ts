@@ -30,7 +30,7 @@ export const OG_IMAGE_HEIGHT = 900;
 export const HOME_SHARES = 50;
 
 export type TokenError = "refused" | "too-large" | "bad-name" | "stale-sign-in";
-export type EraseError = "refused" | "too-large" | "bad-share" | "no-share";
+export type EraseError = "refused" | "too-large" | "bad-share" | "no-share" | "stale-sign-in";
 export type HomeNote = { erased: string } | { error: EraseError } | { confirm: { slug: string; title: string } };
 
 const en = {
@@ -138,6 +138,7 @@ const en = {
     "too-large": "That form is too large. Paste one Share's link or slug.",
     "bad-share": "Paste a Share's link, or its 12-character slug.",
     "no-share": "No Share with that link or slug on this Instance.",
+    "stale-sign-in": "Refused: every token was revoked after you signed in. Sign in again to erase a Share.",
   } satisfies Record<EraseError, string>,
 };
 
@@ -246,6 +247,7 @@ const ptBR: typeof en = {
     "too-large": "Formulário grande demais. Cole o link ou o slug de um Share.",
     "bad-share": "Cole o link de um Share, ou o slug de 12 caracteres.",
     "no-share": "Nenhum Share com esse link ou slug nesta Instância.",
+    "stale-sign-in": "Recusado: todos os tokens foram revogados depois que você entrou. Entre de novo para eliminar um Share.",
   } satisfies Record<EraseError, string>,
 };
 

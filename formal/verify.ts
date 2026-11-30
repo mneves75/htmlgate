@@ -1,18 +1,204 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript-classic";
-import { checkRevokeAllModel, checkStoreModel, type CheckResult, type RevokeBugVariant, type StoreBugVariant } from "./store-lifecycle.model.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const TLA_DIR = join(ROOT, "formal", "tla");
+const EVERYSTATE = join(ROOT, "node_modules", ".bin", "everystate");
+
+export type ModelName =
+  | "StoreLifecycle"
+  | "RevokeAllContainment"
+  | "TicketAccess"
+  | "SetupOwnership"
+  | "ViewerExport";
+
+export type StoreBugVariant =
+  | "none"
+  | "expire-views-after-versions"
+  | "count-view-without-live-guard"
+  | "add-version-rechecks-live"
+  | "claim-expired-reservation"
+  | "empty-trash-ignores-cas"
+  | "due-now-same-ms-race"
+  | "due-now-two-empty-trash-race"
+  | "due-now-drops-nonce";
+
+export type RevokeBugVariant =
+  | "none"
+  | "sessions-last"
+  | "write-skips-token"
+  | "mint-skips-marker"
+  | "marker-after-tokens"
+  | "erase-skips-marker";
+
+export type TicketBugVariant =
+  | "none"
+  | "skip-allowlist"
+  | "expired-serves-file"
+  | "grace-on-subresource"
+  | "public-serves-gated";
+
+export type SetupBugVariant =
+  | "none"
+  | "adopt-foreign-storage"
+  | "open-before-access"
+  | "migrate-foreign-worker";
+
+export type ViewerBugVariant =
+  | "none"
+  | "script-on-viewer"
+  | "modals-on-raw"
+  | "pdf-leaks-gated"
+  | "same-origin-share";
+
+export type AnyBugVariant =
+  | StoreBugVariant
+  | RevokeBugVariant
+  | TicketBugVariant
+  | SetupBugVariant
+  | ViewerBugVariant;
+
+export interface Violation {
+  invariant: string;
+  reason: string;
+  trace: string[];
+}
+
+export interface CheckResult {
+  model: ModelName;
+  variant: AnyBugVariant;
+  ok: boolean;
+  statesExplored: number;
+  transitionsExplored: number;
+  violation?: Violation;
+}
 
 export interface ConformanceFinding {
   codeFile: string;
   symbol: string;
-  detectedVariant: StoreBugVariant | RevokeBugVariant;
+  model: ModelName;
+  detectedVariant: AnyBugVariant;
   detail: string;
 }
+
+export const ALL_MODELS: readonly ModelName[] = [
+  "StoreLifecycle",
+  "RevokeAllContainment",
+  "TicketAccess",
+  "SetupOwnership",
+  "ViewerExport",
+];
+
+export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "expire-views-after-versions", expectedInvariant: "ExpireBatchIsolation", source: "commit b46fab1 (v0.1.7)" },
+  { bug: "count-view-without-live-guard", expectedInvariant: "NoOrphanViewsAfterPurgeOrErase", source: "commit b46fab1 (v0.1.7)" },
+  { bug: "add-version-rechecks-live", expectedInvariant: "ShareVersionConsistency", source: "plan 008 / mutation #187" },
+  { bug: "claim-expired-reservation", expectedInvariant: "NoDanglingVersionBody", source: "mutation #75" },
+  { bug: "empty-trash-ignores-cas", expectedInvariant: "NoLostReledgeredTrash", source: "Store.emptyTrash race" },
+  { bug: "due-now-same-ms-race", expectedInvariant: "NoLostReledgeredTrash", source: "found by model checker (Store.dueNow same-ms conflict)" },
+  { bug: "due-now-two-empty-trash-race", expectedInvariant: "NoLostReledgeredTrash", source: "v0.1.23 audit STORE-01 (two concurrent emptyTrash workers racing dueNow)" },
+  { bug: "due-now-drops-nonce", expectedInvariant: "NoLostReledgeredTrash", source: "v0.1.23 audit STORE-01 (dueNow ON CONFLICT fails to rotate nonce)" },
+];
+
+export const HISTORICAL_REVOKE_BUGS: readonly { bug: RevokeBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "sessions-last", expectedInvariant: "ContainmentNoPostRevokeCredential", source: "commit 17a60d6 (v0.1.18 F-03)" },
+  { bug: "write-skips-token", expectedInvariant: "ContainmentNoPostRevokeWrite", source: "2026-11-25 audit H2-1 (write in flight across revocation)" },
+  { bug: "mint-skips-marker", expectedInvariant: "ContainmentNoPostRevokeCredential", source: "2026-11-27 audit P-15 (token creation in flight across revoke-all)" },
+  { bug: "marker-after-tokens", expectedInvariant: "ContainmentNoPostRevokeCredential", source: "2026-11-27 audit P-15 (revocation time recorded after the token sweep)" },
+  { bug: "erase-skips-marker", expectedInvariant: "ContainmentNoPostRevokeErase", source: "2026-11-29 TLA+ formal audit (POST /erase unfenced against revocations)" },
+];
+
+export const HISTORICAL_TICKET_BUGS: readonly { bug: TicketBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "skip-allowlist", expectedInvariant: "NoServedFileOffAllowlist", source: "Gated site Allowlist revocation" },
+  { bug: "expired-serves-file", expectedInvariant: "NoServedFileOnExpiredOrBadTicket", source: "Expired ticket must never serve file bytes" },
+  { bug: "grace-on-subresource", expectedInvariant: "GraceRedirectOnlyLiveNavigate", source: "Subresource fetches must never redirect on expired ticket" },
+  { bug: "public-serves-gated", expectedInvariant: "NoGatedLeakOnPublicPrefix", source: "Public /p/ prefix must never serve Gated shares" },
+];
+
+export const HISTORICAL_SETUP_BUGS: readonly { bug: SetupBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "adopt-foreign-storage", expectedInvariant: "NoForeignAdoption", source: "setup.mjs bootstrap storage proof" },
+  { bug: "open-before-access", expectedInvariant: "NoUnguardedOpenWorker", source: "setup.mjs closed bootstrap deploy before Access" },
+  { bug: "migrate-foreign-worker", expectedInvariant: "NoForeignAdoption", source: "setup.mjs ownership verification before D1 migrations" },
+];
+
+export const HISTORICAL_VIEWER_BUGS: readonly { bug: ViewerBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "script-on-viewer", expectedInvariant: "InstanceNeverRunsScript", source: "Instance pages stay zero-script (default-src 'none')" },
+  { bug: "modals-on-raw", expectedInvariant: "ModalsOnlyOnExplicitPdfRoute", source: "allow-modals only on explicit /pdf export route, never /raw" },
+  { bug: "pdf-leaks-gated", expectedInvariant: "NoUnauthorizedExport", source: "Public /p/:slug/pdf must never export Gated shares" },
+  { bug: "same-origin-share", expectedInvariant: "ShareAlwaysOpaqueSandbox", source: "issue #12: Share content must stay opaque sandbox" },
+];
+
+export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; expectedInvariant: string; source: string }[] = [
+  ...HISTORICAL_STORE_BUGS.map((b) => ({ model: "StoreLifecycle" as const, ...b })),
+  ...HISTORICAL_REVOKE_BUGS.map((b) => ({ model: "RevokeAllContainment" as const, ...b })),
+  ...HISTORICAL_TICKET_BUGS.map((b) => ({ model: "TicketAccess" as const, ...b })),
+  ...HISTORICAL_SETUP_BUGS.map((b) => ({ model: "SetupOwnership" as const, ...b })),
+  ...HISTORICAL_VIEWER_BUGS.map((b) => ({ model: "ViewerExport" as const, ...b })),
+];
+
+function parseEverystateOutput(model: ModelName, variant: AnyBugVariant, output: string, ok: boolean): CheckResult {
+  const stats = /(\d+)\s+states generated,\s+(\d+)\s+distinct states found/.exec(output);
+  const transitionsExplored = stats ? Number(stats[1]) : 0;
+  const statesExplored = stats ? Number(stats[2]) : 0;
+  if (ok) {
+    return { model, variant, ok: true, statesExplored, transitionsExplored };
+  }
+  const invMatch = /Error:\s+Invariant\s+([A-Za-z0-9_]+)\s+is violated\./.exec(output);
+  const invariant = invMatch?.[1] ?? "UNKNOWN_VIOLATION";
+  const trace = [...output.matchAll(/^State\s+(\d+):\s*(.+)$/gm)].map((m) => `State ${m[1]}: ${m[2]}`);
+  return {
+    model,
+    variant,
+    ok: false,
+    statesExplored,
+    transitionsExplored,
+    violation: {
+      invariant,
+      reason: invMatch ? invMatch[0] : output.trim().split("\n").slice(-3).join(" | "),
+      trace: trace.length > 0 ? trace : ["(see everystate trace)"],
+    },
+  };
+}
+
+export function checkTlaModel(model: ModelName, variant: AnyBugVariant = "none", root = ROOT): CheckResult {
+  const tlaDir = join(root, "formal", "tla");
+  const tlaPath = join(tlaDir, `${model}.tla`);
+  const baseCfgPath = join(tlaDir, `${model}.cfg`);
+  let cfgPath = baseCfgPath;
+  let tmpDir: string | null = null;
+  try {
+    if (variant !== "none") {
+      tmpDir = mkdtempSync(join(tmpdir(), "htmlgate-tla-"));
+      cfgPath = join(tmpDir, `${model}.cfg`);
+      const cfg = readFileSync(baseCfgPath, "utf8").replace(/BugVariant\s*=\s*"[^"]*"/, `BugVariant = "${variant}"`);
+      writeFileSync(cfgPath, cfg, "utf8");
+    }
+    try {
+      const stdout = execFileSync(EVERYSTATE, ["-workers", "auto", "-deadlock", "-config", cfgPath, tlaPath], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return parseEverystateOutput(model, variant, stdout, true);
+    } catch (err: unknown) {
+      const e = err as { status?: number; stdout?: string; stderr?: string };
+      const combined = `${e.stdout ?? ""}\n${e.stderr ?? ""}`;
+      if (e.status === 12 || /Error:\s+Invariant\s+[A-Za-z0-9_]+\s+is violated\./.test(combined)) {
+        return parseEverystateOutput(model, variant, combined, false);
+      }
+      throw new Error(`everystate failed on ${model} (${variant}) with exit ${e.status ?? "unknown"}:\n${combined}`);
+    }
+  } finally {
+    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+export const checkStoreModel = (variant: StoreBugVariant = "none") => checkTlaModel("StoreLifecycle", variant);
+export const checkRevokeAllModel = (variant: RevokeBugVariant = "none") => checkTlaModel("RevokeAllContainment", variant);
 
 function extractBody(source: string, fileName: string, kind: "method" | "function" | "const", name: string): string {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, fileName.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS);
@@ -37,7 +223,19 @@ function extractBody(source: string, fileName: string, kind: "method" | "functio
   return found;
 }
 
-export function detectCodeDeviationsFromSource(store: string, token: string): ConformanceFinding[] {
+export interface ConformanceSources {
+  store: string;
+  token: string;
+  index?: string;
+  pages?: string;
+  setup?: string;
+}
+
+export function detectCodeDeviationsFromSource(
+  store: string,
+  token: string,
+  extra?: { index?: string; pages?: string; setup?: string },
+): ConformanceFinding[] {
   const findings: ConformanceFinding[] = [];
 
   const expireBlock = extractBody(store, "src/store.ts", "method", "expire");
@@ -47,6 +245,7 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
     findings.push({
       codeFile: "src/store.ts",
       symbol: "Store.expire",
+      model: "StoreLifecycle",
       detectedVariant: "expire-views-after-versions",
       detail: "DELETE FROM share_views must run before DELETE FROM versions inside Store.expire().",
     });
@@ -57,6 +256,7 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
     findings.push({
       codeFile: "src/store.ts",
       symbol: "Store.countView",
+      model: "StoreLifecycle",
       detectedVariant: "count-view-without-live-guard",
       detail: "Store.countView() must guard its INSERT with WHERE EXISTS (SELECT 1 FROM shares WHERE slug = ?1 AND ${live()}).",
     });
@@ -69,6 +269,7 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
     findings.push({
       codeFile: "src/store.ts",
       symbol: "Store.addVersion",
+      model: "StoreLifecycle",
       detectedVariant: "add-version-rechecks-live",
       detail: "Store.addVersion() statement 2 must follow WROTE and never re-check ${live()} after statement 1.",
     });
@@ -79,6 +280,7 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
     findings.push({
       codeFile: "src/store.ts",
       symbol: "RESERVED",
+      model: "StoreLifecycle",
       detectedVariant: "claim-expired-reservation",
       detail: "RESERVED must enforce due_at > ${CLOCK} so expired reservations cannot be claimed.",
     });
@@ -89,7 +291,8 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
     findings.push({
       codeFile: "src/store.ts",
       symbol: "Store.emptyTrash",
-      detectedVariant: emptyTrashBlock.includes("DELETE FROM trash WHERE (body_key, due_at) IN") ? "due-now-two-empty-trash-race" : "empty-trash-ignores-due-at",
+      model: "StoreLifecycle",
+      detectedVariant: emptyTrashBlock.includes("DELETE FROM trash WHERE (body_key, due_at) IN") ? "due-now-two-empty-trash-race" : "empty-trash-ignores-cas",
       detail: "Store.emptyTrash() must delete trash rows matching (body_key, due_at, nonce).",
     });
   }
@@ -104,8 +307,9 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
     findings.push({
       codeFile: "src/store.ts",
       symbol: "Store.dueNow",
+      model: "StoreLifecycle",
       detectedVariant: "due-now-two-empty-trash-race",
-      detail: "Store.dueNow() must advance due_at on already-due conflicts and write a fresh per-write nonce on insert and ON CONFLICT DO UPDATE so concurrent and mixed-version emptyTrash() workers cannot delete a re-ledgered row.",
+      detail: "Store.dueNow() must advance due_at on already-due conflicts and write a fresh per-write nonce on insert and ON CONFLICT DO UPDATE.",
     });
   }
 
@@ -116,7 +320,8 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
     findings.push({
       codeFile: "src/store.ts",
       symbol: unguarded.length ? unguarded.map((m) => `Store.${m}`).join(", ") : "LIVE_TOKEN",
-      detectedVariant: "write-commit-skips-token-check",
+      model: "RevokeAllContainment",
+      detectedVariant: "write-skips-token",
       detail: "Every token-authorized Store write must re-check ${LIVE_TOKEN} (the token unrevoked) in its liveness-deciding statement.",
     });
   }
@@ -125,13 +330,26 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
   const createTokenBody = extractBody(store, "src/store.ts", "method", "createToken");
   if (!/NOT EXISTS \(SELECT 1 FROM revocations WHERE at >= \?\)/.test(notRevokedDecl)
     || !/INSERT INTO tokens \([^)]*\) SELECT [?, ]+ WHERE \$\{NOT_REVOKED_SINCE\}/.test(createTokenBody)
-    // The guard's one parameter is bound last, and it must be the sign-in's issue time, not the request's clock.
     || !/\.bind\([^)]*,\s*signedInAt\)/.test(createTokenBody)) {
     findings.push({
       codeFile: "src/store.ts",
       symbol: "Store.createToken",
-      detectedVariant: "mint-skips-revocation-marker",
-      detail: "Store.createToken must insert only WHERE ${NOT_REVOKED_SINCE}: no revoke-all recorded at or after the sign-in's issue time.",
+      model: "RevokeAllContainment",
+      detectedVariant: "mint-skips-marker",
+      detail: "Store.createToken must insert only WHERE ${NOT_REVOKED_SINCE} bound to signedInAt.",
+    });
+  }
+
+  const eraseShareBody = extractBody(store, "src/store.ts", "method", "eraseShare");
+  if (!eraseShareBody.includes("${NOT_REVOKED_SINCE}")
+    || !/DELETE FROM shares WHERE slug = \? AND author = \? AND \$\{NOT_REVOKED_SINCE\}/.test(eraseShareBody)
+    || !/\.bind\(slug,\s*author,\s*signedInAt\)/.test(eraseShareBody)) {
+    findings.push({
+      codeFile: "src/store.ts",
+      symbol: "Store.eraseShare",
+      model: "RevokeAllContainment",
+      detectedVariant: "erase-skips-marker",
+      detail: "Store.eraseShare must fence every destructive statement with ${NOT_REVOKED_SINCE} bound to signedInAt.",
     });
   }
 
@@ -139,16 +357,15 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
   const markerStmtAt = statements.indexOf("INSERT INTO revocations");
   const updateStmtAt = statements.indexOf("UPDATE tokens SET revoked_at");
   const sentMarkerAt = token.indexOf("d1(marker, ");
-  // Every D1 call that sends the token UPDATE, local or remote, must come after the call that sends the marker.
   const sentUpdates = [...token.matchAll(/d1\(`?\$?\{?update\b/g)].map((m) => m.index);
-  // The marker is in milliseconds, the unit of the sign-in time it is compared with (Person.issuedAt, iat * 1000).
   const clockInMs = token.includes(`const CLOCK = "CAST(unixepoch('subsec') * 1000 AS INTEGER)"`) && statements.includes("VALUES (1, ${CLOCK})");
   if (markerStmtAt === -1 || updateStmtAt === -1 || markerStmtAt > updateStmtAt || sentMarkerAt === -1
     || sentUpdates.length === 0 || sentUpdates.some((at) => at < sentMarkerAt) || !clockInMs) {
     findings.push({
       codeFile: "scripts/token.mjs",
       symbol: "revokeTokenStatements",
-      detectedVariant: "revoke-all-marker-after-tokens",
+      model: "RevokeAllContainment",
+      detectedVariant: "marker-after-tokens",
       detail: "revoke-all's Tokens step must record the revocation time before it revokes the tokens.",
     });
   }
@@ -163,9 +380,89 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
     findings.push({
       codeFile: "scripts/token.mjs",
       symbol: "revokeAll",
-      detectedVariant: "revoke-all-sessions-last",
+      model: "RevokeAllContainment",
+      detectedVariant: "sessions-last",
       detail: "revokeAll() must revoke Access sign-ins before Tokens and Ticket key.",
     });
+  }
+
+  if (extra?.index) {
+    const ticketFn = extractBody(extra.index, "src/index.ts", "function", "serveTicketFile");
+    if (!ticketFn.includes("cfg.allowlist.has(t.email)")) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "serveTicketFile",
+        model: "TicketAccess",
+        detectedVariant: "skip-allowlist",
+        detail: "serveTicketFile() must re-check cfg.allowlist.has(t.email) on every ticket request.",
+      });
+    }
+    if (!ticketFn.includes('sec-fetch-mode') || !ticketFn.includes('"navigate"') || !ticketFn.includes('"document"')) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "serveTicketFile",
+        model: "TicketAccess",
+        detectedVariant: "grace-on-subresource",
+        detail: "serveTicketFile() expired-ticket grace redirect must require sec-fetch-mode=navigate and sec-fetch-dest=document.",
+      });
+    }
+    const peopleFn = extractBody(extra.index, "src/index.ts", "function", "handlePeople");
+    if (!peopleFn.includes("store.eraseShare(cfg.author, slug, signedIn.issuedAt)")) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "handlePeople",
+        model: "RevokeAllContainment",
+        detectedVariant: "erase-skips-marker",
+        detail: "POST /erase must pass signedIn.issuedAt to store.eraseShare().",
+      });
+    }
+  }
+
+  if (extra?.pages) {
+    const sandboxDecl = extractBody(extra.pages, "src/pages.ts", "const", "SHARE_SANDBOX");
+    if (!sandboxDecl || sandboxDecl.includes("allow-same-origin")) {
+      findings.push({
+        codeFile: "src/pages.ts",
+        symbol: "SHARE_SANDBOX",
+        model: "ViewerExport",
+        detectedVariant: "same-origin-share",
+        detail: "SHARE_SANDBOX must never include allow-same-origin.",
+      });
+    }
+    if (sandboxDecl.includes("allow-modals")) {
+      findings.push({
+        codeFile: "src/pages.ts",
+        symbol: "SHARE_SANDBOX",
+        model: "ViewerExport",
+        detectedVariant: "modals-on-raw",
+        detail: "SHARE_SANDBOX (used for viewer iframe and /raw) must never include allow-modals.",
+      });
+    }
+  }
+
+  if (extra?.setup) {
+    const mainFn = extractBody(extra.setup, "scripts/setup.mjs", "function", "main");
+    const ownAt = mainFn.indexOf("checkOwnership(");
+    const migAt = mainFn.indexOf('"migrations"');
+    const bootstrapAt = mainFn.indexOf("open: Boolean(existingAudience)");
+    if (ownAt === -1 || migAt === -1 || ownAt > migAt) {
+      findings.push({
+        codeFile: "scripts/setup.mjs",
+        symbol: "main",
+        model: "SetupOwnership",
+        detectedVariant: "migrate-foreign-worker",
+        detail: "setup.mjs must verify checkOwnership() before running D1 migrations.",
+      });
+    }
+    if (bootstrapAt === -1) {
+      findings.push({
+        codeFile: "scripts/setup.mjs",
+        symbol: "main",
+        model: "SetupOwnership",
+        detectedVariant: "open-before-access",
+        detail: "setup.mjs must deploy bootstrap Worker closed (open: Boolean(existingAudience)) before Access binding.",
+      });
+    }
   }
 
   return findings;
@@ -174,60 +471,40 @@ export function detectCodeDeviationsFromSource(store: string, token: string): Co
 export function detectCodeDeviations(root = ROOT): ConformanceFinding[] {
   const store = readFileSync(join(root, "src/store.ts"), "utf8");
   const token = readFileSync(join(root, "scripts/token.mjs"), "utf8");
-  return detectCodeDeviationsFromSource(store, token);
+  const index = readFileSync(join(root, "src/index.ts"), "utf8");
+  const pages = readFileSync(join(root, "src/pages.ts"), "utf8");
+  const setup = readFileSync(join(root, "scripts/setup.mjs"), "utf8");
+  return detectCodeDeviationsFromSource(store, token, { index, pages, setup });
 }
 
 export function formatResult(r: CheckResult): string {
   if (r.ok) {
-    return `PASS  ${r.model} (${r.variant}): ${r.statesExplored} reachable states, ${r.transitionsExplored} transitions, 0 invariant violations.`;
+    return `PASS  ${r.model} (${r.variant}): ${r.statesExplored} distinct states, ${r.transitionsExplored} generated, 0 invariant violations.`;
   }
   const v = r.violation!;
-  const steps = v.trace.map((step, i) => `  ${i + 1}. ${step}`).join("\n");
-  return `FAIL  ${r.model} (${r.variant}) violated ${v.invariant} after ${r.statesExplored} states:\n  Harm: ${v.reason}\n  Shortest counterexample:\n${steps}`;
+  const steps = v.trace.slice(0, 12).map((step, i) => `  ${i + 1}. ${step}`).join("\n");
+  return `FAIL  ${r.model} (${r.variant}) violated ${v.invariant} (${r.statesExplored} states):\n  ${v.reason}\n${steps}`;
 }
-
-export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
-  { bug: "expire-views-after-versions", expectedInvariant: "EXPIRE_BATCH_ISOLATION", source: "commit b46fab1 (v0.1.7)" },
-  { bug: "count-view-without-live-guard", expectedInvariant: "NO_ORPHAN_VIEWS_AFTER_PURGE_OR_ERASE", source: "commit b46fab1 (v0.1.7)" },
-  { bug: "add-version-rechecks-live", expectedInvariant: "SHARE_VERSION_CONSISTENCY", source: "plan 008 / mutation #187" },
-  { bug: "claim-expired-reservation", expectedInvariant: "NO_DANGLING_VERSION_BODY", source: "mutation #75" },
-  { bug: "empty-trash-ignores-due-at", expectedInvariant: "NO_LOST_RELEDGERED_TRASH", source: "Store.emptyTrash race" },
-  { bug: "due-now-same-ms-race", expectedInvariant: "NO_LOST_RELEDGERED_TRASH", source: "found by model checker (Store.dueNow same-ms conflict)" },
-  { bug: "due-now-two-empty-trash-race", expectedInvariant: "NO_LOST_RELEDGERED_TRASH", source: "v0.1.23 audit STORE-01 (two concurrent emptyTrash workers racing dueNow)" },
-];
-
-export const HISTORICAL_REVOKE_BUGS: readonly { bug: RevokeBugVariant; expectedInvariant: string; source: string }[] = [
-  { bug: "revoke-all-sessions-last", expectedInvariant: "CONTAINMENT_NO_POST_REVOKE_CREDENTIAL", source: "commit 17a60d6 (v0.1.18 F-03)" },
-  { bug: "write-commit-skips-token-check", expectedInvariant: "CONTAINMENT_NO_POST_REVOKE_WRITE", source: "2026-11-25 audit H2-1 (write in flight across revocation)" },
-  { bug: "mint-skips-revocation-marker", expectedInvariant: "CONTAINMENT_NO_POST_REVOKE_CREDENTIAL", source: "2026-11-27 audit P-15 (token creation in flight across revoke-all)" },
-  { bug: "revoke-all-marker-after-tokens", expectedInvariant: "CONTAINMENT_NO_POST_REVOKE_CREDENTIAL", source: "2026-11-27 audit P-15 (revocation time recorded after the token sweep)" },
-];
-
-const REVOKE_VARIANTS = new Set<string>(HISTORICAL_REVOKE_BUGS.map((b) => b.bug));
-const isRevokeVariant = (v: StoreBugVariant | RevokeBugVariant): v is RevokeBugVariant => REVOKE_VARIANTS.has(v);
 
 export function runFormalVerification(root = ROOT, { replayBugs = false } = {}) {
   const deviations = detectCodeDeviations(root);
   const results: CheckResult[] = [];
   if (deviations.length > 0) {
     for (const d of deviations) {
-      if (isRevokeVariant(d.detectedVariant)) {
-        results.push(checkRevokeAllModel(d.detectedVariant));
-      } else {
-        results.push(checkStoreModel(d.detectedVariant));
-      }
+      results.push(checkTlaModel(d.model, d.detectedVariant, root));
     }
     return { ok: false, deviations, results, replayResults: [] as CheckResult[] };
   }
 
-  results.push(checkStoreModel("none"));
-  results.push(checkRevokeAllModel("none"));
+  for (const m of ALL_MODELS) results.push(checkTlaModel(m, "none", root));
   const replayResults: CheckResult[] = [];
   if (replayBugs) {
-    for (const entry of HISTORICAL_STORE_BUGS) replayResults.push(checkStoreModel(entry.bug));
-    for (const entry of HISTORICAL_REVOKE_BUGS) replayResults.push(checkRevokeAllModel(entry.bug));
+    for (const entry of ALL_BUG_REPLAYS) {
+      replayResults.push(checkTlaModel(entry.model, entry.bug, root));
+    }
   }
-  const ok = results.every((r) => r.ok) && replayResults.every((r) => !r.ok);
+  const ok = results.every((r) => r.ok)
+    && replayResults.every((r, idx) => !r.ok && r.violation?.invariant === ALL_BUG_REPLAYS[idx]!.expectedInvariant);
   return { ok, deviations, results, replayResults };
 }
 
@@ -240,10 +517,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   for (const r of results) console.log(formatResult(r));
   if (replayBugs) {
-    console.log("\nHistorical bug replays (every replay MUST FAIL on its invariant):");
-    for (const r of replayResults) {
-      const caught = !r.ok;
-      console.log(`${caught ? "CAUGHT" : "MISSED"} ${r.model}/${r.variant} -> ${r.violation?.invariant ?? "no violation"} (${r.violation?.trace.length ?? 0} steps)`);
+    console.log(`\nBug replays via everystate (${replayResults.length} variants; every replay MUST FAIL on its expected invariant):`);
+    for (let i = 0; i < replayResults.length; i++) {
+      const r = replayResults[i]!;
+      const exp = ALL_BUG_REPLAYS[i]!.expectedInvariant;
+      const caught = !r.ok && r.violation?.invariant === exp;
+      console.log(`${caught ? "CAUGHT" : "MISSED"} ${r.model}/${r.variant} -> ${r.violation?.invariant ?? "no violation"} (expected ${exp}, ${r.violation?.trace.length ?? 0} states)`);
     }
   }
   process.exit(ok ? 0 : 1);

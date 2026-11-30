@@ -157,7 +157,9 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     const target = await store.eraseTarget(cfg.author, slug);
     if (!target) return again(404, { error: "no-share" });
     if (fields.get("confirm") !== "1") return again(200, { confirm: { slug, title: target.title } });
-    if (!(await store.eraseShare(cfg.author, slug))) return again(404, { error: "no-share" });
+    const erased = await store.eraseShare(cfg.author, slug, signedIn.issuedAt);
+    if (erased === "stale-sign-in") return again(403, { error: "stale-sign-in" });
+    if (erased !== "erased") return again(404, { error: "no-share" });
     ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error("erase cleanup", e)));
     return redirect(`/?erased=${slug}`);
   }

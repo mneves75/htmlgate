@@ -250,7 +250,27 @@ describe("nobody else erases, and nothing else is erased", () => {
     expect(held(i, "FOREIGN00001", ["foreign-key"])).toEqual({ share: 1, versions: 1, trash: 0, objects: 1 });
     // Each layer holds on its own: the lookup and the erase both refuse another Author's Share.
     expect(await i.store.eraseTarget(AUTHOR, "FOREIGN00001")).toBeNull();
-    expect(await i.store.eraseShare(AUTHOR, "FOREIGN00001")).toBe(false);
+    expect(await i.store.eraseShare(AUTHOR, "FOREIGN00001", Date.now())).toBe("not-found");
     expect(held(i, "FOREIGN00001", ["foreign-key"])).toEqual({ share: 1, versions: 1, trash: 0, objects: 1 });
+  });
+
+  test("a sign-in from before revoke-all cannot erase a Share; a fresh sign-in after revoke-all can", async () => {
+    const i = await startInstance();
+    const slug = await publish(i, 2);
+    const keys = keysOf(i, slug);
+    const now = Date.now();
+    // Simulate revoke-all recording its revocation marker at now + 60_000 (after the current Access JWT's iat).
+    i.fake.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at").run(now + 60_000);
+
+    const stale = await erase(i, slug);
+    expect(stale.status).toBe(403);
+    expect(await stale.text()).toContain("revoked after you signed in");
+    expect(held(i, slug, keys)).toEqual({ share: 1, versions: 2, trash: 0, objects: 2 });
+    expect(await i.store.eraseShare(AUTHOR, slug, 0)).toBe("stale-sign-in");
+    expect(await i.store.eraseShare(AUTHOR, slug, now)).toBe("stale-sign-in");
+
+    // A sign-in issued after the revocation marker succeeds.
+    expect(await i.store.eraseShare(AUTHOR, slug, now + 60_001)).toBe("erased");
+    expect(held(i, slug, keys)).toEqual({ share: 0, versions: 0, trash: 2, objects: 2 });
   });
 });

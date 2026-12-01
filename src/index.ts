@@ -151,19 +151,39 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   if (path === "/erase") {
     if (!isAuthor || req.method !== "POST") return lost();
     const again = async (status: number, note: HomeNote) => {
-      const recent = await store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29));
+      if (status === 413 && await store.isSignInStale(signedIn.issuedAt)) {
+        const recent = await store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29));
+        return html(403, homePage(visitor, recent, { error: "stale-sign-in" }, recent.views));
+      }
+      const recent = prefetchedRecent ?? await store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29));
       return html(status, homePage(visitor, recent, note, recent.views));
     };
+    let prefetchedRecent: Awaited<ReturnType<Store["recentSharesWithViews"]>> | undefined;
     if (!sameOrigin(req, url)) return again(403, { error: "refused" });
-    if (signedIn.issuedAt <= 0 || (await store.isSignInStale(signedIn.issuedAt))) return again(403, { error: "stale-sign-in" });
+    if (signedIn.issuedAt <= 0) return again(403, { error: "stale-sign-in" });
     const form = await readCapped(req, MAX_FORM_BYTES);
     if (form === null) return again(413, { error: "too-large" });
     const fields = new URLSearchParams(form);
     const slug = shareSlug(fields.get("share") ?? "");
-    if (slug === null) return again(400, { error: "bad-share" });
-    const target = await store.eraseTarget(cfg.author, slug);
-    if (!target) return again(404, { error: "no-share" });
+    const sinceDay = dayFrom(Date.now(), -29);
+    if (slug === null) {
+      const check = await store.eraseStep1(cfg.author, "", signedIn.issuedAt, HOME_SHARES, sinceDay);
+      prefetchedRecent = check.recent;
+      if (check.stale) return again(403, { error: "stale-sign-in" });
+      return again(400, { error: "bad-share" });
+    }
+    if (fields.get("confirm") !== "1") {
+      const check = await store.eraseStep1(cfg.author, slug, signedIn.issuedAt, HOME_SHARES, sinceDay);
+      prefetchedRecent = check.recent;
+      if (check.stale) return again(403, { error: "stale-sign-in" });
+      const target = check.target;
+      if (!target) return again(404, { error: "no-share" });
     if (fields.get("confirm") !== "1") return again(200, { confirm: { slug, title: target.title } });
+    }
+    const pre = await store.erasePreflight(cfg.author, slug, signedIn.issuedAt);
+    if (pre.stale) return again(403, { error: "stale-sign-in" });
+    const target = pre.target;
+    if (!target) return again(404, { error: "no-share" });
     const erased = await store.eraseShare(cfg.author, slug, signedIn.issuedAt);
     if (erased === "stale-sign-in") return again(403, { error: "stale-sign-in" });
     if (erased !== "erased") return again(404, { error: "no-share" });

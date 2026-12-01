@@ -12,53 +12,18 @@ export class CliError extends Error {
   }
 }
 
+const EXIT_CODES: Record<string, number> = Object.assign(Object.create(null) as Record<string, number>, {
+  unauthorized: 2, invalid_token: 2, auth_required: 2,
+  forbidden: 3,
+  not_found: 4, version_not_found: 4, file_not_found: 4, file_unreadable: 4,
+  rate_limited: 5, quota_exceeded: 5,
+  html_too_large: 6, body_too_large: 6, site_too_large: 6, file_too_large: 6, title_too_long: 6, description_too_long: 6,
+  invalid_arg: 7, invalid_slug: 7, invalid_json: 7, invalid_token_id: 7, html_required: 7, title_required: 7,
+  metadata_only_on_patch: 7, ambiguous_upsert: 7, unsafe_path: 7, site_invalid: 7, invalid_expiry: 7,
+  network_error: 8, insecure_url: 8, https_required: 8, redirected: 8, bad_response: 8, server_error: 8, server_misconfigured: 8, internal_error: 8,
+  cancelled: 130,
+});
+
 export function exitCodeFor(code: string): number {
-  switch (code) {
-    case "unauthorized":
-    case "invalid_token":
-    case "auth_required":
-      return 2;
-    case "forbidden":
-      return 3;
-    case "not_found":
-    case "version_not_found":
-    case "file_not_found":
-    case "file_unreadable":
-      return 4;
-    case "rate_limited":
-    case "quota_exceeded":
-      return 5;
-    case "html_too_large":
-    case "body_too_large":
-    case "site_too_large":
-    case "file_too_large":
-    case "title_too_long":
-    case "description_too_long":
-      return 6;
-    case "invalid_arg":
-    case "invalid_slug":
-    case "invalid_json":
-    case "invalid_token_id":
-    case "html_required":
-    case "title_required":
-    case "metadata_only_on_patch":
-    case "ambiguous_upsert":
-    case "unsafe_path":
-    case "site_invalid":
-    case "invalid_expiry":
-      return 7;
-    case "network_error":
-    case "insecure_url":
-    case "https_required":
-    case "redirected":
-    case "bad_response":
-    case "server_error":
-    case "server_misconfigured":
-    case "internal_error":
-      return 8;
-    case "cancelled":
-      return 130;
-    default:
-      return 1;
-  }
+  return EXIT_CODES[code] ?? 1;
 }

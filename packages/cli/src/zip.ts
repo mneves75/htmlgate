@@ -17,14 +17,14 @@ const UTF8_NAMES = 0x0800;
 const MADE_BY_UNIX = (3 << 8) | 20;
 const REGULAR_FILE = (0o100644 << 16) >>> 0;
 const DOS_DATE_1980 = (0 << 9) | (1 << 5) | 1;
+const ENC = new TextEncoder();
 
 export function writeZip(files: ZipFile[]): Uint8Array {
-  const enc = new TextEncoder();
   const locals: Uint8Array[] = [];
   const centrals: Uint8Array[] = [];
   let offset = 0;
   for (const f of files) {
-    const name = enc.encode(f.path);
+    const name = ENC.encode(f.path);
     const deflated = deflateRawSync(f.data);
     const method = deflated.length < f.data.length ? 8 : 0;
     const body = method === 8 ? deflated : f.data;

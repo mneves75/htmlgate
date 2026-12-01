@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { CliError } from "./errors.js";
 
-export const TOKEN = /^hg_[A-Za-z0-9]{40}$/;
+const TOKEN = /^hg_[A-Za-z0-9]{40}$/;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const LOCK_WAIT_MS = 5_000;
 const LOCK_STALE_MS = 30_000;
@@ -120,7 +120,7 @@ function isOrigin(s: string): boolean {
   }
 }
 
-export interface Resolved {
+interface Resolved {
   api_url: string;
   instanceFrom: "HTMLGATE_URL" | ".htmlgate/config" | "credentials";
 }

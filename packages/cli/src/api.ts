@@ -4,6 +4,7 @@ import { userAgent } from "./useragent.js";
 
 const TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const DEC = new TextDecoder();
 const STATUS_CODES: Record<number, string> = { 401: "unauthorized", 403: "forbidden", 404: "not_found", 413: "html_too_large", 429: "rate_limited" };
 
 export interface Share {
@@ -26,13 +27,13 @@ export interface Fields {
   expires_at?: number | null;
 }
 
-export interface SharePage {
+interface SharePage {
   data: Share[];
   total: number;
   totalPages: number;
 }
 
-export interface Version {
+interface Version {
   n: number;
   kind: "page" | "site";
   size: number;
@@ -40,7 +41,7 @@ export interface Version {
   token: { id: string | null; name: string | null };
 }
 
-export interface Token {
+interface Token {
   id: string;
   name: string;
   created_at: number;
@@ -52,6 +53,7 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Obj = Record<string, unknown>;
 
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const isNonNegInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 const MAX_TIME_MS = 8.64e15;
 const isTime = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= MAX_TIME_MS;
@@ -113,37 +115,53 @@ async function readBounded(res: Response, origin: string): Promise<string> {
     throw new CliError("network_error", `${origin} stopped answering mid-response.`, { cause: e });
   }
   if (size > MAX_RESPONSE_BYTES) throw new CliError("bad_response", `${origin} sent more than ${MAX_RESPONSE_BYTES} bytes, which no API answer needs.`);
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return DEC.decode(Buffer.concat(chunks, size));
+}
+
+function metaQuery(qs: URLSearchParams, metadata?: Record<string, string>): string {
+  for (const [k, v] of Object.entries(metadata ?? {})) qs.append(`metadata.${k}`, v);
+  return qs.toString();
+}
+
+function httpError(status: number, parsed: unknown): CliError {
+  const err = isObj(parsed) && isObj(parsed.error) ? parsed.error : undefined;
+  let code = typeof err?.code === "string" ? err.code : (STATUS_CODES[status] ?? (status >= 500 ? "server_error" : "bad_response"));
+  if (status >= 500 && exitCodeFor(code) === 1) code = "server_error";
+  const message = typeof err?.message === "string" ? err.message : `HTTP ${status}`;
+  return new CliError(code, message, { details: { status } });
 }
 
 export class InstanceApi {
   constructor(private readonly origin: string, private readonly token: string) {}
 
+  private shareCall(method: Method, path: string, body?: unknown): Promise<Share> {
+    return this.call(method, path, body).then((v) => asShare(v, this.origin));
+  }
+
   publish(content: Content, fields: Fields & { title: string }): Promise<Share> {
-    return this.send("POST", "/api/shares", content, fields).then((v) => asShare(v, this.origin));
+    return this.send("POST", "/api/shares", content, fields);
   }
 
   getShare(slug: string): Promise<Share> {
-    return this.call("GET", `/api/shares/${safeSlugPath(slug)}`).then((v) => asShare(v, this.origin));
+    return this.shareCall("GET", `/api/shares/${safeSlugPath(slug)}`);
   }
 
   replace(slug: string, content: Content, fields: Fields): Promise<Share> {
-    return this.send("PUT", `/api/shares/${safeSlugPath(slug)}`, content, fields).then((v) => asShare(v, this.origin));
+    return this.send("PUT", `/api/shares/${safeSlugPath(slug)}`, content, fields);
   }
 
-  private send(method: "POST" | "PUT", path: string, content: Content, fields: Fields): Promise<unknown> {
-    if (content.kind === "page") return this.call(method, path, { html: content.html, ...fields });
+  private send(method: "POST" | "PUT", path: string, content: Content, fields: Fields): Promise<Share> {
+    if (content.kind === "page") return this.shareCall(method, path, { html: content.html, ...fields });
     const qs = new URLSearchParams();
     if (fields.title !== undefined) qs.set("title", fields.title);
     if (fields.description !== undefined) qs.set("description", fields.description);
-    for (const [k, v] of Object.entries(fields.metadata ?? {})) qs.set(`metadata.${k}`, v);
     if (fields.expires_at !== undefined) qs.set("expires_at", fields.expires_at === null ? "never" : String(fields.expires_at));
-    const query = qs.toString();
-    return this.call(method, query ? `${path}?${query}` : path, content.zip);
+    const query = metaQuery(qs, fields.metadata);
+    return this.shareCall(method, query ? `${path}?${query}` : path, content.zip);
   }
 
   patch(slug: string, body: Fields): Promise<Share> {
-    return this.call("PATCH", `/api/shares/${safeSlugPath(slug)}`, body).then((v) => asShare(v, this.origin));
+    return this.shareCall("PATCH", `/api/shares/${safeSlugPath(slug)}`, body);
   }
 
   async remove(slug: string): Promise<void> {
@@ -151,7 +169,7 @@ export class InstanceApi {
   }
 
   setPublic(slug: string, isPublic: boolean): Promise<Share> {
-    return this.call("POST", `/api/shares/${safeSlugPath(slug)}/visibility`, { public: isPublic }).then((v) => asShare(v, this.origin));
+    return this.shareCall("POST", `/api/shares/${safeSlugPath(slug)}/visibility`, { public: isPublic });
   }
 
   async listShares(q: { page?: number; pageSize?: number; metadata?: Record<string, string>; public?: boolean } = {}): Promise<SharePage> {
@@ -160,15 +178,11 @@ export class InstanceApi {
     if (q.pageSize) qs.set("pageSize", String(q.pageSize));
     qs.set("sortBy", "updated_at");
     if (q.public !== undefined) qs.set("public", String(q.public));
-    for (const [k, v] of Object.entries(q.metadata ?? {})) qs.append(`metadata.${k}`, v);
-    const body = await this.call("GET", `/api/shares?${qs}`);
-    if (!isObj(body) || !Array.isArray(body.data) || !isObj(body.pagination)
-      || typeof body.pagination.total_pages !== "number" || !Number.isSafeInteger(body.pagination.total_pages) || body.pagination.total_pages < 0) {
+    const body = await this.call("GET", `/api/shares?${metaQuery(qs, q.metadata)}`);
+    if (!isObj(body) || !Array.isArray(body.data) || !isObj(body.pagination) || !isNonNegInt(body.pagination.total_pages)) {
       throw badShape("a list of Shares");
     }
-    const total = typeof body.pagination.total === "number" && Number.isSafeInteger(body.pagination.total) && body.pagination.total >= 0
-      ? body.pagination.total
-      : body.data.length;
+    const total = isNonNegInt(body.pagination.total) ? body.pagination.total : body.data.length;
     return { data: body.data.map((v) => asShare(v, this.origin)), total, totalPages: body.pagination.total_pages };
   }
 
@@ -194,10 +208,9 @@ export class InstanceApi {
 
   private async call(method: Method, path: string, body?: unknown): Promise<unknown> {
     const zip = body instanceof Uint8Array ? body : undefined;
-    const url = this.origin + path;
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await fetch(this.origin + path, {
         method,
         ...(body !== undefined ? { body: zip ?? JSON.stringify(body) } : {}),
         redirect: "manual",
@@ -224,13 +237,7 @@ export class InstanceApi {
     } catch {
       parsed = undefined;
     }
-    if (res.status >= 400) {
-      const err = isObj(parsed) && isObj(parsed.error) ? parsed.error : undefined;
-      let code = typeof err?.code === "string" ? err.code : (STATUS_CODES[res.status] ?? (res.status >= 500 ? "server_error" : "bad_response"));
-      if (res.status >= 500 && exitCodeFor(code) === 1) code = "server_error";
-      const message = typeof err?.message === "string" ? err.message : `HTTP ${res.status}`;
-      throw new CliError(code, message, { details: { status: res.status } });
-    }
+    if (res.status >= 400) throw httpError(res.status, parsed);
     if (parsed === undefined) throw badShape("JSON");
     return parsed;
   }

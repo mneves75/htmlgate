@@ -50,6 +50,8 @@ export interface Expiry {
 
 export type Body = { body: string; kind: "page"; files: null } | { body: Uint8Array; kind: "site"; files: string };
 
+type RecentShareRow = { slug: string; title: string; public: number; latest_version: number; updated_at: number; changed_by_name: string | null; total: number; public_total: number; views_total: number; views_recent: number };
+
 const SHARE_COLUMNS = `d.slug, d.author, d.title, d.description, d.tags, d.public, d.latest_version,
   d.created_at, d.updated_at, d.changed_by, t.name AS changed_by_name, d.changed_at, d.expires_at`;
 const SHARE_RETURNING = `slug, author, title, description, tags, public, latest_version,
@@ -81,6 +83,7 @@ export const CLEANUP_BATCH = 50;
 export type Written = "written" | "full" | "gone";
 
 export class Store {
+  private knownLegacy?: boolean;
   constructor(private db: D1Database, private bodies: R2Bucket) {}
 
   private async putBody(slug: string, b: Body, cost: number, limit: number): Promise<string | null> {
@@ -412,7 +415,7 @@ export class Store {
   async eraseShare(author: string, slug: string, signedInAt: number): Promise<"erased" | "not-found" | "stale-sign-in"> {
     if (signedInAt <= 0) return "stale-sign-in";
     const own = `SELECT slug FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`;
-    const legacy = await this.hasLegacyD1BodiesTable();
+    const legacy = this.knownLegacy ?? await this.hasLegacyD1BodiesTable();
     const results = await this.db.batch([
       this.db.prepare(`INSERT INTO trash (body_key, size, due_at, nonce) SELECT body_key, MAX(size, ${VERSION_FLOOR}), ${CLOCK}, ${TRASH_NONCE} FROM versions WHERE slug IN (${own})
         ON CONFLICT (body_key) DO UPDATE SET due_at = excluded.due_at, size = MAX(trash.size, excluded.size), nonce = excluded.nonce`).bind(slug, author, signedInAt),
@@ -437,7 +440,34 @@ export class Store {
     return { title: rows[0]!.title, keys: rows.flatMap((r) => (r.body_key === null ? [] : [r.body_key])) };
   }
 
+  async eraseStep1(author: string, slug: string, signedInAt: number, limit: number, sinceDay: string) {
+    const results = await this.db.batch([
+      this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt),
+      this.db.prepare("SELECT title FROM shares WHERE slug = ? AND author = ?").bind(slug, author),
+      this.recentSharesStatement(author, limit, sinceDay),
+    ]);
+    const stale = (results[0]?.results?.length ?? 0) > 0;
+    const title = (results[1]?.results[0] as { title: string } | undefined)?.title;
+    const recent = this.parseRecentShares((results[2]?.results ?? []) as RecentShareRow[]);
+    return { stale, target: title !== undefined ? { title } : null, recent };
+  }
+
+  async erasePreflight(author: string, slug: string, signedInAt: number) {
+    const results = await this.db.batch([
+      this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt),
+      this.db.prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'versions_d1_legacy'"),
+      this.db.prepare("SELECT d.title, v.body_key FROM shares d LEFT JOIN versions v ON v.slug = d.slug WHERE d.slug = ? AND d.author = ?").bind(slug, author),
+    ]);
+    const stale = (results[0]?.results?.length ?? 0) > 0;
+    const legacy = (results[1]?.results?.length ?? 0) > 0;
+    this.knownLegacy = legacy;
+    const rows = (results[2]?.results ?? []) as { title: string; body_key: string | null }[];
+    const target = rows.length === 0 ? null : { title: rows[0]!.title, keys: rows.flatMap((r) => (r.body_key === null ? [] : [r.body_key])) };
+    return { stale, target };
+  }
+
   async eraseBodies(slug: string, keys: string[]): Promise<void> {
+    const known = new Set(keys);
     const found = new Map<string, number>(keys.map((k) => [k, VERSION_FLOOR]));
     let cursor: string | undefined;
     do {
@@ -445,21 +475,28 @@ export class Store {
       for (const o of page.objects) found.set(o.key, Math.max(o.size, VERSION_FLOOR));
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
-    const all = [...found];
+    // Keys already in `versions` were ledgered in `trash` atomically by `eraseShare`; only untracked R2 keys need inserting.
+    const extra = [...found].filter(([k]) => !known.has(k));
     // Two bound parameters a row: half a cleanup batch keeps one statement within D1's 100.
-    for (let i = 0; i < all.length; i += CLEANUP_BATCH / 2) {
-      const chunk = all.slice(i, i + CLEANUP_BATCH / 2);
+    for (let i = 0; i < extra.length; i += CLEANUP_BATCH / 2) {
+      const chunk = extra.slice(i, i + CLEANUP_BATCH / 2);
       await this.db.prepare(`INSERT INTO trash (body_key, size, due_at, nonce) VALUES ${chunk.map(() => `(?, ?, ${CLOCK}, ${TRASH_NONCE})`).join(", ")}
         ON CONFLICT (body_key) DO NOTHING`).bind(...chunk.flat()).run();
     }
-    const names = all.map(([k]) => k);
+    const names = [...found.keys()];
     // R2 deletes at most 1,000 keys a call.
     for (let i = 0; i < names.length; i += 1000) await this.bodies.delete(names.slice(i, i + 1000));
+    const sweepDelete = this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug);
+    if (names.length === 0) {
+      await sweepDelete.run();
+      return;
+    }
     for (let i = 0; i < names.length; i += CLEANUP_BATCH) {
       const chunk = names.slice(i, i + CLEANUP_BATCH);
-      await this.db.prepare(`DELETE FROM trash WHERE body_key IN (${chunk.map(() => "?").join(", ")})`).bind(...chunk).run();
+      const delTrash = this.db.prepare(`DELETE FROM trash WHERE body_key IN (${chunk.map(() => "?").join(", ")})`).bind(...chunk);
+      if (i + CLEANUP_BATCH >= names.length) await this.db.batch([delTrash, sweepDelete]);
+      else await delTrash.run();
     }
-    await this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug).run();
   }
 
   async drainEraseSweeps(): Promise<number> {
@@ -518,8 +555,8 @@ export class Store {
     return { total, publicTotal, shares };
   }
 
-  async recentSharesWithViews(author: string, limit: number, sinceDay: string) {
-    const rows = await this.db
+  private recentSharesStatement(author: string, limit: number, sinceDay: string) {
+    return this.db
       .prepare(`WITH top AS (
           SELECT d.slug, d.title, d.public, d.latest_version, d.updated_at, t.name AS changed_by_name
           FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
@@ -531,19 +568,26 @@ export class Store {
           COALESCE((SELECT SUM(views) FROM share_views WHERE slug = top.slug), 0) AS views_total,
           COALESCE((SELECT SUM(views) FROM share_views WHERE slug = top.slug AND day >= ?3), 0) AS views_recent
         FROM top`)
-      .bind(author, limit, sinceDay)
-      .all<{ slug: string; title: string; public: number; latest_version: number; updated_at: number; changed_by_name: string | null; total: number; public_total: number; views_total: number; views_recent: number }>();
-    const first = rows.results[0];
+      .bind(author, limit, sinceDay);
+  }
+
+  private parseRecentShares(rows: RecentShareRow[]) {
+    const first = rows[0];
     const views = new Map<string, { total: number; recent: number }>();
-    for (const r of rows.results) {
+    for (const r of rows) {
       if (r.views_total > 0 || r.views_recent > 0) views.set(r.slug, { total: r.views_total, recent: r.views_recent });
     }
     return {
       total: first?.total ?? 0,
       publicTotal: first?.public_total ?? 0,
-      shares: rows.results.map(({ total: _t, public_total: _p, views_total: _vt, views_recent: _vr, ...d }) => d),
+      shares: rows.map(({ total: _t, public_total: _p, views_total: _vt, views_recent: _vr, ...d }) => d),
       views,
     };
+  }
+
+  async recentSharesWithViews(author: string, limit: number, sinceDay: string) {
+    const rows = await this.recentSharesStatement(author, limit, sinceDay).all<RecentShareRow>();
+    return this.parseRecentShares(rows.results);
   }
 
   async versions(author: string, slug: string) {

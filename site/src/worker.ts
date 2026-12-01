@@ -17,13 +17,24 @@ const HEADERS: Record<string, string> = {
   "cache-control": "public, max-age=300",
 };
 
+const HEADER_ENTRIES = Object.entries(HEADERS);
+
+let cachedSiteOrigin: string | undefined;
+let cachedSite: URL | undefined;
+function siteUrl(origin: string): URL {
+  if (cachedSite !== undefined && cachedSiteOrigin === origin) return cachedSite;
+  cachedSite = new URL(origin);
+  cachedSiteOrigin = origin;
+  return cachedSite;
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     if (req.method !== "GET" && req.method !== "HEAD") {
       return withHeaders(new Response("Method not allowed\n", { status: 405, headers: { allow: "GET, HEAD", "content-type": "text/plain; charset=utf-8" } }));
     }
     const url = new URL(req.url);
-    const site = new URL(env.SITE_ORIGIN);
+    const site = siteUrl(env.SITE_ORIGIN);
     if (url.hostname === `www.${site.hostname}`) {
       const to = new URL(site.origin);
       to.pathname = url.pathname;
@@ -65,6 +76,6 @@ function redirect(location: string, status: 301 | 302): Response {
 
 function withHeaders(res: Response): Response {
   const out = new Response(res.body, res);
-  for (const [k, v] of Object.entries(HEADERS)) out.headers.set(k, v);
+  for (const [k, v] of HEADER_ENTRIES) out.headers.set(k, v);
   return out;
 }

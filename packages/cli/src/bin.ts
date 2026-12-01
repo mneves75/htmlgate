@@ -66,22 +66,16 @@ const cell = (s: string) => s.replace(/[\t\n]/g, " ");
 const safeJson = (v: unknown) =>
   JSON.stringify(v).replace(/[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
-function emit(payload: unknown, text: () => string): void {
-  process.stdout.write(redact(json ? safeJson(payload) + "\n" : printable(text())));
+function emit(payload: unknown, text: () => string, stream: NodeJS.WriteStream = process.stdout): void {
+  stream.write(redact(json ? safeJson(payload) + "\n" : printable(text())));
 }
 
 function die(err: unknown): never {
-  const e = err instanceof CliError ? err : new CliError("unknown", (err as Error)?.message ?? String(err));
-  if (json) {
-    const body: Record<string, unknown> = { code: e.code, message: e.message };
-    if (e.hint) body.hint = e.hint;
-    if (e.details) body.details = e.details;
-    process.stderr.write(redact(safeJson({ error: body })) + "\n");
-  } else {
-    let out = `error: ${cell(e.message)}  [${cell(e.code)}]\n`;
-    if (e.hint) out += `hint:  ${cell(e.hint)}\n`;
-    process.stderr.write(redact(printable(out)));
-  }
+  const e = err instanceof CliError ? err : new CliError("unknown", err instanceof Error ? err.message : String(err));
+  const body: Record<string, unknown> = { code: e.code, message: e.message };
+  if (e.hint) body.hint = e.hint;
+  if (e.details) body.details = e.details;
+  emit({ error: body }, () => `error: ${cell(e.message)}  [${cell(e.code)}]\n` + (e.hint ? `hint:  ${cell(e.hint)}\n` : ""), process.stderr);
   process.exit(exitCodeFor(e.code));
 }
 
@@ -102,6 +96,7 @@ const OPTIONS = {
 } as const satisfies Record<string, ParseArgsConfig["options"]>;
 
 type Command = keyof typeof OPTIONS;
+type Values = Record<string, string | boolean | string[] | undefined>;
 const isCommand = (s: string | undefined): s is Command => s !== undefined && Object.hasOwn(OPTIONS, s);
 
 function parse(argv: string[]) {
@@ -120,7 +115,7 @@ function parse(argv: string[]) {
   const output = parsed.values.output;
   if (output !== undefined && output !== "json" && output !== "text") throw new CliError("invalid_arg", "--output is text or json.");
   if (output !== undefined) json = output === "json";
-  return { cmd: name, args: parsed.positionals.slice(1), values: parsed.values as Record<string, string | boolean | string[] | undefined> };
+  return { cmd: name, args: parsed.positionals.slice(1), values: parsed.values as Values };
 }
 
 function arg(args: string[], i: number, what: string): string {
@@ -129,17 +124,18 @@ function arg(args: string[], i: number, what: string): string {
   return v;
 }
 
+const shareSlug = (args: string[]) => arg(args, 0, "the Share's slug");
+
 function maxArgs(args: string[], max: number): void {
   if (args.length > max) throw new CliError("invalid_arg", `Unexpected argument "${args[max]}".`, { hint: "Run `htmlgate --help`." });
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
-const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
+const list = (v: unknown) => (Array.isArray(v) ? v : []);
 const defaultTitle = (file: string) => basename(file, extname(file)) || "untitled";
-const brief = (d: Share) => ({ slug: d.slug, url: d.url, public: d.public });
 const minute = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 const expiresText = (at: number | null | undefined) => (typeof at === "number" ? minute(at) + " UTC" : "never");
-const expiresOf = (v: Record<string, unknown>): { expires_at?: number | null } =>
+const expiresOf = (v: Values): { expires_at?: number | null } =>
   typeof v.expires === "string" ? { expires_at: parseExpires(v.expires, Date.now()) } : {};
 
 async function connect(p: Paths): Promise<InstanceApi> {
@@ -151,7 +147,7 @@ async function signedIn(p: Paths) {
   return { ...c, api: new InstanceApi(c.api_url, c.token) };
 }
 
-async function login(p: Paths, args: string[], values: Record<string, unknown>) {
+async function login(p: Paths, args: string[], values: Values) {
   maxArgs(args, 1);
   const envUrl = process.env.HTMLGATE_URL?.trim();
   const envToken = process.env.HTMLGATE_TOKEN?.trim();
@@ -176,7 +172,7 @@ async function login(p: Paths, args: string[], values: Record<string, unknown>) 
   emit({ api_url: origin, saved: p.store }, () => `Signed in to ${origin}. The token is in ${p.store}.\n`);
 }
 
-async function publish(p: Paths, args: string[], v: Record<string, unknown>) {
+async function publish(p: Paths, args: string[], v: Values) {
   maxArgs(args, 1);
   const file = arg(args, 0, "the HTML file, .zip or folder to publish");
   const slug = str(v.slug);
@@ -185,11 +181,10 @@ async function publish(p: Paths, args: string[], v: Record<string, unknown>) {
   const hasMeta = Object.keys(metadata).length > 0;
   if (slug && v.upsert) throw new CliError("invalid_arg", "--slug and --upsert are mutually exclusive.", { hint: "--slug names the Share; --upsert finds it by --metadata." });
   if (v.upsert && !hasMeta) throw new CliError("invalid_arg", "--upsert needs at least one --metadata key=value to match on.");
-  const expiry = expiresOf(v);
-  const { filePath, content } = await loadPublishable(file);
-  const title = str(v.title)?.trim() || defaultTitle(filePath);
+  const given = str(v.title)?.trim();
   const description = str(v.description);
-  const created: Fields & { title: string } = { title, ...(description ? { description } : {}), ...(hasMeta ? { metadata } : {}), ...expiry };
+  const fields: Fields = { ...(given ? { title: given } : {}), ...(description ? { description } : {}), ...expiresOf(v) };
+  const { filePath, content } = await loadPublishable(file);
   const api = await connect(p);
 
   let target = slug;
@@ -204,16 +199,16 @@ async function publish(p: Paths, args: string[], v: Record<string, unknown>) {
     target = found.data[0]?.slug;
     matched = target !== undefined;
   }
-  const given = str(v.title)?.trim();
-  const fields: Fields = { ...(given ? { title: given } : {}), ...(description ? { description } : {}), ...expiry };
-  const d = target ? await api.replace(target, content, matched ? fields : { ...fields, ...(hasMeta ? { metadata } : {}) }) : await api.publish(content, created);
+  const d = target
+    ? await api.replace(target, content, matched ? fields : { ...fields, ...(hasMeta ? { metadata } : {}) })
+    : await api.publish(content, { ...fields, title: given || defaultTitle(filePath), ...(hasMeta ? { metadata } : {}) });
   emit({ url: d.url, slug: d.slug, kind: content.kind, expires_at: d.expires_at, ...(matched !== undefined ? { matched } : {}) },
     () => cell(d.url) + "\n" + (process.stdout.isTTY ? `expires: ${expiresText(d.expires_at)}\n` : ""));
 }
 
-async function update(p: Paths, args: string[], v: Record<string, unknown>) {
+async function update(p: Paths, args: string[], v: Values) {
   maxArgs(args, 1);
-  const slug = arg(args, 0, "the Share's slug");
+  const slug = shareSlug(args);
   const meta = list(v.metadata);
   if (meta.length && v["clear-metadata"]) throw new CliError("invalid_arg", "--metadata and --clear-metadata are mutually exclusive.");
   const metadata = v["clear-metadata"] ? {} : meta.length ? parseMetadata(meta) : undefined;
@@ -239,7 +234,14 @@ const MAX_LIST_PAGES = 500;
 // trying to exhaust memory rather than answering.
 const MAX_LIST_CHARS = 64 * 1024 * 1024;
 
-async function listShares(p: Paths, args: string[], v: Record<string, unknown>) {
+type ShareListRow = Pick<Share, "slug" | "title" | "url" | "public" | "metadata"> & { updated_at: string; expires_at: string | null };
+
+const shareRow = (d: Share): ShareListRow => ({
+  slug: d.slug, title: d.title, url: d.url, public: d.public, updated_at: new Date(d.updated_at).toISOString(), metadata: d.metadata ?? {},
+  expires_at: typeof d.expires_at === "number" ? new Date(d.expires_at).toISOString() : null,
+});
+
+async function listShares(p: Paths, args: string[], v: Values) {
   maxArgs(args, 0);
   if (v.public && v.gated) throw new CliError("invalid_arg", "--public and --gated are mutually exclusive.");
   const limitRaw = str(v.limit);
@@ -247,17 +249,14 @@ async function listShares(p: Paths, args: string[], v: Record<string, unknown>) 
   const limit = limitRaw === undefined ? Infinity : Number(limitRaw);
   const metadata = parseMetadata(list(v.metadata));
   const api = await connect(p);
-  const out: (Pick<Share, "slug" | "title" | "url" | "public" | "metadata"> & { updated_at: string; expires_at: string | null })[] = [];
+  const out: ShareListRow[] = [];
   let chars = 0;
   const pageSize = Number.isFinite(limit) ? Math.min(200, limit) : 200;
   for (let page = 1; out.length < limit; page++) {
     if (page > MAX_LIST_PAGES) throw new CliError("bad_response", `The Instance kept returning pages past ${MAX_LIST_PAGES}.`);
     const res = await api.listShares({ page, pageSize, metadata, ...(v.public ? { public: true } : v.gated ? { public: false } : {}) });
     for (const d of res.data.slice(0, limit - out.length)) {
-      const row = {
-        slug: d.slug, title: d.title, url: d.url, public: d.public, updated_at: new Date(d.updated_at).toISOString(), metadata: d.metadata ?? {},
-        expires_at: typeof d.expires_at === "number" ? new Date(d.expires_at).toISOString() : null,
-      };
+      const row = shareRow(d);
       chars += JSON.stringify(row).length;
       if (chars > MAX_LIST_CHARS) throw new CliError("bad_response", `The Instance's list ran past ${MAX_LIST_CHARS} characters, which no real list needs.`);
       out.push(row);
@@ -336,12 +335,12 @@ async function main(): Promise<void> {
       return listShares(p, args, values);
     case "url": {
       maxArgs(args, 1);
-      const d = await (await connect(p)).getShare(arg(args, 0, "the Share's slug"));
+      const d = await (await connect(p)).getShare(shareSlug(args));
       return emit({ url: d.url, slug: d.slug }, () => cell(d.url) + "\n");
     }
     case "delete": {
       maxArgs(args, 1);
-      const slug = arg(args, 0, "the Share's slug");
+      const slug = shareSlug(args);
       await (await connect(p)).remove(slug);
       return emit({ deleted: true, slug }, () => `deleted ${slug}\n`);
     }
@@ -349,14 +348,14 @@ async function main(): Promise<void> {
     case "gate": {
       maxArgs(args, 1);
       const api = await connect(p);
-      const slug = arg(args, 0, "the Share's slug");
+      const slug = shareSlug(args);
       if (cmd === "public" && !json && process.stdin.isTTY && process.stderr.isTTY) process.stderr.write(PUBLIC_SCOPE + "\n");
       const d = await api.setPublic(slug, cmd === "public");
-      return emit(brief(d), () => `${d.public ? "public" : "gated"}: ${cell(d.url)}\n`);
+      return emit({ slug: d.slug, url: d.url, public: d.public }, () => `${d.public ? "public" : "gated"}: ${cell(d.url)}\n`);
     }
     case "versions": {
       maxArgs(args, 1);
-      const all = await (await connect(p)).versions(arg(args, 0, "the Share's slug"));
+      const all = await (await connect(p)).versions(shareSlug(args));
       return emit(all, () => table(all.map((x) => [`v${x.n}`, x.kind, `${x.size} B`, minute(x.created_at), x.token.name ?? "-"]), ["VERSION", "KIND", "SIZE", "CREATED", "TOKEN"]));
     }
     case "tokens":

@@ -6,8 +6,9 @@ import { SITE_LIMITS, writeZip, type ZipFile } from "./zip.js";
 
 export type Content = { kind: "page"; html: string } | { kind: "site"; zip: Uint8Array };
 
-export const MAX_HTML_BYTES = 2 * 1024 * 1024;
+const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_KEYS = 10;
+const DEC = new TextDecoder();
 
 // macOS sys/fcntl.h (11+): fail open if any path component is a symlink; not exported by Node.
 const O_NOFOLLOW_ANY = 0x20000000;
@@ -61,7 +62,7 @@ export async function loadPublishable(file: string): Promise<{ filePath: string;
   const read = await readReal(filePath, file, cap, isZip ? "a site's zip" : "a Share", true);
   if (read === "folder") return { filePath, content: { kind: "site", zip: await zipFolder(filePath, file) } };
   if (isZip) return { filePath, content: { kind: "site", zip: new Uint8Array(read) } };
-  return { filePath, content: { kind: "page", html: new TextDecoder().decode(read) } };
+  return { filePath, content: { kind: "page", html: DEC.decode(read) } };
 }
 
 async function readReal(filePath: string, shown: string, cap: number, what: string, folders: boolean): Promise<Uint8Array | "folder"> {

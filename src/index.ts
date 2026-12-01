@@ -7,7 +7,7 @@ import { bytes, contentTypeFor, copyResponse, fail, readCapped, readStreamText, 
 import { POSITIVE, SLUG, newToken, randomHex, sha256Hex } from "./ids";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { SHARE_SANDBOX, HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeNote, type PageResult, type Visitor } from "./pages";
-import { CLEANUP_BATCH, Store } from "./store";
+import { CLEANUP_BATCH, ERASE_SWEEP_BATCH, Store } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "./ticket";
 import { decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
 
@@ -57,7 +57,7 @@ export default {
     const store = new Store(env.DB, env.BODIES);
     const steps: [string, () => Promise<void>][] = [
       ["expire", () => drain(() => store.expire(Date.now()), 3)],
-      ["erase-sweeps", () => drain(() => store.drainEraseSweeps(), 2)],
+      ["erase-sweeps", () => drain(() => store.drainEraseSweeps(), 2, ERASE_SWEEP_BATCH)],
       ["trash", () => drain(() => store.emptyTrash(), 8)],
     ];
     const failures: unknown[] = [];
@@ -73,9 +73,9 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-async function drain(step: () => Promise<number>, rounds: number): Promise<void> {
+async function drain(step: () => Promise<number>, rounds: number, batchSize = CLEANUP_BATCH): Promise<void> {
   for (let i = 0; i < rounds; i++) {
-    if ((await step()) < CLEANUP_BATCH) return;
+    if ((await step()) < batchSize) return;
   }
 }
 

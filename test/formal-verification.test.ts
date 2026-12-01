@@ -8,6 +8,7 @@ import {
   runFormalVerification,
 } from "../formal/verify";
 import { fakeEnv } from "./fake-env";
+import worker from "../src/index";
 import { Store } from "../src/store";
 import {
   abortZipBatch,
@@ -257,6 +258,19 @@ describe("formal state-machine verification via everystate TLA+ (8 models)", () 
     expect(remaining).toHaveLength(1);
     expect(remaining[0]!.slug).toBe("S1");
     expect(remaining[0]!.due_at).toBeGreaterThan(now + 200_000);
+  });
+
+  test("scheduled() drains two full erase-sweep batches (up to 20 slugs) per hourly run", async () => {
+    const env = fakeEnv();
+    const now = Date.now();
+    for (let i = 0; i < 12; i++) {
+      const slug = `SWEEP${String(i).padStart(7, "0")}`;
+      await env.bucket.put(`bodies/${slug}/k1`, "v");
+      env.sqlite.prepare("INSERT INTO erase_sweeps (slug, due_at) VALUES (?, ?)").run(slug, now - 1000 + i);
+    }
+    await worker.scheduled({} as ScheduledController, { DB: env.db, BODIES: env.bucket } as never);
+    expect(env.rows("SELECT slug FROM erase_sweeps")).toHaveLength(0);
+    expect(env.objects.size).toBe(0);
   });
 });
 

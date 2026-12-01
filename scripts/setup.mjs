@@ -418,6 +418,7 @@ export function checkDomain(inst, cf) {
 export function isGateRedirect(status, location, { teamUrl, aud, host }) {
   if (status !== 302 || !location || !URL.canParse(location)) return false;
   const to = new URL(location);
+  if (to.username || to.password) return false;
   if (to.origin !== teamUrl) return false;
   if (to.searchParams.get("kid") !== aud) return false;
   return to.pathname === `/cdn-cgi/access/login/${host}`;

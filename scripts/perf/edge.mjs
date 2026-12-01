@@ -31,18 +31,18 @@ export function args(argv) {
 
 export function parseBase(v) {
   const parts = v.split("|");
-  if (parts.length > 2) throw new Error(`--base takes at most one |<worker>=<version-id> pin, not ${v}`);
+  if (parts.length > 2) throw new Error("--base takes at most one |<worker>=<version-id> pin");
   const [rawUrl, pin] = parts;
   let u;
-  try { u = new URL(rawUrl); } catch { throw new Error(`--base is not a URL: ${rawUrl}`); }
+  try { u = new URL(rawUrl); } catch { throw new Error("--base is not a valid URL"); }
   if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK.has(u.hostname))) {
-    throw new Error(`--base requires https or loopback http, not ${rawUrl}`);
+    throw new Error("--base requires https or loopback http");
   }
-  if (u.username || u.password || u.search || u.hash) throw new Error(`--base cannot carry credentials, query or fragment: ${rawUrl}`);
+  if (u.username || u.password || u.search || u.hash) throw new Error("--base cannot carry credentials, query or fragment");
   const out = { url: rawUrl.replace(/\/$/, ""), override: undefined };
   if (pin === undefined) return out;
   const m = /^([a-z0-9-]+)=([0-9a-f-]{36})$/.exec(pin);
-  if (!m) throw new Error(`a Version pin is <worker>=<version-id>, not ${pin}`);
+  if (!m) throw new Error("a Version pin must match <worker>=<version-id>");
   out.override = `${m[1]}="${m[2]}"`;
   return out;
 }

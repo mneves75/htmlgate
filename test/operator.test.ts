@@ -210,6 +210,7 @@ describe("the gate check", () => {
   test.each([
     ["another application", 302, login(team, "aud2")],
     ["a look-alike team origin", 302, login("https://team.cloudflareaccess.com.evil.example", "aud1")],
+    ["embedded userinfo credentials", 302, login("https://user:pass@team.cloudflareaccess.com", "aud1")],
     ["another hostname's sign-in", 302, login(team, "aud1", "other.example.com")],
     ["no redirect", 200, login(team, "aud1")],
     ["no location", 302, null],
@@ -660,11 +661,23 @@ describe("strict operator CLI flag and response validation", () => {
     expect(() => parseTokenArgs(["revoke", "0123456789ab", "extra"])).toThrow(/Unexpected argument/);
   });
 
-  test("edge benchmark args refuse non-finite/negative --gap and cleartext remote --base", () => {
+  test("edge benchmark args refuse non-finite/negative --gap and cleartext remote --base without leaking rejected URLs", () => {
     expect(parseEdgeBase("https://htmlgate.com/").url).toBe("https://htmlgate.com");
     expect(parseEdgeBase("http://127.0.0.1:8787").url).toBe("http://127.0.0.1:8787");
     expect(() => parseEdgeBase("http://htmlgate.com")).toThrow(/https or loopback/);
     expect(() => parseEdgeBase("https://htmlgate.com|a=1|b=2")).toThrow(/at most one/);
+    for (const secretUrl of [
+      "https://user:SECRET_MARKER_1@htmlgate.com/",
+      "https://htmlgate.com/?token=SECRET_MARKER_2",
+      "https://htmlgate.com/#SECRET_MARKER_3",
+      "http://htmlgate.com/SECRET_MARKER_4",
+      "not a url SECRET_MARKER_5",
+    ]) {
+      let msg = "";
+      try { parseEdgeBase(secretUrl); } catch (e) { msg = String(e); }
+      expect(msg).not.toBe("");
+      expect(msg).not.toContain("SECRET_MARKER");
+    }
     expect(() => parseEdgeArgs(["--base", "https://htmlgate.com", "--paths", "/", "--gap", "abc"])).toThrow(/non-negative/);
     expect(() => parseEdgeArgs(["--base", "https://htmlgate.com", "--paths", "/", "--gap", "-1"])).toThrow(/non-negative/);
   });

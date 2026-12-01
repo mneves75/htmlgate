@@ -99,7 +99,7 @@ jobs:
         if: ${{ inputs.mode == 'candidate' }}
         run: |
           set -o pipefail
-          (pnpm typecheck && pnpm exec vitest run --exclude test/cli-release-tags.test.ts) 2>&1 | tee .scratch/ci-evidence/check.log
+          (pnpm typecheck && pnpm exec vitest run --exclude test/cli-release-tags.test.ts && pnpm exec vitest run test/cli-release-tags.test.ts -t "current formula archive|release validation tag policy") 2>&1 | tee .scratch/ci-evidence/check.log
       - name: Confirm restoration and rebuild the CLI
         if: ${{ !cancelled() }}
         run: |

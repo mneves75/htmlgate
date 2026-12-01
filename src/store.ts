@@ -9,6 +9,7 @@ import { decodeEntry, entryStream, listIndex, type SiteEntry } from "./zip";
 import { decideEraseShareOutcome } from "./state-machines";
 
 export const KEEP_VERSIONS = 20;
+export const ERASE_SWEEP_BATCH = 10;
 
 export interface TokenRow {
   id: string;
@@ -513,7 +514,7 @@ export class Store {
 
   async drainEraseSweeps(): Promise<number> {
     const due = (await this.db
-      .prepare(`SELECT slug FROM erase_sweeps WHERE due_at <= ${CLOCK} ORDER BY due_at LIMIT 10`)
+      .prepare(`SELECT slug FROM erase_sweeps WHERE due_at <= ${CLOCK} ORDER BY due_at LIMIT ${ERASE_SWEEP_BATCH}`)
       .all<{ slug: string }>()).results;
     let done = 0;
     let firstErr: unknown;

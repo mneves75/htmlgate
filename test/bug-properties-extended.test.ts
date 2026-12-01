@@ -818,6 +818,7 @@ describe("extended property tests for historical htmlgate bug classes", () => {
       [302, `${teamUrl}/cdn-cgi/access/login/${host}?kid=wrong`],
       [302, `${teamUrl}/cdn-cgi/access/login/${host}#kid=${aud}`],
       [302, `${teamUrl}/cdn-cgi/access/login/other.example.com?kid=${aud}`],
+      [302, `https://user:pass@team.cloudflareaccess.com/cdn-cgi/access/login/${host}?kid=${aud}`],
       [302, `${teamUrl}/cdn-cgi/access/login/${host}/extra?kid=${aud}`],
       [302, `${teamUrl}/cdn-cgi/access/login/${host}.evil?kid=${aud}`],
     ];

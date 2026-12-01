@@ -309,6 +309,8 @@ const MUTATIONS = [
   ["the CLI list keeps rows without a total cap", "packages/cli/src/bin.ts", "if (chars > MAX_LIST_CHARS) throw", "if (false) throw", "test/cli-safety.test.ts"],
   ["the CLI accepts nested Share metadata", "packages/cli/src/api.ts", "if (v.metadata !== undefined && (!isObj(v.metadata) || Object.values(v.metadata).some((x) => typeof x !== \"string\"))) throw badShape(\"a Share\");", "", "test/cli-safety.test.ts"],
   ["dueNow skips refreshing the trash CAS nonce", "src/store.ts", "VALUES (?, ?, ${CLOCK}, ${TRASH_NONCE}) ON CONFLICT (body_key) DO UPDATE SET due_at = CASE WHEN trash.due_at <= excluded.due_at THEN MAX(trash.due_at + 1, excluded.due_at) ELSE excluded.due_at END, size = MAX(trash.size, excluded.size), nonce = excluded.nonce", "VALUES (?, ?, ${CLOCK}, ${TRASH_NONCE}) ON CONFLICT (body_key) DO UPDATE SET due_at = excluded.due_at, size = MAX(trash.size, excluded.size)", "test/formal-verification.test.ts"],
+  ["setup gate redirect check accepts embedded userinfo", "scripts/setup.mjs", "  if (to.username || to.password) return false;\n", "", "test/operator.test.ts"],
+  ["edge benchmark leaks rejected credential URLs in error messages", "scripts/perf/edge.mjs", 'if (u.username || u.password || u.search || u.hash) throw new Error("--base cannot carry credentials, query or fragment");', 'if (u.username || u.password || u.search || u.hash) throw new Error(`--base cannot carry credentials, query or fragment: ${rawUrl}`);', "test/operator.test.ts"],
 ];
 
 function parseShard(argv) {

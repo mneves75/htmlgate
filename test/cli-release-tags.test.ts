@@ -44,11 +44,13 @@ describe("release validation tag policy", () => {
   test("release checkout fetches full history and tags together", () => {
     const workflow = readFileSync(".github/workflows/release-validation.yml", "utf8");
     const checkouts = workflow.split(/^      - /m).filter((step) => /^uses: actions\/checkout@/m.test(step));
-    expect(checkouts).toHaveLength(1);
-    const settings = checkouts[0]!.match(/^        with:\n((?:          .*\n)+)/m)?.[1];
-    expect(settings).toMatch(/^          fetch-depth: 0$/m);
-    expect(settings).toMatch(/^          fetch-tags: true$/m);
-    expect(settings).toMatch(/^          persist-credentials: false$/m);
+    expect(checkouts.length).toBeGreaterThanOrEqual(1);
+    for (const checkout of checkouts) {
+      const settings = checkout.match(/^        with:\n((?:          .*\n)+)/m)?.[1];
+      expect(settings).toMatch(/^          fetch-depth: 0$/m);
+      expect(settings).toMatch(/^          fetch-tags: true$/m);
+      expect(settings).toMatch(/^          persist-credentials: false$/m);
+    }
   });
 });
 

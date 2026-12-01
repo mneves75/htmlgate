@@ -172,3 +172,15 @@ test.each([
   expect(r.files.size).toBe(0);
   expect(r.builds).toBe(0);
 });
+
+test.each([
+  [["--shard=999/999", "--check"]],
+  [["--shard=999/999"]],
+  [["--only", "a token can mint tokens", "--shard=2/2", "--check"]],
+])("empty mutation shard %j fails closed with exit 1", async (argv) => {
+  const r = await mutationRun("assertion", { argv });
+  expect(r.exit).toBe(1);
+  expect(r.lines).toContain("matched 0 mutations");
+  expect(r.files.size).toBe(0);
+  expect(r.builds).toBe(0);
+});

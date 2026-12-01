@@ -179,15 +179,28 @@ describe("formal state-machine verification via everystate TLA+ (8 models)", () 
     expect(noFinallyTrash).not.toBe(apiSrc);
     expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: noFinallyTrash }))
       .toEqual([expect.objectContaining({ model: "ApiWriteLifecycle", detectedVariant: "skip-empty-trash-on-throw" })]);
+
+    const detachedTrash = apiSrc.replace("ctx.waitUntil(store.emptyTrash(", "void (store.emptyTrash(");
+    expect(detachedTrash).not.toBe(apiSrc);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: detachedTrash }))
+      .toEqual([expect.objectContaining({ model: "ApiWriteLifecycle", detectedVariant: "skip-empty-trash-on-throw" })]);
   });
 
   test("code-to-model conformance rejects src/store.ts regressions on EraseSweepLifecycle", () => {
     const storeSrc = readFileSync(join(process.cwd(), "src/store.ts"), "utf8");
     const tokenSrc = readFileSync(join(process.cwd(), "scripts/token.mjs"), "utf8");
 
-    const earlySweepDel = storeSrc.replace(
-      'await this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug).run();',
+    const missingSweepDel = storeSrc.replace(
+      'const clearSweep = this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug);',
       "// removed",
+    );
+    expect(missingSweepDel).not.toBe(storeSrc);
+    expect(detectCodeDeviationsFromSource(missingSweepDel, tokenSrc))
+      .toEqual([expect.objectContaining({ model: "EraseSweepLifecycle", detectedVariant: "delete-sweep-before-r2-delete" })]);
+
+    const earlySweepDel = storeSrc.replace(
+      "    for (let i = 0; i < names.length; i += 1000) await this.bodies.delete(names.slice(i, i + 1000));",
+      '    await this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug).run();\n    for (let i = 0; i < names.length; i += 1000) await this.bodies.delete(names.slice(i, i + 1000));',
     );
     expect(earlySweepDel).not.toBe(storeSrc);
     expect(detectCodeDeviationsFromSource(earlySweepDel, tokenSrc))

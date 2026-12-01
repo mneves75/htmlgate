@@ -621,7 +621,7 @@ export function detectCodeDeviationsFromSource(
         if (text.includes("env.WRITE_LIMIT") && writeLimitTryEnd === -1) {
           writeLimitTryEnd = node.end;
         }
-        if (node.finallyBlock && text.includes("route(") && node.finallyBlock.getText(apiSf).includes("store.emptyTrash()")) {
+        if (node.finallyBlock && text.includes("route(") && /ctx\.waitUntil\(\s*store\.emptyTrash\(\)/.test(node.finallyBlock.getText(apiSf))) {
           hasEmptyTrashFinally = true;
         }
       }

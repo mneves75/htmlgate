@@ -208,7 +208,9 @@ function requestedTestNeeds(): { cli: boolean; certs: boolean; instance: boolean
       if (a === "-c" || a === "--config" || a === "-r" || a === "--reporter" || a === "-t" || a === "--testNamePattern") i++;
       continue;
     }
-    if (/\.test\.ts$/.test(a)) explicit.push(a);
+    if (explicit.length === 0 && (a === "run" || a === "watch" || a === "list")) continue;
+    if (!/\.test\.ts$/.test(a) || !existsSync(a)) return { cli: true, certs: true, instance: true };
+    explicit.push(a);
   }
   if (explicit.length === 0) return { cli: true, certs: true, instance: true };
   let cli = false;

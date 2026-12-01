@@ -422,7 +422,6 @@ pre { --focus: var(--signal); margin: .45rem 0 0; padding: .65rem .9rem; backgro
 .board-head, .row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) 4.5rem 4.5rem 10.5rem minmax(0, 8rem); gap: 0 1.1rem; align-items: center; padding: .75rem 1.2rem; }
 .board-head { font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--board-dim); border-bottom: 1px solid var(--board-rule); }
 .row + .row { border-top: 1px solid var(--board-rule); }
-.row:nth-child(n+20) { content-visibility: auto; contain-intrinsic-block-size: auto 3.5rem; }
 .c-share { display: grid; gap: .2rem; min-width: 0; }
 .c-share a { justify-self: start; display: inline-flex; align-items: center; min-height: 1.5rem; min-width: 1.5rem; font-weight: 650; text-decoration: none; overflow-wrap: anywhere; }
 .c-share a:hover { text-decoration: underline; }
@@ -460,7 +459,6 @@ const METRICS_CSS = `
 .metrics-head { background: var(--board); color: var(--board-dim); font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
 .metrics-head .m-views, .metrics-head .m-total { text-align: right; }
 .metrics-row { border-top: 1px solid var(--rule); }
-.metrics-row:nth-child(n+20) { content-visibility: auto; contain-intrinsic-block-size: auto 3.5rem; }
 .metrics-row .m-page { display: grid; gap: .1rem; min-width: 0; }
 .metrics-row .m-title { display: inline-block; min-height: 1.5rem; font-weight: 650; overflow-wrap: anywhere; unicode-bidi: isolate; }
 .metrics-row .m-slug { font-family: var(--mono); font-size: .75rem; color: var(--muted); overflow-wrap: anywhere; }

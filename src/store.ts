@@ -499,18 +499,16 @@ export class Store {
     const names = [...found.keys()];
     // R2 deletes at most 1,000 keys a call.
     for (let i = 0; i < names.length; i += 1000) await this.bodies.delete(names.slice(i, i + 1000));
-    if (names.length > 0) {
-      for (let i = 0; i < names.length; i += CLEANUP_BATCH) {
-        const chunk = names.slice(i, i + CLEANUP_BATCH);
-        const delTrash = this.db.prepare(`DELETE FROM trash WHERE body_key IN (${chunk.map(() => "?").join(", ")})`).bind(...chunk);
-        if (i + CLEANUP_BATCH >= names.length) {
-          await this.db.batch([delTrash, this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug)]);
-          return;
-        }
-        await delTrash.run();
-      }
+    let lastTrash: D1PreparedStatement | undefined;
+    for (let i = 0; i < names.length; i += CLEANUP_BATCH) {
+      const chunk = names.slice(i, i + CLEANUP_BATCH);
+      const delTrash = this.db.prepare(`DELETE FROM trash WHERE body_key IN (${chunk.map(() => "?").join(", ")})`).bind(...chunk);
+      if (i + CLEANUP_BATCH >= names.length) lastTrash = delTrash;
+      else await delTrash.run();
     }
-    await this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug).run();
+    const clearSweep = this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug);
+    if (lastTrash) await this.db.batch([lastTrash, clearSweep]);
+    else await clearSweep.run();
   }
 
   async drainEraseSweeps(): Promise<number> {
@@ -667,7 +665,7 @@ export class Store {
   async siteFile(author: string, slug: string, publicOnly: boolean, n: number, path: string): Promise<{ key: string; entry: SiteEntry } | null> {
     const rawPath = path;
     const safe = !path.includes('"') && !path.includes("\\");
-    // Bind `$."..."` directly so SQLite caches the JSON path; preserve `.bind(n, path, slug, author)` for mutation anchors.
+    // Bind `$."..."` directly to avoid `json_each` virtual-table overhead (still linear in SQLite text JSON); preserve `.bind(n, path, slug, author)` for mutation anchors.
     if (safe) path = `$."${path}"`;
     const row = await this.db
       .prepare(`SELECT v.body_key, ${safe ? "json_extract(v.files, ?2)" : "(SELECT j.value FROM json_each(v.files) j WHERE j.key = ?2)"} AS entry

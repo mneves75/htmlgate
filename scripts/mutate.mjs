@@ -350,6 +350,10 @@ const matched = MUTATIONS.filter(([name]) => name.includes(only));
 if (matched.length === 0) throw new Error(`No mutation name contains "${only}".`);
 const chosen = shard ? matched.filter((_, idx) => idx % shard.total === shard.index - 1) : matched;
 if (shard) console.log(`Shard ${shard.index}/${shard.total}: ${chosen.length} of ${matched.length} mutations`);
+if (chosen.length === 0) {
+  console.error(`Shard ${shard ? `${shard.index}/${shard.total}` : "selection"} matched 0 mutations.`);
+  process.exit(1);
+}
 
 if (process.argv.includes("--check")) {
   let invalid = 0;

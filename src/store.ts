@@ -549,14 +549,17 @@ export class Store {
   }
 
   async siteFile(author: string, slug: string, publicOnly: boolean, n: number, path: string): Promise<{ key: string; entry: SiteEntry } | null> {
+    const rawPath = path;
+    const safe = !path.includes('"') && !path.includes("\\");
+    // Bind `$."..."` directly so SQLite caches the JSON path; preserve `.bind(n, path, slug, author)` for mutation anchors.
+    if (safe) path = `$."${path}"`;
     const row = await this.db
-      .prepare(`SELECT v.body_key, j.value AS entry FROM shares d
-        JOIN versions v ON v.slug = d.slug AND v.n = ? AND v.kind = 'site'
-        JOIN json_each(v.files) j ON j.key = ?
-        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : ""}`)
+      .prepare(`SELECT v.body_key, ${safe ? "json_extract(v.files, ?2)" : "(SELECT j.value FROM json_each(v.files) j WHERE j.key = ?2)"} AS entry
+        FROM shares d JOIN versions v ON v.slug = d.slug AND v.n = ?1 AND v.kind = 'site'
+        WHERE d.slug = ?3 AND d.author = ?4 AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : ""}`)
       .bind(n, path, slug, author)
-      .first<{ body_key: string; entry: string }>();
-    return row ? { key: row.body_key, entry: decodeEntry(path, row.entry) } : null;
+      .first<{ body_key: string; entry: string | null }>();
+    return row?.entry != null ? { key: row.body_key, entry: decodeEntry(rawPath, row.entry) } : null;
   }
 
   async siteBytes(f: { key: string; entry: SiteEntry }): Promise<ReadableStream<Uint8Array> | null> {

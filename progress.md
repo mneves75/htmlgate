@@ -19,7 +19,7 @@ Release target: `0.3.0` (baseline `0.2.0`, `306240f`). Branch `feat/overhaul-v03
 - [x] **Track F — CI Pipeline Acceleration:**
   - Parallel 6-shard mutation gate (`scripts/mutate.mjs --shard`, `.github/workflows/release-validation.yml`) and selective single-suite test setup (-69% single-mutation wall time).
 - [x] **Independent Adversarial Review & Full-Stack Security Audit:**
-  - Two fresh-context Codex `gpt-6.2-sol` (`high`) passes (interrogate + 12-area security audit), remediating all P1/P2/Low/hardening findings (`scripts/perf/edge.mjs` error redaction, `scripts/setup.mjs` redirect userinfo rejection, `scheduled()` bounded 1-pass erase-sweep drain staying under Workers Free's 50-query cap, candidate CI archive parity, `docs/privacy.md` updates); 300 verified mutation anchors; `pnpm audit --audit-level moderate` 0 vulnerabilities; `gitleaks` 0 real secrets.
+  - Two fresh-context Codex `gpt-6.2-sol` (`high`) passes (interrogate + 12-area security audit), remediating all P1/P2/Low/hardening findings (`scripts/perf/edge.mjs` error redaction, `scripts/setup.mjs` redirect userinfo rejection, `scheduled()` bounded 1-pass erase-sweep drain staying under Workers Free's 50-query cap, candidate CI archive parity, `docs/privacy.md` updates); 301 verified mutation anchors; `pnpm audit --audit-level moderate` 0 vulnerabilities; `gitleaks` 0 real secrets.
 - [x] Synced version to `0.3.0` and rebuilt deterministic Homebrew CLI archive & formula (`0.3.0_1`).
 
 ## Release

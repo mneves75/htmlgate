@@ -198,10 +198,10 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     }
     const m = /^\/tokens\/([0-9a-f]{12})\/revoke$/.exec(path);
     if (m) {
-      if (signedIn.issuedAt <= 0 || (await store.isSignInStale(signedIn.issuedAt))) {
+      const revoked = await store.revokeTokenFromSignIn(cfg.author, m[1]!, Date.now(), signedIn.issuedAt);
+      if (revoked === "stale-sign-in") {
         return html(403, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "stale-sign-in"));
       }
-      await store.revokeToken(cfg.author, m[1]!, Date.now(), null, signedIn.issuedAt);
       return redirect("/tokens");
     }
   }

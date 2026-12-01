@@ -24,7 +24,7 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 ### Security & Reliability
 
-- **Audit remediations (`docs/security/AUDIT_REPORT.md`):** sanitized rejected URLs out of `scripts/perf/edge.mjs` error messages (A3-01), rejected embedded userinfo in `scripts/setup.mjs` `isGateRedirect()` (A3-02), fixed `scheduled()` erase-sweep drain batch threshold so up to 2 full batches of 10 run per hour (A3-03), enforced tag-independent CLI archive parity in `mode=candidate` CI (A3-04), updated `docs/privacy.md` data inventory, and raised verified mutation controls to **300 anchors**.
+- **Audit remediations (`docs/security/AUDIT_REPORT.md`):** sanitized rejected URLs out of `scripts/perf/edge.mjs` error messages (A3-01), rejected embedded userinfo in `scripts/setup.mjs` `isGateRedirect()` (A3-02), bounded `scheduled()` erase-sweep pass to 1 explicit batch of 10 so hourly cleanup stays within Workers Free's 50-query cap (A3-03), enforced tag-independent CLI archive parity in `mode=candidate` CI (A3-04), updated `docs/privacy.md` data inventory, and raised verified mutation controls to **300 anchors**.
 
 ## [0.2.0] - 2026-11-30
 

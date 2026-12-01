@@ -7,7 +7,7 @@ import { bytes, contentTypeFor, copyResponse, fail, readCapped, readStreamText, 
 import { POSITIVE, SLUG, newToken, randomHex, sha256Hex } from "./ids";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { SHARE_SANDBOX, HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeNote, type PageResult, type Visitor } from "./pages";
-import { CLEANUP_BATCH, ERASE_SWEEP_BATCH, Store } from "./store";
+import { CLEANUP_BATCH, Store } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "./ticket";
 import { decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
 
@@ -47,17 +47,18 @@ export default {
   },
 
   /**
-   * Hourly (wrangler.jsonc triggers): purge expired Shares, then delete due bodies. At most 3 purge batches (5 D1
-   * queries each) and 10 trash rounds (2 D1 + 1 R2 each, 50 rows per round): 45 operations, under Workers Free's 50
-   * per invocation. What is left waits for the next hour. Each step runs whatever the other did, and a failure is
-   * logged by name before the run fails: an Instance logs errors only, so an unlogged failure would show up first as
-   * a full storage cap.
+   * Hourly (wrangler.jsonc triggers): purge expired Shares, drain pending erase sweeps, then delete due bodies.
+   * At most 3 purge batches (<= 6 D1 queries), 1 erase-sweep pass of up to 10 slugs (<= 21 D1 queries), and
+   * 8 trash rounds (<= 16 D1 queries, 50 rows per round): <= 43 D1 queries total, staying under Workers Free's
+   * 50-query cap per invocation. What is left waits for the next hour. Each step runs whatever the other did,
+   * and a failure is logged by name before the run fails: an Instance logs errors only, so an unlogged failure
+   * would show up first as a full storage cap.
    */
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     const store = new Store(env.DB, env.BODIES);
     const steps: [string, () => Promise<void>][] = [
       ["expire", () => drain(() => store.expire(Date.now()), 3)],
-      ["erase-sweeps", () => drain(() => store.drainEraseSweeps(), 2, ERASE_SWEEP_BATCH)],
+      ["erase-sweeps", async () => { await store.drainEraseSweeps(); }],
       ["trash", () => drain(() => store.emptyTrash(), 8)],
     ];
     const failures: unknown[] = [];
@@ -73,9 +74,9 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-async function drain(step: () => Promise<number>, rounds: number, batchSize = CLEANUP_BATCH): Promise<void> {
+async function drain(step: () => Promise<number>, rounds: number): Promise<void> {
   for (let i = 0; i < rounds; i++) {
-    if ((await step()) < batchSize) return;
+    if ((await step()) < CLEANUP_BATCH) return;
   }
 }
 

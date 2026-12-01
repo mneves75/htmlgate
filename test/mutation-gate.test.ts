@@ -16,7 +16,9 @@ const loadScript = (file: string, require: (name: string) => unknown, process: u
   return module.exports;
 };
 
-async function mutationRun(outcome: string, check = false) {
+async function mutationRun(outcome: string, opts: boolean | { check?: boolean; argv?: string[] } = false) {
+  const check = typeof opts === "boolean" ? opts : (opts.check ?? false);
+  const argvArgs = typeof opts === "boolean" || !opts.argv ? ["--only", "shares lose the sandbox header", ...(check ? ["--check"] : [])] : opts.argv;
   const files = new Map<string, string>();
   const lines: string[] = [];
   let exit = -1;
@@ -30,6 +32,8 @@ async function mutationRun(outcome: string, check = false) {
   let loading = true;
   const handlers = new Map<string, () => void>();
   const fs = {
+    existsSync: () => false,
+    readdirSync: () => [],
     readFileSync: (file: string) => files.get(file) ?? readFileSync(join(root, file), "utf8"),
     writeFileSync: (file: string, value: string) => files.set(file, value),
     mkdtempSync: () => `/tmp/mutation-control-${++sequence}`,
@@ -45,14 +49,14 @@ async function mutationRun(outcome: string, check = false) {
         if (!file.endsWith("tsc")) throw new Error("unexpected synchronous command");
         builds++; return Buffer.from("");
       },
-      spawnSync: (_file: string, _args: string[], options: { env?: Record<string, string> }) => {
+      spawnSync: (_file: string, args: string[], options: { env?: Record<string, string> }) => {
         const path = options.env?.HTMLGATE_MUTATION_REPORT;
         const errors = ["assertion", "teardown", "late-close"].includes(outcome) ? [{ name: "AssertionError", message: "expected sandbox" }]
           : outcome === "timeout" ? [{ name: "Error", message: "Test timed out in 30000ms" }] : [];
         if (outcome === "interrupt") handlers.get("SIGINT")?.();
         if (path && outcome !== "missing" && outcome !== "signal" && outcome !== "interrupt") fs.writeFileSync(path, outcome === "malformed" ? "bad JSON" : JSON.stringify({
           reason: outcome === "green" ? "passed" : "failed", errors: outcome === "unhandled" ? [{ name: "Error", message: "unhandled" }] : [],
-          modules: [{ name: "test/viewer.test.ts", state: outcome === "green" ? "passed" : "failed", errors: [], suites: [], tests: [
+          modules: [{ name: args[1] ?? "test/viewer.test.ts", state: outcome === "green" ? "passed" : "failed", errors: [], suites: [], tests: [
             { name: "the Share sandbox", state: outcome === "green" ? "passed" : "failed", errors },
           ] }],
         }));
@@ -64,7 +68,7 @@ async function mutationRun(outcome: string, check = false) {
     throw new Error(`Unexpected import: ${name}`);
   };
   try { loadScript("scripts/mutate.mjs", require, {
-    argv: ["node", "scripts/mutate.mjs", "--only", "shares lose the sandbox header", ...(check ? ["--check"] : [])], env: {},
+    argv: ["node", "scripts/mutate.mjs", ...argvArgs], env: {},
     exit: (code: number) => { exit = code; finished(); if (loading) throw stopped; },
     on: (signal: string, handler: () => void) => void handlers.set(signal, handler),
     set exitCode(code: number) { exit = code; },
@@ -120,4 +124,51 @@ test("installer mutation controls cannot be made conditional on release tags", (
   expect(tags).toContain('test.skipIf(packageDecision === "skip")');
   const mutator = readFileSync(join(root, "scripts/mutate.mjs"), "utf8");
   expect(mutator).not.toContain('"test/cli-release-tags.test.ts"');
+});
+
+test("shards partition all mutations disjointly and cover 100% of MUTATIONS", async () => {
+  const full = await mutationRun("assertion", { argv: [] });
+  expect(full.exit).toBe(0);
+  const expectedNames = [...full.lines.matchAll(/^CAUGHT\s+(.+?) \(test\/[^)]+\):/gm)].map((m) => m[1]!);
+  expect(expectedNames.length).toBeGreaterThan(200);
+  expect(new Set(expectedNames).size).toBe(expectedNames.length);
+
+  const seen: string[] = [];
+  for (let i = 1; i <= 6; i++) {
+    const r = await mutationRun("assertion", { argv: ["--shard", `${i}/6`] });
+    expect(r.exit, `shard ${i}/6`).toBe(0);
+    expect(r.lines).toContain(`Shard ${i}/6:`);
+    const names = [...r.lines.matchAll(/^CAUGHT\s+(.+?) \(test\/[^)]+\):/gm)].map((m) => m[1]!);
+    expect(names.length).toBeGreaterThan(0);
+    seen.push(...names);
+  }
+  expect(seen.length).toBe(expectedNames.length);
+  expect(new Set(seen)).toEqual(new Set(expectedNames));
+});
+
+test("shard preflight checks only that shard's anchors without planting or building", async () => {
+  const r = await mutationRun("assertion", { argv: ["--shard=1/6", "--check"] });
+  expect(r.exit).toBe(0);
+  expect(r.lines).toContain("Shard 1/6:");
+  expect(r.lines).toContain("unique mutation anchors without changing source.");
+  expect(r.files.size).toBe(0);
+  expect(r.builds).toBe(0);
+});
+
+test.each([
+  [["--shard"]],
+  [["--shard", "0/6"]],
+  [["--shard", "7/6"]],
+  [["--shard", "-1/6"]],
+  [["--shard", "1/0"]],
+  [["--shard", "1.5/6"]],
+  [["--shard", "abc/6"]],
+  [["--shard", "1/6/2"]],
+  [["--shard=1/6", "--shard=2/6"]],
+])("invalid --shard %j fails closed with exit 1", async (argv) => {
+  const r = await mutationRun("assertion", { argv });
+  expect(r.exit).toBe(1);
+  expect(r.lines).toContain("--shard");
+  expect(r.files.size).toBe(0);
+  expect(r.builds).toBe(0);
 });

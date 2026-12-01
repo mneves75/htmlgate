@@ -200,7 +200,7 @@ jobs:
     name: ${{ inputs.mode == 'benchmark' && 'benchmark-preflight' || inputs.mode == 'candidate' && 'candidate-preflight' || 'validate' }}
     needs: [checks, mutate]
     if: ${{ always() }}
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:
       run:

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-export const LANDING_VERSION_FILES = [
+const LANDING_VERSION_FILES = [
   "site/public/index.html",
   "site/public/en/index.html",
   "site/public/privacidade/index.html",

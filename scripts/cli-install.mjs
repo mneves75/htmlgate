@@ -20,7 +20,7 @@ export function releaseTag(version) {
  * Homebrew points a script's shebang at the node it depends on, so the installed launcher's first line differs from the
  * build and nothing after it may. Returns true only for exactly that difference.
  */
-export function rewroteShebang(installed, built, nodePath) {
+function rewroteShebang(installed, built, nodePath) {
   const cut = (bytes) => {
     const at = bytes.indexOf(0x0a);
     return at === -1 ? [bytes, Buffer.alloc(0)] : [bytes.subarray(0, at), bytes.subarray(at + 1)];

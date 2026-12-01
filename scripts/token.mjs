@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createHash, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -11,28 +11,22 @@ const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 const newToken = () => "hg_" + Array.from({ length: 40 }, () => ALPHABET[randomInt(62)]).join("");
-const hex = (n) => Array.from({ length: n }, () => randomInt(16).toString(16)).join("");
 
 export function parseArgs(argv) {
   const flags = { config: "instance.json", local: false, persistTo: undefined };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--config") {
+    const nextValue = (what) => {
       const value = argv[++i];
-      if (!value || value.startsWith("-")) throw new Error("--config requires a path.");
-      flags.config = value;
-    } else if (a === "--persist-to") {
-      const value = argv[++i];
-      if (!value || value.startsWith("-")) throw new Error("--persist-to requires a directory.");
-      flags.persistTo = value;
-    } else if (a === "--local") {
-      flags.local = true;
-    } else if (a.startsWith("-")) {
-      throw new Error(`Unknown flag "${a}". Use --config <path>, --local, or --persist-to <dir>.`);
-    } else {
-      rest.push(a);
-    }
+      if (!value || value.startsWith("-")) throw new Error(`${a} requires a ${what}.`);
+      return value;
+    };
+    if (a === "--config") flags.config = nextValue("path");
+    else if (a === "--persist-to") flags.persistTo = nextValue("directory");
+    else if (a === "--local") flags.local = true;
+    else if (a.startsWith("-")) throw new Error(`Unknown flag "${a}". Use --config <path>, --local, or --persist-to <dir>.`);
+    else rest.push(a);
   }
   if (rest.length > 2) throw new Error(`Unexpected argument "${rest[2]}".`);
   if (flags.local && !flags.persistTo) throw new Error("--local needs --persist-to <dir>.");
@@ -130,7 +124,7 @@ function main() {
     if (!arg || !/^[A-Za-z0-9 ._-]{1,64}$/.test(arg)) throw new Error("Give the token a name: 1 to 64 letters, digits, spaces, '.', '_' or '-'.");
     const token = newToken();
     const digest = createHash("sha256").update(token).digest("hex");
-    d1(`INSERT INTO tokens (id, author, name, digest, created_at) VALUES ('${hex(12)}', '${inst.author.replace(/'/g, "''")}', '${arg}', '${digest}', ${Date.now()})`, inst, flags);
+    d1(`INSERT INTO tokens (id, author, name, digest, created_at) VALUES ('${randomBytes(6).toString("hex")}', '${inst.author.replace(/'/g, "''")}', '${arg}', '${digest}', ${Date.now()})`, inst, flags);
     console.error(`Token "${arg}" created. It is shown once; store it where your Publisher reads it.`);
     console.log(token);
   } else if (cmd === "list") {

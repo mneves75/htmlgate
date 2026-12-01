@@ -6,6 +6,7 @@
 // A Share past its `expires_at` is missing to every read and write, and `expire` purges it (plan 008).
 import { randomHex } from "./ids";
 import { decodeEntry, entryStream, listIndex, type SiteEntry } from "./zip";
+import { decideEraseShareOutcome } from "./state-machines";
 
 export const KEEP_VERSIONS = 20;
 
@@ -440,8 +441,7 @@ export class Store {
       this.db.prepare(`DELETE FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`).bind(slug, author, signedInAt),
       this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt),
     ]);
-    if (results.at(-2)!.meta.changes > 0) return "erased";
-    return (results.at(-1)!.results?.length ?? 0) > 0 ? "stale-sign-in" : "not-found";
+    return decideEraseShareOutcome(results.at(-2)!.meta.changes, results.at(-1)!.results?.length ?? 0);
   }
 
   async eraseTarget(author: string, slug: string): Promise<{ title: string; keys: string[] } | null> {
@@ -499,17 +499,18 @@ export class Store {
     const names = [...found.keys()];
     // R2 deletes at most 1,000 keys a call.
     for (let i = 0; i < names.length; i += 1000) await this.bodies.delete(names.slice(i, i + 1000));
-    const sweepDelete = this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug);
-    if (names.length === 0) {
-      await sweepDelete.run();
-      return;
+    if (names.length > 0) {
+      for (let i = 0; i < names.length; i += CLEANUP_BATCH) {
+        const chunk = names.slice(i, i + CLEANUP_BATCH);
+        const delTrash = this.db.prepare(`DELETE FROM trash WHERE body_key IN (${chunk.map(() => "?").join(", ")})`).bind(...chunk);
+        if (i + CLEANUP_BATCH >= names.length) {
+          await this.db.batch([delTrash, this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug)]);
+          return;
+        }
+        await delTrash.run();
+      }
     }
-    for (let i = 0; i < names.length; i += CLEANUP_BATCH) {
-      const chunk = names.slice(i, i + CLEANUP_BATCH);
-      const delTrash = this.db.prepare(`DELETE FROM trash WHERE body_key IN (${chunk.map(() => "?").join(", ")})`).bind(...chunk);
-      if (i + CLEANUP_BATCH >= names.length) await this.db.batch([delTrash, sweepDelete]);
-      else await delTrash.run();
-    }
+    await this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug).run();
   }
 
   async drainEraseSweeps(): Promise<number> {

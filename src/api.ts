@@ -1,8 +1,8 @@
 import type { Config, Env } from "./config";
 import { fail, HttpError, json, noContent, readCapped, readCappedBytes, stream } from "./http";
 import { POSITIVE, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex } from "./ids";
-import { KEEP_VERSIONS, Store, type Body, type ShareRow, type Expiry, type TokenRow } from "./store";
-import { encodeIndex, readSite, SITE_LIMITS, SiteError, type SiteEntry } from "./zip";
+import { KEEP_VERSIONS, Store, type Body, type ShareRow, type Expiry, type TokenRow, type VersionMetaRow } from "./store";
+import { encodeIndex, listIndex, readSite, SITE_LIMITS, SiteError, type SiteEntry } from "./zip";
 
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_TITLE = 200;
@@ -23,6 +23,7 @@ type Prefetched = {
   share?: ShareRow | null;
   list?: { total: number; rows: ShareRow[] };
   versions?: Awaited<ReturnType<Store["versions"]>>;
+  version?: { shareFound: boolean; version: VersionMetaRow | null };
   tokens?: Awaited<ReturnType<Store["listTokens"]>>;
 };
 
@@ -59,6 +60,13 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
     token = r.token;
     prefetched.share = r.share;
     prefetched.versions = r.versions;
+  } else if (
+    method === "GET" && a === "shares" && b !== undefined && SLUG.test(b) && c === "versions"
+    && d !== undefined && POSITIVE.test(d) && (parts.length === 4 || (parts.length === 5 && parts[4] === "zip"))
+  ) {
+    const r = await store.useTokenWithVersionMeta(digest, cfg.author, b, Number(d), now, parts.length === 4);
+    token = r.token;
+    prefetched.version = { shareFound: r.shareFound, version: r.version };
   } else if (method === "GET" && a === "tokens" && b === undefined) {
     const r = await store.useTokenWithTokens(digest, cfg.author, now);
     token = r.token;
@@ -114,7 +122,7 @@ async function route(req: Request, store: Store, cfg: Config, token: TokenRow, u
       if (method === "GET") return await list(store, cfg, url, prefetched.list);
       if (method === "POST") return await create(req, store, cfg, token, url);
     } else if (SLUG.test(b) && parts.length === 5 && c === "versions" && d !== undefined && POSITIVE.test(d) && parts[4] === "zip" && method === "GET") {
-      return await zipOf(store, cfg, b, Number(d));
+      return await zipOf(store, cfg, b, Number(d), prefetched.version);
     } else if (SLUG.test(b) && parts.length <= 4) {
       if (c === undefined) {
         if (method === "GET") {
@@ -136,11 +144,16 @@ async function route(req: Request, store: Store, cfg: Config, token: TokenRow, u
         }
         return json(200, { data: rows.map((v) => ({ n: v.n, kind: v.kind, size: v.size, created_at: v.created_at, token: { id: v.token_id, name: v.token_name } })) });
       } else if (c === "versions" && d !== undefined && POSITIVE.test(d) && method === "GET") {
-        await mustShare(store, cfg, b);
-        const v = await store.version(cfg.author, b, Number(d));
+        const v = await versionMeta(store, cfg, b, Number(d), prefetched.version);
         if (!v) return fail(404, "version_not_found", "That Version does not exist or is no longer kept.");
         const common = { n: v.n, kind: v.kind, size: v.size, created_at: v.created_at, token_id: v.token_id };
-        return json(200, v.kind === "site" ? { ...common, files: v.files } : { ...common, html: v.body });
+        if (v.kind === "site") return json(200, { ...common, files: listIndex(v.files ?? "{}") });
+        const body = await store.body(v.body_key);
+        if (body === null) {
+          console.error("missing body", v.body_key);
+          return fail(404, "version_not_found", "That Version does not exist or is no longer kept.");
+        }
+        return json(200, { ...common, html: body });
       } else if (c === "visibility" && d === undefined && method === "POST") {
         return await visibility(req, store, cfg, token, b, url);
       }
@@ -447,9 +460,29 @@ async function patch(req: Request, store: Store, cfg: Config, token: TokenRow, s
   return shareJson(out.share ?? await mustShare(store, cfg, slug), url);
 }
 
-async function zipOf(store: Store, cfg: Config, slug: string, n: number) {
+async function versionMeta(
+  store: Store,
+  cfg: Config,
+  slug: string,
+  n: number,
+  prefetched?: { shareFound: boolean; version: VersionMetaRow | null },
+): Promise<VersionMetaRow | null> {
+  if (prefetched !== undefined) {
+    if (!prefetched.shareFound) throw notFound();
+    return prefetched.version;
+  }
   await mustShare(store, cfg, slug);
-  const v = await store.version(cfg.author, slug, n);
+  return store.versionMeta(cfg.author, slug, n);
+}
+
+async function zipOf(
+  store: Store,
+  cfg: Config,
+  slug: string,
+  n: number,
+  prefetched?: { shareFound: boolean; version: VersionMetaRow | null },
+) {
+  const v = await versionMeta(store, cfg, slug, n, prefetched);
   if (!v || v.kind !== "site") return fail(404, "version_not_found", "That Version does not exist, is no longer kept, or is a page.");
   const body = await store.bodyStream(v.body_key);
   if (!body) console.error("missing body", v.body_key);

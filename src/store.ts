@@ -31,6 +31,16 @@ export interface ShareRow {
   expires_at: number | null;
 }
 
+export interface VersionMetaRow {
+  n: number;
+  kind: Kind;
+  body_key: string;
+  files: string | null;
+  size: number;
+  created_at: number;
+  token_id: string;
+}
+
 export type Kind = "page" | "site";
 
 export interface Expiry {
@@ -206,6 +216,28 @@ export class Store {
       token,
       share: (extra[0]?.results[0] as ShareRow | undefined) ?? null,
       versions: (extra[1]?.results ?? []) as { n: number; kind: Kind; size: number; created_at: number; token_id: string; token_name: string | null }[],
+    };
+  }
+
+  async useTokenWithVersionMeta(digest: string, author: string, slug: string, n: number, now: number, includeFiles = true): Promise<{
+    token: TokenRow | null;
+    shareFound: boolean;
+    version: VersionMetaRow | null;
+  }> {
+    const { token, extra } = await this.useTokenBatch(digest, now, [
+      this.db
+        .prepare(`SELECT d.slug AS share_slug, v.n, v.kind, v.body_key, ${includeFiles ? "v.files" : "NULL AS files"}, v.size, v.created_at, v.token_id
+          FROM shares d LEFT JOIN versions v ON v.slug = d.slug AND v.n = ?
+          WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${AUTH_DIGEST}`)
+        .bind(n, slug, author, digest, author),
+    ]);
+    const row = extra[0]?.results[0] as ({ share_slug: string; n: number | null } & Omit<VersionMetaRow, "n">) | undefined;
+    if (!row) return { token, shareFound: false, version: null };
+    if (row.n === null) return { token, shareFound: true, version: null };
+    return {
+      token,
+      shareFound: true,
+      version: { n: row.n, kind: row.kind, body_key: row.body_key, files: row.files, size: row.size, created_at: row.created_at, token_id: row.token_id },
     };
   }
 
@@ -512,12 +544,16 @@ export class Store {
     return r.results;
   }
 
-  async version(author: string, slug: string, n: number) {
-    const row = await this.db
+  async versionMeta(author: string, slug: string, n: number): Promise<VersionMetaRow | null> {
+    return this.db
       .prepare(`SELECT v.n, v.kind, v.body_key, v.files, v.size, v.created_at, v.token_id FROM versions v
         JOIN shares d ON d.slug = v.slug AND d.author = ? AND ${live("d.")} WHERE v.slug = ? AND v.n = ?`)
       .bind(author, slug, n)
-      .first<{ n: number; kind: Kind; body_key: string; files: string | null; size: number; created_at: number; token_id: string }>();
+      .first<VersionMetaRow>();
+  }
+
+  async version(author: string, slug: string, n: number) {
+    const row = await this.versionMeta(author, slug, n);
     if (!row) return null;
     const meta = { n: row.n, kind: row.kind, body_key: row.body_key, size: row.size, created_at: row.created_at, token_id: row.token_id };
     if (row.kind === "site") return { ...meta, body: null, files: listIndex(row.files ?? "{}") };

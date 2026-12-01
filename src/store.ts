@@ -289,6 +289,18 @@ export class Store {
     return r.meta.changes > 0;
   }
 
+  async revokeTokenFromSignIn(author: string, id: string, now: number, signedInAt: number): Promise<"revoked" | "not-found" | "stale-sign-in"> {
+    if (!(signedInAt > 0)) return "stale-sign-in";
+    const results = await this.db.batch([
+      this.db
+        .prepare(`UPDATE tokens SET revoked_at = ? WHERE id = ? AND author = ? AND revoked_at IS NULL AND ${NOT_REVOKED_SINCE}`)
+        .bind(now, id, author, signedInAt),
+      this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt),
+    ]);
+    if ((results[1]?.results?.length ?? 0) > 0) return "stale-sign-in";
+    return (results[0]?.meta.changes ?? 0) > 0 ? "revoked" : "not-found";
+  }
+
   async countView(slug: string, day: string): Promise<void> {
     await this.db
       .prepare(`INSERT INTO share_views (slug, day, views) SELECT ?1, ?2, 1

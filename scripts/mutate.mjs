@@ -311,10 +311,45 @@ const MUTATIONS = [
   ["dueNow skips refreshing the trash CAS nonce", "src/store.ts", "VALUES (?, ?, ${CLOCK}, ${TRASH_NONCE}) ON CONFLICT (body_key) DO UPDATE SET due_at = CASE WHEN trash.due_at <= excluded.due_at THEN MAX(trash.due_at + 1, excluded.due_at) ELSE excluded.due_at END, size = MAX(trash.size, excluded.size), nonce = excluded.nonce", "VALUES (?, ?, ${CLOCK}, ${TRASH_NONCE}) ON CONFLICT (body_key) DO UPDATE SET due_at = excluded.due_at, size = MAX(trash.size, excluded.size)", "test/formal-verification.test.ts"],
 ];
 
+function parseShard(argv) {
+  let raw;
+  for (let i = 2; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--only") {
+      i++;
+      continue;
+    }
+    if (a === "--shard") {
+      if (raw !== undefined || i + 1 >= argv.length) return { error: "Invalid --shard: expected <index>/<total>." };
+      raw = argv[++i];
+    } else if (a.startsWith("--shard=")) {
+      if (raw !== undefined) return { error: "Duplicate --shard flag." };
+      raw = a.slice("--shard=".length);
+    }
+  }
+  if (raw === undefined) return null;
+  const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
+  if (!m) return { error: `Invalid --shard "${raw}": expected <index>/<total> with positive integers.` };
+  const index = Number(m[1]);
+  const total = Number(m[2]);
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(total) || index < 1 || index > total) {
+    return { error: `Invalid --shard "${raw}": index must be between 1 and ${total}.` };
+  }
+  return { index, total };
+}
+
+const shard = parseShard(process.argv);
+if (shard && "error" in shard) {
+  console.error(shard.error);
+  process.exit(1);
+}
+
 const onlyAt = process.argv.indexOf("--only");
 const only = onlyAt > 0 ? process.argv[onlyAt + 1] ?? "" : "";
-const chosen = MUTATIONS.filter(([name]) => name.includes(only));
-if (chosen.length === 0) throw new Error(`No mutation name contains "${only}".`);
+const matched = MUTATIONS.filter(([name]) => name.includes(only));
+if (matched.length === 0) throw new Error(`No mutation name contains "${only}".`);
+const chosen = shard ? matched.filter((_, idx) => idx % shard.total === shard.index - 1) : matched;
+if (shard) console.log(`Shard ${shard.index}/${shard.total}: ${chosen.length} of ${matched.length} mutations`);
 
 if (process.argv.includes("--check")) {
   let invalid = 0;

@@ -174,6 +174,30 @@ export const settings = (teamUrl: string, over: Record<string, string> = {}): Re
   ...over,
 });
 
+const CLI_ONLY_HELPER_EXPORTS = new Set(["CLI", "htmlgate", "page", "CliResult"]);
+
+function helperNeeds(src: string): { cli: boolean; instance: boolean } {
+  const withoutNamed = src.replace(/import\s+(?:type\s+)?\{[^}]*\}\s+from\s+["']\.\/helpers["']/gs, "");
+  if (/\bfrom\s+["']\.\/helpers["']/.test(withoutNamed) || /import\(\s*["']\.\/helpers["']\s*\)/.test(src)) {
+    return { cli: true, instance: true };
+  }
+  const matches = [...src.matchAll(/import\s+(type\s+)?\{([^}]*)\}\s+from\s+["']\.\/helpers["']/gs)];
+  if (matches.length === 0) return { cli: false, instance: false };
+  let cli = false;
+  let instance = false;
+  for (const m of matches) {
+    if (m[1]) continue;
+    for (const rawPart of m[2]!.split(",")) {
+      const part = rawPart.trim();
+      if (!part || part.startsWith("type ")) continue;
+      const name = part.split(/\s+as\s+/)[0]!.trim();
+      if (name === "CLI" || name === "htmlgate") cli = true;
+      if (!CLI_ONLY_HELPER_EXPORTS.has(name)) instance = true;
+    }
+  }
+  return { cli, instance };
+}
+
 function requestedTestNeeds(): { cli: boolean; certs: boolean; instance: boolean } {
   const args = process.argv.slice(2);
   if (args.some((a) => a === "--exclude" || a.startsWith("--exclude="))) return { cli: true, certs: true, instance: true };
@@ -193,10 +217,11 @@ function requestedTestNeeds(): { cli: boolean; certs: boolean; instance: boolean
   for (const file of explicit) {
     if (!existsSync(file)) return { cli: true, certs: true, instance: true };
     const src = readFileSync(file, "utf8");
-    const usesHelpers = /from\s+["']\.\/(?:reviewer-)?helpers["']/.test(src);
-    if (usesHelpers || /inject\(\s*["'](?:base|state)["']\s*\)/.test(src)) instance = true;
+    const usesReviewerHelpers = /from\s+["']\.\/reviewer-helpers["']/.test(src);
+    const helpers = helperNeeds(src);
+    if (usesReviewerHelpers || helpers.instance || /inject\(\s*["'](?:base|state)["']\s*\)/.test(src)) instance = true;
     if (instance || /inject\(\s*["'](?:teamUrl|privateJwk)["']\s*\)/.test(src)) certs = true;
-    if (usesHelpers || /packages\/cli\/dist|cli-(?:brew|release-tags|site|metadata|config)|reviewer-beta10-cli/.test(src) || /cli/.test(file)) cli = true;
+    if (helpers.cli || /packages\/cli\/dist|cli-(?:brew|release-tags|site|metadata|config)|reviewer-beta10-cli/.test(src) || /cli/.test(file)) cli = true;
   }
   return { cli, certs, instance };
 }

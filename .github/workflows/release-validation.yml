@@ -22,10 +22,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validate:
-    name: ${{ inputs.mode == 'benchmark' && 'benchmark-preflight' || inputs.mode == 'candidate' && 'candidate-preflight' || 'validate' }}
+  checks:
+    name: checks
     runs-on: macos-15
-    timeout-minutes: 180
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -42,7 +42,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: cache-deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/Library/pnpm/store
@@ -56,7 +57,9 @@ jobs:
           npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
           .scratch/ci-tools/node_modules/.bin/pnpm install --frozen-lockfile
-          node_modules/.bin/agent-browser install
+          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 4 -type f -perm +111 2>/dev/null | grep -q .; then
+            node_modules/.bin/agent-browser install
+          fi
           python3 -I -c 'import pty; print("Python PTY available")'
       - name: Record source and tools
         run: |
@@ -72,22 +75,31 @@ jobs:
             python3 --version
           } | tee .scratch/ci-evidence/tools.log
       - name: No known vulnerability at high severity or above
-        run: pnpm audit --audit-level high 2>&1 | tee .scratch/ci-evidence/audit.log
+        run: |
+          set -o pipefail
+          pnpm audit --audit-level high 2>&1 | tee .scratch/ci-evidence/audit.log
       - name: Structural lint and version sync
-        run: pnpm run lint 2>&1 | tee .scratch/ci-evidence/lint.log
+        run: |
+          set -o pipefail
+          pnpm run lint 2>&1 | tee .scratch/ci-evidence/lint.log
       - name: Formal state-machine verification and bug replays
-        run: pnpm run verify:model 2>&1 | tee .scratch/ci-evidence/formal.log
+        run: |
+          set -o pipefail
+          pnpm run verify:model 2>&1 | tee .scratch/ci-evidence/formal.log
       - name: Check all mutation anchors
-        run: pnpm run mutate --check | tee .scratch/ci-evidence/anchors.log
+        run: |
+          set -o pipefail
+          pnpm run mutate --check | tee .scratch/ci-evidence/anchors.log
       - name: Full typecheck and integration tests (tagged release)
         if: ${{ inputs.mode != 'benchmark' && inputs.mode != 'candidate' }}
-        run: (pnpm typecheck && pnpm test) 2>&1 | tee .scratch/ci-evidence/check.log
+        run: |
+          set -o pipefail
+          (pnpm typecheck && pnpm test) 2>&1 | tee .scratch/ci-evidence/check.log
       - name: Full typecheck and integration tests (untagged candidate)
         if: ${{ inputs.mode == 'candidate' }}
-        run: (pnpm typecheck && pnpm exec vitest run --exclude test/cli-release-tags.test.ts) 2>&1 | tee .scratch/ci-evidence/check.log
-      - name: Full uninterrupted mutation gate
-        if: ${{ inputs.mode != 'benchmark' }}
-        run: pnpm run mutate 2>&1 | tee .scratch/ci-evidence/mutate.log
+        run: |
+          set -o pipefail
+          (pnpm typecheck && pnpm exec vitest run --exclude test/cli-release-tags.test.ts) 2>&1 | tee .scratch/ci-evidence/check.log
       - name: Confirm restoration and rebuild the CLI
         if: ${{ !cancelled() }}
         run: |
@@ -95,13 +107,113 @@ jobs:
           git diff --check
           pnpm run build:cli
       - name: Every local page within its p95 budget (50 ms locally, 150 ms on this runner)
-        run: pnpm run bench 2>&1 | tee .scratch/ci-evidence/bench.log
+        run: |
+          set -o pipefail
+          pnpm run bench 2>&1 | tee .scratch/ci-evidence/bench.log
       - name: Keep explicit synthetic validation evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.mode == 'benchmark' && 'benchmark-preflight' || inputs.mode == 'candidate' && 'candidate-preflight' || 'release-validation' }}-${{ github.sha }}
+          name: ${{ inputs.mode == 'benchmark' && 'benchmark-preflight' || inputs.mode == 'candidate' && 'candidate-preflight' || 'checks' }}-${{ github.sha }}
           path: .scratch/ci-evidence/*.log
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
+
+  mutate:
+    name: mutate (${{ matrix.shard }}/6)
+    if: ${{ inputs.mode != 'benchmark' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CI: "1"
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - id: cache-deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/pnpm/store
+            ~/.agent-browser/browsers
+            ~/Library/Caches/ms-playwright
+          key: ${{ runner.os }}-pnpm-browser-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-browser-
+      - name: Install exact tools and frozen dependencies
+        run: |
+          npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1
+          echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          .scratch/ci-tools/node_modules/.bin/pnpm install --frozen-lockfile
+          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 4 -type f -perm +111 2>/dev/null | grep -q .; then
+            node_modules/.bin/agent-browser install
+          fi
+          python3 -I -c 'import pty; print("Python PTY available")'
+      - name: Record source and tools
+        run: |
+          mkdir -p .scratch/ci-evidence
+          {
+            git rev-parse HEAD
+            sw_vers
+            node --version
+            pnpm --version
+            node_modules/.bin/wrangler --version
+            node_modules/.bin/vitest --version
+            node_modules/.bin/agent-browser --version
+            python3 --version
+          } | tee .scratch/ci-evidence/tools.log
+      - name: Mutation gate shard ${{ matrix.shard }}/6
+        run: |
+          set -o pipefail
+          pnpm run mutate -- --shard "${{ matrix.shard }}/6" 2>&1 | tee ".scratch/ci-evidence/mutate-shard-${{ matrix.shard }}.log"
+      - name: Confirm source restoration
+        if: ${{ !cancelled() }}
+        run: |
+          git diff --exit-code
+          git diff --check
+      - name: Keep explicit synthetic validation evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutate-shard-${{ matrix.shard }}-${{ github.sha }}
+          path: .scratch/ci-evidence/*.log
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  validate:
+    name: ${{ inputs.mode == 'benchmark' && 'benchmark-preflight' || inputs.mode == 'candidate' && 'candidate-preflight' || 'validate' }}
+    needs: [checks, mutate]
+    if: ${{ always() }}
+    runs-on: macos-15
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify all required validation jobs succeeded
+        run: |
+          echo "checks=${{ needs.checks.result }} mutate=${{ needs.mutate.result }} mode=${{ inputs.mode }}"
+          if [ "${{ needs.checks.result }}" != "success" ]; then
+            echo "checks job did not succeed (${{ needs.checks.result }})" >&2
+            exit 1
+          fi
+          if [ "${{ inputs.mode }}" != "benchmark" ] && [ "${{ needs.mutate.result }}" != "success" ]; then
+            echo "mutate job did not succeed (${{ needs.mutate.result }})" >&2
+            exit 1
+          fi

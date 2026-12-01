@@ -6,22 +6,38 @@ import { inject } from "vitest";
 import { importJWK, SignJWT } from "jose";
 import { AUD, AUTHOR } from "./global-setup";
 
-export const base = inject("base");
-const teamUrl = inject("teamUrl");
-const keyPromise = importJWK(JSON.parse(inject("privateJwk")), "RS256");
+function optionalInject(key: "base" | "state" | "teamUrl" | "privateJwk"): string | undefined {
+  try {
+    return inject(key);
+  } catch {
+    return undefined;
+  }
+}
+
+function requireInject(key: "base" | "state" | "teamUrl" | "privateJwk"): string {
+  const value = optionalInject(key);
+  if (value === undefined) throw new Error(`Missing Vitest context "${key}" (global-setup skipped starting the test Instance/certs).`);
+  return value;
+}
+
+export const base = optionalInject("base") as string;
+let keyPromise: ReturnType<typeof importJWK> | undefined;
+function signingKey() {
+  return (keyPromise ??= importJWK(JSON.parse(requireInject("privateJwk")), "RS256"));
+}
 
 /** A signed Access application token, as Cloudflare Access would put in Cf-Access-Jwt-Assertion. */
 export async function accessJwt(email: string, over: { aud?: string; iss?: string; exp?: number; key?: CryptoKey } = {}) {
   const now = Math.floor(Date.now() / 1000);
   return new SignJWT({ email, type: "app" })
     .setProtectedHeader({ alg: "RS256", kid: "test-key" })
-    .setIssuer(over.iss ?? teamUrl)
+    .setIssuer(over.iss ?? requireInject("teamUrl"))
     .setAudience([over.aud ?? AUD])
     .setIssuedAt(now)
     .setNotBefore(now - 5)
     .setExpirationTime(over.exp ?? now + 3600)
     .setSubject("sub-" + email)
-    .sign(over.key ?? (await keyPromise));
+    .sign(over.key ?? (await signingKey()));
 }
 
 export async function asPerson(email: string, init: RequestInit = {}) {
@@ -31,7 +47,7 @@ export async function asPerson(email: string, init: RequestInit = {}) {
 }
 
 /** Creates a token through the Author's token page, the way a person does. `at` is the Instance. */
-export async function mintToken(name = "test", at = base): Promise<string> {
+export async function mintToken(name = "test", at = base ?? requireInject("base")): Promise<string> {
   const res = await fetch(`${at}/tokens`, await asPerson(AUTHOR, {
     method: "POST",
     headers: { origin: at, "content-type": "application/x-www-form-urlencoded" },
@@ -43,7 +59,7 @@ export async function mintToken(name = "test", at = base): Promise<string> {
   return m[1]!;
 }
 
-export function api(token: string | null, at = base) {
+export function api(token: string | null, at = base ?? requireInject("base")) {
   return async (method: string, path: string, body?: unknown) => {
     const headers: Record<string, string> = { "user-agent": "htmlgate-tests" };
     if (token) headers.authorization = `Bearer ${token}`;
@@ -58,19 +74,18 @@ export function api(token: string | null, at = base) {
 
 export const page = (html: string) => `<!doctype html><title>t</title><p>${html}</p>`;
 
-const state = inject("state");
 const WRANGLER = join(process.cwd(), "node_modules/.bin/wrangler");
 
 /** Runs SQL on the shared Instance's local D1, as the Operator could with `wrangler d1 execute`, and returns the rows. */
 export async function localSql(command: string): Promise<Record<string, unknown>[]> {
-  const { stdout } = await promisify(execFile)(WRANGLER, ["d1", "execute", "htmlgate-dev", "--local", "--persist-to", state, "--json", "--command", command],
+  const { stdout } = await promisify(execFile)(WRANGLER, ["d1", "execute", "htmlgate-dev", "--local", "--persist-to", requireInject("state"), "--json", "--command", command],
     { env: { ...process.env, CI: "1" } });
   return JSON.parse(stdout)[0].results;
 }
 
 /** How many objects the shared Instance's local R2 holds. */
 export function localObjects(): number {
-  const r2 = join(state, "v3", "r2");
+  const r2 = join(requireInject("state"), "v3", "r2");
   if (!existsSync(r2)) return 0;
   let n = 0;
   for (const bucket of readdirSync(r2)) {

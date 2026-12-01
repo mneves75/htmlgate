@@ -9,16 +9,32 @@ import {
 } from "../formal/verify";
 import { fakeEnv } from "./fake-env";
 import { Store } from "../src/store";
+import {
+  abortZipBatch,
+  classifyRouteResponse,
+  createZipInflateBatch,
+  decideEraseShareOutcome,
+  initialApiWriteState,
+  isZipBatchAborted,
+  registerZipReader,
+  releaseZipReader,
+  transitionApiWrite,
+  transitionEraseSweep,
+  transitionEraseWorkflow,
+} from "../src/state-machines";
 
-describe("formal state-machine verification via everystate TLA+ (5 models)", () => {
-  test("current codebase conforms to all 5 TLA+ models and passes exhaustive model checking with 0 violations", () => {
+describe("formal state-machine verification via everystate TLA+ (8 models)", () => {
+  test("current codebase conforms to all 8 TLA+ models and passes exhaustive model checking with 0 violations", () => {
     const out = runFormalVerification(process.cwd(), { replayBugs: false });
     expect(out.deviations).toEqual([]);
     expect(out.ok).toBe(true);
-    expect(out.results).toHaveLength(5);
+    expect(out.results).toHaveLength(8);
     expect(out.results.every((r) => r.ok)).toBe(true);
     expect(out.results[0]!.statesExplored).toBeGreaterThan(50_000);
     expect(out.results[1]!.statesExplored).toBeGreaterThan(50);
+    expect(out.results[5]!.statesExplored).toBeGreaterThan(20);
+    expect(out.results[6]!.statesExplored).toBeGreaterThan(10_000);
+    expect(out.results[7]!.statesExplored).toBeGreaterThan(20);
   });
 
   test.each(ALL_BUG_REPLAYS)(
@@ -141,5 +157,178 @@ describe("formal state-machine verification via everystate TLA+ (5 models)", () 
     expect(brokenToken).not.toBe(tokenSrc);
     expect(detectCodeDeviationsFromSource(storeSrc, brokenToken))
       .toEqual([expect.objectContaining({ symbol: "revokeTokenStatements", detectedVariant: "marker-after-tokens" })]);
+  });
+
+  test("code-to-model conformance rejects src/api.ts regressions on ApiWriteLifecycle", () => {
+    const storeSrc = readFileSync(join(process.cwd(), "src/store.ts"), "utf8");
+    const tokenSrc = readFileSync(join(process.cwd(), "scripts/token.mjs"), "utf8");
+    const apiSrc = readFileSync(join(process.cwd(), "src/api.ts"), "utf8");
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: apiSrc })).toEqual([]);
+
+    const skipOnThrow = apiSrc.replace("if (answer?.ok !== true && answer?.status !== 401)", "if (answer && !answer.ok && answer.status !== 401)");
+    expect(skipOnThrow).not.toBe(apiSrc);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: skipOnThrow }))
+      .toEqual([expect.objectContaining({ model: "ApiWriteLifecycle", detectedVariant: "skip-recheck-on-throw" })]);
+
+    const failOpen = apiSrc.replace('if (live === null) return fail(503, "busy", "The Instance could not check this token. Try again.");', "");
+    expect(failOpen).not.toBe(apiSrc);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: failOpen }))
+      .toEqual([expect.objectContaining({ model: "ApiWriteLifecycle", detectedVariant: "fail-open-on-recheck-error" })]);
+
+    const noFinallyTrash = apiSrc.replace("ctx.waitUntil(store.emptyTrash().catch((e) => console.error(\"trash\", e)));", "void 0;");
+    expect(noFinallyTrash).not.toBe(apiSrc);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: noFinallyTrash }))
+      .toEqual([expect.objectContaining({ model: "ApiWriteLifecycle", detectedVariant: "skip-empty-trash-on-throw" })]);
+  });
+
+  test("code-to-model conformance rejects src/store.ts regressions on EraseSweepLifecycle", () => {
+    const storeSrc = readFileSync(join(process.cwd(), "src/store.ts"), "utf8");
+    const tokenSrc = readFileSync(join(process.cwd(), "scripts/token.mjs"), "utf8");
+
+    const earlySweepDel = storeSrc.replace(
+      'await this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug).run();',
+      "// removed",
+    );
+    expect(earlySweepDel).not.toBe(storeSrc);
+    expect(detectCodeDeviationsFromSource(earlySweepDel, tokenSrc))
+      .toEqual([expect.objectContaining({ model: "EraseSweepLifecycle", detectedVariant: "delete-sweep-before-r2-delete" })]);
+
+    const noBackoff = storeSrc.replace("UPDATE erase_sweeps SET due_at = ${CLOCK} + 300000 WHERE slug = ?", "SELECT 1 WHERE slug = ?");
+    expect(noBackoff).not.toBe(storeSrc);
+    expect(detectCodeDeviationsFromSource(noBackoff, tokenSrc))
+      .toEqual([expect.objectContaining({ model: "EraseSweepLifecycle", detectedVariant: "no-backoff-hol-block" })]);
+  });
+
+  test("code-to-model conformance rejects src/zip.ts and src/state-machines.ts regressions on ZipInflateAbort", () => {
+    const storeSrc = readFileSync(join(process.cwd(), "src/store.ts"), "utf8");
+    const tokenSrc = readFileSync(join(process.cwd(), "scripts/token.mjs"), "utf8");
+    const zipSrc = readFileSync(join(process.cwd(), "src/zip.ts"), "utf8");
+    const smSrc = readFileSync(join(process.cwd(), "src/state-machines.ts"), "utf8");
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { zip: zipSrc, stateMachines: smSrc })).toEqual([]);
+
+    const swallowErr = zipSrc.replace(
+      "    if (err instanceof SiteError) throw err;\n    if (isZipBatchAborted(batch)) return;",
+      "    if (isZipBatchAborted(batch)) return;\n    if (err instanceof SiteError) throw err;",
+    );
+    expect(swallowErr).not.toBe(zipSrc);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { zip: swallowErr }))
+      .toEqual([expect.objectContaining({ model: "ZipInflateAbort", detectedVariant: "swallow-error-on-abort" })]);
+
+    const leakLock = zipSrc.replace("      reader.releaseLock();\n", "");
+    expect(leakLock).not.toBe(zipSrc);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { zip: leakLock }))
+      .toEqual([expect.objectContaining({ model: "ZipInflateAbort", detectedVariant: "forget-release-lock" })]);
+  });
+
+  test("real SQLite: Store.drainEraseSweeps backs off failing slug so later due slug completes", async () => {
+    const env = fakeEnv();
+    const origDelete = env.bucket.delete.bind(env.bucket);
+    const flakyBucket = {
+      ...env.bucket,
+      delete: async (keys: string | string[]) => {
+        const list = Array.isArray(keys) ? keys : [keys];
+        if (list.some((k) => k.startsWith("bodies/S1/"))) throw new Error("transient R2 failure");
+        await origDelete(keys);
+      },
+    } as unknown as R2Bucket;
+    await env.bucket.put("bodies/S1/k1", "v1");
+    await env.bucket.put("bodies/S2/k2", "v2");
+    const now = Date.now();
+    env.sqlite.prepare("INSERT INTO erase_sweeps (slug, due_at) VALUES (?, ?), (?, ?)").run("S1", now - 1000, "S2", now - 500);
+
+    const store = new Store(env.db, flakyBucket);
+    expect(await store.drainEraseSweeps()).toBe(1);
+    expect(env.objects.has("bodies/S2/k2")).toBe(false);
+    expect(env.objects.has("bodies/S1/k1")).toBe(true);
+    const remaining = env.rows("SELECT slug, due_at FROM erase_sweeps") as { slug: string; due_at: number }[];
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]!.slug).toBe("S1");
+    expect(remaining[0]!.due_at).toBeGreaterThan(now + 200_000);
+  });
+});
+
+describe("explicit state machines in src/state-machines.ts", () => {
+  test("ApiWriteLifecycle enforces post-write token recheck on every non-2xx/non-401 outcome and fail-closed 503/401", () => {
+    expect(classifyRouteResponse({ ok: true, status: 201 })).toBe("ok_2xx");
+    expect(classifyRouteResponse({ ok: false, status: 401 })).toBe("unauthorized_401");
+    expect(classifyRouteResponse({ ok: false, status: 404 })).toBe("non_ok_response");
+
+    // 429 rate_limited still enters post_write_token_recheck; revoked token gets 401, not 429
+    let s = initialApiWriteState<string>();
+    s = transitionApiWrite(s, { type: "begin_write" });
+    s = transitionApiWrite(s, { type: "write_limit_checked", result: { kind: "rate_limited" } });
+    expect(s.phase).toBe("post_write_token_recheck");
+    const revoked429 = transitionApiWrite(s, { type: "token_rechecked", live: false });
+    expect(revoked429.phase === "completed" && revoked429.decision).toEqual({ kind: "fail_401_revoked" });
+
+    // db_error on recheck fails closed 503
+    const busy429 = transitionApiWrite(s, { type: "token_rechecked", live: null });
+    expect(busy429.phase === "completed" && busy429.decision).toEqual({ kind: "fail_503_recheck_busy" });
+
+    // live token preserves 429
+    const live429 = transitionApiWrite(s, { type: "token_rechecked", live: true });
+    expect(live429.phase === "completed" && live429.decision).toEqual({ kind: "fail_429_rate_limited" });
+
+    // route throw + revoked token -> 401 (never rethrows), emptyTrashScheduled = true
+    let r = transitionApiWrite(transitionApiWrite(initialApiWriteState<string>(), { type: "begin_write" }), {
+      type: "write_limit_checked",
+      result: { kind: "allowed" },
+    });
+    const err = new Error("boom");
+    r = transitionApiWrite(r, { type: "route_completed", result: { kind: "unexpected_error", error: err }, emptyTrashScheduled: true });
+    expect(r.phase).toBe("post_write_token_recheck");
+    expect(r.emptyTrashScheduled).toBe(true);
+    const revokedThrow = transitionApiWrite(r, { type: "token_rechecked", live: false });
+    expect(revokedThrow.phase === "completed" && revokedThrow.decision).toEqual({ kind: "fail_401_revoked" });
+    const liveThrow = transitionApiWrite(r, { type: "token_rechecked", live: true });
+    expect(liveThrow.phase === "completed" && liveThrow.decision).toEqual({ kind: "rethrow", error: err });
+
+    // ok_2xx skips recheck
+    let ok = transitionApiWrite(transitionApiWrite(initialApiWriteState<string>(), { type: "begin_write" }), {
+      type: "write_limit_checked",
+      result: { kind: "allowed" },
+    });
+    ok = transitionApiWrite(ok, { type: "route_completed", result: { kind: "ok_2xx", response: "ok" }, emptyTrashScheduled: true });
+    expect(ok).toEqual({ phase: "completed", routeRan: true, emptyTrashScheduled: true, decision: { kind: "return_response", response: "ok" } });
+  });
+
+  test("ZipInflateBatch cancels active readers exactly once on abort and tracks lock release", () => {
+    const cancelled: string[] = [];
+    const batch = createZipInflateBatch<string>();
+    expect(isZipBatchAborted(batch)).toBe(false);
+    expect(registerZipReader(batch, "r1")).toBe(true);
+    expect(registerZipReader(batch, "r2")).toBe(true);
+    abortZipBatch(batch, (r) => cancelled.push(r));
+    abortZipBatch(batch, (r) => cancelled.push(r));
+    expect(isZipBatchAborted(batch)).toBe(true);
+    expect(cancelled).toEqual(["r1", "r2"]);
+    expect(registerZipReader(batch, "r3")).toBe(false);
+    releaseZipReader(batch, "r1");
+    releaseZipReader(batch, "r2");
+    releaseZipReader(batch, "r3");
+    expect(batch.readers.size).toBe(0);
+  });
+
+  test("EraseSweepLifecycle and EraseWorkflow enforce valid transitions and outcomes", () => {
+    let sweep = transitionEraseSweep("absent", "enqueued");
+    expect(sweep).toBe("due");
+    sweep = transitionEraseSweep(sweep, "sweep_failed");
+    expect(sweep).toBe("backed_off");
+    sweep = transitionEraseSweep(sweep, "backoff_elapsed");
+    expect(sweep).toBe("due");
+    sweep = transitionEraseSweep(sweep, "bodies_deleted");
+    expect(sweep).toBe("absent");
+    expect(() => transitionEraseSweep("absent", "sweep_failed")).toThrow(/Invalid EraseSweep transition/);
+
+    expect(decideEraseShareOutcome(1, 1)).toBe("erased");
+    expect(decideEraseShareOutcome(0, 1)).toBe("stale-sign-in");
+    expect(decideEraseShareOutcome(0, 0)).toBe("not-found");
+
+    let wf = transitionEraseWorkflow({ phase: "init" }, { type: "check_origin", sameOrigin: true });
+    wf = transitionEraseWorkflow(wf, { type: "check_sign_in", fresh: true });
+    wf = transitionEraseWorkflow(wf, { type: "load_target", found: true });
+    wf = transitionEraseWorkflow(wf, { type: "check_confirm", confirmed: true });
+    wf = transitionEraseWorkflow(wf, { type: "commit_erase", outcome: "erased" });
+    expect(wf).toEqual({ phase: "erased", sweepPhase: "due" });
   });
 });

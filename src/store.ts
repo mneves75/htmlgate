@@ -258,13 +258,26 @@ export class Store {
    * (migrations/0009_revocations.sql): a session revoke-all ended cannot mint a token, even from a request it started earlier.
    * A sign-in with no issue time (0) never mints one: no revocation could be compared with it.
    */
-  async createToken(id: string, author: string, name: string, digest: string, now: number, signedInAt: number): Promise<boolean> {
+  async createToken(
+    id: string,
+    author: string,
+    name: string,
+    digest: string,
+    now: number,
+    signedInAt: number,
+    out?: { tokens?: { id: string; name: string; created_at: number; last_used_at: number | null; revoked_at: number | null }[] },
+  ): Promise<boolean> {
     if (signedInAt <= 0) return false;
-    const r = await this.db
+    const insert = this.db
       .prepare(`INSERT INTO tokens (id, author, name, digest, created_at) SELECT ?, ?, ?, ?, ? WHERE ${NOT_REVOKED_SINCE}`)
-      .bind(id, author, name, digest, now, signedInAt)
-      .run();
-    return r.meta.changes === 1;
+      .bind(id, author, name, digest, now, signedInAt);
+    if (!out) return (await insert.run()).meta.changes === 1;
+    const results = await this.db.batch([
+      insert,
+      this.db.prepare("SELECT id, name, created_at, last_used_at, revoked_at FROM tokens WHERE author = ? ORDER BY created_at DESC, id").bind(author),
+    ]);
+    out.tokens = (results[1]?.results ?? []) as NonNullable<typeof out.tokens>;
+    return results[0]?.meta.changes === 1;
   }
 
   async listTokens(author: string) {
@@ -588,6 +601,16 @@ export class Store {
   async recentSharesWithViews(author: string, limit: number, sinceDay: string) {
     const rows = await this.recentSharesStatement(author, limit, sinceDay).all<RecentShareRow>();
     return this.parseRecentShares(rows.results);
+  }
+
+  async homeWithErased(author: string, limit: number, sinceDay: string, erasedSlug: string) {
+    const results = await this.db.batch([
+      this.db.prepare("SELECT 1 AS found FROM shares WHERE slug = ? AND author = ?").bind(erasedSlug, author),
+      this.recentSharesStatement(author, limit, sinceDay),
+    ]);
+    const exists = (results[0]?.results?.length ?? 0) > 0;
+    const recent = this.parseRecentShares((results[1]?.results ?? []) as RecentShareRow[]);
+    return [exists, recent] as const;
   }
 
   async versions(author: string, slug: string) {

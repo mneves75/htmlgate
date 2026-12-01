@@ -21,7 +21,7 @@ const CALLER_CAUSED = /^ERR_(JWT_|JWS_|JOSE_ALG_NOT_ALLOWED$|JOSE_NOT_SUPPORTED$
  */
 const MAX_JWT_BYTES = 8192;
 
-export type Person = { email: string; issuedAt: number };
+type Person = { email: string; issuedAt: number };
 
 export async function person(req: Request, cfg: Config): Promise<Person | null> {
   const token = req.headers.get("cf-access-jwt-assertion");

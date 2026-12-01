@@ -65,57 +65,52 @@ export function contentTypeFor(path: string): string {
 const DEC = new TextDecoder();
 
 export async function readCapped(req: Request, max: number): Promise<string | null> {
-  const bytes = await readCappedBytes(req, max);
-  return bytes === null ? null : DEC.decode(bytes);
+  const data = await readCappedBytes(req, max);
+  return data === null ? null : DEC.decode(data);
 }
 
-export async function readCappedBytes(req: Request, max: number): Promise<Uint8Array | null> {
-  const cl = req.headers.get("content-length")?.trim();
-  if (cl && /^[0-9]+$/.test(cl) && Number(cl) > max) return null;
+async function readChunks(reader: ReadableStreamDefaultReader<Uint8Array>, max: number): Promise<{ chunks: Uint8Array[]; size: number } | null> {
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for await (const chunk of req.body ?? []) {
-    size += chunk.byteLength;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { chunks, size };
+    size += value.byteLength;
     if (size > max) return null;
-    chunks.push(chunk);
+    chunks.push(value);
   }
-  if (chunks.length === 1) return chunks[0]!;
-  const all = new Uint8Array(size);
+}
+
+async function collectCapped(body: ReadableStream<Uint8Array> | null, max: number): Promise<Uint8Array | null> {
+  if (!body) return new Uint8Array(0);
+  const reader = body.getReader();
+  let res: { chunks: Uint8Array[]; size: number } | null = null;
+  try {
+    res = await readChunks(reader, max);
+  } finally {
+    if (!res) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  if (!res) return null;
+  if (res.chunks.length === 1) return res.chunks[0]!;
+  const all = new Uint8Array(res.size);
   let at = 0;
-  for (const c of chunks) {
+  for (const c of res.chunks) {
     all.set(c, at);
     at += c.byteLength;
   }
   return all;
 }
 
+export async function readCappedBytes(req: Request, max: number): Promise<Uint8Array | null> {
+  const cl = req.headers.get("content-length")?.trim();
+  if (cl && /^[0-9]+$/.test(cl) && Number(cl) > max) return null;
+  return collectCapped(req.body, max);
+}
+
 export async function readStreamText(body: ReadableStream<Uint8Array>, max: number): Promise<string | null> {
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > max) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  if (chunks.length === 0) return "";
-  if (chunks.length === 1) return DEC.decode(chunks[0]!);
-  const all = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) {
-    all.set(c, at);
-    at += c.byteLength;
-  }
-  return DEC.decode(all);
+  const data = await collectCapped(body, max);
+  return data === null ? null : DEC.decode(data);
 }
 
 export class HttpError extends Error {

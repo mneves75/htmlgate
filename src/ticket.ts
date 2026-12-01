@@ -9,7 +9,7 @@ export interface Ticket {
   exp: number;
 }
 
-export const TICKET_KEY_FORMAT = /^[A-Za-z0-9_-]{43}$/;
+const TICKET_KEY_FORMAT = /^[A-Za-z0-9_-]{43}$/;
 const SEALED = /^[A-Za-z0-9_-]{40,1024}$/;
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
@@ -57,14 +57,9 @@ export async function openTicket(key: CryptoKey, aud: string, sealed: string): P
   if (!SEALED.test(sealed)) return null;
   const bytes = fromCanonicalBase64url(sealed);
   if (!bytes || bytes.length < 12 + 16) return null;
-  let plain: ArrayBuffer;
-  try {
-    plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: aad(aud) }, key, bytes.subarray(12));
-  } catch {
-    return null;
-  }
   let v: unknown;
   try {
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: aad(aud) }, key, bytes.subarray(12));
     v = JSON.parse(DEC.decode(plain));
   } catch {
     return null;

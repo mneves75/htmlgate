@@ -260,12 +260,14 @@ describe("formal state-machine verification via everystate TLA+ (8 models)", () 
     expect(remaining[0]!.due_at).toBeGreaterThan(now + 200_000);
   });
 
-  test("scheduled() bounds erase-sweep pass to 10 slugs and stays under Workers Free 50 D1 query cap with 20 sweeps + 250 trash rows", async () => {
+  test("scheduled() bounds erase-sweep pass to 10 slugs and stays under Workers Free 50 D1 call cap even with 20x100-body sweeps + 250 trash rows", async () => {
     const env = fakeEnv();
     const now = Date.now();
     for (let i = 0; i < 20; i++) {
       const slug = `SWEEP${String(i).padStart(7, "0")}`;
-      await env.bucket.put(`bodies/${slug}/k1`, "v");
+      for (let b = 0; b < 100; b++) {
+        await env.bucket.put(`bodies/${slug}/k${b}`, "v");
+      }
       env.sqlite.prepare("INSERT INTO erase_sweeps (slug, due_at) VALUES (?, ?)").run(slug, now - 1000 + i);
     }
     for (let i = 0; i < 250; i++) {
@@ -274,7 +276,6 @@ describe("formal state-machine verification via everystate TLA+ (8 models)", () 
       env.sqlite.prepare("INSERT INTO trash (body_key, size, due_at, nonce) VALUES (?, 20480, ?, 'n1')").run(key, now - 1000);
     }
     let d1RpcCalls = 0;
-    let d1Statements = 0;
     let inBatch = false;
     const origPrepare = env.db.prepare.bind(env.db);
     const origBatch = env.db.batch.bind(env.db);
@@ -285,22 +286,20 @@ describe("formal state-machine verification via everystate TLA+ (8 models)", () 
         const wrap = (s: D1PreparedStatement): D1PreparedStatement => ({
           ...s,
           bind: (...args: unknown[]) => wrap(s.bind(...args)),
-          first: async <T = unknown>(col?: string) => { if (!inBatch) { d1RpcCalls++; d1Statements++; } return (col === undefined ? s.first<T>() : s.first<T>(col)) as Promise<T>; },
-          all: async <T = Record<string, unknown>>() => { if (!inBatch) { d1RpcCalls++; d1Statements++; } return s.all<T>(); },
-          run: async <T = Record<string, unknown>>() => { if (!inBatch) { d1RpcCalls++; d1Statements++; } return s.run<T>(); },
+          first: async <T = unknown>(col?: string) => { if (!inBatch) d1RpcCalls++; return (col === undefined ? s.first<T>() : s.first<T>(col)) as Promise<T>; },
+          all: async <T = Record<string, unknown>>() => { if (!inBatch) d1RpcCalls++; return s.all<T>(); },
+          run: async <T = Record<string, unknown>>() => { if (!inBatch) d1RpcCalls++; return s.run<T>(); },
         }) as unknown as D1PreparedStatement;
         return wrap(stmt);
       },
       batch: async <T = unknown>(stmts: D1PreparedStatement[]) => {
         d1RpcCalls++;
-        d1Statements += stmts.length;
         inBatch = true;
         try { return await origBatch<T>(stmts); } finally { inBatch = false; }
       },
     } as unknown as D1Database;
     await worker.scheduled({} as ScheduledController, { DB: countedDb, BODIES: env.bucket } as never);
-    expect(d1RpcCalls).toBeLessThanOrEqual(50);
-    expect(d1Statements).toBeLessThanOrEqual(50);
+    expect(d1RpcCalls).toBeLessThanOrEqual(43);
     expect(env.rows("SELECT slug FROM erase_sweeps")).toHaveLength(10);
     expect(env.rows("SELECT body_key FROM trash")).toHaveLength(0);
   });

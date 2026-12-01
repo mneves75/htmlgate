@@ -491,24 +491,25 @@ export class Store {
     } while (cursor);
     // Keys already in `versions` were ledgered in `trash` atomically by `eraseShare`; only untracked R2 keys need inserting.
     const extra = [...found].filter(([k]) => !known.has(k));
-    // Two bound parameters a row: half a cleanup batch keeps one statement within D1's 100.
+    // Two bound parameters a row: half a cleanup batch keeps each statement within D1's 100; one batch keeps D1 calls <= 1.
+    const extraStmts: D1PreparedStatement[] = [];
     for (let i = 0; i < extra.length; i += CLEANUP_BATCH / 2) {
       const chunk = extra.slice(i, i + CLEANUP_BATCH / 2);
-      await this.db.prepare(`INSERT INTO trash (body_key, size, due_at, nonce) VALUES ${chunk.map(() => `(?, ?, ${CLOCK}, ${TRASH_NONCE})`).join(", ")}
-        ON CONFLICT (body_key) DO NOTHING`).bind(...chunk.flat()).run();
+      extraStmts.push(this.db.prepare(`INSERT INTO trash (body_key, size, due_at, nonce) VALUES ${chunk.map(() => `(?, ?, ${CLOCK}, ${TRASH_NONCE})`).join(", ")}
+        ON CONFLICT (body_key) DO NOTHING`).bind(...chunk.flat()));
     }
+    if (extraStmts.length === 1) await extraStmts[0]!.run();
+    else if (extraStmts.length > 1) await this.db.batch(extraStmts);
     const names = [...found.keys()];
     // R2 deletes at most 1,000 keys a call.
     for (let i = 0; i < names.length; i += 1000) await this.bodies.delete(names.slice(i, i + 1000));
-    let lastTrash: D1PreparedStatement | undefined;
+    const cleanupStmts: D1PreparedStatement[] = [];
     for (let i = 0; i < names.length; i += CLEANUP_BATCH) {
       const chunk = names.slice(i, i + CLEANUP_BATCH);
-      const delTrash = this.db.prepare(`DELETE FROM trash WHERE body_key IN (${chunk.map(() => "?").join(", ")})`).bind(...chunk);
-      if (i + CLEANUP_BATCH >= names.length) lastTrash = delTrash;
-      else await delTrash.run();
+      cleanupStmts.push(this.db.prepare(`DELETE FROM trash WHERE body_key IN (${chunk.map(() => "?").join(", ")})`).bind(...chunk));
     }
     const clearSweep = this.db.prepare("DELETE FROM erase_sweeps WHERE slug = ?").bind(slug);
-    if (lastTrash) await this.db.batch([lastTrash, clearSweep]);
+    if (cleanupStmts.length > 0) await this.db.batch([...cleanupStmts, clearSweep]);
     else await clearSweep.run();
   }
 

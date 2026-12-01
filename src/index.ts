@@ -48,11 +48,11 @@ export default {
 
   /**
    * Hourly (wrangler.jsonc triggers): purge expired Shares, drain pending erase sweeps, then delete due bodies.
-   * At most 3 purge batches (<= 6 D1 queries), 1 erase-sweep pass of up to 10 slugs (<= 21 D1 queries), and
-   * 8 trash rounds (<= 16 D1 queries, 50 rows per round): <= 43 D1 queries total, staying under Workers Free's
-   * 50-query cap per invocation. What is left waits for the next hour. Each step runs whatever the other did,
-   * and a failure is logged by name before the run fails: an Instance logs errors only, so an unlogged failure
-   * would show up first as a full storage cap.
+   * At most 3 purge batches (<= 6 D1 calls), 1 erase-sweep pass of up to 10 slugs (<= 21 D1 calls because
+   * eraseBodies batches its trash inserts and deletes), and 8 trash rounds (<= 16 D1 calls, 50 rows per round):
+   * <= 43 D1 calls total, staying under Workers Free's 50-call cap per invocation. What is left waits for the
+   * next hour. Each step runs whatever the other did, and a failure is logged by name before the run fails: an
+   * Instance logs errors only, so an unlogged failure would show up first as a full storage cap.
    */
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     const store = new Store(env.DB, env.BODIES);

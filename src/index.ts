@@ -135,10 +135,9 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   if (path === "/" && req.method === "GET") {
     const erased = url.searchParams.get("erased");
     const asked = isAuthor && erased !== null && SLUG.test(erased);
-    const [target, recent] = await Promise.all([
-      asked ? store.eraseTarget(cfg.author, erased) : null,
-      isAuthor ? store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29)) : null,
-    ]);
+    const [target, recent] = asked
+      ? await store.homeWithErased(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29), erased)
+      : [null, await (isAuthor ? store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29)) : null)];
     return html(200, homePage(visitor, recent, asked && !target ? { erased } : undefined, recent?.views));
   }
 
@@ -211,10 +210,11 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
         return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-name"));
       }
       const token = newToken();
-      if (!(await store.createToken(randomHex(6), cfg.author, name, await sha256Hex(token), Date.now(), signedIn.issuedAt))) {
-        return html(403, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "stale-sign-in"));
+      const out: { tokens?: Awaited<ReturnType<Store["listTokens"]>> } = {};
+      if (!(await store.createToken(randomHex(6), cfg.author, name, await sha256Hex(token), Date.now(), signedIn.issuedAt, out))) {
+        return html(403, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), undefined, "stale-sign-in"));
       }
-      return html(200, tokensPage(visitor, await store.listTokens(cfg.author), { name, token }));
+      return html(200, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), { name, token }));
     }
     const m = /^\/tokens\/([0-9a-f]{12})\/revoke$/.exec(path);
     if (m) {

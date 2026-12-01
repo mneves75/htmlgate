@@ -1,3 +1,22 @@
+# Security audit, 2026-12-01
+
+Baseline: `main` at `306240f` (v0.2.0). Overhaul & remediation branch: `feat/overhaul-v030`. Released in `0.3.0`.
+
+This full-layer source, formal, and runtime audit covered every first-party layer (`src/`, `packages/cli/src/`, `site/`, `scripts/`, `migrations/0001`–`0011`, `formal/`, `.github/workflows/`, and dependencies), combining 8 TLA+ formal models via `everystate@0.4.3` (179,592 distinct states, 36/36 bug replays caught), 9 new deterministic property-based suites (`test/bug-properties-extended.test.ts`), `pnpm audit --audit-level moderate` (0 vulnerabilities), redacted `gitleaks` scans (0 real secrets), 300 verified mutation anchors, and two independent cross-model adversarial review & audit passes (Codex `gpt-6.2-sol` high).
+
+| ID | Title | Status | Severity | CWE | Fix |
+|---|---|---|---|---|---|
+| A3-01 | `scripts/perf/edge.mjs` echoed rejected credential/query/fragment URLs in error messages sent to `stderr` | Fixed | Low | CWE-532 | `c739524` |
+| A3-02 | `scripts/setup.mjs` `isGateRedirect()` did not reject embedded URL userinfo (`to.username \|\| to.password`) because `URL.origin` strips it | Fixed (hardening) | Informational | CWE-20 | `c739524` |
+| A3-03 | `scheduled()` erase-sweep drain stopped after 1 batch of 10 because `drain()` compared against `CLEANUP_BATCH` (50) | Fixed (operational) | Informational | — | `c739524` |
+| A3-04 | Candidate CI mode excluded `test/cli-release-tags.test.ts` wholesale, skipping tag-independent CLI archive parity | Fixed (release integrity) | Informational | CWE-345 | `c739524` |
+
+- **A3-01 (`scripts/perf/edge.mjs`):** `parseBase()` now omits raw rejected URLs and Version pins from all thrown validation errors so secret-bearing inputs never reach captured terminal or CI logs. Covered by a regression test in `test/operator.test.ts` and a new mutation anchor in `scripts/mutate.mjs`.
+- **A3-02 (`scripts/setup.mjs`):** `isGateRedirect()` now explicitly rejects `to.username || to.password` before comparing `to.origin === teamUrl`. Covered by `test/operator.test.ts`, `test/bug-properties-extended.test.ts`, and a new mutation anchor in `scripts/mutate.mjs` (300 total anchors).
+- **A3-03 (`src/index.ts`, `src/store.ts`, `docs/privacy.md`):** `drain()` now takes `batchSize` (defaulting to `CLEANUP_BATCH = 50`, passing `ERASE_SWEEP_BATCH = 10` for `drainEraseSweeps()`), enabling up to 2 full rounds (20 pending sweeps) per hourly run; `docs/privacy.md` updated to reflect `revocations`, `erase_sweeps`, 400 due bodies per run, approximate per-location view limiting, and ticket bearer access semantics.
+- **A3-04 (`.github/workflows/release-validation.yml`):** `mode=candidate` now explicitly runs `"current formula archive|release validation tag policy"` from `test/cli-release-tags.test.ts` so candidate CI enforces CLI archive parity alongside full release CI.
+- **Residual operational notes:** Same prior residuals apply (H1-1 URL normalization, H5-1 Access IdP pinning, P-17 ticket propagation/rollback window, `everystate@0.4.3` dev-only lockfile pin, and optional `mfa: false` configuration on Instances that do not yet enforce web MFA in Zero Trust).
+
 # Security audit, 2026-11-30
 
 Baseline: `main` at `9333b5c` (v0.1.26). Feature & remediation branch: `feat/hillclimb-formal-pdf`. Released in `0.2.0`.

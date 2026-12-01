@@ -4,6 +4,28 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+### Performance
+
+- **D1 covering & quota expression indexes (`migrations/0011_perf_indexes.sql`):** added 7 targeted indexes (`idx_trash_due_at`, `idx_tokens_author_created`, `idx_shares_author_created`, `idx_shares_author_updated_slug`, `idx_shares_author_counts`, `idx_versions_cost`, `idx_trash_cost`), eliminating all temp B-trees and full table scans on `trash`, `tokens`, `shares`, and `ROOM` quota sums (verified via `EXPLAIN QUERY PLAN`; `listShares(created_at)` p50 -86%, `putBody(ROOM)` p50 -47%, `recentSharesWithViews(500)` p50 -46% on seeded 500-share / 1,500-version / 200-trash dataset).
+- **D1 round-trip batching across previously unbudgeted routes (`src/store.ts`, `src/api.ts`, `src/index.ts`):** cut `GET /api/shares/:slug/versions/:n` from 3 -> 1 D1 wave, `GET /api/shares/:slug/versions/:n/zip` (page 404) from 3 D1 / 1 R2 -> 1 D1 / 0 R2, `POST /erase` step 1 from 3 -> 1 D1 wave and step 2 from 7 -> 3 D1 waves (2 critical + 1 background), `POST /tokens/:id/revoke` from 2 -> 1 D1 wave, `POST /tokens` from 2 -> 1 D1 wave, and `GET /?erased=<slug>` from 2 -> 1 D1 wave. Replaced `json_each(v.files)` with bound `json_extract(v.files, ?2)` in `Store.siteFile` (with `json_each` fallback for `"`/`\` paths) to avoid virtual-table overhead (15%–52% faster in isolated SQLite A/B probes).
+- **Per-page CSS slicing & landing optimizations (`src/pages.ts`, `site/public/{,en/}index.html`, `site/src/worker.ts`):** sliced Instance stylesheets into 7 per-page pre-minified bundles with cached per-bundle SHA-256 CSP hashes, cutting combined Instance page bytes by **-37.6% raw** (`206,754 B -> 129,080 B`) and **-43.7% Brotli** (`34,814 B -> 19,614 B`) with pixel/layout parity and 0 WCAG 2.2 AA axe violations; added `loading="lazy"` to below-the-fold landing videos and cached `SITE_ORIGIN`/`HEADER_ENTRIES` in the landing Worker.
+- **Parallel 6-shard mutation gate & selective test setup (`scripts/mutate.mjs`, `.github/workflows/release-validation.yml`, `test/global-setup.ts`, `test/helpers.ts`):** added disjoint round-robin `--shard <index>/<total>` partitioning (failing closed on invalid or empty shards) and parallelized `release-validation.yml` across `checks` + 6 concurrent `mutate` shards + a canonical `validate` aggregator; skipped unnecessary CLI build / `wrangler dev` boot for single-suite runs (-69% single-mutation wall time).
+
+### Formal Verification & Testing
+
+- **Explicit state machines & 3 new TLA+ models (`src/state-machines.ts`, `formal/tla/*.tla`, `formal/verify.ts`, `test/formal-verification.test.ts`):** extracted explicit transition tables (`ApiWriteLifecycle`, `ZipInflateBatch`, `EraseSweepLifecycle`, `EraseWorkflow`), wired `ZipInflateBatch` in `src/zip.ts` and `decideEraseShareOutcome` in `src/store.ts`, and expanded `everystate` verification to **8 TLA+ models** (179,592 distinct states, 0 invariant violations, **36/36 bug replays caught**) with AST conformance checks covering `ctx.waitUntil(store.emptyTrash())` and `eraseBodies` deletion ordering.
+- **Extended historical bug-to-property test suite (`test/bug-properties-extended.test.ts`):** added 9 deterministic seeded property suites covering PDF head-scan/XLink scrubbing, `checkJsonShape`, IPv6 `/64` + IPv4-mapped `network`, CLI URL/ReDoS safety, `dueNow`/`emptyTrash` CAS nonce races, fail-closed `handleApi` write recheck (H2-1), `setup.mjs` validation/redirects, landing `www.` redirect/header invariants, and CLI redaction/table caps.
+
+### Refactoring & Simplification
+
+- **Codebase simplification (`src/http.ts`, `src/ids.ts`, `src/ticket.ts`, `src/access.ts`, `packages/cli/src/*`, `scripts/*`):** unified `concatChunks`, hex encoding, private atomic file writes, CLI exit-code map (`packages/cli/src/errors.ts` cyclomatic complexity 38 -> 3), and API response/command helpers; pruned dead internal exports.
+
+### Security & Reliability
+
+- **Audit remediations (`docs/security/AUDIT_REPORT.md`):** sanitized rejected URLs out of `scripts/perf/edge.mjs` error messages (A3-01), rejected embedded userinfo in `scripts/setup.mjs` `isGateRedirect()` (A3-02), fixed `scheduled()` erase-sweep drain batch threshold so up to 2 full batches of 10 run per hour (A3-03), enforced tag-independent CLI archive parity in `mode=candidate` CI (A3-04), updated `docs/privacy.md` data inventory, and raised verified mutation controls to **300 anchors**.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

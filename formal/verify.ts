@@ -15,7 +15,10 @@ export type ModelName =
   | "RevokeAllContainment"
   | "TicketAccess"
   | "SetupOwnership"
-  | "ViewerExport";
+  | "ViewerExport"
+  | "ApiWriteLifecycle"
+  | "EraseSweepLifecycle"
+  | "ZipInflateAbort";
 
 export type StoreBugVariant =
   | "none"
@@ -57,12 +60,35 @@ export type ViewerBugVariant =
   | "same-origin-share"
   | "ticket-in-pdf-url";
 
+export type ApiWriteBugVariant =
+  | "none"
+  | "skip-recheck-on-429"
+  | "skip-recheck-on-throw"
+  | "fail-open-on-recheck-error"
+  | "recheck-skipped-on-404"
+  | "skip-empty-trash-on-throw";
+
+export type EraseSweepBugVariant =
+  | "none"
+  | "no-erase-sweeps-ledger"
+  | "delete-sweep-before-r2-delete"
+  | "no-backoff-hol-block";
+
+export type ZipInflateBugVariant =
+  | "none"
+  | "no-sibling-cancel"
+  | "forget-release-lock"
+  | "swallow-error-on-abort";
+
 export type AnyBugVariant =
   | StoreBugVariant
   | RevokeBugVariant
   | TicketBugVariant
   | SetupBugVariant
-  | ViewerBugVariant;
+  | ViewerBugVariant
+  | ApiWriteBugVariant
+  | EraseSweepBugVariant
+  | ZipInflateBugVariant;
 
 export interface Violation {
   invariant: string;
@@ -93,6 +119,9 @@ export const ALL_MODELS: readonly ModelName[] = [
   "TicketAccess",
   "SetupOwnership",
   "ViewerExport",
+  "ApiWriteLifecycle",
+  "EraseSweepLifecycle",
+  "ZipInflateAbort",
 ];
 
 export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
@@ -135,12 +164,35 @@ export const HISTORICAL_VIEWER_BUGS: readonly { bug: ViewerBugVariant; expectedI
   { bug: "ticket-in-pdf-url", expectedInvariant: "NoTicketInPrintableUrl", source: "2026-11-30 audit M1: Gated Site PDF top-level URL must never carry a ticket" },
 ];
 
+export const HISTORICAL_API_WRITE_BUGS: readonly { bug: ApiWriteBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "skip-recheck-on-429", expectedInvariant: "RevokedTokenNeverLearnsFailureCause", source: "2026-11-25 audit H2-1 (429 rate-limited response must still recheck token liveness)" },
+  { bug: "skip-recheck-on-throw", expectedInvariant: "RevokedTokenNeverLearnsFailureCause", source: "2026-11-25 audit H2-1 (route/limit throw must still recheck token liveness)" },
+  { bug: "fail-open-on-recheck-error", expectedInvariant: "RecheckFailureAlwaysFailsClosed503", source: "src/api.ts: post-write tokenLive DB failure must fail closed with 503" },
+  { bug: "recheck-skipped-on-404", expectedInvariant: "RevokedTokenNeverLearnsFailureCause", source: "src/api.ts: non-ok responses (e.g. 404/400/413/507) must recheck token liveness" },
+  { bug: "skip-empty-trash-on-throw", expectedInvariant: "EmptyTrashAlwaysScheduledWhenRouteRan", source: "src/api.ts: finally must always schedule emptyTrash when route ran" },
+];
+
+export const HISTORICAL_ERASE_SWEEP_BUGS: readonly { bug: EraseSweepBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "no-erase-sweeps-ledger", expectedInvariant: "NoSilentOrphanAfterSweepClears", source: "migrations/0010_erase_sweeps.sql: hard erase must record persistent erase_sweeps ledger" },
+  { bug: "delete-sweep-before-r2-delete", expectedInvariant: "NoSilentOrphanAfterSweepClears", source: "src/store.ts eraseBodies: R2 delete and trash cleanup must precede deleting erase_sweeps" },
+  { bug: "no-backoff-hol-block", expectedInvariant: "NoHeadOfLineBlocking", source: "src/store.ts drainEraseSweeps: failing slug must back off so later due slugs proceed" },
+];
+
+export const HISTORICAL_ZIP_INFLATE_BUGS: readonly { bug: ZipInflateBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "no-sibling-cancel", expectedInvariant: "AbortCancelsAllActiveSiblings", source: "src/zip.ts: aborting a batch must cancel all active sibling stream readers" },
+  { bug: "forget-release-lock", expectedInvariant: "NoLeakedReaderLock", source: "src/zip.ts: verifyBytes finally must always release reader lock" },
+  { bug: "swallow-error-on-abort", expectedInvariant: "ErrorAlwaysPropagates", source: "src/zip.ts: SiteError must rethrow before checking batch aborted state" },
+];
+
 export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; expectedInvariant: string; source: string }[] = [
   ...HISTORICAL_STORE_BUGS.map((b) => ({ model: "StoreLifecycle" as const, ...b })),
   ...HISTORICAL_REVOKE_BUGS.map((b) => ({ model: "RevokeAllContainment" as const, ...b })),
   ...HISTORICAL_TICKET_BUGS.map((b) => ({ model: "TicketAccess" as const, ...b })),
   ...HISTORICAL_SETUP_BUGS.map((b) => ({ model: "SetupOwnership" as const, ...b })),
   ...HISTORICAL_VIEWER_BUGS.map((b) => ({ model: "ViewerExport" as const, ...b })),
+  ...HISTORICAL_API_WRITE_BUGS.map((b) => ({ model: "ApiWriteLifecycle" as const, ...b })),
+  ...HISTORICAL_ERASE_SWEEP_BUGS.map((b) => ({ model: "EraseSweepLifecycle" as const, ...b })),
+  ...HISTORICAL_ZIP_INFLATE_BUGS.map((b) => ({ model: "ZipInflateAbort" as const, ...b })),
 ];
 
 function parseEverystateOutput(model: ModelName, variant: AnyBugVariant, output: string, ok: boolean): CheckResult {
@@ -241,12 +293,15 @@ export interface ConformanceSources {
   index?: string;
   pages?: string;
   setup?: string;
+  api?: string;
+  zip?: string;
+  stateMachines?: string;
 }
 
 export function detectCodeDeviationsFromSource(
   store: string,
   token: string,
-  extra?: { index?: string; pages?: string; setup?: string },
+  extra?: { index?: string; pages?: string; setup?: string; api?: string; zip?: string; stateMachines?: string },
 ): ConformanceFinding[] {
   const findings: ConformanceFinding[] = [];
 
@@ -361,13 +416,38 @@ export function detectCodeDeviationsFromSource(
     && eraseShareBody.includes("DELETE FROM share_views WHERE slug IN (${own})")
     && /DELETE FROM shares WHERE slug = \? AND author = \? AND \$\{NOT_REVOKED_SINCE\}/.test(eraseShareBody)
     && /\.bind\(slug,\s*author,\s*signedInAt\)/.test(eraseShareBody);
-  if (!eraseAllStmtsFenced) {
+    if (!eraseAllStmtsFenced) {
     findings.push({
       codeFile: "src/store.ts",
       symbol: "Store.eraseShare",
       model: "RevokeAllContainment",
       detectedVariant: "erase-skips-marker",
       detail: "Store.eraseShare must fence every destructive statement and erase_sweeps insert with ${NOT_REVOKED_SINCE} bound to signedInAt.",
+    });
+  }
+
+  const eraseBodiesBody = extractBody(store, "src/store.ts", "method", "eraseBodies");
+  const delBodiesAt = eraseBodiesBody.indexOf("this.bodies.delete(");
+  const delSweepTrashAt = eraseBodiesBody.indexOf("DELETE FROM trash");
+  const delSweepAt = eraseBodiesBody.indexOf("DELETE FROM erase_sweeps");
+  if (delBodiesAt === -1 || delSweepTrashAt === -1 || delSweepAt === -1 || delBodiesAt > delSweepTrashAt || delSweepTrashAt > delSweepAt) {
+    findings.push({
+      codeFile: "src/store.ts",
+      symbol: "Store.eraseBodies",
+      model: "EraseSweepLifecycle",
+      detectedVariant: "delete-sweep-before-r2-delete",
+      detail: "Store.eraseBodies() must delete R2 objects and trash rows before deleting the erase_sweeps ledger row.",
+    });
+  }
+
+  const drainSweepsBody = extractBody(store, "src/store.ts", "method", "drainEraseSweeps");
+  if (!drainSweepsBody.includes("WHERE due_at <= ${CLOCK}") || !drainSweepsBody.includes("UPDATE erase_sweeps SET due_at = ${CLOCK} + 300000 WHERE slug = ?")) {
+    findings.push({
+      codeFile: "src/store.ts",
+      symbol: "Store.drainEraseSweeps",
+      model: "EraseSweepLifecycle",
+      detectedVariant: "no-backoff-hol-block",
+      detail: "Store.drainEraseSweeps() must back off failing slugs by 300000 ms so later due slugs are not head-of-line blocked.",
     });
   }
 
@@ -471,6 +551,16 @@ export function detectCodeDeviationsFromSource(
         detail: "serveShare must serve Site PDFs directly with <base href> and never redirect to a ticket URL.",
       });
     }
+    const scheduledFn = extractBody(extra.index, "src/index.ts", "method", "scheduled");
+    if (!scheduledFn.includes("store.drainEraseSweeps()")) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "scheduled",
+        model: "EraseSweepLifecycle",
+        detectedVariant: "no-erase-sweeps-ledger",
+        detail: "scheduled() must drain persistent erase_sweeps via store.drainEraseSweeps().",
+      });
+    }
   }
 
   if (extra?.pages) {
@@ -520,6 +610,141 @@ export function detectCodeDeviationsFromSource(
     }
   }
 
+  if (extra?.api) {
+    const handleApiBody = extractBody(extra.api, "src/api.ts", "function", "handleApi");
+    const apiSf = ts.createSourceFile("src/api.ts", handleApiBody, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    let writeLimitTryEnd = -1;
+    let hasEmptyTrashFinally = false;
+    const visitApi = (node: ts.Node) => {
+      if (ts.isTryStatement(node)) {
+        const text = node.getText(apiSf);
+        if (text.includes("env.WRITE_LIMIT") && writeLimitTryEnd === -1) {
+          writeLimitTryEnd = node.end;
+        }
+        if (node.finallyBlock && text.includes("route(") && node.finallyBlock.getText(apiSf).includes("store.emptyTrash()")) {
+          hasEmptyTrashFinally = true;
+        }
+      }
+      ts.forEachChild(node, visitApi);
+    };
+    visitApi(apiSf);
+    if (!hasEmptyTrashFinally) {
+      findings.push({
+        codeFile: "src/api.ts",
+        symbol: "handleApi",
+        model: "ApiWriteLifecycle",
+        detectedVariant: "skip-empty-trash-on-throw",
+        detail: "handleApi() must schedule store.emptyTrash() in a finally block around route().",
+      });
+    }
+    const usesStateMachine = handleApiBody.includes("transitionApiWrite");
+    const tokenLiveAt = handleApiBody.indexOf("store.tokenLive(token.id)");
+    const postWritePart = writeLimitTryEnd !== -1 && tokenLiveAt > writeLimitTryEnd ? handleApiBody.slice(writeLimitTryEnd) : "";
+    if (!usesStateMachine && (writeLimitTryEnd === -1 || tokenLiveAt === -1 || tokenLiveAt < writeLimitTryEnd)) {
+      findings.push({
+        codeFile: "src/api.ts",
+        symbol: "handleApi",
+        model: "ApiWriteLifecycle",
+        detectedVariant: "skip-recheck-on-429",
+        detail: "handleApi() must run post-write store.tokenLive(token.id) after the write-limit/route try-catch so 429 and thrown errors are rechecked.",
+      });
+    } else if (!usesStateMachine) {
+      if (!postWritePart.includes("answer?.ok !== true") || !postWritePart.includes("answer?.status !== 401")) {
+        findings.push({
+          codeFile: "src/api.ts",
+          symbol: "handleApi",
+          model: "ApiWriteLifecycle",
+          detectedVariant: /\bif\s*\(\s*answer\s*&&/.test(postWritePart) ? "skip-recheck-on-throw" : "recheck-skipped-on-404",
+          detail: "handleApi() must recheck tokenLive unless answer?.ok === true or answer?.status === 401 (including when answer is undefined after a throw).",
+        });
+      }
+      if (!/if\s*\(\s*live\s*===\s*null\s*\)\s*return\s+fail\(\s*503/.test(postWritePart) || !/if\s*\(\s*!live\s*\)\s*return\s+fail\(\s*401/.test(postWritePart)) {
+        findings.push({
+          codeFile: "src/api.ts",
+          symbol: "handleApi",
+          model: "ApiWriteLifecycle",
+          detectedVariant: "fail-open-on-recheck-error",
+          detail: "handleApi() must fail closed with 503 when tokenLive throws (live === null) and 401 when !live.",
+        });
+      }
+    }
+  }
+
+  if (extra?.zip) {
+    const verifyBytesBody = extractBody(extra.zip, "src/zip.ts", "function", "verifyBytes");
+    const siteErrAt = verifyBytesBody.indexOf("if (err instanceof SiteError) throw err;");
+    const catchAbortedAt = verifyBytesBody.indexOf("if (isZipBatchAborted(batch)) return;", siteErrAt === -1 ? 0 : siteErrAt);
+    const catchIdx = verifyBytesBody.indexOf("} catch (err)");
+    const abortedBeforeSiteErr = catchIdx !== -1 && siteErrAt !== -1 && verifyBytesBody.slice(catchIdx, siteErrAt).includes("isZipBatchAborted(");
+    if (siteErrAt === -1 || catchAbortedAt === -1 || abortedBeforeSiteErr) {
+      findings.push({
+        codeFile: "src/zip.ts",
+        symbol: "verifyBytes",
+        model: "ZipInflateAbort",
+        detectedVariant: "swallow-error-on-abort",
+        detail: "verifyBytes() must rethrow SiteError before checking isZipBatchAborted(batch).",
+      });
+    }
+    const finallyIdx = verifyBytesBody.indexOf("} finally {");
+    const finallyBlock = finallyIdx === -1 ? "" : verifyBytesBody.slice(finallyIdx);
+    if (!finallyBlock.includes("releaseZipReader(batch, reader)") || !finallyBlock.includes("reader.releaseLock()")) {
+      findings.push({
+        codeFile: "src/zip.ts",
+        symbol: "verifyBytes",
+        model: "ZipInflateAbort",
+        detectedVariant: "forget-release-lock",
+        detail: "verifyBytes() finally must call releaseZipReader(batch, reader) and reader.releaseLock().",
+      });
+    }
+    if ((verifyBytesBody.match(/abortZipBatch\(/g) ?? []).length < 3) {
+      findings.push({
+        codeFile: "src/zip.ts",
+        symbol: "verifyBytes",
+        model: "ZipInflateAbort",
+        detectedVariant: "no-sibling-cancel",
+        detail: "verifyBytes() must call abortZipBatch() on oversize, inflate, and checksum/size errors.",
+      });
+    }
+  }
+
+  if (extra?.stateMachines) {
+    const apiTable = extractBody(extra.stateMachines, "src/state-machines.ts", "const", "API_WRITE_TRANSITIONS");
+    const apiFn = extractBody(extra.stateMachines, "src/state-machines.ts", "function", "transitionApiWrite");
+    const zipAbortFn = extractBody(extra.stateMachines, "src/state-machines.ts", "function", "abortZipBatch");
+    const sweepTable = extractBody(extra.stateMachines, "src/state-machines.ts", "const", "ERASE_SWEEP_TRANSITIONS");
+    if (
+      !apiTable.includes("post_write_token_recheck")
+      || !apiFn.includes("fail_503_recheck_busy")
+      || !apiFn.includes("fail_401_revoked")
+    ) {
+      findings.push({
+        codeFile: "src/state-machines.ts",
+        symbol: "transitionApiWrite",
+        model: "ApiWriteLifecycle",
+        detectedVariant: "fail-open-on-recheck-error",
+        detail: "ApiWriteLifecycle transition table and reducer must enforce fail-closed 503/401 recheck outcomes.",
+      });
+    }
+    if (!zipAbortFn.includes("cancelReader(reader)")) {
+      findings.push({
+        codeFile: "src/state-machines.ts",
+        symbol: "abortZipBatch",
+        model: "ZipInflateAbort",
+        detectedVariant: "no-sibling-cancel",
+        detail: "abortZipBatch() must invoke cancelReader() for all active batch readers.",
+      });
+    }
+    if (!sweepTable.includes('"backed_off"') || !sweepTable.includes('"absent"')) {
+      findings.push({
+        codeFile: "src/state-machines.ts",
+        symbol: "ERASE_SWEEP_TRANSITIONS",
+        model: "EraseSweepLifecycle",
+        detectedVariant: "no-backoff-hol-block",
+        detail: "ERASE_SWEEP_TRANSITIONS must model backed_off and absent transitions.",
+      });
+    }
+  }
+
   return findings;
 }
 
@@ -529,7 +754,10 @@ export function detectCodeDeviations(root = ROOT): ConformanceFinding[] {
   const index = readFileSync(join(root, "src/index.ts"), "utf8");
   const pages = readFileSync(join(root, "src/pages.ts"), "utf8");
   const setup = readFileSync(join(root, "scripts/setup.mjs"), "utf8");
-  return detectCodeDeviationsFromSource(store, token, { index, pages, setup });
+  const api = readFileSync(join(root, "src/api.ts"), "utf8");
+  const zip = readFileSync(join(root, "src/zip.ts"), "utf8");
+  const stateMachines = readFileSync(join(root, "src/state-machines.ts"), "utf8");
+  return detectCodeDeviationsFromSource(store, token, { index, pages, setup, api, zip, stateMachines });
 }
 
 export function formatResult(r: CheckResult): string {

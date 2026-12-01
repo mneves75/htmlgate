@@ -1,3 +1,12 @@
+import {
+  abortZipBatch,
+  createZipInflateBatch,
+  isZipBatchAborted,
+  registerZipReader,
+  releaseZipReader,
+  type ZipInflateBatchState,
+} from "./state-machines";
+
 export const SITE_LIMITS = {
   zipBytes: 10 * 1024 * 1024,
   files: 1000,
@@ -225,9 +234,9 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
   }
   const CONCURRENCY = 4;
   for (let i = 0; i < inflates.length; i += CONCURRENCY) {
-    const state: VerifyBatchState = { aborted: false, readers: new Set() };
+    const batch = createZipInflateBatch<ReadableStreamDefaultReader<Uint8Array>>();
     const settled = await Promise.allSettled(
-      inflates.slice(i, i + CONCURRENCY).map((e) => verifyBytes(zip.subarray(e.offset, e.offset + e.csize), e, e.crc, state)),
+      inflates.slice(i, i + CONCURRENCY).map((e) => verifyBytes(zip.subarray(e.offset, e.offset + e.csize), e, e.crc, batch)),
     );
     const failed = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed) throw failed.reason;
@@ -272,60 +281,57 @@ function verifyBytesSync(stored: Uint8Array, e: SiteEntry, crc: number): void {
   assertSizeAndCrc(stored.byteLength, crc32(0xffffffff, stored), e, crc);
 }
 
-interface VerifyBatchState {
-  aborted: boolean;
-  readers: Set<ReadableStreamDefaultReader<Uint8Array>>;
+function cancelBatchReader(reader: ReadableStreamDefaultReader<Uint8Array>): void {
+  void reader.cancel().catch(() => {});
 }
 
-function abortBatch(state: VerifyBatchState): void {
-  if (state.aborted) return;
-  state.aborted = true;
-  for (const r of state.readers) void r.cancel().catch(() => {});
-}
-
-async function verifyBytes(stored: Uint8Array, e: SiteEntry, crc: number, state: VerifyBatchState): Promise<void> {
-  if (state.aborted) return;
+async function verifyBytes(
+  stored: Uint8Array,
+  e: SiteEntry,
+  crc: number,
+  batch: ZipInflateBatchState<ReadableStreamDefaultReader<Uint8Array>>,
+): Promise<void> {
+  if (isZipBatchAborted(batch)) return;
   let out = 0;
   let sum = 0xffffffff;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const body = new Blob([stored]).stream();
     reader = (e.method === 8 ? body.pipeThrough(new DecompressionStream("deflate-raw")) : body).getReader();
-    state.readers.add(reader);
-    if (state.aborted) {
+    if (!registerZipReader(batch, reader)) {
       await reader.cancel().catch(() => {});
       return;
     }
     for (;;) {
-      if (state.aborted) {
+      if (isZipBatchAborted(batch)) {
         await reader.cancel().catch(() => {});
         return;
       }
       const { done, value } = await reader.read();
-      if (done || state.aborted) break;
+      if (done || isZipBatchAborted(batch)) break;
       out += value.byteLength;
       if (out > e.size) {
-        abortBatch(state);
+        abortZipBatch(batch, cancelBatchReader);
         throw invalid(`${quoted(e.path)} says it is ${e.size} bytes but is not.`);
       }
       sum = crc32(sum, value);
     }
   } catch (err) {
     if (err instanceof SiteError) throw err;
-    if (state.aborted) return;
-    abortBatch(state);
+    if (isZipBatchAborted(batch)) return;
+    abortZipBatch(batch, cancelBatchReader);
     throw invalid(`${quoted(e.path)} is damaged: it does not inflate.`);
   } finally {
     if (reader) {
-      state.readers.delete(reader);
+      releaseZipReader(batch, reader);
       reader.releaseLock();
     }
   }
-  if (state.aborted) return;
+  if (isZipBatchAborted(batch)) return;
   try {
     assertSizeAndCrc(out, sum, e, crc);
   } catch (err) {
-    abortBatch(state);
+    abortZipBatch(batch, cancelBatchReader);
     throw err;
   }
 }

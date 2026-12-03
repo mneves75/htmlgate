@@ -20,7 +20,7 @@ export async function readShareSettingsForm(req: Request): Promise<{
   if (raw === null) return 413;
   let encoded: string;
   try {
-    encoded = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+    encoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(raw);
     decodeURIComponent(encoded);
   } catch {
     return 400;

@@ -142,6 +142,15 @@ describe("accessibility of every page, in light and dark", () => {
       await settle(AUDIT);
       expect(await violations(), `${label} at 390 px`).toEqual([]);
       expect(await abIn(AUDIT, "eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${label} scrolls sideways`).toBe("true");
+      if (path === "/metrics") {
+        expect(await abIn(AUDIT, "eval", `Array.from(document.querySelectorAll('.metrics-row')).every(row => {
+          const label = row.querySelector('.m-total > .lbl');
+          const number = row.querySelector('.m-total > span:not(.lbl)');
+          return label?.textContent.trim() === 'All time' &&
+            getComputedStyle(label).clipPath === 'none' && label.checkVisibility({ visibilityProperty: true }) &&
+            /^\\d+$/.test(number?.textContent.trim() ?? '') && number.checkVisibility({ visibilityProperty: true });
+        }) && document.querySelector('.metrics-row') !== null`), "each phone metrics row shows a labeled all-time count").toBe("true");
+      }
     }
     await abIn(AUDIT, "find", "role", "link", "click", "--name", "Public link");
     expect(await abIn(AUDIT, "get", "url")).toBe(`${base}/p/${d.slug}?v=1`);

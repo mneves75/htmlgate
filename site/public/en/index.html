@@ -47,17 +47,18 @@
 <div class="hero">
 <div class="wrap">
 <div class="copy">
-<h1>Every HTML file your agent makes gets a private link. One command. Nothing to pay&nbsp;us.</h1>
-<p class="sub">A link that opens on any device. Locked behind a sign-in the Worker checks on every request. Ready the moment your agent publishes, with nothing for you to do after a one-time setup. All of it in your own Cloudflare account.</p>
+<h1>Share the HTML your agent builds.</h1>
+<p class="sub">Publish a report or a static site with one command. Readers sign in to open the link. You decide who gets access, in your own Cloudflare account.</p>
 <div class="actions">
-<a class="button" href="#install">Install it free<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 12h15"/><path d="M13 6l6 6-6 6"/></svg></a>
+<a class="button" href="#install">Install htmlgate<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 12h15"/><path d="M13 6l6 6-6 6"/></svg></a>
 <a class="button quiet" href="#how-it-works">See how it works</a>
 </div>
 <p class="fine">htmlgate costs nothing. Cloudflare bills your own account for what you use.</p>
 </div>
+<div class="publish-example">
 <p class="cmd"><span class="prompt" aria-hidden="true">$</span> <code>htmlgate publish report.html <span class="nb">--title</span> "October close"</code></p>
 <table class="board">
-<caption>Example of an Instance's board: the Shares your agent published.</caption>
+<caption>Example Share board</caption>
 <thead>
 <tr><th scope="col">Status</th><th scope="col">Share</th><th scope="col">Version</th><th scope="col" class="t">Updated</th></tr>
 </thead>
@@ -68,38 +69,18 @@
 <tr><td><span class="st gated">Gated</span></td><td><span class="name">PR 482 review</span> <span class="flap slug">Bv6tY1nQ8sJx</span></td><td><span class="flap">v12</span></td><td class="t">09:30</td></tr>
 </tbody>
 </table>
-<p class="board-note">Every Share starts gated: only people on your list can read it, after they sign in.</p>
 </div>
 </div>
-
-<section id="film" class="alt" aria-labelledby="film-title">
-<div class="wrap">
-<div class="head">
-<h2 id="film-title">htmlgate in motion</h2>
-<p>Two cuts of the same world. The short one covers everything in fifteen seconds; the long one opens up each piece, from the departures board to the path a single request takes before it becomes a page.</p>
 </div>
-<div class="film">
-<figure>
-<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-15s.jpg"><source src="/media/htmlgate-15s.mp4" type="video/mp4"></video>
-<figcaption>htmlgate in 15 seconds, with sound. <span class="run">0:15</span> · <a href="/media/htmlgate-15s.mp4" download>download the file</a></figcaption>
-</figure>
-<figure>
-<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-departures.jpg"><source src="/media/htmlgate-departures.mp4" type="video/mp4"></video>
-<figcaption>The full film, with music and effects. <span class="run">1:34</span> · <a href="/media/htmlgate-departures.mp4" download>download the file</a></figcaption>
-</figure>
-</div>
-</div>
-</section>
 
 <section id="problem" aria-labelledby="problem-title">
 <div class="wrap">
 <div class="head">
-<h2 id="problem-title">Right now you have three bad options.</h2>
+<h2 id="problem-title">Send the report with its charts intact.</h2>
 </div>
 <div class="prose">
-<p>Your agent hands you dashboards, reports, prototypes and pull request diffs as .html files, with charts that move and tables that filter. To share one, you pick a bad option.</p>
-<p>Send the file in chat, and nobody opens it on their phone. Push it to a public host, and anyone holding the link can read your numbers. Take a screenshot, and the interactive chart becomes a picture of a chart.</p>
-<p>htmlgate is the fourth option: every file gets a stable address behind a sign-in you control. You send the link. Done.</p>
+<p>A screenshot freezes a chart. An HTML Share keeps the filters, tables and interactions your agent built. Readers open it on their phone or desktop.</p>
+<p>Publish a revision to the same link and readers see the updated report.</p>
 </div>
 </div>
 </section>
@@ -165,6 +146,24 @@
 <li>You don't have a Cloudflare account and don't want one.</li>
 <li>Your pages go past 2 MiB, or your sites past 10 MiB zipped. Those are the limits for each Share.</li>
 </ul>
+</div>
+</section>
+
+<section id="film" aria-labelledby="film-title">
+<div class="wrap">
+<div class="head">
+<h2 id="film-title">htmlgate in motion</h2>
+</div>
+<div class="film">
+<figure>
+<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-15s.jpg"><source src="/media/htmlgate-15s.mp4" type="video/mp4"></video>
+<figcaption>htmlgate in 15 seconds, with sound. <span class="run">0:15</span> · <a href="/media/htmlgate-15s.mp4" download>download the file</a></figcaption>
+</figure>
+<figure>
+<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-departures.jpg"><source src="/media/htmlgate-departures.mp4" type="video/mp4"></video>
+<figcaption>The full film, with music and effects. <span class="run">1:34</span> · <a href="/media/htmlgate-departures.mp4" download>download the file</a></figcaption>
+</figure>
+</div>
 </div>
 </section>
 

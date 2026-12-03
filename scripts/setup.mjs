@@ -85,7 +85,7 @@ export function sh(cmd, args, opts = {}) {
 
 export const cf = (...args) => JSON.parse(sh(CF, args));
 
-const DEPLOYED = ["src", "site", "migrations", "packages/cli/src", "scripts", "package.json", "pnpm-lock.yaml", "tsconfig.json"];
+const DEPLOYED = ["src", "site", "migrations", "packages/cli/src", "scripts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json"];
 const gitStatus = () => {
   const root = sh("git", ["rev-parse", "--show-toplevel"]).trim();
   if (realpathSync(root) !== realpathSync(ROOT)) {

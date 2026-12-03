@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, open, readdir, readlink, type FileHandle } from "node:fs/promises";
+import { lstat, open, opendir, readlink, type FileHandle } from "node:fs/promises";
 import { join, parse, resolve, sep } from "node:path";
 import { CliError } from "./errors.js";
 import { SITE_LIMITS, writeZip, type ZipFile } from "./zip.js";
@@ -7,6 +7,7 @@ import { SITE_LIMITS, writeZip, type ZipFile } from "./zip.js";
 export type Content = { kind: "page"; html: string } | { kind: "site"; zip: Uint8Array };
 
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
+const MAX_FOLDER_ENTRIES = 4096;
 const MAX_KEYS = 10;
 const DEC = new TextDecoder();
 
@@ -105,25 +106,32 @@ async function zipFolder(root: string, shown: string): Promise<Uint8Array> {
   const files: ZipFile[] = [];
   let total = 0;
   const tooLarge = (message: string) => new CliError("file_too_large", message, { hint: "Leave out large media, or publish fewer files." });
+  let visited = 0;
+  async function sortedEntries(dir: string) {
+    const entries = [];
+    for await (const entry of await opendir(dir)) {
+      if (++visited > MAX_FOLDER_ENTRIES) throw tooLarge(`${shown} has more than ${MAX_FOLDER_ENTRIES} folder entries.`);
+      if (entry.name.startsWith(".") || (dir === root && entry.name === "__MACOSX")) continue;
+      entries.push(entry);
+    }
+    return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  }
   async function walk(dir: string, prefix: string): Promise<void> {
-    const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    for (const e of entries) {
-      if (e.name.startsWith(".")) continue;
-      if (prefix === "" && e.name === "__MACOSX") continue;
+    for (const e of await sortedEntries(dir)) {
       const path = prefix + e.name;
       if (e.isSymbolicLink()) {
         throw new CliError("unsafe_path", `${join(shown, path)} is a symbolic link. A site is published from real files only.`, {
           hint: "Copy the file into the folder, or remove the link.",
         });
       }
+      if (Buffer.byteLength(path) > SITE_LIMITS.pathBytes) {
+        throw new CliError("site_invalid", `${join(shown, path)} is too long: a path is at most ${SITE_LIMITS.pathBytes} bytes.`);
+      }
       if (e.isDirectory()) {
         await walk(join(dir, e.name), path + "/");
         continue;
       }
       if (!e.isFile()) throw new CliError("unsafe_path", `${join(shown, path)} is not a regular file.`);
-      if (Buffer.byteLength(path) > SITE_LIMITS.pathBytes) {
-        throw new CliError("site_invalid", `${join(shown, path)} is too long: a path is at most ${SITE_LIMITS.pathBytes} bytes.`);
-      }
       if (files.length === SITE_LIMITS.files) throw tooLarge(`${shown} has more than ${SITE_LIMITS.files} files; a site has at most ${SITE_LIMITS.files}.`);
       const data = await readReal(join(dir, e.name), join(shown, path), SITE_LIMITS.fileBytes, "a site's file", false);
       if (data === "folder") throw new CliError("unsafe_path", `${join(shown, path)} changed into a folder while it was read.`);

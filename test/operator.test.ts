@@ -261,7 +261,7 @@ describe("the gate check against a live hostname", () => {
     });
     const options = { budgetMs: 300, pauseMs: 50 };
     expect(await gated(url, { teamUrl: team, aud: "aud1", guestAud: "guest-aud" }, options)).toBe(true);
-    expect(await gated(url, { teamUrl: team, aud: "aud1", guestAud: "wrong-aud" }, options)).toBe(false);
+    expect(await bounded(gated(url, { teamUrl: team, aud: "aud1", guestAud: "wrong-aud" }, options))).toBe(false);
   });
 
   test("fails when Access, not the Worker, answers a ticket path", async () => {

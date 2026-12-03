@@ -187,6 +187,9 @@ describe("a Gated site", () => {
     expect(raw.status).toBe(303);
     const ticket = raw.headers.get("location")!;
     expect((await fetch(base + ticket + "css/style.css")).status).toBe(200);
+    // A guest grant does not extend a former member's management-audience ticket.
+    const formerMemberTicket = await ticketFor(siteSlug, 1, email);
+    expect((await fetch(`${base}/f/${formerMemberTicket}/css/style.css`)).status).toBe(404);
     const pdf = await fetch(`${base}/s/${siteSlug}/pdf?v=1`, { headers });
     expect(pdf.status).toBe(200);
     const printTicket = /<base data-htmlgate-base href="(\/f\/[^"]+\/)"/.exec(await pdf.text())?.[1];

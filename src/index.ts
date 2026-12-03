@@ -304,10 +304,8 @@ const SITE_HEADERS = {
 
 const PRINT_HELPER = `<style data-htmlgate-print>@page{margin:12mm}@media print{html,body{height:auto!important;max-height:none!important;overflow:visible!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid}thead{display:table-header-group}tr,figure,pre,blockquote{break-inside:avoid}}</style><script data-htmlgate-print>(function(){var d=false,XL="http://www.w3.org/1999/xlink";function cleanBase(){var b=document.querySelector("base[data-htmlgate-base]");if(b)b.remove();var ls=document.querySelectorAll("a,area");for(var i=0;i<ls.length;i++){var el=ls[i],h=typeof el.href==="string"?el.href:(el.href&&el.href.baseVal)||el.getAttribute("href")||el.getAttributeNS(XL,"href")||"",p="";try{p=h?new URL(h,location.href).pathname:""}catch(e){}if(p.indexOf("/f/")===0){el.removeAttribute("href");el.removeAttributeNS(XL,"href")}}}function go(){if(d)return;d=true;var r=document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve();r.then(function(){setTimeout(function(){cleanBase();window.print()},120)},function(){cleanBase();window.print()})}if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true})})();</script>`;
 
-const HTML_TOKEN_RE = /<!--[\s\S]*?-->|<(?:"[^"]*"|'[^']*'|[^>"'])*>/g;
 const HEAD_TAG_RE = /^<head(?:[\t\n\f\r ]|>)/i;
 const HEAD_STOP_RE = /^<(?:body|script|style)(?:[\t\n\f\r /]|>)/i;
-const DOCTYPE_RE = /^[\t\n\f\r ]*<!doctype[^>]*>/i;
 const BODY_CLOSE_RE = /<\/body[\t\n\f\r ]*>/gi;
 const HTML_CLOSE_RE = /<\/html[\t\n\f\r ]*>/gi;
 
@@ -319,13 +317,42 @@ function lastMatchIndex(doc: string, re: RegExp): number {
 }
 
 function headInsertOffset(doc: string): number {
-  HTML_TOKEN_RE.lastIndex = 0;
-  for (let m = HTML_TOKEN_RE.exec(doc); m !== null; m = HTML_TOKEN_RE.exec(doc)) {
-    if (HEAD_TAG_RE.test(m[0])) return m.index + m[0].length;
-    if (HEAD_STOP_RE.test(m[0])) break;
+  const first = doc.search(/[^\t\n\f\r ]/);
+  if (first === -1) return 0;
+  let cursor = first;
+  const leadingDoctype = /^<!doctype/i.test(doc.slice(first, first + 9));
+  let fallback = 0;
+
+  while (cursor < doc.length) {
+    const start = doc.indexOf("<", cursor);
+    if (start === -1) break;
+    if (doc.startsWith("<!--", start)) {
+      const end = doc.indexOf("-->", start + 4);
+      if (end === -1) break;
+      cursor = end + 3;
+      continue;
+    }
+
+    // Only the tag name and its delimiter matter for classification.
+    const prefix = doc.slice(start, start + 9);
+    if (HEAD_STOP_RE.test(prefix)) break;
+    const head = HEAD_TAG_RE.test(prefix);
+    let quote = "";
+    cursor = start + 1;
+    while (cursor < doc.length) {
+      const ch = doc[cursor++];
+      if (quote) {
+        if (ch === quote) quote = "";
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === ">") {
+        if (head) return cursor;
+        if (start === first && leadingDoctype) fallback = cursor;
+        break;
+      }
+    }
   }
-  const dt = DOCTYPE_RE.exec(doc);
-  return dt ? dt[0].length : 0;
+  return fallback;
 }
 
 function withPrintHelper(doc: string, baseHref?: string): string {

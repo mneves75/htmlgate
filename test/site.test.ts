@@ -316,6 +316,10 @@ describe("in a real browser", () => {
     for (const p of [...PAGES, ...PRIVACY]) {
       await ab("open", `${base}${p.path}`);
       await ab("wait", "--fn", "document.readyState === 'complete' && document.getAnimations().length === 0");
+      if (PAGES.some((page) => page.path === p.path)) {
+        const beside = await ab("eval", "document.querySelector('.cmd').getBoundingClientRect().left >= document.querySelector('.copy').getBoundingClientRect().right");
+        expect(beside, `${p.path} command beside intro at desktop width`).toBe(String(w === 1280));
+      }
       expect(await violations(), `${p.path} ${scheme} ${w}`).toEqual([]);
       expect(await ab("eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${p.path} overflow at ${w}`).toBe("true");
       // The first Tab shows the skip link, which must not cover another control (axe target-size).

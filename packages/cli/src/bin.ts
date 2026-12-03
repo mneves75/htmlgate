@@ -244,10 +244,10 @@ const MAX_LIST_PAGES = 500;
 // trying to exhaust memory rather than answering.
 const MAX_LIST_CHARS = 64 * 1024 * 1024;
 
-type ShareListRow = Pick<Share, "slug" | "title" | "url" | "public" | "metadata"> & { updated_at: string; expires_at: string | null };
+type ShareListRow = Pick<Share, "slug" | "title" | "url" | "public" | "visibility" | "metadata"> & { updated_at: string; expires_at: string | null };
 
 const shareRow = (d: Share): ShareListRow => ({
-  slug: d.slug, title: d.title, url: d.url, public: d.public, updated_at: new Date(d.updated_at).toISOString(), metadata: d.metadata ?? {},
+  slug: d.slug, title: d.title, url: d.url, public: d.public, visibility: d.visibility, updated_at: new Date(d.updated_at).toISOString(), metadata: d.metadata ?? {},
   expires_at: typeof d.expires_at === "number" ? new Date(d.expires_at).toISOString() : null,
 });
 
@@ -276,7 +276,7 @@ async function listShares(p: Paths, args: string[], v: Values) {
   emit(out, () => {
     if (out.length === 0) return "(no shares)\n";
     if (process.stdout.isTTY) {
-      return table(out.map((r) => [r.slug, r.public ? "public" : "gated", r.updated_at.slice(0, 16).replace("T", " "), r.expires_at?.slice(0, 10) ?? "never", r.title, r.url]),
+      return table(out.map((r) => [r.slug, r.visibility, r.updated_at.slice(0, 16).replace("T", " "), r.expires_at?.slice(0, 10) ?? "never", r.title, r.url]),
         ["SLUG", "STATE", "UPDATED", "EXPIRES", "TITLE", "URL"]);
     }
     return out.map((r) => [r.slug, r.updated_at, r.title, r.url].map(cell).join("\t")).join("\n") + "\n";

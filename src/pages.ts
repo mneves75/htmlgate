@@ -1,5 +1,6 @@
 import type { Language } from "./config";
-import type { ShareSettings, ShareVisibility } from "./share-settings";
+import type { ShareSettings } from "./share-settings";
+import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
 import { VERSION } from "./version.ts";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
@@ -43,6 +44,8 @@ const en = {
   signedIn: "Signed in",
   homeOf: "htmlgate home",
   gated: "Gated",
+  private: "Private",
+  restricted: "Restricted",
   public: "Public",
   homeTitle: "Your Shares",
   counts: (n: number, p: number) => `${n} ${n === 1 ? "Share" : "Shares"} · ${p} public`,
@@ -153,6 +156,8 @@ const ptBR: typeof en = {
   signedIn: "Conectado",
   homeOf: "Início do htmlgate",
   gated: "Fechado",
+  private: "Privado",
+  restricted: "Restrito",
   public: "Público",
   homeTitle: "Seus Shares",
   counts: (n: number, p: number) => `${n} ${n === 1 ? "Share" : "Shares"} · ${p} ${p === 1 ? "público" : "públicos"}`,
@@ -672,7 +677,7 @@ export interface Visitor {
 export interface HomeList {
   total: number;
   publicTotal: number;
-  shares: { slug: string; title: string; public: number; latest_version: number; updated_at: number; changed_by_name: string | null }[];
+  shares: ({ slug: string; title: string; latest_version: number; updated_at: number; changed_by_name: string | null } & ShareScope)[];
 }
 
 function header(v: Visitor, current: "home" | "tokens" | "metrics"): string {
@@ -692,8 +697,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const when = (ms: number) => iso(ms).replace("T", " ").slice(0, 16) + " UTC";
 const timeTag = (ms: number, prefix = "") => `<time datetime="${iso(ms)}">${prefix}${when(ms)}</time>`;
 const boardTime = (ms: number) => `<time datetime="${iso(ms)}"><span class="flap">${iso(ms).slice(11, 16)}</span> <span class="date">${iso(ms).slice(0, 10)} UTC</span></time>`;
-const state = (lang: Language, isPublic: boolean) =>
-  isPublic ? `<span class="state state-public">${STRINGS[lang].public}</span>` : `<span class="state state-gated">${STRINGS[lang].gated}</span>`;
+const state = (lang: Language, visibility: ShareVisibility) =>
+  `<span class="state state-${visibility === "public" ? "public" : "gated"}">${STRINGS[lang][visibility]}</span>`;
 
 export function notFoundPage(lang: Language, opts: { signInPath?: string; home?: "author" | "viewer" } = {}): Promise<PageResult> {
   const t = STRINGS[lang];
@@ -820,7 +825,7 @@ ${header(v, "home")}
 </main>`, { css: HOME_VIEWER_CSS });
   }
   const rows = list.shares.map((d) => `<li class="row">
-<span class="c-state">${state(v.lang, d.public === 1)}</span>
+<span class="c-state">${state(v.lang, shareVisibility(d))}</span>
 <span class="c-share"><a href="/s/${d.slug}">${escapeHtml(d.title)}</a><span class="flap">${d.slug}</span>${v.isAuthor ? `<a href="/shares/${d.slug}/settings" aria-label="${SETTINGS[v.lang].link} · ${escapeHtml(d.title)}">${SETTINGS[v.lang].link}</a>` : ""}</span>
 <span class="c-ver"><span class="lbl">${t.version} </span><span class="flap">v${d.latest_version}</span></span>
 <span class="c-views"><span class="lbl">${t.metricsViews} </span>${views?.get(d.slug)?.recent ?? 0}</span>
@@ -873,8 +878,8 @@ ${steps}
 ` : ""}<section class="panel" aria-labelledby="sharing">
 <h2 id="sharing">${t.whoTitle}</h2>
 <dl class="legend">
-<div><dt>${state(v.lang, false)}</dt><dd>${t.gatedMeans}</dd></div>
-<div><dt>${state(v.lang, true)}</dt><dd>${t.publicMeans}</dd></div>
+<div><dt>${state(v.lang, "gated")}</dt><dd>${t.gatedMeans}</dd></div>
+<div><dt>${state(v.lang, "public")}</dt><dd>${t.publicMeans}</dd></div>
 </dl>
 <p class="hint">${t.requestsListed} <a href="/api/onboard">/api/onboard</a>.</p>
 </section>
@@ -952,7 +957,7 @@ ${items}
 </main>`, { css: TOKENS_PAGE_CSS });
 }
 
-export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; public: number; updated_at: number; expires_at: number | null }, prefix: "s" | "p", shown: number,
+export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; updated_at: number; expires_at: number | null } & ShareScope, prefix: "s" | "p", shown: number,
   versions: number[], latest: number, frame?: string, erase = false, origin = "", authorSettings = false): Promise<PageResult> {
   const t = STRINGS[lang];
   const written = d.description?.trim();
@@ -977,7 +982,7 @@ export function viewerPage(lang: Language, d: { slug: string; title: string; des
   const mark = prefix === "s" ? `<a class="brand" href="/" aria-label="${t.homeOf}">${MARK}</a>` : MARK;
   return layout(lang, d.title, `<a class="skip" href="#share">${t.skipShare}</a>
 <header class="bar">
-<div class="title">${mark}<h1>${escapeHtml(d.title)}</h1>${state(lang, d.public === 1)}</div>
+<div class="title">${mark}<h1>${escapeHtml(d.title)}</h1>${state(lang, shareVisibility(d))}</div>
 <div class="meta">
 ${timeTag(d.updated_at, t.updatedAt)}
 ${d.expires_at === null ? "" : timeTag(d.expires_at, t.expiresAt)}

@@ -1,6 +1,7 @@
 import type { Config, Env } from "./config";
 import { fail, HttpError, json, noContent, readCapped, readCappedBytes, stream } from "./http";
 import { EMAIL, POSITIVE, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex } from "./ids";
+import { shareVisibility } from "./share-visibility";
 import { KEEP_VERSIONS, Store, type Body, type ShareRow, type Expiry, type TokenRow, type VersionMetaRow } from "./store";
 import type { ShareSettings } from "./share-settings";
 import { encodeIndex, listIndex, readSite, SITE_LIMITS, SiteError, type SiteEntry } from "./zip";
@@ -248,6 +249,7 @@ function shareObject(d: ShareRow, url: URL) {
     description: d.description,
     url: viewerUrl(url, d.slug, d.public === 1),
     public: d.public === 1,
+    visibility: shareVisibility(d),
     latest_version: d.latest_version,
     metadata: JSON.parse(d.tags),
     expires_at: d.expires_at,

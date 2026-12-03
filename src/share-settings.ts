@@ -1,7 +1,7 @@
 import { readCappedBytes, redirect, text } from "./http";
 import { notFoundPage, shareSettingsPage, type Visitor } from "./pages";
 
-export type ShareVisibility = "private" | "public" | "restricted" | "gated";
+import type { ShareVisibility } from "./share-visibility";
 
 export interface ShareSettings {
   visibility: ShareVisibility;

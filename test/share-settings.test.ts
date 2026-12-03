@@ -69,6 +69,13 @@ test("Share settings constrain signed Share reads and preserve legacy visibility
   const restricted = { visibility: "restricted", emails: [guest], tags: { demo: "yes" } };
   expect((await call("PATCH", settings, restricted)).status).toBe(200);
   expect((await call("GET", settings)).json).toEqual(restricted);
+  const listing = await call("GET", "/api/shares?public=false");
+  const entry = listing.json.data.find((row: { slug: string }) => row.slug === created.json.slug);
+  expect(entry).toMatchObject({ public: false, visibility: "restricted" });
+  expect(JSON.stringify(entry)).not.toContain(guest);
+  const viewer = await fetch(url, { headers });
+  expect(await viewer.text()).toContain('<span class="state state-gated">Restricted</span>');
+
   expect((await call("POST", share + "/visibility", { public: false })).status).toBe(200);
   expect((await call("GET", settings)).json).toEqual(restricted);
   expect((await call("GET", share)).json.metadata).toEqual(restricted.tags);
@@ -86,6 +93,11 @@ test("Share settings constrain signed Share reads and preserve legacy visibility
   expect((await call("POST", share + "/visibility", { public: false })).status).toBe(200);
   expect((await fetch(url + "/raw", await asPerson(VIEWER))).status).toBe(404);
   expect((await call("GET", settings)).json.visibility).toBe("private");
+  const author = await asPerson(AUTHOR);
+  for (const location of [base + "/", url]) {
+    expect(await (await fetch(location, author)).text()).toContain('<span class="state state-gated">Private</span>');
+  }
+
   expect((await call("PATCH", settings, { visibility: "public", emails: [guest] })).json)
     .toEqual({ visibility: "public", emails: [], tags: restricted.tags });
   expect((await call("PATCH", settings, { emails: [guest] })).json.emails).toEqual([]);

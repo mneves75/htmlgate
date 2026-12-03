@@ -6,6 +6,7 @@
 // A Share past its `expires_at` is missing to every read and write, and `expire` purges it (plan 008).
 import { randomHex } from "./ids";
 import type { ShareSettings } from "./share-settings";
+import { shareVisibility, type ShareScope } from "./share-visibility";
 import { decodeEntry, entryStream, listIndex, type SiteEntry } from "./zip";
 import { decideEraseShareOutcome } from "./state-machines";
 
@@ -18,13 +19,12 @@ export interface TokenRow {
   name: string;
 }
 
-export interface ShareRow {
+export interface ShareRow extends ShareScope {
   slug: string;
   author: string;
   title: string;
   description: string | null;
   tags: string;
-  public: number;
   latest_version: number;
   created_at: number;
   updated_at: number;
@@ -53,17 +53,17 @@ export interface Expiry {
 
 export type Body = { body: string; kind: "page"; files: null } | { body: Uint8Array; kind: "site"; files: string };
 
-type RecentShareRow = { slug: string; title: string; public: number; latest_version: number; updated_at: number; changed_by_name: string | null; total: number; public_total: number; views_total: number; views_recent: number };
+type RecentShareRow = ShareScope & { slug: string; title: string; latest_version: number; updated_at: number; changed_by_name: string | null; total: number; public_total: number; views_total: number; views_recent: number };
 
 type SettingsAuthority = { kind: "token"; id: string } | { kind: "author"; issuedAt: number };
-type SettingsRow = { public: number; read_scope: "private" | "restricted" | null; recipient_emails: string; tags: string };
+type SettingsRow = ShareScope & { recipient_emails: string; tags: string };
 export type ShareReader = { email: string; member: boolean };
 
 const SETTINGS_COLUMNS = "public, read_scope, recipient_emails, tags";
 
 function settingsFromRow(row: SettingsRow): ShareSettings {
   return {
-    visibility: row.read_scope ?? (row.public ? "public" : "gated"),
+    visibility: shareVisibility(row),
     emails: JSON.parse(row.recipient_emails) as string[],
     tags: JSON.parse(row.tags) as Record<string, string>,
   };
@@ -78,9 +78,9 @@ const READER = `AND (
 )`;
 const readerArgs = (reader: ShareReader | undefined) => [reader?.member ? 1 : 0, reader?.email ?? "", reader?.email ?? ""];
 
-const SHARE_COLUMNS = `d.slug, d.author, d.title, d.description, d.tags, d.public, d.latest_version,
+const SHARE_COLUMNS = `d.slug, d.author, d.title, d.description, d.tags, d.public, d.read_scope, d.latest_version,
   d.created_at, d.updated_at, d.changed_by, t.name AS changed_by_name, d.changed_at, d.expires_at`;
-const SHARE_RETURNING = `slug, author, title, description, tags, public, latest_version,
+const SHARE_RETURNING = `slug, author, title, description, tags, public, read_scope, latest_version,
   created_at, updated_at, changed_by, changed_at, expires_at`;
 
 const RESERVATION_TTL_MS = 60 * 60 * 1000;
@@ -634,7 +634,7 @@ export class Store {
   private recentSharesStatement(author: string, limit: number, sinceDay: string) {
     return this.db
       .prepare(`WITH top AS (
-          SELECT d.slug, d.title, d.public, d.latest_version, d.updated_at, t.name AS changed_by_name
+          SELECT d.slug, d.title, d.public, d.read_scope, d.latest_version, d.updated_at, t.name AS changed_by_name
           FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
           WHERE d.author = ?1 AND ${live("d.")} ORDER BY d.updated_at DESC, d.slug LIMIT ?2
         )
@@ -716,12 +716,12 @@ export class Store {
 
   async viewableWithVersions(author: string, slug: string, publicOnly: boolean, reader?: ShareReader) {
     const r = await this.db
-      .prepare(`SELECT d.slug, d.title, d.description, d.public, d.latest_version, d.updated_at, d.expires_at, v.n, v.kind
+      .prepare(`SELECT d.slug, d.title, d.description, d.public, d.read_scope, d.latest_version, d.updated_at, d.expires_at, v.n, v.kind
         FROM shares d
         JOIN versions v ON v.slug = d.slug
         WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : READER} ORDER BY v.n DESC`)
       .bind(slug, author, ...(publicOnly ? [] : readerArgs(reader)))
-      .all<{ slug: string; title: string; description: string | null; public: number; latest_version: number; updated_at: number; expires_at: number | null; n: number; kind: Kind }>();
+      .all<ShareScope & { slug: string; title: string; description: string | null; latest_version: number; updated_at: number; expires_at: number | null; n: number; kind: Kind }>();
     const first = r.results[0];
     return first ? { share: first, kept: r.results.map((x) => x.n), kinds: new Map(r.results.map((x) => [x.n, x.kind])) } : null;
   }

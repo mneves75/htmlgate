@@ -13,6 +13,7 @@ export interface Share {
   description: string | null;
   url: string;
   public: boolean;
+  visibility: ShareSettings["visibility"];
   latest_version: number;
   metadata: Record<string, string>;
   created_at: number;
@@ -98,11 +99,13 @@ function asShare(v: unknown, origin: string): Share {
   }
   if (v.expires_at !== undefined && v.expires_at !== null && !isTime(v.expires_at)) throw badShape("a Share");
   if (v.metadata !== undefined && !isStringRecord(v.metadata)) throw badShape("a Share");
+  if (v.visibility !== undefined && !isVisibility(v.visibility)) throw badShape("a Share");
+  const visibility = v.visibility ?? (v.public ? "public" : "gated");
   const normalized = normalizeShareUrl(v.url, origin);
   if (normalized === null) {
     throw new CliError("bad_response", `The Instance returned an unexpected Share URL: ${v.url}`);
   }
-  return { ...(v as unknown as Share), url: normalized };
+  return { ...(v as unknown as Share), url: normalized, visibility };
 }
 
 function safeSlugPath(slug: string): string {

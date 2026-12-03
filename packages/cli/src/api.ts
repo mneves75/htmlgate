@@ -51,7 +51,7 @@ interface Token {
 
 export interface ShareSettings {
   visibility: "private" | "public" | "restricted" | "gated";
-  tags: string[];
+  tags: Record<string, string>;
   emails: string[];
 }
 
@@ -65,6 +65,8 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Obj = Record<string, unknown>;
 
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const isStringRecord = (v: unknown): v is Record<string, string> =>
+  isObj(v) && Object.values(v).every((item) => typeof item === "string");
 const isNonNegInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 const MAX_TIME_MS = 8.64e15;
@@ -95,7 +97,7 @@ function asShare(v: unknown, origin: string): Share {
     throw badShape("a Share");
   }
   if (v.expires_at !== undefined && v.expires_at !== null && !isTime(v.expires_at)) throw badShape("a Share");
-  if (v.metadata !== undefined && (!isObj(v.metadata) || Object.values(v.metadata).some((x) => typeof x !== "string"))) throw badShape("a Share");
+  if (v.metadata !== undefined && !isStringRecord(v.metadata)) throw badShape("a Share");
   const normalized = normalizeShareUrl(v.url, origin);
   if (normalized === null) {
     throw new CliError("bad_response", `The Instance returned an unexpected Share URL: ${v.url}`);
@@ -182,7 +184,7 @@ export class InstanceApi {
 
   async settings(slug: string, patch?: Partial<ShareSettings>): Promise<ShareSettings> {
     const value = await this.call(patch ? "PATCH" : "GET", `/api/shares/${safeSlugPath(slug)}/settings`, patch, true);
-    if (!isObj(value) || !isVisibility(value.visibility) || !isStringList(value.tags) || !isStringList(value.emails)) {
+    if (!isObj(value) || !isVisibility(value.visibility) || !isStringRecord(value.tags) || !isStringList(value.emails)) {
       throw badShape("Share settings");
     }
     return { visibility: value.visibility, tags: value.tags, emails: value.emails };

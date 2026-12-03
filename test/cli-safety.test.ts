@@ -27,7 +27,7 @@ afterAll(async () => { for (const s of servers) await new Promise<void>((r) => s
 
 describe("Share settings", () => {
   test("reads and patches only supplied settings, including empty lists", async () => {
-    const settings = { visibility: "gated", tags: ["prior"], emails: [] };
+    const settings = { visibility: "gated", tags: { topic: "prior" }, emails: [] };
     const requests: unknown[] = [];
     const s = await serve(async (req, res) => {
       let raw = "";
@@ -38,17 +38,17 @@ describe("Share settings", () => {
     });
     const run = (...args: string[]) => htmlgate(dir, { HOME: dir, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["settings", "example-slug", ...args]);
     expect((await run()).out).toEqual(settings);
-    const update = { visibility: "restricted", emails: ["Exact@example.com", "other@example.com"], tags: ["one", "two words"] } as const;
-    expect((await run("--visibility", "restricted", "--email", update.emails[0], "--email", update.emails[1], "--tag", "one", "--tag", "two words")).out).toEqual(update);
-    expect((await run("--clear-tags")).out).toEqual({ ...update, tags: [] });
-    expect((await run("--visibility", "private", "--clear-emails")).out).toEqual({ visibility: "private", tags: [], emails: [] });
+    const update = { visibility: "restricted", emails: ["Exact@example.com", "other@example.com"], tags: { topic: "one", label: "two words" } } as const;
+    expect((await run("--visibility", "restricted", "--email", update.emails[0], "--email", update.emails[1], "--metadata", "topic=one", "--metadata", "label=two words")).out).toEqual(update);
+    expect((await run("--clear-metadata")).out).toEqual({ ...update, tags: {} });
+    expect((await run("--visibility", "private", "--clear-emails")).out).toEqual({ visibility: "private", tags: {}, emails: [] });
     expect(requests).toEqual([
       ["GET", "/api/shares/example-slug/settings", null],
       ["PATCH", "/api/shares/example-slug/settings", update],
-      ["PATCH", "/api/shares/example-slug/settings", { tags: [] }],
+      ["PATCH", "/api/shares/example-slug/settings", { tags: {} }],
       ["PATCH", "/api/shares/example-slug/settings", { visibility: "private", emails: [] }],
     ]);
-    for (const args of [["--tag", "x", "--clear-tags"], ["--email", ""], ["--visibility", "unknown"]]) {
+    for (const args of [["--metadata", "x=y", "--clear-metadata"], ["--metadata", "invalid"], ["--email", ""], ["--visibility", "unknown"]]) {
       expect((await run(...args)).code).toBe(7);
     }
     expect(requests).toHaveLength(4);

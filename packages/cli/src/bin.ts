@@ -47,7 +47,7 @@ Usage:
   htmlgate public <slug>
   htmlgate gate <slug>
   htmlgate settings <slug> [--visibility private|public|restricted|gated]
-                   [--tag <tag> ... | --clear-tags] [--email <address> ... | --clear-emails]
+                   [--metadata k=v ... | --clear-metadata] [--email <address> ... | --clear-emails]
   htmlgate versions <slug>
   htmlgate tokens list
   htmlgate tokens revoke <id>
@@ -96,7 +96,7 @@ const OPTIONS = {
   list: { metadata: { type: "string", multiple: true }, public: { type: "boolean" }, gated: { type: "boolean" }, limit: { type: "string", short: "n" } },
   settings: {
     visibility: { type: "string" },
-    tag: { type: "string", multiple: true }, "clear-tags": { type: "boolean" },
+    metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" },
     email: { type: "string", multiple: true }, "clear-emails": { type: "boolean" },
   },
   url: {}, delete: {}, public: {}, gate: {}, versions: {}, tokens: {},
@@ -139,6 +139,11 @@ function maxArgs(args: string[], max: number): void {
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const list = (v: unknown) => (Array.isArray(v) ? v : []);
+function replacementMetadata(values: Values): Record<string, string> | undefined {
+  const metadata = list(values.metadata);
+  if (metadata.length && values["clear-metadata"]) throw new CliError("invalid_arg", "--metadata and --clear-metadata are mutually exclusive.");
+  return values["clear-metadata"] ? {} : metadata.length ? parseMetadata(metadata) : undefined;
+}
 const defaultTitle = (file: string) => basename(file, extname(file)) || "untitled";
 const minute = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 const expiresText = (at: number | null | undefined) => (typeof at === "number" ? minute(at) + " UTC" : "never");
@@ -216,9 +221,7 @@ async function publish(p: Paths, args: string[], v: Values) {
 async function update(p: Paths, args: string[], v: Values) {
   maxArgs(args, 1);
   const slug = shareSlug(args);
-  const meta = list(v.metadata);
-  if (meta.length && v["clear-metadata"]) throw new CliError("invalid_arg", "--metadata and --clear-metadata are mutually exclusive.");
-  const metadata = v["clear-metadata"] ? {} : meta.length ? parseMetadata(meta) : undefined;
+  const metadata = replacementMetadata(v);
   const title = str(v.title);
   const description = str(v.description);
   const fields: Fields = { ...(title !== undefined ? { title } : {}), ...(description !== undefined ? { description } : {}), ...(metadata ? { metadata } : {}), ...expiresOf(v) };
@@ -348,16 +351,14 @@ async function main(): Promise<void> {
         if (!isVisibility(values.visibility)) throw new CliError("invalid_arg", "--visibility must be private, public, restricted or gated.");
         patch.visibility = values.visibility;
       }
-      for (const [field, flag] of [["tags", "tag"], ["emails", "email"]] as const) {
-        const entries = values[flag];
-        const clear = values[`clear-${field}`];
-        if (Array.isArray(entries)) {
-          if (clear) throw new CliError("invalid_arg", `--${flag} and --clear-${field} are mutually exclusive.`);
-          if (entries.some((entry) => !entry.trim())) throw new CliError("invalid_arg", `--${flag} requires a nonblank value.`);
-          patch[field] = entries;
-        } else if (clear) {
-          patch[field] = [];
-        }
+      const tags = replacementMetadata(values);
+      if (tags !== undefined) patch.tags = tags;
+      if (Array.isArray(values.email)) {
+        if (values["clear-emails"]) throw new CliError("invalid_arg", "--email and --clear-emails are mutually exclusive.");
+        if (values.email.some((email) => !email.trim())) throw new CliError("invalid_arg", "--email requires a nonblank value.");
+        patch.emails = values.email;
+      } else if (values["clear-emails"]) {
+        patch.emails = [];
       }
       if (patch.visibility === "public" && !json && process.stdin.isTTY && process.stderr.isTTY) process.stderr.write(PUBLIC_SCOPE + "\n");
       const settings = await (await connect(p)).settings(slug, Object.keys(patch).length ? patch : undefined);

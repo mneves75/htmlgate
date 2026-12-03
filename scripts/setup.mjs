@@ -487,12 +487,60 @@ export function accessApp(inst, workerId, orgMfa = []) {
 const guestName = (inst) => "htmlgate: " + inst.name + " guests";
 const guestDomain = (inst) => inst.domain + "/s/*";
 
-export function guestAccessApp(inst, orgMfa = []) {
-  const { destinations, ...app } = accessApp(inst, undefined, orgMfa);
+const sameStrings = (actual, expected) => Array.isArray(actual) && actual.length === expected.length
+  && new Set(actual).size === expected.length && expected.every((value) => actual.includes(value));
+
+function guestPolicy(app, label) {
+  const policy = app.policies?.[0];
+  if (app.policies?.length !== 1 || policy?.decision !== "allow" || !Array.isArray(policy.include)
+    || ![policy.require, policy.exclude].every((rules) => rules == null || (Array.isArray(rules) && !rules.length))
+    || (policy.session_duration && policy.session_duration !== app.session_duration)
+    || (policy.mfa_config != null && Object.keys(policy.mfa_config).length)
+    || policy.isolation_required || policy.purpose_justification_required
+    || policy.approval_required || policy.approval_groups?.length) {
+    throw new Error("Unsupported " + label + " Access policy for guest sign-in.");
+  }
+  return policy;
+}
+
+function guestMfa(app, label) {
+  const mfa = app.mfa_config;
+  if (mfa == null || (typeof mfa === "object" && !Array.isArray(mfa) && Object.keys(mfa).length === 0)) return undefined;
+  if (mfa.mfa_disabled !== false || !Array.isArray(mfa.allowed_authenticators) || !mfa.allowed_authenticators.length
+    || new Set(mfa.allowed_authenticators).size !== mfa.allowed_authenticators.length
+    || mfa.allowed_authenticators.some((method) => !WEB_MFA.includes(method))
+    || typeof mfa.session_duration !== "string" || !mfa.session_duration.trim()
+    || Object.keys(mfa).some((key) => !["mfa_disabled", "allowed_authenticators", "session_duration"].includes(key))) {
+    throw new Error("Unsupported " + label + " Access MFA configuration.");
+  }
+  return mfa;
+}
+
+export function guestAccessApp(inst, management) {
+  const policy = guestPolicy(management, "management");
+  const emails = policy.include.map((rule) => Object.keys(rule ?? {}).length === 1
+    && Object.keys(rule.email ?? {}).length === 1 ? rule.email.email : undefined);
+  if (!sameStrings(emails, inst.allowlist)) throw new Error("The management Access policy must match the Instance Allowlist.");
+  const ids = management.allowed_idps;
+  if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length
+    || ids.some((id) => typeof id !== "string" || !id.trim())) {
+    throw new Error("Management Access requires an explicit list of identity providers.");
+  }
+  if (management.allow_authenticate_via_warp === true || management.skip_interstitial || management.scim_config
+    || typeof management.session_duration !== "string" || !management.session_duration.trim()) {
+    throw new Error("Unsupported management Access authentication settings.");
+  }
+  const mfa = guestMfa(management, "management");
+  if (inst.mfa && !mfa) throw new Error("Guest Access requires the configured application MFA on management.");
+  const { destinations, ...app } = accessApp({ ...inst, mfa: false });
   return {
     ...app,
     name: guestName(inst),
     domain: guestDomain(inst),
+    session_duration: management.session_duration,
+    allowed_idps: ids,
+    allow_authenticate_via_warp: false,
+    ...(mfa ? { mfa_config: mfa } : {}),
     policies: [{ name: guestName(inst), decision: "allow", include: [{ everyone: {} }] }],
   };
 }
@@ -514,16 +562,25 @@ export function findGuestApp(inst, apps) {
   return app;
 }
 
-export function verifyGuestApp(app, inst, managementAud) {
+export function verifyGuestApp(app, inst, management) {
   if (!findGuestApp(inst, [app])) throw new Error("Cloudflare did not return the Guest Access application.");
-  if (typeof app.aud !== "string" || !app.aud.trim() || app.aud === managementAud) {
+  if (typeof app.aud !== "string" || !app.aud.trim() || app.aud === management.aud) {
     throw new Error("Guest Access requires a distinct audience.");
   }
+  const expected = guestAccessApp(inst, management);
+  const mfa = guestMfa(app, "Guest");
+  const policy = guestPolicy(app, "Guest");
   if (app.same_site_cookie_attribute !== "lax" || app.http_only_cookie_attribute !== true
-    || (inst.mfa && app.mfa_config?.mfa_disabled !== false)) throw new Error("Guest Access cookie settings or MFA did not persist.");
-  const [policy] = app.policies ?? [];
-  if (app.policies?.length !== 1 || policy?.decision !== "allow" || policy.include?.length !== 1
-    || !Object.hasOwn(policy.include[0] ?? {}, "everyone")) throw new Error("Guest Access sign-in policy did not persist.");
+    || app.allow_authenticate_via_warp !== false || app.skip_interstitial || app.scim_config
+    || app.session_duration !== expected.session_duration || !sameStrings(app.allowed_idps, expected.allowed_idps)
+    || Boolean(mfa) !== Boolean(expected.mfa_config)
+    || (mfa && (mfa.session_duration !== expected.mfa_config.session_duration
+      || !sameStrings(mfa.allowed_authenticators, expected.mfa_config.allowed_authenticators)))) {
+    throw new Error("Guest Access authentication or cookie settings differ from the required configuration.");
+  }
+  const [rule] = policy.include;
+  if (policy.include.length !== 1 || Object.keys(rule ?? {}).length !== 1 || !rule.everyone
+    || Object.keys(rule.everyone).length !== 0) throw new Error("Guest Access sign-in policy did not persist.");
 }
 
 /**
@@ -629,6 +686,32 @@ async function main() {
     throw new Error("Guest Access exists without an owned Worker and management application.");
   }
 
+  let management;
+  let guest;
+  let guestBody;
+  if (inst.guestAccess) {
+    if (!owned.app || !owned.worker) {
+      throw new Error("Set up management Access and select its identity providers before enabling Guest Access.");
+    }
+    management = cf("zero-trust", "access", "applications", "get", owned.app.id);
+    if (management?.id !== owned.app.id || management.aud !== owned.app.aud) {
+      throw new Error("Cloudflare returned an unexpected management Access application.");
+    }
+    verifyAccessApp(management, inst, owned.worker.id);
+    const expected = guestAccessApp(inst, management);
+    if (expected.mfa_config?.allowed_authenticators.some((method) => !org.mfa_config?.allowed_authenticators?.includes(method))) {
+      throw new Error("Guest Access requires the management MFA authenticators to be enabled in the organization.");
+    }
+    guestBody = JSON.stringify(expected);
+    if (existingGuest) {
+      guest = cf("zero-trust", "access", "applications", "get", existingGuest.id);
+      if (guest?.id !== existingGuest.id || guest.aud !== existingGuest.aud) {
+        throw new Error("Cloudflare returned an unexpected Guest Access application.");
+      }
+      verifyGuestApp(guest, inst, management);
+    }
+  }
+
   step("finding or creating the R2 bucket");
   const bucket = bodiesBucket(inst);
   try {
@@ -689,33 +772,31 @@ async function main() {
   step("checking the ticket key");
   console.log(`  ${ensureTicketKey(config, rotateTicketKey)}`);
 
-  step(existing ? "updating the Access application" : "creating the Access application");
-  const body = JSON.stringify(accessApp(inst, worker.id, org.mfa_config?.allowed_authenticators ?? []));
-  let app = existing
-    ? cf("zero-trust", "access", "applications", "update", existing.id, "--body", body)
-    : cf("zero-trust", "access", "applications", "create", "--body", body);
-  if (app?.id && (typeof app.aud !== "string" || !app.aud.trim() || !Object.hasOwn(app, "same_site_cookie_attribute") || !Object.hasOwn(app, "http_only_cookie_attribute") || !Object.hasOwn(app, "destinations") || (inst.mfa && !Object.hasOwn(app, "mfa_config")))) {
-    app = cf("zero-trust", "access", "applications", "get", app.id);
+  let app = management;
+  if (!management) {
+    step(existing ? "updating the Access application" : "creating the Access application");
+    const body = JSON.stringify(accessApp(inst, worker.id, org.mfa_config?.allowed_authenticators ?? []));
+    app = existing
+      ? cf("zero-trust", "access", "applications", "update", existing.id, "--body", body)
+      : cf("zero-trust", "access", "applications", "create", "--body", body);
+    if (app?.id && (typeof app.aud !== "string" || !app.aud.trim() || !Object.hasOwn(app, "same_site_cookie_attribute") || !Object.hasOwn(app, "http_only_cookie_attribute") || !Object.hasOwn(app, "destinations") || (inst.mfa && !Object.hasOwn(app, "mfa_config")))) {
+      app = cf("zero-trust", "access", "applications", "get", app.id);
+    }
+    verifyAccessApp(app, inst, worker.id);
+    if (inst.mfa && existing && existing.mfa_config?.mfa_disabled !== false) {
+      console.log("  note: MFA is now enabled; run `pnpm run token revoke-all` or revoke Access sessions in Zero Trust if existing 24h sessions should re-authenticate immediately.");
+    }
+    if (!inst.mfa && app.mfa_config?.mfa_disabled === false) {
+      console.log("  note: MFA remains enabled on the existing Access application (set mfa: true in your Instance config to track it, or disable MFA in Zero Trust).");
+    }
   }
-  verifyAccessApp(app, inst, worker.id);
-  if (inst.mfa && existing && existing.mfa_config?.mfa_disabled !== false) {
-    console.log("  note: MFA is now enabled; run `pnpm run token revoke-all` or revoke Access sessions in Zero Trust if existing 24h sessions should re-authenticate immediately.");
-  }
-  if (!inst.mfa && app.mfa_config?.mfa_disabled === false) {
-    console.log("  note: MFA remains enabled on the existing Access application (set mfa: true in your Instance config to track it, or disable MFA in Zero Trust).");
-  }
-
-  let guest;
-  if (inst.guestAccess) {
-    step("configuring Access sign-in for gated Share paths");
-    const guestBody = JSON.stringify(guestAccessApp(inst, org.mfa_config?.allowed_authenticators ?? []));
-    const result = existingGuest
-      ? cf("zero-trust", "access", "applications", "update", existingGuest.id, "--body", guestBody)
-      : cf("zero-trust", "access", "applications", "create", "--body", guestBody);
-    if (!result?.id || (existingGuest && result.id !== existingGuest.id)) throw new Error("Cloudflare did not confirm the Guest Access application ID.");
+  if (inst.guestAccess && !guest) {
+    step("creating Access sign-in for gated Share paths");
+    const result = cf("zero-trust", "access", "applications", "create", "--body", guestBody);
+    if (!result?.id) throw new Error("Cloudflare did not confirm the Guest Access application ID.");
     guest = cf("zero-trust", "access", "applications", "get", result.id);
     if (guest?.id !== result.id) throw new Error("Cloudflare returned an unexpected Guest Access application ID.");
-    verifyGuestApp(guest, inst, app.aud);
+    verifyGuestApp(guest, inst, app);
   }
 
   step(inst.domain ? `deploying with ${inst.domain} on and workers.dev off` : "deploying with workers.dev on");

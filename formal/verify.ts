@@ -18,7 +18,8 @@ export type ModelName =
   | "ViewerExport"
   | "ApiWriteLifecycle"
   | "EraseSweepLifecycle"
-  | "ZipInflateAbort";
+  | "ZipInflateAbort"
+  | "AudienceLifecycle";
 
 export type StoreBugVariant =
   | "none"
@@ -80,6 +81,12 @@ export type ZipInflateBugVariant =
   | "forget-release-lock"
   | "swallow-error-on-abort";
 
+type AudienceBugVariant =
+  | "skip-current-audience"
+  | "use-latest-version"
+  | "skip-settings-token-fence"
+  | "legacy-unpublish-widens";
+
 export type AnyBugVariant =
   | StoreBugVariant
   | RevokeBugVariant
@@ -88,7 +95,8 @@ export type AnyBugVariant =
   | ViewerBugVariant
   | ApiWriteBugVariant
   | EraseSweepBugVariant
-  | ZipInflateBugVariant;
+  | ZipInflateBugVariant
+  | AudienceBugVariant;
 
 export interface Violation {
   invariant: string;
@@ -122,6 +130,7 @@ export const ALL_MODELS: readonly ModelName[] = [
   "ApiWriteLifecycle",
   "EraseSweepLifecycle",
   "ZipInflateAbort",
+  "AudienceLifecycle",
 ];
 
 export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
@@ -193,6 +202,10 @@ export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; e
   ...HISTORICAL_API_WRITE_BUGS.map((b) => ({ model: "ApiWriteLifecycle" as const, ...b })),
   ...HISTORICAL_ERASE_SWEEP_BUGS.map((b) => ({ model: "EraseSweepLifecycle" as const, ...b })),
   ...HISTORICAL_ZIP_INFLATE_BUGS.map((b) => ({ model: "ZipInflateAbort" as const, ...b })),
+  { model: "AudienceLifecycle", bug: "skip-current-audience", expectedInvariant: "TicketUsesCurrentAudience", source: "abstract control: skip the current recipient check" },
+  { model: "AudienceLifecycle", bug: "use-latest-version", expectedInvariant: "TicketUsesClaimedVersion", source: "abstract control: replace ticket Version with latest" },
+  { model: "AudienceLifecycle", bug: "skip-settings-token-fence", expectedInvariant: "SettingsCommitRequiresLiveToken", source: "abstract control: authorize settings only at request start" },
+  { model: "AudienceLifecycle", bug: "legacy-unpublish-widens", expectedInvariant: "LegacyUnpublishPreservesNarrowAudience", source: "abstract control: reset a narrow audience on legacy unpublish" },
 ];
 
 function parseEverystateOutput(model: ModelName, variant: AnyBugVariant, output: string, ok: boolean): CheckResult {

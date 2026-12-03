@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   ALL_BUG_REPLAYS,
+  ALL_MODELS,
   checkTlaModel,
   detectCodeDeviationsFromSource,
   runFormalVerification,
@@ -24,12 +25,20 @@ import {
   transitionEraseWorkflow,
 } from "../src/state-machines";
 
-describe("formal state-machine verification via everystate TLA+ (8 models)", () => {
-  test("current codebase conforms to all 8 TLA+ models and passes exhaustive model checking with 0 violations", () => {
+describe("formal state-machine verification via everystate TLA+", () => {
+  test("baseline conformance checks and all registered models pass", () => {
     const out = runFormalVerification(process.cwd(), { replayBugs: false });
     expect(out.deviations).toEqual([]);
     expect(out.ok).toBe(true);
-    expect(out.results).toHaveLength(8);
+    expect(out.results.map((result) => result.model)).toEqual(ALL_MODELS);
+    expect(out.results.find((result) => result.model === "AudienceLifecycle")?.statesExplored ?? 0).toBeGreaterThan(0);
+    expect(ALL_BUG_REPLAYS.filter((replay) => replay.model === "AudienceLifecycle")
+      .map((replay) => replay.expectedInvariant)).toEqual([
+      "TicketUsesCurrentAudience",
+      "TicketUsesClaimedVersion",
+      "SettingsCommitRequiresLiveToken",
+      "LegacyUnpublishPreservesNarrowAudience",
+    ]);
     expect(out.results.every((r) => r.ok)).toBe(true);
     expect(out.results[0]!.statesExplored).toBeGreaterThan(50_000);
     expect(out.results[1]!.statesExplored).toBeGreaterThan(50);

@@ -1,4 +1,12 @@
-# htmlgate 0.3.0 release progress
+# Per-Share access and tags
+
+The candidate adds editable key/value tags and per-Share Public, Private and Restricted audiences. Existing Gated Shares retain Instance-wide admission. PR [#59](https://github.com/mneves75/htmlgate/pull/59) holds the integration.
+
+At `56a3479`, 1,502 candidate tests and ten pre-tag formula checks passed. The audience model explored 168,168 distinct states. Two additional focused mutation controls now detect lost Restricted access and unintended loss of saved recipients. Full mutation CI, independent acceptance and the staged Access identity matrix remain release gates. The security record requires resolving SEC-02 and approving a recovery path that enforces migration 0012. See [tests.json](tests.json) for the verification snapshot.
+
+## Previous release
+
+### htmlgate 0.3.0 release progress
 
 Release target: `0.3.0` (baseline `0.2.0`, `306240f`). Branch `feat/overhaul-v030`.
 

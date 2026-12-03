@@ -1,7 +1,7 @@
 import type { Config, Env } from "./config";
 import { fail, HttpError, json, noContent, readCapped, readCappedBytes, stream } from "./http";
-import { POSITIVE, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex } from "./ids";
-import { KEEP_VERSIONS, Store, type Body, type ShareRow, type Expiry, type TokenRow, type VersionMetaRow } from "./store";
+import { EMAIL, POSITIVE, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex } from "./ids";
+import { KEEP_VERSIONS, Store, type Body, type ShareRow, type ShareSettings, type Expiry, type TokenRow, type VersionMetaRow } from "./store";
 import { encodeIndex, listIndex, readSite, SITE_LIMITS, SiteError, type SiteEntry } from "./zip";
 
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
@@ -20,6 +20,7 @@ const MAX_EXPIRY_MS = 3650 * DAY_MS;
 type Fields = { html?: string; title?: string; description?: string | null; metadata?: Record<string, string>; expires_at?: number | null };
 
 type Prefetched = {
+  settings?: ShareSettings | null;
   share?: ShareRow | null;
   list?: { total: number; rows: ShareRow[] };
   versions?: Awaited<ReturnType<Store["versions"]>>;
@@ -51,6 +52,10 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
       token = r.token;
       prefetched.list = { total: r.total, rows: r.rows };
     }
+  } else if (method === "GET" && a === "shares" && b !== undefined && SLUG.test(b) && c === "settings" && parts.length === 3) {
+    const r = await store.useTokenWithSettings(digest, cfg.author, b, now);
+    token = r.token;
+    prefetched.settings = r.settings;
   } else if ((method === "GET" || method === "PUT") && a === "shares" && b !== undefined && SLUG.test(b) && c === undefined) {
     const r = await store.useTokenWithShare(digest, cfg.author, b, now);
     token = r.token;
@@ -133,6 +138,17 @@ async function route(req: Request, store: Store, cfg: Config, token: TokenRow, u
         if (method === "PUT") return await replace(req, store, cfg, token, b, url, prefetched.share);
         if (method === "PATCH") return await patch(req, store, cfg, token, b, url);
         if (method === "DELETE") return await remove(store, cfg, token, b);
+      } else if (c === "settings" && parts.length === 3) {
+        if (method === "GET") {
+          if (!prefetched.settings) throw notFound();
+          return json(200, prefetched.settings);
+        }
+        if (method === "PATCH") {
+          const fields = parseSettings(await readBody(req, true));
+          const settings = await store.updateSettings(cfg.author, b, fields, token.id, Date.now());
+          if (!settings) throw notFound();
+          return json(200, settings);
+        }
       } else if (c === "versions" && d === undefined && method === "GET") {
         let rows: Awaited<ReturnType<Store["versions"]>>;
         if (prefetched.share !== undefined && prefetched.versions !== undefined) {
@@ -302,6 +318,33 @@ async function readBody(req: Request, fieldsOnly = false): Promise<Record<string
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) throw new HttpError(400, "invalid_json", "The body must be a JSON object.");
   return body as Record<string, unknown>;
+}
+
+function parseSettings(body: Record<string, unknown>): Partial<ShareSettings> {
+  const keys = Object.keys(body);
+  const invalid = () => new HttpError(400, "invalid_arg", "Send valid visibility, emails or tags.");
+  if (keys.length === 0 || keys.some((key) => key !== "visibility" && key !== "emails" && key !== "tags")) throw invalid();
+  const { visibility, emails, tags } = body;
+  const settings: Partial<ShareSettings> = {};
+  if (visibility !== undefined) {
+    if (visibility !== "private" && visibility !== "restricted" && visibility !== "public" && visibility !== "gated") throw invalid();
+    settings.visibility = visibility;
+  }
+  if (emails !== undefined) {
+    if (!Array.isArray(emails) || emails.length > 100) throw invalid();
+    const recipients = new Set<string>();
+    for (const item of emails) {
+      if (typeof item !== "string" || item.length > 254) throw invalid();
+      const email = item.replace(/^[ \t]+|[ \t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase());
+      if (!EMAIL.test(email) || /[\x00-\x1f\x7f]/.test(email)) throw invalid();
+      recipients.add(email);
+    }
+    settings.emails = [...recipients];
+  }
+  if (tags !== undefined) {
+    settings.tags = parseFields({ metadata: tags }, ["metadata"]).metadata;
+  }
+  return settings;
 }
 
 async function readPublish(req: Request, url: URL): Promise<{ f: Fields; body: (Body & { size: number }) | undefined }> {

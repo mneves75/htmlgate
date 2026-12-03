@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
 import { importTicketKey, sealTicket, TICKET_TTL_MS } from "../src/ticket";
 import { AUD, AUTHOR, TICKET_KEY, VIEWER } from "./global-setup";
-import { api, asPerson, base, mintToken, page } from "./helpers";
+import { accessJwt, api, asPerson, base, mintToken, page } from "./helpers";
 
 const enc = new TextEncoder();
 const SITE = {
@@ -173,6 +173,28 @@ describe("a Gated site", () => {
   let slug: string;
   beforeAll(async () => {
     slug = (await publishZip(zipOf(SITE))).json.slug;
+  });
+
+  test("removing a restricted recipient revokes existing site tickets", async () => {
+    const publication = await publishZip(zipOf(SITE));
+    expect(publication.status).toBe(201);
+    const siteSlug = publication.json.slug;
+    const settings = `/api/shares/${siteSlug}/settings`;
+    const email = "recipient@example.test";
+    expect((await call("PATCH", settings, { visibility: "restricted", emails: [email] })).status).toBe(200);
+    const headers = { "cf-access-jwt-assertion": await accessJwt(email, { aud: "htmlgate-test-guests" }) };
+    const raw = await fetch(`${base}/s/${siteSlug}/raw?v=1`, { headers, redirect: "manual" });
+    expect(raw.status).toBe(303);
+    const ticket = raw.headers.get("location")!;
+    expect((await fetch(base + ticket + "css/style.css")).status).toBe(200);
+    const pdf = await fetch(`${base}/s/${siteSlug}/pdf?v=1`, { headers });
+    expect(pdf.status).toBe(200);
+    const printTicket = /<base data-htmlgate-base href="(\/f\/[^"]+\/)"/.exec(await pdf.text())?.[1];
+    expect(printTicket).toBeDefined();
+    expect((await fetch(base + printTicket + "css/style.css")).status).toBe(200);
+    expect((await call("PATCH", settings, { emails: [] })).status).toBe(200);
+    expect((await fetch(base + ticket + "css/style.css")).status).toBe(404);
+    expect((await fetch(base + printTicket + "css/style.css")).status).toBe(404);
   });
 
   test("the viewer frames it under a ticket, whose files load with no Access token at all", async () => {

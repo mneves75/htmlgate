@@ -167,6 +167,7 @@ export async function startCerts() {
 export const settings = (teamUrl: string, over: Record<string, string> = {}): Record<string, string> => ({
   ACCESS_TEAM_URL: teamUrl,
   ACCESS_AUD: AUD,
+  ACCESS_GUEST_AUD: "htmlgate-test-guests",
   AUTHOR_EMAIL: AUTHOR,
   ALLOWLIST: `${AUTHOR}, ${VIEWER.toUpperCase()}`,
   STORAGE_LIMIT_BYTES: String(STORAGE_LIMIT),

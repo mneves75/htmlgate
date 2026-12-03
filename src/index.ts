@@ -1,13 +1,13 @@
 // Entry point. Routes are matched exactly: Access matches its public paths loosely (issue #18),
 // so anything that is not one of these exact shapes gets the same not-found answer.
-import { person } from "./access";
+import { guest, person } from "./access";
 import { handleApi } from "./api";
 import { readConfig, type Config, type Env, type Language } from "./config";
 import { bytes, contentTypeFor, copyResponse, fail, readCapped, readStreamText, redirect, stream, text } from "./http";
 import { POSITIVE, SLUG, newToken, randomHex, sha256Hex } from "./ids";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { SHARE_SANDBOX, HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeNote, type PageResult, type Visitor } from "./pages";
-import { CLEANUP_BATCH, Store } from "./store";
+import { CLEANUP_BATCH, Store, type ShareReader } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "./ticket";
 import { decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
 
@@ -126,6 +126,15 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   if (path.startsWith("/f/")) return notFound(cfg.language);
 
   const signedIn = await person(req, cfg);
+  if (view && req.method === "GET") {
+    const viewer = signedIn ?? await guest(req, cfg);
+    const lost = () => notFound(cfg.language, { home: signedIn?.email === cfg.author ? "author" : "viewer" });
+    if (!viewer) return lost();
+    const reader = { email: viewer.email, member: signedIn !== null || cfg.allowlist.has(viewer.email) };
+    const mode = shareMode(view[3]);
+    const res = await serveShare(env, cfg, url, "s", view[2]!, mode, reader, signedIn !== null);
+    return res === null ? lost() : counted(req, env, ctx, view[2]!, mode !== "viewer", res);
+  }
   if (!signedIn) return notFound(cfg.language, { home: "viewer" });
   const who = signedIn.email;
   const isAuthor = who === cfg.author;
@@ -140,12 +149,6 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
       ? await store.homeWithErased(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29), erased)
       : [null, await (isAuthor ? store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29)) : null)];
     return html(200, homePage(visitor, recent, asked && !target ? { erased } : undefined, recent?.views));
-  }
-
-  if (view && req.method === "GET") {
-    const mode = shareMode(view[3]);
-    const res = await serveShare(env, cfg, url, "s", view[2]!, mode, who);
-    return res === null ? lost() : counted(req, env, ctx, view[2]!, mode !== "viewer", res);
   }
 
   if (path === "/erase") {
@@ -326,21 +329,24 @@ function noReferrer(res: Response): Response {
   return copyResponse(res, headers);
 }
 
-async function siteUrl(cfg: Config, slug: string, n: number, who: string | null, ttlMs = TICKET_TTL_MS): Promise<string | null> {
-  if (who === null) return `/p/${slug}/${n}/`;
+const guestTicketAudience = (cfg: Config) => cfg.guestAud ? `${cfg.aud} guest ${cfg.guestAud}` : null;
+
+async function siteUrl(cfg: Config, slug: string, n: number, reader: ShareReader | null, instanceSignIn: boolean, ttlMs = TICKET_TTL_MS): Promise<string | null> {
+  if (reader === null) return `/p/${slug}/${n}/`;
   const key = await importTicketKey(cfg.ticketKey);
-  if (!key) return null;
-  return `/f/${await sealTicket(key, cfg.aud, { slug, n, email: who, exp: Date.now() + ttlMs })}/`;
+  const audience = instanceSignIn ? cfg.aud : guestTicketAudience(cfg);
+  if (!key || !audience) return null;
+  return `/f/${await sealTicket(key, audience, { slug, n, email: reader.email, exp: Date.now() + ttlMs })}/`;
 }
 
-async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", slug: string, mode: ShareMode, who: string | null): Promise<Response | null> {
+async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", slug: string, mode: ShareMode, reader: ShareReader | null, instanceSignIn = false): Promise<Response | null> {
   if (!SLUG.test(slug)) return null;
   const v = url.searchParams.get("v");
   if (v !== null && !POSITIVE.test(v)) return null;
   const store = new Store(env.DB, env.BODIES);
   const publicOnly = prefix === "p";
   if (mode !== "viewer") {
-    const version = await store.viewableVersion(cfg.author, slug, publicOnly, v === null ? null : Number(v));
+    const version = await store.viewableVersion(cfg.author, slug, publicOnly, v === null ? null : Number(v), reader ?? undefined);
     if (!version) return null;
     if (version.kind === "site") {
       if (mode === "pdf") {
@@ -351,10 +357,10 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
         if (rawBytes === null) return null;
         const doc = await readStreamText(rawBytes, SITE_LIMITS.fileBytes);
         if (doc === null) return null;
-        const baseHref = await siteUrl(cfg, slug, version.n, who, PRINT_TICKET_TTL_MS);
+        const baseHref = await siteUrl(cfg, slug, version.n, reader, instanceSignIn, PRINT_TICKET_TTL_MS);
         return baseHref === null ? null : text(200, withPrintHelper(doc, baseHref), "text/html; charset=utf-8", PRINT_HEADERS);
       }
-      const to = await siteUrl(cfg, slug, version.n, who);
+      const to = await siteUrl(cfg, slug, version.n, reader, instanceSignIn);
       return to === null ? null : redirect(to);
     }
     if (mode === "pdf") {
@@ -366,13 +372,13 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
     if (body === null) console.error("missing body", version.body_key);
     return body === null ? null : stream(body, "text/html; charset=utf-8", RAW_HEADERS);
   }
-  const found = await store.viewableWithVersions(cfg.author, slug, publicOnly);
+  const found = await store.viewableWithVersions(cfg.author, slug, publicOnly, reader ?? undefined);
   if (!found) return null;
   const n = v === null ? found.share.latest_version : Number(v);
   if (!found.kept.includes(n)) return null;
-  const frame = found.kinds.get(n) === "site" ? await siteUrl(cfg, slug, n, who) : undefined;
+  const frame = found.kinds.get(n) === "site" ? await siteUrl(cfg, slug, n, reader, instanceSignIn) : undefined;
   if (frame === null) return null;
-  const erase = prefix === "s" && who === cfg.author;
+  const erase = instanceSignIn && reader?.email === cfg.author;
   return html(200, viewerPage(cfg.language, found.share, prefix, n, found.kept, found.share.latest_version, frame, erase, url.origin));
 }
 
@@ -417,11 +423,11 @@ function network(address: string): string {
   return nums.slice(0, 4).map((n) => n.toString(16)).join(":") + "::/64";
 }
 
-async function serveSiteFile(env: Env, cfg: Config, slug: string, n: number, rest: string, publicOnly: boolean): Promise<Response | null> {
+async function serveSiteFile(env: Env, cfg: Config, slug: string, n: number, rest: string, publicOnly: boolean, reader?: ShareReader): Promise<Response | null> {
   const path = siteRequestPath(rest);
   if (path === null) return null;
   const store = new Store(env.DB, env.BODIES);
-  const file = await store.siteFile(cfg.author, slug, publicOnly, n, path);
+  const file = await store.siteFile(cfg.author, slug, publicOnly, n, path, reader);
   if (!file) return null;
   const bytes = await store.siteBytes(file);
   return bytes === null ? null : stream(bytes, contentTypeFor(path), SITE_HEADERS);
@@ -430,15 +436,19 @@ async function serveSiteFile(env: Env, cfg: Config, slug: string, n: number, res
 async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: string, rest: string): Promise<Response> {
   const key = await importTicketKey(cfg.ticketKey);
   if (!key) return fail(503, "server_misconfigured", "This Instance's ticket key is malformed. The Operator must run setup.");
-  const t = await openTicket(key, cfg.aud, sealed);
-  if (!t || !cfg.allowlist.has(t.email)) return notFound(cfg.language);
+  const instanceTicket = await openTicket(key, cfg.aud, sealed);
+  if (instanceTicket && !cfg.allowlist.has(instanceTicket.email)) return notFound(cfg.language);
+  const guestAudience = guestTicketAudience(cfg);
+  const t = instanceTicket ?? (guestAudience ? await openTicket(key, guestAudience, sealed) : null);
+  if (!t) return notFound(cfg.language);
+  const reader = { email: t.email, member: cfg.allowlist.has(t.email) };
   const now = Date.now();
   if (t.exp <= now) {
     const navigating = req.headers.get("sec-fetch-mode") === "navigate" && req.headers.get("sec-fetch-dest") === "document";
     const recent = now - t.exp <= TICKET_REDIRECT_GRACE_MS && siteRequestPath(rest) !== null;
-    const live = navigating && recent ? await new Store(env.DB, env.BODIES).viewableVersion(cfg.author, t.slug, false, null) : null;
+    const live = navigating && recent ? await new Store(env.DB, env.BODIES).viewableVersion(cfg.author, t.slug, false, null, reader) : null;
     if (!live) return notFound(cfg.language);
     return redirect(`/s/${t.slug}`);
   }
-  return (await serveSiteFile(env, cfg, t.slug, t.n, rest, false)) ?? notFound(cfg.language);
+  return (await serveSiteFile(env, cfg, t.slug, t.n, rest, false, reader)) ?? notFound(cfg.language);
 }

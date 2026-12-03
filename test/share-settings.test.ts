@@ -87,7 +87,8 @@ test("Share settings constrain signed Share reads and preserve legacy visibility
   expect((await fetch(base + "/", { headers })).status).toBe(404);
   expect((await fetch(base + settings, { headers })).status).toBe(401);
   expect((await fetch(base + "/p/" + created.json.slug + "/raw")).status).toBe(404);
-  expect((await call("PATCH", settings, { visibility: "private", emails: [] })).json.tags).toEqual(restricted.tags);
+  expect((await call("PATCH", settings, { visibility: "private" })).json)
+    .toEqual({ ...restricted, visibility: "private" });
   expect((await fetch(url + "/raw", { headers })).status).toBe(404);
   expect((await fetch(url + "/raw", await asPerson(AUTHOR))).status).toBe(200);
   expect((await call("POST", share + "/visibility", { public: false })).status).toBe(200);

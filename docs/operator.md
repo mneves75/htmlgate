@@ -70,6 +70,14 @@ On the first run:
 7. It deploys again, reachable now, with the settings: the Access team URL, the application's audience tag, your email, the Allowlist and `expiryDays`. With a `domain`, the Worker answers there and its workers.dev hostname stays off; without one, workers.dev is turned on.
 8. On that hostname, it checks that `/` sends a signed-out visitor to this Instance's own Access application, that `/api/shares` asks for a token, and that `/f/` reaches the Worker rather than Access.
 
+### Guest sign-in for individual Shares
+
+Set `"guestAccess": true` on an Instance with a Custom Domain to provision a second sign-in application for `/s/*`. Cloudflare Access authenticates anyone who can sign in through an enabled identity provider. The Worker reads the verified email and decides whether the reader can open that Share. Management still uses the Worker-wide Access application and Instance Allowlist. Setup checks that the two paths redirect to different audiences.
+
+Enable an identity provider that admits the intended external emails, such as Cloudflare One-time PIN, and confirm the Instance's MFA requirement is compatible with those users. Before enabling on an existing Instance, verify in isolated staging that an invited guest can open a Share and an uninvited account cannot. Also verify the Author can switch between a Share and management, removing an invitation ends access, and Public Shares and ticketed assets still load. Between creation of the path application and deployment of the matching Worker, gated reads can be temporarily unavailable.
+
+To disable guest sign-in, verify the name and exact path of the guest Access application, remove it in Zero Trust, remove `guestAccess` from the Instance file, and rerun setup. The Worker-wide policy resumes on the Share path once the path application is removed. Run `token revoke-all` after setup to end any still-live tickets.
+
 If the account has no R2 subscription, setup stops at the bucket and says where to add it.
 
 On later runs it updates the policy and deploys in place. A run that applies a new migration is the exception: setup migrates the database first and deploys last, so for about a minute the Instance can answer with errors. If setup stops in between, run it again: a migration is applied once, and the deploy then completes.
@@ -109,7 +117,7 @@ The token command refuses an Instance whose config does not exist yet: run setup
 Delete, in this order:
 
 1. The Worker, so nothing answers at its hostname.
-2. Both Access applications, `htmlgate: <name>` and `htmlgate: <name> robots`.
+2. The Access applications `htmlgate: <name>`, `htmlgate: <name> robots`, and `htmlgate: <name> guests` if enabled.
 3. The bucket and the database, which deletes every Share.
 
 If you set `domain`, check under Workers & Pages, Domains that the Custom Domain went with the Worker.
@@ -172,7 +180,7 @@ node --input-type=module -e 'import { randomBytes } from "node:crypto"; process.
   pnpm exec wrangler secret put TICKET_KEY --config .instance/<name>.wrangler.jsonc
 ```
 
-Per-token revocation, Allowlist changes, Access session revocation and ticket-key rotation are also separate actions. `revoke-all` runs the three that end credentials one after another, not as one transaction; key rotation alone does not revoke Publisher tokens. Verify containment from the trusted device without logging credentials; review and revoke any other affected credentials. Token creation requires the Author's signed-in identity or the Operator's token command.
+Per-token revocation, Allowlist changes, Access session revocation and ticket-key rotation are also separate actions. `revoke-all` runs the three that end credentials one after another, not as one transaction; key rotation alone does not revoke Publisher tokens. With guest sign-in enabled, it verifies both Access applications against the active Worker and revokes both sets of sessions before revoking Publisher tokens. Verify containment from the trusted device without logging credentials; review and revoke any other affected credentials. Token creation requires the Author's signed-in identity or the Operator's token command.
 
 The Operator's `token revoke <id>` distinguishes a newly revoked token from one already revoked. An unknown ID fails. For a deployed Instance, `token revoke-all` verifies that the two tools target the same account, that the Access application belongs to the Worker, and that the active deployment and generated config agree on the audience and storage. If ownership verification fails, confirm the target before retrying. Against `--local`, the command acts on local tokens only.
 

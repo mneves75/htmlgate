@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 // @ts-expect-error plain JavaScript module
-import { accessApp, checkDomain, checkSameAccount, deploymentUrls, gated, generatedConfig, instanceVars, isGateRedirect, listWorkers, parseSetupArgs, r2NotEnabled, readInstance, robotsApp, verifyAccessApp, workerConfig, wranglerWho } from "../scripts/setup.mjs";
+import { accessApp, checkDomain, checkSameAccount, deploymentUrls, gated, generatedConfig, instanceVars, isGateRedirect, listWorkers, parseSetupArgs, r2NotEnabled, readInstance, guestAccessApp, findGuestApp, verifyGuestApp, robotsApp, verifyAccessApp, workerConfig, wranglerWho } from "../scripts/setup.mjs";
 // @ts-expect-error plain JavaScript module
 import { parseArgs as parseTokenArgs } from "../scripts/token.mjs";
 // @ts-expect-error plain JavaScript module
@@ -251,6 +251,19 @@ describe("the gate check against a live hostname", () => {
     expect(await gated(url, { teamUrl: team, aud: "aud1" }, { budgetMs: 2000, pauseMs: 50 })).toBe(true);
   });
 
+  test("requires the guest audience on a nested gated Share route", async () => {
+    const url = await serve((req, res) => {
+      const location = signIn(req.headers.host!);
+      if (req.url === "/") res.writeHead(302, { location }).end();
+      else if (req.url === "/s/guest-access-check/pdf") res.writeHead(302, { location: location.replace("aud1", "guest-aud") }).end();
+      else if (req.url!.startsWith("/f/")) res.writeHead(404).end();
+      else res.writeHead(401).end();
+    });
+    const options = { budgetMs: 300, pauseMs: 50 };
+    expect(await gated(url, { teamUrl: team, aud: "aud1", guestAud: "guest-aud" }, options)).toBe(true);
+    expect(await gated(url, { teamUrl: team, aud: "aud1", guestAud: "wrong-aud" }, options)).toBe(false);
+  });
+
   test("fails when Access, not the Worker, answers a ticket path", async () => {
     const url = await serve((req, res) => {
       if (req.url === "/" || req.url!.startsWith("/f/")) res.writeHead(302, { location: signIn(req.headers.host!) }).end();
@@ -454,6 +467,31 @@ describe("the hostname setup checks the gate on", () => {
 test("setup names R2's 'not enabled' answer, and only that, as a missing subscription", () => {
   expect(r2NotEnabled("wrangler r2 bucket create failed: Please enable R2 through the Cloudflare Dashboard. [code: 10042]")).toBe(true);
   expect(r2NotEnabled("cf r2 buckets list failed: Authentication error [code: 10000]")).toBe(false);
+});
+
+describe("guest Access", () => {
+  const inst = { name: "my-bin", domain: "app.example.com", guestAccess: true, allowlist: ["me@example.com"] };
+  const app = {
+    type: "self_hosted", name: "htmlgate: my-bin guests", id: "guest-app", aud: "guest-aud",
+    domain: "app.example.com/s/*", session_duration: "24h", app_launcher_visible: false,
+    same_site_cookie_attribute: "lax", http_only_cookie_attribute: true,
+    policies: [{ name: "htmlgate: my-bin guests", decision: "allow", include: [{ everyone: {} }] }],
+  };
+
+  test("authenticates guests only under the Share path with an independent audience", () => {
+    const { id, aud, ...body } = app;
+    expect(guestAccessApp(inst)).toEqual(body);
+    expect(findGuestApp(inst, [app])).toBe(app);
+    expect(verifyGuestApp(app, inst, "management-aud")).toBeUndefined();
+    expect(() => verifyGuestApp(app, inst, aud)).toThrow(/audience/i);
+    expect(() => verifyGuestApp({ ...app, policies: [{ decision: "bypass" }] }, inst, "management-aud")).toThrow(/policy/i);
+  });
+
+  test("refuses a conflicting destination, stale opt-in or same-name application on another host", () => {
+    expect(() => findGuestApp(inst, [{ ...app, name: "foreign" }])).toThrow(/guest Access/i);
+    expect(() => findGuestApp(inst, [{ ...app, domain: "other.example.com/s/*" }])).toThrow(/guest Access/i);
+    expect(() => findGuestApp({ ...inst, guestAccess: false }, [app])).toThrow(/guest Access/i);
+  });
 });
 
 describe("the Access application setup creates", () => {

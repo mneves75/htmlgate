@@ -1,6 +1,57 @@
 import { expect, test } from "vitest";
-import { accessJwt, api, asPerson, base, mintToken, page } from "./helpers";
+import { tmpdir } from "node:os";
+import { accessJwt, api, asPerson, base, htmlgate, localSql, mintToken, page } from "./helpers";
 import { AUTHOR, VIEWER } from "./global-setup";
+
+test("the Worker saves the Author's management form", async () => {
+  const token = await mintToken("settings form");
+  const call = api(token);
+  const { json } = await call("POST", "/api/shares", { title: "Settings form", html: page("form") });
+  const path = `/shares/${json.slug}/settings`;
+  const cli = (...args: string[]) => htmlgate(tmpdir(), { HOME: tmpdir(), HTMLGATE_URL: base, HTMLGATE_TOKEN: token }, ["settings", json.slug, ...args]);
+  expect((await cli("--metadata", "status=draft")).code).toBe(0);
+  const open = async (who: string, init?: RequestInit) => fetch(base + path, await asPerson(who, init));
+  const save = (tags: string) => open(AUTHOR, {
+    method: "POST", headers: { origin: base }, redirect: "manual",
+    body: new URLSearchParams({ visibility: "restricted", emails: VIEWER, tags }),
+  });
+  expect((await open(VIEWER)).status).toBe(404);
+  const guestHeaders = async (email: string) => ({
+    "cf-access-jwt-assertion": await accessJwt(email, { aud: "htmlgate-test-guests" }),
+  });
+  expect((await fetch(base + path, { headers: await guestHeaders(AUTHOR) })).status).toBe(404);
+  const settings = await open(AUTHOR);
+  expect(settings.status).toBe(200);
+  expect(settings.headers.get("cache-control")).toBe("no-store");
+  expect(settings.headers.get("x-frame-options")).toBe("DENY");
+  expect(settings.headers.get("content-security-policy")).toContain("default-src 'none'");
+  expect(await settings.text()).toContain("draft");
+  expect((await open(AUTHOR, { method: "POST", body: new URLSearchParams() })).status).toBe(404);
+  expect((await open(AUTHOR, { method: "POST", body: "visibility=private", headers: { origin: base } })).status).toBe(400);
+  expect((await open(AUTHOR, {
+    method: "POST", body: "visibility=restricted&emails=&tags=%7B%22status%22%3A%22%FF%22%7D",
+    headers: { origin: base, "content-type": "application/x-www-form-urlencoded" },
+  })).status).toBe(400);
+  expect((await save('{"status":42}')).status).toBe(400);
+  expect((await save("[")).status).toBe(400);
+  expect((await save("x".repeat(103_000))).status).toBe(413);
+  const saved = await save('{"status":"reviewed"}');
+  expect(saved.status).toBe(303);
+  expect(saved.headers.get("location")).toBe(path + "?saved=1");
+  expect((await cli()).out).toEqual({
+    visibility: "restricted", emails: [VIEWER], tags: { status: "reviewed" },
+  });
+  expect((await call("GET", `/api/shares/${json.slug}`)).json.changed_by).toEqual({ id: "author", name: null });
+  expect((await fetch(base + `/s/${json.slug}`, await asPerson(VIEWER))).status).toBe(200);
+  expect((await fetch(base + `/s/${json.slug}`, { headers: await guestHeaders(VIEWER) })).status).toBe(200);
+  await localSql(`INSERT INTO revocations (id, at) VALUES (1, ${Date.now() + 60_000})`);
+  try {
+    expect((await save('{"status":"stale"}')).status).toBe(403);
+    expect((await cli()).out.tags).toEqual({ status: "reviewed" });
+  } finally {
+    await localSql("DELETE FROM revocations WHERE id = 1");
+  }
+});
 
 test("Share settings constrain signed Share reads and preserve legacy visibility", async () => {
   const call = api(await mintToken());

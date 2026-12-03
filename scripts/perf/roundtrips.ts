@@ -106,6 +106,11 @@ export async function measureRoutes() {
     ["GET / (Viewer)", "GET / (Viewer)", () => call("/", { as: VIEWER, headers: NAV }), 200],
     ["GET /metrics", "GET /metrics", () => call("/metrics", { as: AUTHOR, headers: NAV }), 200],
     ["GET /tokens", "GET /tokens", () => call("/tokens", { as: AUTHOR, headers: NAV }), 200],
+    ["GET /shares/<slug>/settings", "GET /shares/<slug>/settings", () => call(`/shares/${slug}/settings`, { as: AUTHOR }), 200],
+    ["POST /shares/<slug>/settings", "POST /shares/<slug>/settings", () => call(`/shares/${slug}/settings`, {
+      as: AUTHOR, method: "POST", headers: { origin: i.HOST },
+      body: new URLSearchParams({ visibility: "gated", emails: "", tags: "{}" }),
+    }), 303],
     ["GET /s/<slug>", "GET /s/<slug> (Gated page)", () => call(`/s/${slug}`, { as: AUTHOR, headers: NAV }), 200],
     ["GET /s/<slug>/raw", "GET /s/<slug>/raw (Gated body)", () => call(`/s/${slug}/raw`, { as: AUTHOR }), 200],
     ["GET /s/<slug>/pdf", "GET /s/<slug>/pdf (Gated PDF export)", () => call(`/s/${slug}/pdf`, { as: AUTHOR }), 200],

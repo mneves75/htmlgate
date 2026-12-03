@@ -5,6 +5,7 @@
 // A Version is a page (one HTML body) or a site (one zip, its file index in `versions.files`, plan 009).
 // A Share past its `expires_at` is missing to every read and write, and `expire` purges it (plan 008).
 import { randomHex } from "./ids";
+import type { ShareSettings } from "./share-settings";
 import { decodeEntry, entryStream, listIndex, type SiteEntry } from "./zip";
 import { decideEraseShareOutcome } from "./state-machines";
 
@@ -54,7 +55,7 @@ export type Body = { body: string; kind: "page"; files: null } | { body: Uint8Ar
 
 type RecentShareRow = { slug: string; title: string; public: number; latest_version: number; updated_at: number; changed_by_name: string | null; total: number; public_total: number; views_total: number; views_recent: number };
 
-export type ShareSettings = { visibility: "private" | "restricted" | "public" | "gated"; emails: string[]; tags: Record<string, string> };
+type SettingsAuthority = { kind: "token"; id: string } | { kind: "author"; issuedAt: number };
 type SettingsRow = { public: number; read_scope: "private" | "restricted" | null; recipient_emails: string; tags: string };
 export type ShareReader = { email: string; member: boolean };
 
@@ -447,18 +448,29 @@ export class Store {
     return true;
   }
 
-  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, tokenId: string, now: number): Promise<ShareSettings | null> {
+  async getSettings(author: string, slug: string): Promise<ShareSettings | null> {
+    const row = await this.db.prepare(`SELECT ${SETTINGS_COLUMNS} FROM shares WHERE author = ? AND slug = ? AND ${live()}`)
+      .bind(author, slug).first<SettingsRow>();
+    return row ? settingsFromRow(row) : null;
+  }
+
+  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, authority: SettingsAuthority, now: number): Promise<ShareSettings | null> {
+    if (authority.kind === "author" && (!Number.isFinite(authority.issuedAt) || authority.issuedAt <= 0)) return null;
+    const fence = authority.kind === "token" ? LIVE_TOKEN : NOT_REVOKED_SINCE;
+    // Token IDs are hex. The Author's marker cannot match one in the display-name join.
+    const changedBy = authority.kind === "token" ? authority.id : "author";
     const scope = settings.visibility === "private" || settings.visibility === "restricted" ? settings.visibility : null;
     const result = await this.db.prepare(`UPDATE shares
       SET public = COALESCE(?1, public), read_scope = CASE WHEN ? THEN ? ELSE read_scope END,
         recipient_emails = CASE WHEN COALESCE(?1, public) THEN '[]' ELSE COALESCE(?, recipient_emails) END,
         tags = COALESCE(?, shares.tags),
         changed_by = ?, changed_at = ?, updated_at = ?
-      WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SETTINGS_COLUMNS}`)
+      WHERE slug = ? AND author = ? AND ${live()} AND ${fence} RETURNING ${SETTINGS_COLUMNS}`)
       .bind(settings.visibility === undefined ? null : Number(settings.visibility === "public"),
         Number(settings.visibility !== undefined), scope, settings.emails ? JSON.stringify(settings.emails) : null,
         settings.tags ? JSON.stringify(settings.tags) : null,
-        tokenId, now, now, slug, author, tokenId)
+        changedBy, now, now, slug, author,
+        authority.kind === "token" ? authority.id : authority.issuedAt)
       .first<SettingsRow>();
     return result ? settingsFromRow(result) : null;
   }

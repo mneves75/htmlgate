@@ -1,9 +1,10 @@
 // Entry point. Routes are matched exactly: Access matches its public paths loosely (issue #18),
 // so anything that is not one of these exact shapes gets the same not-found answer.
 import { guest, person } from "./access";
-import { handleApi } from "./api";
+import { handleApi, parseSettings } from "./api";
 import { readConfig, type Config, type Env, type Language } from "./config";
-import { bytes, contentTypeFor, copyResponse, fail, readCapped, readStreamText, redirect, stream, text } from "./http";
+import { bytes, contentTypeFor, copyResponse, fail, HttpError, readCapped, readStreamText, redirect, stream, text } from "./http";
+import { serveShareSettings } from "./share-settings";
 import { POSITIVE, SLUG, newToken, randomHex, sha256Hex } from "./ids";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { SHARE_SANDBOX, HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeNote, type PageResult, type Visitor } from "./pages";
@@ -23,6 +24,7 @@ const ROBOTS = "User-agent: *\nAllow: /p/\nDisallow: /\n";
 const CARD_IMAGE = /^\/p\/([A-Za-z0-9]{12})\/card\.jpg$/;
 const OG_IMAGE_TYPE = "image/jpeg";
 const VIEW = /^\/(s|p)\/([A-Za-z0-9]{12})(\/raw|\/pdf)?$/;
+const SETTINGS = /^\/shares\/([A-Za-z0-9]{12})\/settings$/;
 type ShareMode = "viewer" | "raw" | "pdf";
 const shareMode = (suffix: string | undefined): ShareMode => (suffix === "/pdf" ? "pdf" : suffix === "/raw" ? "raw" : "viewer");
 const METRICS_SHARES = 500;
@@ -141,6 +143,25 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   const visitor: Visitor = { email: who, isAuthor, origin: url.origin, lang: cfg.language };
   const store = new Store(env.DB, env.BODIES);
   const lost = () => notFound(cfg.language, { home: isAuthor ? "author" : "viewer" });
+
+  const settings = SETTINGS.exec(path);
+  if (settings) {
+    const slug = settings[1]!;
+    return serveShareSettings(req, visitor, slug, signedIn.issuedAt, sameOrigin(req, url), {
+      read: () => store.getSettings(cfg.author, slug),
+      write: async (form, issuedAt) => {
+        let fields;
+        try {
+          fields = parseSettings(form);
+        } catch (error) {
+          if (error instanceof HttpError && error.status === 400) return "invalid";
+          throw error;
+        }
+        if (await store.updateSettings(cfg.author, slug, fields, { kind: "author", issuedAt }, Date.now())) return "saved";
+        return await store.isSignInStale(issuedAt) ? "stale" : "missing";
+      },
+    });
+  }
 
   if (path === "/" && req.method === "GET") {
     const erased = url.searchParams.get("erased");

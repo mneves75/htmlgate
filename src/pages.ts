@@ -790,7 +790,7 @@ ${header(v, "home")}
 <h1>${t.title}</h1>
 <p><a href="${path}">${t.open}</a> <code>${escapeHtml(slug)}</code></p>
 ${message}
-<form method="post" action="${path}/settings" class="panel create">
+<form method="post" action="/shares/${encodeURIComponent(slug)}/settings" class="panel create">
 <fieldset><legend>${t.visibility}</legend>${options}</fieldset>
 <label for="settings-emails">${t.emails}</label>
 <textarea id="settings-emails" name="emails" rows="4" spellcheck="false" autocomplete="off" aria-describedby="settings-email-hint">
@@ -820,7 +820,7 @@ ${header(v, "home")}
   }
   const rows = list.shares.map((d) => `<li class="row">
 <span class="c-state">${state(v.lang, d.public === 1)}</span>
-<span class="c-share"><a href="/s/${d.slug}">${escapeHtml(d.title)}</a><span class="flap">${d.slug}</span>${v.isAuthor ? `<a href="/s/${d.slug}/settings" aria-label="${SETTINGS[v.lang].link} · ${escapeHtml(d.title)}">${SETTINGS[v.lang].link}</a>` : ""}</span>
+<span class="c-share"><a href="/s/${d.slug}">${escapeHtml(d.title)}</a><span class="flap">${d.slug}</span>${v.isAuthor ? `<a href="/shares/${d.slug}/settings" aria-label="${SETTINGS[v.lang].link} · ${escapeHtml(d.title)}">${SETTINGS[v.lang].link}</a>` : ""}</span>
 <span class="c-ver"><span class="lbl">${t.version} </span><span class="flap">v${d.latest_version}</span></span>
 <span class="c-views"><span class="lbl">${t.metricsViews} </span>${views?.get(d.slug)?.recent ?? 0}</span>
 <span class="c-when"><span class="lbl">${t.updated} </span>${boardTime(d.updated_at)}</span>

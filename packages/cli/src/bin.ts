@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { basename, extname } from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
-import { InstanceApi, type Share, type Fields } from "./api.js";
+import { InstanceApi, isVisibility, type ShareSettings, type Share, type Fields } from "./api.js";
 import { checkToken, checkWritable, forget, instanceOrigin, paths, resolve, save, selectInstance, type Paths } from "./config.js";
 import { CliError, exitCodeFor } from "./errors.js";
 import { loadPublishable, parseExpires, parseMetadata } from "./files.js";
@@ -46,6 +46,8 @@ Usage:
   htmlgate delete <slug>
   htmlgate public <slug>
   htmlgate gate <slug>
+  htmlgate settings <slug> [--visibility private|public|restricted|gated]
+                   [--metadata k=v ... | --clear-metadata] [--email <address> ... | --clear-emails]
   htmlgate versions <slug>
   htmlgate tokens list
   htmlgate tokens revoke <id>
@@ -92,6 +94,11 @@ const OPTIONS = {
   publish: { title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, upsert: { type: "boolean" }, slug: { type: "string" }, expires: { type: "string" } },
   update: { file: { type: "string" }, title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" }, expires: { type: "string" } },
   list: { metadata: { type: "string", multiple: true }, public: { type: "boolean" }, gated: { type: "boolean" }, limit: { type: "string", short: "n" } },
+  settings: {
+    visibility: { type: "string" },
+    metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" },
+    email: { type: "string", multiple: true }, "clear-emails": { type: "boolean" },
+  },
   url: {}, delete: {}, public: {}, gate: {}, versions: {}, tokens: {},
 } as const satisfies Record<string, ParseArgsConfig["options"]>;
 
@@ -110,7 +117,7 @@ function parse(argv: string[]) {
   try {
     parsed = parseArgs({ args: argv, options: { ...GLOBAL, ...OPTIONS[name] }, strict: true, allowPositionals: true });
   } catch (e) {
-    throw new CliError("invalid_arg", (e as Error).message, { hint: "Run `htmlgate --help`." });
+    throw new CliError("invalid_arg", name === "settings" ? "Invalid settings options." : (e as Error).message, { hint: "Run `htmlgate --help`." });
   }
   const output = parsed.values.output;
   if (output !== undefined && output !== "json" && output !== "text") throw new CliError("invalid_arg", "--output is text or json.");
@@ -132,6 +139,11 @@ function maxArgs(args: string[], max: number): void {
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const list = (v: unknown) => (Array.isArray(v) ? v : []);
+function replacementMetadata(values: Values): Record<string, string> | undefined {
+  const metadata = list(values.metadata);
+  if (metadata.length && values["clear-metadata"]) throw new CliError("invalid_arg", "--metadata and --clear-metadata are mutually exclusive.");
+  return values["clear-metadata"] ? {} : metadata.length ? parseMetadata(metadata) : undefined;
+}
 const defaultTitle = (file: string) => basename(file, extname(file)) || "untitled";
 const minute = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 const expiresText = (at: number | null | undefined) => (typeof at === "number" ? minute(at) + " UTC" : "never");
@@ -209,9 +221,7 @@ async function publish(p: Paths, args: string[], v: Values) {
 async function update(p: Paths, args: string[], v: Values) {
   maxArgs(args, 1);
   const slug = shareSlug(args);
-  const meta = list(v.metadata);
-  if (meta.length && v["clear-metadata"]) throw new CliError("invalid_arg", "--metadata and --clear-metadata are mutually exclusive.");
-  const metadata = v["clear-metadata"] ? {} : meta.length ? parseMetadata(meta) : undefined;
+  const metadata = replacementMetadata(v);
   const title = str(v.title);
   const description = str(v.description);
   const fields: Fields = { ...(title !== undefined ? { title } : {}), ...(description !== undefined ? { description } : {}), ...(metadata ? { metadata } : {}), ...expiresOf(v) };
@@ -333,6 +343,27 @@ async function main(): Promise<void> {
       return update(p, args, values);
     case "list":
       return listShares(p, args, values);
+    case "settings": {
+      if (args.length > 1) throw new CliError("invalid_arg", "Pass a single Share slug to settings.");
+      const slug = shareSlug(args);
+      const patch: Partial<ShareSettings> = {};
+      if (values.visibility !== undefined) {
+        if (!isVisibility(values.visibility)) throw new CliError("invalid_arg", "--visibility must be private, public, restricted or gated.");
+        patch.visibility = values.visibility;
+      }
+      const tags = replacementMetadata(values);
+      if (tags !== undefined) patch.tags = tags;
+      if (Array.isArray(values.email)) {
+        if (values["clear-emails"]) throw new CliError("invalid_arg", "--email and --clear-emails are mutually exclusive.");
+        if (values.email.some((email) => !email.trim())) throw new CliError("invalid_arg", "--email requires a nonblank value.");
+        patch.emails = values.email;
+      } else if (values["clear-emails"]) {
+        patch.emails = [];
+      }
+      if (patch.visibility === "public" && !json && process.stdin.isTTY && process.stderr.isTTY) process.stderr.write(PUBLIC_SCOPE + "\n");
+      const settings = await (await connect(p)).settings(slug, Object.keys(patch).length ? patch : undefined);
+      return emit(settings, () => `Visibility: ${settings.visibility}\nTags: ${safeJson(settings.tags)}\nEmails: ${safeJson(settings.emails)}\n`);
+    }
     case "url": {
       maxArgs(args, 1);
       const d = await (await connect(p)).getShare(shareSlug(args));

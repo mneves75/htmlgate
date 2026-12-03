@@ -20,6 +20,8 @@ test("the Worker saves the Author's management form", async () => {
     "cf-access-jwt-assertion": await accessJwt(email, { aud: "htmlgate-test-guests" }),
   });
   expect((await fetch(base + path, { headers: await guestHeaders(AUTHOR) })).status).toBe(404);
+  const authorViewer = await fetch(base + `/s/${json.slug}`, { headers: await guestHeaders(AUTHOR) });
+  expect(await authorViewer.text()).toContain(`href="${path}"`);
   const settings = await open(AUTHOR);
   expect(settings.status).toBe(200);
   expect(settings.headers.get("cache-control")).toBe("no-store");
@@ -63,6 +65,7 @@ test("Share settings constrain signed Share reads and preserve legacy visibility
   const guest = "guest@example.test";
   const headers = { "cf-access-jwt-assertion": await accessJwt(guest, { aud: "htmlgate-test-guests" }) };
   expect((await call("GET", settings)).json).toEqual({ visibility: "gated", emails: [], tags: {} });
+  expect((await fetch(url, { headers })).status).toBe(404);
   const restricted = { visibility: "restricted", emails: [guest], tags: { demo: "yes" } };
   expect((await call("PATCH", settings, restricted)).status).toBe(200);
   expect((await call("GET", settings)).json).toEqual(restricted);

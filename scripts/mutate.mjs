@@ -6,6 +6,12 @@ import { join } from "node:path";
 import { classifyMutation } from "./mutation-reporter.mjs";
 
 const MUTATIONS = [
+  ["the Author loses private Share access", "src/store.ts", "(? = d.author OR d.read_scope IS NULL)", "(? = d.author AND d.read_scope IS NULL)", "test/share-settings.test.ts"],
+  ["settings refuse the signed-in Author", "src/share-settings.ts", 'if (!visitor.isAuthor || (req.method', 'if (!visitor.isAuthor || req.method === "GET" || (req.method', "test/share-settings-ui.test.ts"],
+  ["settings reject a same-origin save", "src/share-settings.ts", 'if (req.method === "POST" && !sameOrigin)', 'if (req.method === "POST")', "test/share-settings-ui.test.ts"],
+  ["a guest Site ticket loses its audience", "src/index.ts", "instanceSignIn ? cfg.aud : guestTicketAudience(cfg)", "instanceSignIn ? cfg.aud : null", "test/sites.test.ts"],
+  ["distinct guest audiences are rejected", "src/config.ts", "if (guestAud === aud) return null;", "if (guestAud) return null;", "test/config.test.ts"],
+  ["publication retains the previous narrow scope", "src/store.ts", "read_scope = CASE WHEN ? THEN ? ELSE read_scope END", "read_scope = CASE WHEN ? AND NOT COALESCE(?1, public) THEN ? ELSE read_scope END", "test/share-settings.test.ts"],
   ["shares lose the sandbox header", "src/index.ts", "const RAW_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX}; frame-ancestors 'self'`,", "const RAW_HEADERS = {\n  \"content-security-policy\": `frame-ancestors 'self'`,", "test/viewer.test.ts"],
   ["the sandbox allows same-origin", "src/pages.ts", '"allow-scripts allow-popups allow-popups-to-escape-sandbox"', '"allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"', "test/viewer.test.ts"],
   ["responses become cacheable", "src/http.ts", '"cache-control": "no-store"', '"cache-control": "public, max-age=60"', "test/viewer.test.ts"],

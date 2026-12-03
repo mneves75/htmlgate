@@ -130,7 +130,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   const signedIn = await person(req, cfg);
   if (view && req.method === "GET") {
     const viewer = signedIn ?? await guest(req, cfg);
-    const lost = () => notFound(cfg.language, { home: signedIn?.email === cfg.author ? "author" : "viewer" });
+    const lost = () => notFound(cfg.language, { home: viewer?.email === cfg.author ? "author" : "viewer" });
     if (!viewer) return lost();
     const reader = { email: viewer.email, member: signedIn !== null || cfg.allowlist.has(viewer.email) };
     const mode = shareMode(view[3]);
@@ -400,7 +400,7 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
   const frame = found.kinds.get(n) === "site" ? await siteUrl(cfg, slug, n, reader, instanceSignIn) : undefined;
   if (frame === null) return null;
   const erase = instanceSignIn && reader?.email === cfg.author;
-  return html(200, viewerPage(cfg.language, found.share, prefix, n, found.kept, found.share.latest_version, frame, erase, url.origin));
+  return html(200, viewerPage(cfg.language, found.share, prefix, n, found.kept, found.share.latest_version, frame, erase, url.origin, reader?.email === cfg.author));
 }
 
 function counted(req: Request, env: Env, ctx: ExecutionContext, slug: string, raw: boolean, res: Response): Response {

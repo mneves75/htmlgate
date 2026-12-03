@@ -802,6 +802,7 @@ ${escapeHtml(JSON.stringify(settings.tags, null, 2))}</textarea>
 <p id="settings-tag-hint" class="hint">${escapeHtml(t.tagHint)}</p>
 <button type="submit">${t.save}</button>
 </form>
+<form method="post" action="/erase"><input type="hidden" name="share" value="${escapeHtml(slug)}"><button class="danger" type="submit">${STRINGS[v.lang].eraseStart}</button></form>
 </div>
 </main>`, { css: SETTINGS_CSS });
 }
@@ -952,7 +953,7 @@ ${items}
 }
 
 export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; public: number; updated_at: number; expires_at: number | null }, prefix: "s" | "p", shown: number,
-  versions: number[], latest: number, frame?: string, erase = false, origin = ""): Promise<PageResult> {
+  versions: number[], latest: number, frame?: string, erase = false, origin = "", authorSettings = false): Promise<PageResult> {
   const t = STRINGS[lang];
   const written = d.description?.trim();
   const card: SocialCard | undefined = prefix === "p" && d.public === 1 && origin !== "" ? {
@@ -986,6 +987,7 @@ ${d.expires_at === null ? "" : timeTag(d.expires_at, t.expiresAt)}
 </details>
 <a class="open" href="${raw}" target="_blank" rel="noopener">${t.openTab}</a>
 <a class="open" href="${pdf}" target="_blank" rel="noopener">${t.exportPdf}</a>
+${authorSettings ? `<a class="open" href="/shares/${d.slug}/settings">${SETTINGS[lang].link}</a>` : ""}
 ${erase && d.public === 1 ? `<a class="open" href="/p/${d.slug}${shown === latest ? "" : `?v=${shown}`}">${t.publicLink}</a>` : ""}
 <span class="ver">v${VERSION}</span>
 ${erase ? `<details class="confirm">

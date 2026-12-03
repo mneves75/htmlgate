@@ -63,12 +63,16 @@ export function readInstance(path) {
   };
   const author = fold(raw.authorEmail);
   const allowlist = [...new Set([author, ...raw.allowlist.map(fold)])];
-  return { name: raw.name, author, allowlist, domain, language, expiryDays, mfa, staging, ...(raw.bootstrapStorage === undefined ? {} : { bootstrapStorage: raw.bootstrapStorage }) };
+  if (raw.guestAccess !== undefined && (typeof raw.guestAccess !== "boolean" || (raw.guestAccess && !domain))) {
+    throw new Error("guestAccess must be a boolean and requires a custom domain when enabled.");
+  }
+  return { name: raw.name, author, allowlist, domain, language, expiryDays, mfa, staging, ...(raw.guestAccess ? { guestAccess: true } : {}), ...(raw.bootstrapStorage === undefined ? {} : { bootstrapStorage: raw.bootstrapStorage }) };
 }
 
-export const instanceVars = (inst, teamUrl, aud) => ({
+export const instanceVars = (inst, teamUrl, aud, guestAud) => ({
   ACCESS_TEAM_URL: teamUrl, ACCESS_AUD: aud, AUTHOR_EMAIL: inst.author, ALLOWLIST: inst.allowlist.join(","), LANGUAGE: inst.language,
   EXPIRY_DAYS: String(inst.expiryDays),
+  ...(guestAud ? { ACCESS_GUEST_AUD: guestAud } : {}),
 });
 
 export function sh(cmd, args, opts = {}) {
@@ -244,7 +248,7 @@ function listBuckets() {
   throw new Error("cf kept returning R2 buckets past page 1000.");
 }
 
-export function checkOwnership(inst, db, workers, apps, { requireAppAudience = false } = {}) {
+export function checkOwnership(inst, db, workers, apps, { requireAppAudience = false, guestAudience } = {}) {
   const named = (items, name, what) => {
     if (items.some((item) => !item || typeof item.name !== "string" || !item.name || typeof item.id !== "string" || !item.id)
       || new Set(items.map((item) => item.id)).size !== items.length) throw new Error(`Malformed or ambiguous ${what} list; cannot establish Instance ownership.`);
@@ -296,9 +300,13 @@ export function checkOwnership(inst, db, workers, apps, { requireAppAudience = f
     if (!app) {
       const marker = one("HTMLGATE_INSTANCE");
       if (marker?.type !== "plain_text" || marker.text !== inst.name
-        || bindings.some((b) => ["ACCESS_TEAM_URL", "ACCESS_AUD", "AUTHOR_EMAIL", "ALLOWLIST"].includes(b.name))) throw new Error("Worker is not a marked closed htmlgate bootstrap; cannot establish Instance ownership.");
+        || bindings.some((b) => ["ACCESS_TEAM_URL", "ACCESS_AUD", "ACCESS_GUEST_AUD", "AUTHOR_EMAIL", "ALLOWLIST"].includes(b.name))) throw new Error("Worker is not a marked closed htmlgate bootstrap; cannot establish Instance ownership.");
     }
     if (requireAppAudience) {
+      const guest = bindings.filter((b) => b.name === "ACCESS_GUEST_AUD");
+      if (guestAudience ? guest.length !== 1 || guest[0].type !== "plain_text" || guest[0].text !== guestAudience : guest.length !== 0) {
+        throw new Error("Active Worker guest audience does not match its Access application.");
+      }
       const audience = one("ACCESS_AUD");
       if (audience?.type !== "plain_text" || audience.text !== app.aud) throw new Error("Active Worker audience does not match its Access application.");
     }
@@ -429,7 +437,7 @@ export function isGateRedirect(status, location, { teamUrl, aud, host }) {
 // so one hostname never takes longer than its budget plus one pause.
 export async function gated(url, gate, { budgetMs = 180_000, pauseMs = 2000 } = {}) {
   const until = Date.now() + budgetMs;
-  let home, api, files, ok = false;
+  let home, api, files, share, ok = false;
   const done = () => ok && api.status === 401 && files.status === 404;
   for (let i = 0; !done(); i++) {
     if (i) await new Promise((r) => setTimeout(r, pauseMs));
@@ -440,11 +448,14 @@ export async function gated(url, gate, { budgetMs = 180_000, pauseMs = 2000 } = 
       home = await fetch(url + "/", { redirect: "manual", signal });
       api = await fetch(url + "/api/shares", { redirect: "manual", signal });
       files = await fetch(url + "/f/" + "A".repeat(64) + "/", { redirect: "manual", signal });
+      if (gate.guestAud) share = await fetch(url + "/s/guest-access-check/pdf", { redirect: "manual", signal });
     } catch {
       ok = false;
       continue;
     }
-    ok = isGateRedirect(home.status, home.headers.get("location"), { ...gate, host: new URL(url).host });
+    const host = new URL(url).host;
+    ok = isGateRedirect(home.status, home.headers.get("location"), { ...gate, host })
+      && (!gate.guestAud || isGateRedirect(share.status, share.headers.get("location"), { teamUrl: gate.teamUrl, aud: gate.guestAud, host }));
   }
   console.log(`  ${url}: ${done() ? "ok" : "NOT GATED"}: / answers ${home?.status ?? "nothing"}; /api/shares answers ${api?.status ?? "nothing"} (401 expected); /f/ answers ${files?.status ?? "nothing"} (404 expected)`);
   return done();
@@ -473,8 +484,50 @@ export function accessApp(inst, workerId, orgMfa = []) {
   };
 }
 
+const guestName = (inst) => "htmlgate: " + inst.name + " guests";
+const guestDomain = (inst) => inst.domain + "/s/*";
+
+export function guestAccessApp(inst, orgMfa = []) {
+  const { destinations, ...app } = accessApp(inst, undefined, orgMfa);
+  return {
+    ...app,
+    name: guestName(inst),
+    domain: guestDomain(inst),
+    policies: [{ name: guestName(inst), decision: "allow", include: [{ everyone: {} }] }],
+  };
+}
+
+export function findGuestApp(inst, apps) {
+  const domain = guestDomain(inst);
+  const matches = apps.filter((a) => a?.name === guestName(inst)
+    || (inst.guestAccess && (a?.domain === domain || a?.self_hosted_domains?.includes(domain)
+      || a?.destinations?.some((d) => d?.uri === domain))));
+  if (!matches.length) return undefined;
+  const [app] = matches;
+  if (!inst.guestAccess || matches.length !== 1 || app.name !== guestName(inst) || !app.id || app.type !== "self_hosted"
+    || (app.domain && app.domain !== domain) || app.self_hosted_domains?.some((value) => value !== domain)
+    || (app.destinations?.length ? app.destinations.length !== 1
+      || app.destinations[0].type !== "public" || app.destinations[0].uri !== domain || app.destinations[0].overrides?.length
+      : app.domain !== domain && !app.self_hosted_domains?.includes(domain))) {
+    throw new Error("Guest Access application conflicts with the Instance config or another application. Review the name and exact destination in Cloudflare.");
+  }
+  return app;
+}
+
+export function verifyGuestApp(app, inst, managementAud) {
+  if (!findGuestApp(inst, [app])) throw new Error("Cloudflare did not return the Guest Access application.");
+  if (typeof app.aud !== "string" || !app.aud.trim() || app.aud === managementAud) {
+    throw new Error("Guest Access requires a distinct audience.");
+  }
+  if (app.same_site_cookie_attribute !== "lax" || app.http_only_cookie_attribute !== true
+    || (inst.mfa && app.mfa_config?.mfa_disabled !== false)) throw new Error("Guest Access cookie settings or MFA did not persist.");
+  const [policy] = app.policies ?? [];
+  if (app.policies?.length !== 1 || policy?.decision !== "allow" || policy.include?.length !== 1
+    || !Object.hasOwn(policy.include[0] ?? {}, "everyone")) throw new Error("Guest Access sign-in policy did not persist.");
+}
+
 /**
- * The second Access application an Instance needs: one path, `robots.txt`, open to everyone. A crawler reads robots.txt
+ * The robots Access application opens one path to everyone. A crawler reads robots.txt
  * before it reads anything else, so a gated one is a policy no crawler can follow - X in particular refuses to build a
  * card for a site whose robots.txt it cannot read, which is why a Public Share previewed on WhatsApp and not on X. The
  * path is a separate application because a public override on the gate application only matches `<segment>/*` paths:
@@ -569,7 +622,12 @@ async function main() {
   let db = findDatabase(inst);
   const freshDb = !db;
   step("checking existing Instance ownership before any remote write");
-  const owned = checkOwnership(inst, db, listWorkers(cf), listApplications());
+  const applications = listApplications();
+  const owned = checkOwnership(inst, db, listWorkers(cf), applications);
+  const existingGuest = findGuestApp(inst, applications);
+  if (existingGuest && (!owned.worker || !owned.app)) {
+    throw new Error("Guest Access exists without an owned Worker and management application.");
+  }
 
   step("finding or creating the R2 bucket");
   const bucket = bodiesBucket(inst);
@@ -615,7 +673,7 @@ async function main() {
   step("applying migrations");
   const config = generatedConfig(inst);
   const existingAudience = owned.app?.aud;
-  writeConfig(inst, db, { open: Boolean(existingAudience), vars: existingAudience ? instanceVars(inst, teamUrl, existingAudience) : {}, accountId });
+  writeConfig(inst, db, { open: Boolean(existingAudience), vars: existingAudience ? instanceVars(inst, teamUrl, existingAudience, existingGuest?.aud) : {}, accountId });
   sh(WRANGLER, ["d1", "migrations", "apply", dbName, "--remote", "-c", config]);
 
   const findWorker = () => listWorkers(cf).find((w) => w.name === inst.name);
@@ -647,10 +705,23 @@ async function main() {
     console.log("  note: MFA remains enabled on the existing Access application (set mfa: true in your Instance config to track it, or disable MFA in Zero Trust).");
   }
 
+  let guest;
+  if (inst.guestAccess) {
+    step("configuring Access sign-in for gated Share paths");
+    const guestBody = JSON.stringify(guestAccessApp(inst, org.mfa_config?.allowed_authenticators ?? []));
+    const result = existingGuest
+      ? cf("zero-trust", "access", "applications", "update", existingGuest.id, "--body", guestBody)
+      : cf("zero-trust", "access", "applications", "create", "--body", guestBody);
+    if (!result?.id || (existingGuest && result.id !== existingGuest.id)) throw new Error("Cloudflare did not confirm the Guest Access application ID.");
+    guest = cf("zero-trust", "access", "applications", "get", result.id);
+    if (guest?.id !== result.id) throw new Error("Cloudflare returned an unexpected Guest Access application ID.");
+    verifyGuestApp(guest, inst, app.aud);
+  }
+
   step(inst.domain ? `deploying with ${inst.domain} on and workers.dev off` : "deploying with workers.dev on");
   writeConfig(inst, db, {
     open: true,
-    vars: instanceVars(inst, teamUrl, app.aud),
+    vars: instanceVars(inst, teamUrl, app.aud, guest?.aud),
     accountId,
   });
   const urls = deploymentUrls(inst, sh(WRANGLER, ["deploy", "-c", config]));
@@ -679,7 +750,7 @@ async function main() {
 
   step("checking the gate");
   const results = [];
-  for (const u of urls) results.push(await gated(u, { teamUrl, aud: app.aud }));
+  for (const u of urls) results.push(await gated(u, { teamUrl, aud: app.aud, guestAud: guest?.aud }));
   if (results.includes(false)) {
     throw new Error("The Instance is not behind its gate yet. Access, DNS and certificates can take a while; run setup again. It refuses gated requests on its own meanwhile.");
   }

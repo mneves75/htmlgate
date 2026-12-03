@@ -1,6 +1,6 @@
 import type { Language } from "./config";
-import type { ShareSettings, ShareVisibility } from "./share-settings";
-import { shareVisibility, type ShareRow } from "./store";
+import type { ShareSettings } from "./share-settings";
+import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
 import { VERSION } from "./version.ts";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
@@ -677,7 +677,7 @@ export interface Visitor {
 export interface HomeList {
   total: number;
   publicTotal: number;
-  shares: ({ slug: string; title: string; latest_version: number; updated_at: number; changed_by_name: string | null } & Pick<ShareRow, "public" | "read_scope">)[];
+  shares: ({ slug: string; title: string; latest_version: number; updated_at: number; changed_by_name: string | null } & ShareScope)[];
 }
 
 function header(v: Visitor, current: "home" | "tokens" | "metrics"): string {
@@ -956,7 +956,7 @@ ${items}
 </main>`, { css: TOKENS_PAGE_CSS });
 }
 
-export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; updated_at: number; expires_at: number | null } & Pick<ShareRow, "public" | "read_scope">, prefix: "s" | "p", shown: number,
+export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; updated_at: number; expires_at: number | null } & ShareScope, prefix: "s" | "p", shown: number,
   versions: number[], latest: number, frame?: string, erase = false, origin = ""): Promise<PageResult> {
   const t = STRINGS[lang];
   const written = d.description?.trim();

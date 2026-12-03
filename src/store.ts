@@ -5,7 +5,8 @@
 // A Version is a page (one HTML body) or a site (one zip, its file index in `versions.files`, plan 009).
 // A Share past its `expires_at` is missing to every read and write, and `expire` purges it (plan 008).
 import { randomHex } from "./ids";
-import type { ShareSettings, ShareVisibility } from "./share-settings";
+import type { ShareSettings } from "./share-settings";
+import { shareVisibility, type ShareScope } from "./share-visibility";
 import { decodeEntry, entryStream, listIndex, type SiteEntry } from "./zip";
 import { decideEraseShareOutcome } from "./state-machines";
 
@@ -16,12 +17,6 @@ export interface TokenRow {
   id: string;
   author: string;
   name: string;
-}
-
-type ShareScope = { public: number; read_scope?: "private" | "restricted" | null };
-
-export function shareVisibility(row: ShareScope): ShareVisibility {
-  return row.read_scope ?? (row.public === 1 ? "public" : "gated");
 }
 
 export interface ShareRow extends ShareScope {

@@ -1,7 +1,8 @@
 import type { Config, Env } from "./config";
 import { fail, HttpError, json, noContent, readCapped, readCappedBytes, stream } from "./http";
 import { EMAIL, POSITIVE, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex } from "./ids";
-import { KEEP_VERSIONS, Store, shareVisibility, type Body, type ShareRow, type Expiry, type TokenRow, type VersionMetaRow } from "./store";
+import { shareVisibility } from "./share-visibility";
+import { KEEP_VERSIONS, Store, type Body, type ShareRow, type Expiry, type TokenRow, type VersionMetaRow } from "./store";
 import type { ShareSettings } from "./share-settings";
 import { encodeIndex, listIndex, readSite, SITE_LIMITS, SiteError, type SiteEntry } from "./zip";
 

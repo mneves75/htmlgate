@@ -4,7 +4,7 @@ import { readShareSettingsForm, serveShareSettings } from "../src/share-settings
 
 const slug = "AbCdEf123456";
 const visitor = { email: "author@example.test", isAuthor: true, origin: "https://instance.example.test", lang: "en" } as const;
-const form = (fields: Record<string, string>) => new Request(`${visitor.origin}/s/${slug}/settings`, {
+const form = (fields: Record<string, string>) => new Request(`${visitor.origin}/shares/${slug}/settings`, {
   method: "POST",
   body: new URLSearchParams(fields),
 });
@@ -18,7 +18,7 @@ describe("Share settings form", () => {
       expect(page.body).toContain(title);
       expect(page.body).toContain('value="gated" checked');
       expect(page.body).toContain("&lt;/textarea&gt;");
-      expect(page.body).toContain(`action="/s/${slug}/settings"`);
+      expect(page.body).toContain(`action="/shares/${slug}/settings"`);
       expect(page.body).not.toContain("<script");
       expect(page.csp).toContain("default-src 'none'");
     }
@@ -28,7 +28,7 @@ describe("Share settings form", () => {
     const page = await homePage(visitor, { total: 1, publicTotal: 0, shares: [{
       slug, title: "Report", public: 0, latest_version: 1, updated_at: 0, changed_by_name: null,
     }] });
-    expect(page.body).toContain(`href="/s/${slug}/settings"`);
+    expect(page.body).toContain(`href="/shares/${slug}/settings"`);
     expect((await homePage({ ...visitor, isAuthor: false }, null)).body).not.toContain("/settings");
   });
 
@@ -62,7 +62,7 @@ describe("Share settings form", () => {
         return "saved" as const;
       },
     };
-    const url = `${visitor.origin}/s/${slug}/settings`;
+    const url = `${visitor.origin}/shares/${slug}/settings`;
     const denied = await serveShareSettings(new Request(url), { ...visitor, isAuthor: false }, slug, 1, false, settings);
     expect(denied.status).toBe(404);
     expect(await denied.text()).not.toContain("reader@example.test");
@@ -73,7 +73,7 @@ describe("Share settings form", () => {
     expect(writes).toEqual([]);
     const saved = await serveShareSettings(post(), visitor, slug, 123, true, settings);
     expect(saved.status).toBe(303);
-    expect(saved.headers.get("location")).toBe(`/s/${slug}/settings?saved=1`);
+    expect(saved.headers.get("location")).toBe(`/shares/${slug}/settings?saved=1`);
     expect(writes).toEqual([123]);
   });
 });

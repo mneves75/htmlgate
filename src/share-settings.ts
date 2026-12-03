@@ -1,4 +1,4 @@
-import { readCapped, redirect, text } from "./http";
+import { readCappedBytes, redirect, text } from "./http";
 import { notFoundPage, shareSettingsPage, type Visitor } from "./pages";
 
 export type ShareVisibility = "private" | "public" | "restricted" | "gated";
@@ -16,9 +16,16 @@ export async function readShareSettingsForm(req: Request): Promise<{
   tags: Record<string, unknown>;
 } | 400 | 413> {
   if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") return 400;
-  const raw = await readCapped(req, 102_400);
+  const raw = await readCappedBytes(req, 102_400);
   if (raw === null) return 413;
-  const fields = new URLSearchParams(raw);
+  let encoded: string;
+  try {
+    encoded = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+    decodeURIComponent(encoded);
+  } catch {
+    return 400;
+  }
+  const fields = new URLSearchParams(encoded);
   const names = ["visibility", "emails", "tags"];
   if ([...fields].length !== names.length || names.some((name) => fields.getAll(name).length !== 1)) return 400;
 
@@ -70,7 +77,7 @@ export async function serveShareSettings(
         note = form === 413 ? "large" : "invalid";
       } else {
         const result = await settings.write(form, issuedAt);
-        if (result === "saved") return redirect(`/s/${encodeURIComponent(slug)}/settings?saved=1`);
+        if (result === "saved") return redirect(`/shares/${encodeURIComponent(slug)}/settings?saved=1`);
         if (result === "missing") return missing();
         status = result === "stale" ? 403 : 400;
         note = result;

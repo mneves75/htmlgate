@@ -1,7 +1,8 @@
 import type { Config, Env } from "./config";
 import { fail, HttpError, json, noContent, readCapped, readCappedBytes, stream } from "./http";
 import { EMAIL, POSITIVE, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex } from "./ids";
-import { KEEP_VERSIONS, Store, type Body, type ShareRow, type ShareSettings, type Expiry, type TokenRow, type VersionMetaRow } from "./store";
+import { KEEP_VERSIONS, Store, type Body, type ShareRow, type Expiry, type TokenRow, type VersionMetaRow } from "./store";
+import type { ShareSettings } from "./share-settings";
 import { encodeIndex, listIndex, readSite, SITE_LIMITS, SiteError, type SiteEntry } from "./zip";
 
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
@@ -145,7 +146,7 @@ async function route(req: Request, store: Store, cfg: Config, token: TokenRow, u
         }
         if (method === "PATCH") {
           const fields = parseSettings(await readBody(req, true));
-          const settings = await store.updateSettings(cfg.author, b, fields, token.id, Date.now());
+          const settings = await store.updateSettings(cfg.author, b, fields, { kind: "token", id: token.id }, Date.now());
           if (!settings) throw notFound();
           return json(200, settings);
         }
@@ -320,7 +321,7 @@ async function readBody(req: Request, fieldsOnly = false): Promise<Record<string
   return body as Record<string, unknown>;
 }
 
-function parseSettings(body: Record<string, unknown>): Partial<ShareSettings> {
+export function parseSettings(body: Record<string, unknown>): Partial<ShareSettings> {
   const keys = Object.keys(body);
   const invalid = () => new HttpError(400, "invalid_arg", "Send valid visibility, emails or tags.");
   if (keys.length === 0 || keys.some((key) => key !== "visibility" && key !== "emails" && key !== "tags")) throw invalid();

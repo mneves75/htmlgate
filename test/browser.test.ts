@@ -84,6 +84,18 @@ describe("accessibility of every page, in light and dark", () => {
     const { json: d } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Hello</h1>", title: "A Share with a fairly long title for the bar" });
     await call("PUT", `/api/shares/${d.slug}`, { html: "<!doctype html><title>t</title><h1>Two</h1>" });
     expect((await call("POST", `/api/shares/${d.slug}/visibility`, { public: true })).status).toBe(200);
+    await abIn(AUDIT, "open", `${base}/shares/${d.slug}/settings`);
+    await abIn(AUDIT, "wait", "--text", "Link settings");
+    await abIn(AUDIT, "set", "viewport", "375", "812");
+    await settle(AUDIT);
+    expect(await violations(), "settings at phone width").toEqual([]);
+    await abIn(AUDIT, "set", "viewport", "1280", "900");
+    await settle(AUDIT);
+    expect(await violations(), "settings at desktop width").toEqual([]);
+    await abIn(AUDIT, "find", "label", "Tags", "fill", '{"status":"browser"}');
+    await abIn(AUDIT, "find", "role", "button", "click", "--name", "Save settings");
+    await abIn(AUDIT, "wait", "--text", "Settings saved.");
+    expect((await call("GET", `/api/shares/${d.slug}/settings`)).json.tags).toEqual({ status: "browser" });
     // One navigation to the Share, so the metrics table has a row to audit rather than its empty state.
     await abIn(AUDIT, "open", `${base}/s/${d.slug}`);
     await settle(AUDIT);

@@ -175,6 +175,7 @@ async function instancePages(): Promise<number> {
     return await measure(base, [
       ["home", "/", 200],
       ["tokens", "/tokens", 200],
+      ["share settings", `/shares/${gated}/settings`, 200],
       ["metrics", "/metrics", 200],
       ["viewer (gated, with its frame)", `/s/${gated}`, 200],
       ["raw (gated)", `/s/${gated}/raw`, 200],

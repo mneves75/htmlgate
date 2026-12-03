@@ -4,6 +4,8 @@ The candidate adds editable key/value tags and per-Share Public, Private and Res
 
 At `56a3479`, 1,502 candidate tests and ten pre-tag formula checks passed. The audience model explored 168,168 distinct states. Two additional focused mutation controls now detect lost Restricted access and unintended loss of saved recipients. Full mutation CI, independent acceptance and the staged Access identity matrix remain release gates. The security record requires resolving SEC-02 and approving a recovery path that enforces migration 0012. See [tests.json](tests.json) for the verification snapshot.
 
+The integrated landing and CLI changes come from [#60](https://github.com/mneves75/htmlgate/pull/60) and [#61](https://github.com/mneves75/htmlgate/pull/61). The optional film section defers poster transfer during the FAQ flow. The CLI bounds directory enumeration before ZIP creation. Both locale pages and the expanded video controls passed the browser and accessibility checks.
+
 ## Previous release
 
 ### htmlgate 0.3.0 release progress

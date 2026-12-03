@@ -25,7 +25,22 @@
       "staging guest login, denial and revocation",
       "SEC-02 resolution",
       "migration-compatible rollback acceptance"
-    ]
+    ],
+    "landingFlow": {
+      "baselineCommit": "99031b2",
+      "coldRunsPerCell": 3,
+      "mobilePortugueseBytes": [
+        86180,
+        13728
+      ],
+      "desktopPortugueseBytes": [
+        50729,
+        13728
+      ],
+      "candidateMaxTraceCls": 0,
+      "layoutShiftControl": 0.283236,
+      "accessibleExpandedVideoFlow": "passed both locales at 320, 375 and 1280 CSS pixels in light and dark"
+    }
   },
   "version": "0.1.25",
   "baselineCommit": "d3d5880",

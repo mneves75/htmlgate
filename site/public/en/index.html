@@ -48,7 +48,7 @@
 <div class="wrap">
 <div class="copy">
 <h1>Share the HTML your agent builds.</h1>
-<p class="sub">Publish a report or a static site with one command. Readers sign in to open the link. You decide who gets access, in your own Cloudflare account.</p>
+<p class="sub">Publish a report or a static site with one command. By default, readers sign in to open the link. You decide who gets access, in your own Cloudflare account.</p>
 <div class="actions">
 <a class="button" href="#install">Install htmlgate<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 12h15"/><path d="M13 6l6 6-6 6"/></svg></a>
 <a class="button quiet" href="#how-it-works">See how it works</a>
@@ -92,7 +92,7 @@
 <p>You do the first one once. The other two become your agent's routine.</p>
 </div>
 <ol class="route">
-<li><h3>Install it in your account</h3><p><code>pnpm run setup</code> creates the database, the bucket, the Worker and the Cloudflare Access sign-in. Run it again any time: it updates in place and never takes anything offline.</p></li>
+<li><h3>Install it in your account</h3><p><code>pnpm run setup</code> creates the database, the bucket, the Worker and the Cloudflare Access sign-in. Run the command again to update the Instance.</p></li>
 <li><h3>Give your agent a token</h3><p>One per machine or per agent, made on the token page. If one leaks, revoke it there and it stops working on its next request.</p></li>
 <li><h3>Your agent publishes</h3><p><code>htmlgate publish file.html</code> returns the URL. To update it without changing the link, publish with <code>--slug</code>: the same address gets a new Version, and the latest 20 are kept.</p></li>
 </ol>
@@ -109,7 +109,7 @@
 <li><div><h3>Gated by default</h3><p>Every Share starts visible only to the people on your list, after they sign in through Cloudflare Access. <code>htmlgate public</code> opens every retained Version and any new Versions while the Share stays public. <code>htmlgate gate</code> closes its public links from the next request.</p></div></li>
 <li><div><h3>Your account, your keys</h3><p>You install it in your own Cloudflare account. Nobody else holds your credentials, including the person who wrote htmlgate.</p></div></li>
 <li><div><h3>Agent HTML in a sandbox</h3><p>Every Share runs isolated, in an opaque origin. Its scripts cannot read the Viewer's cookies or act as the Viewer.</p></div></li>
-<li><div><h3>Remove gated access</h3><p>The Worker checks the Allowlist on every gated request. Removing someone blocks their next gated request. Anyone with a public link can still open it.</p></div></li>
+<li><div><h3>Remove gated access</h3><p>A Share can be private, restricted to selected emails or open to the Instance Allowlist. Removing a recipient from a restricted Share blocks their next read. Anyone with a public link can still open it.</p></div></li>
 <li><div><h3>Built for agents</h3><p>A CLI with <code>--output json</code>, documented exit codes, and a ready-made skill that teaches your agent to publish on its own.</p></div></li>
 <li><div><h3>Version history</h3><p>Every update with <code>--slug</code> becomes a new Version at the same URL. The latest 20 are kept, each with its own link.</p></div></li>
 </ul>
@@ -149,24 +149,6 @@
 </div>
 </section>
 
-<section id="film" aria-labelledby="film-title">
-<div class="wrap">
-<div class="head">
-<h2 id="film-title">htmlgate in motion</h2>
-</div>
-<div class="film">
-<figure>
-<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-15s.jpg"><source src="/media/htmlgate-15s.mp4" type="video/mp4"></video>
-<figcaption>htmlgate in 15 seconds, with sound. <span class="run">0:15</span> · <a href="/media/htmlgate-15s.mp4" download>download the file</a></figcaption>
-</figure>
-<figure>
-<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-departures.jpg"><source src="/media/htmlgate-departures.mp4" type="video/mp4"></video>
-<figcaption>The full film, with music and effects. <span class="run">1:34</span> · <a href="/media/htmlgate-departures.mp4" download>download the file</a></figcaption>
-</figure>
-</div>
-</div>
-</section>
-
 <section id="questions" class="alt" aria-labelledby="questions-title">
 <div class="wrap">
 <div class="head">
@@ -181,6 +163,26 @@
 <details><summary>Does htmlgate.com know what people read?</summary><p>This site counts one view per page, with the time, the country and the site the visitor came from: no cookie, no script, no IP address, kept three months. Your Instance counts something else, and only it: how often each of your Shares was opened, per day, for you to see in the dashboard. No cookie, no script, and no identifying who opened it.</p></details>
 
 </div>
+</div>
+</section>
+
+<section id="film" aria-labelledby="film-title">
+<div class="wrap">
+<div class="head">
+<h2 id="film-title">htmlgate in motion</h2>
+</div>
+<details class="film-picker"><summary>Watch the videos</summary>
+<div class="film">
+<figure>
+<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-15s.jpg"><source src="/media/htmlgate-15s.mp4" type="video/mp4"></video>
+<figcaption>htmlgate in 15 seconds, with sound. <span class="run">0:15</span> · <a href="/media/htmlgate-15s.mp4" download>download the file</a></figcaption>
+</figure>
+<figure>
+<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-departures.jpg"><source src="/media/htmlgate-departures.mp4" type="video/mp4"></video>
+<figcaption>The full film, with music and effects. <span class="run">1:34</span> · <a href="/media/htmlgate-departures.mp4" download>download the file</a></figcaption>
+</figure>
+</div>
+</details>
 </div>
 </section>
 

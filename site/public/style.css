@@ -17,3 +17,5 @@
   }
   .film { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.film-picker > summary { cursor: pointer; width: fit-content; padding-block: .75rem; font-weight: 700; }

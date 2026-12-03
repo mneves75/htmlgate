@@ -326,6 +326,12 @@ describe("in a real browser", () => {
       await ab("press", "Tab");
       expect(await ab("eval", "document.activeElement.classList.contains('skip')"), `${p.path} first Tab`).toBe("true");
       expect(await violations(), `${p.path} ${scheme} ${w} skip link shown`).toEqual([]);
+      if (PAGES.some((page) => page.path === p.path)) {
+        await ab("click", ".film-picker > summary");
+        const videos = await ab("eval", "Array.from(document.querySelectorAll('.film video')).filter(v => v.controls && v.getBoundingClientRect().width > 0).length");
+        expect(videos, `${p.path} visible videos after expanding`).toBe("2");
+        expect(await violations(), `${p.path} ${scheme} ${w} videos expanded`).toEqual([]);
+      }
     }
   }, 180_000);
 });

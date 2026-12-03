@@ -15,6 +15,8 @@ test("Share settings constrain signed Share reads and preserve legacy visibility
   const restricted = { visibility: "restricted", emails: [guest], tags: { demo: "yes" } };
   expect((await call("PATCH", settings, restricted)).status).toBe(200);
   expect((await call("GET", settings)).json).toEqual(restricted);
+  expect((await call("POST", share + "/visibility", { public: false })).status).toBe(200);
+  expect((await call("GET", settings)).json).toEqual(restricted);
   expect((await call("GET", share)).json.metadata).toEqual(restricted.tags);
   expect((await call("PATCH", settings, { tags: [] })).status).toBe(400);
   for (const suffix of ["", "/raw?v=1", "/pdf"]) {
@@ -28,7 +30,13 @@ test("Share settings constrain signed Share reads and preserve legacy visibility
   expect((await fetch(url + "/raw", { headers })).status).toBe(404);
   expect((await fetch(url + "/raw", await asPerson(AUTHOR))).status).toBe(200);
   expect((await call("POST", share + "/visibility", { public: false })).status).toBe(200);
-  expect((await fetch(url + "/raw", await asPerson(VIEWER))).status).toBe(200);
-  expect((await call("PATCH", settings, { visibility: "public" })).json.visibility).toBe("public");
+  expect((await fetch(url + "/raw", await asPerson(VIEWER))).status).toBe(404);
+  expect((await call("GET", settings)).json.visibility).toBe("private");
+  expect((await call("PATCH", settings, { visibility: "public", emails: [guest] })).json)
+    .toEqual({ visibility: "public", emails: [], tags: restricted.tags });
+  expect((await call("PATCH", settings, { emails: [guest] })).json.emails).toEqual([]);
   expect((await fetch(base + "/p/" + created.json.slug + "/raw")).status).toBe(200);
+  expect((await call("POST", share + "/visibility", { public: false })).status).toBe(200);
+  expect((await call("GET", settings)).json.visibility).toBe("gated");
+  expect((await fetch(url + "/raw", await asPerson(VIEWER))).status).toBe(200);
 });

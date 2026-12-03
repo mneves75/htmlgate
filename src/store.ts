@@ -436,7 +436,8 @@ export class Store {
 
   async setPublic(author: string, slug: string, value: boolean, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }): Promise<boolean> {
     const r = await this.db
-      .prepare(`UPDATE shares SET public = ?, read_scope = NULL, recipient_emails = '[]', changed_by = ?, changed_at = ?
+      .prepare(`UPDATE shares SET public = ?1, read_scope = CASE WHEN ?1 THEN NULL ELSE read_scope END,
+        recipient_emails = CASE WHEN ?1 THEN '[]' ELSE recipient_emails END, changed_by = ?, changed_at = ?
         WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
       .bind(value ? 1 : 0, tokenId, now, slug, author, tokenId)
       .run<Omit<ShareRow, "changed_by_name">>();
@@ -449,8 +450,9 @@ export class Store {
   async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, tokenId: string, now: number): Promise<ShareSettings | null> {
     const scope = settings.visibility === "private" || settings.visibility === "restricted" ? settings.visibility : null;
     const result = await this.db.prepare(`UPDATE shares
-      SET public = COALESCE(?, public), read_scope = CASE WHEN ? THEN ? ELSE read_scope END,
-        recipient_emails = COALESCE(?, recipient_emails), tags = COALESCE(?, shares.tags),
+      SET public = COALESCE(?1, public), read_scope = CASE WHEN ? THEN ? ELSE read_scope END,
+        recipient_emails = CASE WHEN COALESCE(?1, public) THEN '[]' ELSE COALESCE(?, recipient_emails) END,
+        tags = COALESCE(?, shares.tags),
         changed_by = ?, changed_at = ?, updated_at = ?
       WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SETTINGS_COLUMNS}`)
       .bind(settings.visibility === undefined ? null : Number(settings.visibility === "public"),

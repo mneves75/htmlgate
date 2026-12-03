@@ -8,6 +8,7 @@ export interface Env {
   VIEW_LIMIT?: RateLimit;
   ACCESS_TEAM_URL?: string;
   ACCESS_AUD?: string;
+  ACCESS_GUEST_AUD?: string;
   AUTHOR_EMAIL?: string;
   ALLOWLIST?: string;
   STORAGE_LIMIT_BYTES?: string;
@@ -21,6 +22,7 @@ export type Language = "en" | "pt-BR";
 export interface Config {
   teamUrl: string;
   aud: string;
+  guestAud?: string;
   author: string;
   allowlist: Set<string>;
   storageLimit: number;
@@ -40,6 +42,7 @@ const fold = (email: string) => email.trim().replace(/[A-Z]/g, (c) => c.toLowerC
 let cachedEnv: readonly [
   string | undefined, string | undefined, string | undefined, string | undefined,
   string | undefined, string | undefined, string | undefined, string | undefined,
+  string | undefined,
 ] | undefined;
 let cachedConfig: Config | null = null;
 
@@ -54,13 +57,14 @@ export function readConfig(env: Env): Config | null {
     && env.LANGUAGE === cachedEnv[5]
     && env.TICKET_KEY === cachedEnv[6]
     && env.EXPIRY_DAYS === cachedEnv[7]
+    && env.ACCESS_GUEST_AUD === cachedEnv[8]
   ) {
     return cachedConfig;
   }
   const parsed = parseConfig(env);
   cachedEnv = [
     env.ACCESS_TEAM_URL, env.ACCESS_AUD, env.AUTHOR_EMAIL, env.ALLOWLIST,
-    env.STORAGE_LIMIT_BYTES, env.LANGUAGE, env.TICKET_KEY, env.EXPIRY_DAYS,
+    env.STORAGE_LIMIT_BYTES, env.LANGUAGE, env.TICKET_KEY, env.EXPIRY_DAYS, env.ACCESS_GUEST_AUD,
   ];
   cachedConfig = parsed;
   return parsed;
@@ -87,5 +91,7 @@ function parseConfig(env: Env): Config | null {
   const rawDays = env.EXPIRY_DAYS?.trim();
   const expiryDays = rawDays ? Number(rawDays) : DEFAULT_EXPIRY_DAYS;
   if (!/^[0-9]+$/.test(rawDays ?? "0") || !Number.isSafeInteger(expiryDays) || expiryDays < 0 || expiryDays > MAX_EXPIRY_DAYS) return null;
-  return { teamUrl, aud, author, allowlist, storageLimit: limit, language, ticketKey, expiryDays };
+  const guestAud = env.ACCESS_GUEST_AUD?.trim();
+  if (guestAud === aud) return null;
+  return { teamUrl, aud, guestAud: guestAud || undefined, author, allowlist, storageLimit: limit, language, ticketKey, expiryDays };
 }

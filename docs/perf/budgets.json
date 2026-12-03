@@ -10,6 +10,7 @@
       "GET /": 1, "GET / (Viewer)": 0, "GET /metrics": 1, "GET /tokens": 1, "GET /s/<slug>": 1, "GET /p/<slug>": 1,
       "GET /s/<slug>/raw": 1, "GET /s/<slug>/pdf": 1, "GET /p/<slug>/raw": 1, "GET /p/<slug>/pdf": 1, "GET /p/<missing>": 1,
       "GET /api/shares/<slug>": 1, "GET /api/shares": 1, "GET /api/shares/<slug>/versions": 1,
+      "GET /api/shares/<slug>/settings": 1, "PATCH /api/shares/<slug>/settings": 2,
       "POST /api/shares": 3, "PUT /api/shares/<slug>": 3, "PATCH /api/shares/<slug>": 2, "POST /api/shares/<slug>/visibility": 2,
       "baseline": { "GET /": 2, "GET /metrics": 2, "GET /api/shares/<slug>": 3, "GET /api/shares": 4, "GET /api/shares/<slug>/versions": 4, "POST /api/shares": 5, "PUT /api/shares/<slug>": 6, "PATCH /api/shares/<slug>": 5, "POST /api/shares/<slug>/visibility": 5 }
     },

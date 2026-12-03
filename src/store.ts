@@ -54,6 +54,29 @@ export type Body = { body: string; kind: "page"; files: null } | { body: Uint8Ar
 
 type RecentShareRow = { slug: string; title: string; public: number; latest_version: number; updated_at: number; changed_by_name: string | null; total: number; public_total: number; views_total: number; views_recent: number };
 
+export type ShareSettings = { visibility: "private" | "restricted" | "public" | "gated"; emails: string[]; tags: Record<string, string> };
+type SettingsRow = { public: number; read_scope: "private" | "restricted" | null; recipient_emails: string; tags: string };
+export type ShareReader = { email: string; member: boolean };
+
+const SETTINGS_COLUMNS = "public, read_scope, recipient_emails, tags";
+
+function settingsFromRow(row: SettingsRow): ShareSettings {
+  return {
+    visibility: row.read_scope ?? (row.public ? "public" : "gated"),
+    emails: JSON.parse(row.recipient_emails) as string[],
+    tags: JSON.parse(row.tags) as Record<string, string>,
+  };
+}
+
+// Evaluate recipient access in the same D1 statement that selects the content pointer.
+const READER = `AND (
+  (? AND (? = d.author OR d.read_scope IS NULL))
+  OR (d.read_scope = 'restricted' AND EXISTS (
+    SELECT 1 FROM json_each(d.recipient_emails) WHERE value = ?
+  ))
+)`;
+const readerArgs = (reader: ShareReader | undefined) => [reader?.member ? 1 : 0, reader?.email ?? "", reader?.email ?? ""];
+
 const SHARE_COLUMNS = `d.slug, d.author, d.title, d.description, d.tags, d.public, d.latest_version,
   d.created_at, d.updated_at, d.changed_by, t.name AS changed_by_name, d.changed_at, d.expires_at`;
 const SHARE_RETURNING = `slug, author, title, description, tags, public, latest_version,
@@ -140,10 +163,10 @@ export class Store {
     const due = "SELECT slug FROM shares WHERE expires_at <= ? AND slug IN (SELECT slug FROM versions) ORDER BY expires_at, slug LIMIT ?";
     const results = await this.db.batch([
       this.db.prepare(`INSERT INTO trash (body_key, size, due_at, nonce) SELECT body_key, MAX(size, ${VERSION_FLOOR}), ?, ${TRASH_NONCE} FROM versions WHERE slug IN (${due}) ON CONFLICT (body_key) DO NOTHING`).bind(now, now, CLEANUP_BATCH),
-      this.db.prepare(`UPDATE shares SET deleted_at = COALESCE(deleted_at, expires_at), title = '', description = NULL, tags = '{}' WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),
+      this.db.prepare(`UPDATE shares SET deleted_at = COALESCE(deleted_at, expires_at), title = '', description = NULL, tags = '{}', recipient_emails = '[]', read_scope = NULL WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),
       this.db.prepare(`DELETE FROM share_views WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),
       this.db.prepare(`DELETE FROM versions WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),
-      this.db.prepare("UPDATE shares SET deleted_at = COALESCE(deleted_at, expires_at), expires_at = NULL, title = '', description = NULL, tags = '{}' WHERE slug IN (SELECT slug FROM shares WHERE expires_at <= ? AND slug NOT IN (SELECT slug FROM versions) ORDER BY expires_at, slug LIMIT ?)").bind(now, CLEANUP_BATCH),
+      this.db.prepare("UPDATE shares SET deleted_at = COALESCE(deleted_at, expires_at), expires_at = NULL, title = '', description = NULL, tags = '{}', recipient_emails = '[]', read_scope = NULL WHERE slug IN (SELECT slug FROM shares WHERE expires_at <= ? AND slug NOT IN (SELECT slug FROM versions) ORDER BY expires_at, slug LIMIT ?)").bind(now, CLEANUP_BATCH),
     ]);
     return Math.max(results[1]?.meta.changes ?? 0, results[4]?.meta.changes ?? 0);
   }
@@ -176,6 +199,16 @@ export class Store {
         .bind(slug, author, digest, author),
     ]);
     return { token, share: (extra[0]?.results[0] as ShareRow | undefined) ?? null };
+  }
+
+  async useTokenWithSettings(digest: string, author: string, slug: string, now: number) {
+    const { token, extra } = await this.useTokenBatch(digest, now, [
+      this.db.prepare(`SELECT ${SETTINGS_COLUMNS} FROM shares d
+        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${AUTH_DIGEST}`)
+        .bind(slug, author, digest, author),
+    ]);
+    const row = extra[0]?.results[0] as SettingsRow | undefined;
+    return { token, settings: row ? settingsFromRow(row) : null };
   }
 
   async useTokenWithShares(digest: string, author: string, q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number }, now: number) {
@@ -403,7 +436,7 @@ export class Store {
 
   async setPublic(author: string, slug: string, value: boolean, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }): Promise<boolean> {
     const r = await this.db
-      .prepare(`UPDATE shares SET public = ?, changed_by = ?, changed_at = ?
+      .prepare(`UPDATE shares SET public = ?, read_scope = NULL, recipient_emails = '[]', changed_by = ?, changed_at = ?
         WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
       .bind(value ? 1 : 0, tokenId, now, slug, author, tokenId)
       .run<Omit<ShareRow, "changed_by_name">>();
@@ -411,6 +444,21 @@ export class Store {
     if (!row) return false;
     if (out) out.share = { ...row, changed_by_name: out.tokenName ?? null };
     return true;
+  }
+
+  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, tokenId: string, now: number): Promise<ShareSettings | null> {
+    const scope = settings.visibility === "private" || settings.visibility === "restricted" ? settings.visibility : null;
+    const result = await this.db.prepare(`UPDATE shares
+      SET public = COALESCE(?, public), read_scope = CASE WHEN ? THEN ? ELSE read_scope END,
+        recipient_emails = COALESCE(?, recipient_emails), tags = COALESCE(?, shares.tags),
+        changed_by = ?, changed_at = ?, updated_at = ?
+      WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SETTINGS_COLUMNS}`)
+      .bind(settings.visibility === undefined ? null : Number(settings.visibility === "public"),
+        Number(settings.visibility !== undefined), scope, settings.emails ? JSON.stringify(settings.emails) : null,
+        settings.tags ? JSON.stringify(settings.tags) : null,
+        tokenId, now, now, slug, author, tokenId)
+      .first<SettingsRow>();
+    return result ? settingsFromRow(result) : null;
   }
 
   async deleteShare(author: string, slug: string, tokenId: string, now: number): Promise<boolean> {
@@ -642,29 +690,29 @@ export class Store {
     return body === null ? null : { ...meta, body, files: null };
   }
 
-  async viewableVersion(author: string, slug: string, publicOnly: boolean, n: number | null) {
+  async viewableVersion(author: string, slug: string, publicOnly: boolean, n: number | null, reader?: ShareReader) {
     return this.db
       .prepare(`SELECT v.n, v.kind, v.body_key,
           CASE WHEN v.kind = 'site' THEN json_extract(v.files, '$."index.html"') END AS index_entry
         FROM shares d JOIN versions v ON v.slug = d.slug AND v.n = COALESCE(?, d.latest_version)
-        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : ""}`)
-      .bind(n, slug, author)
+        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : READER}`)
+      .bind(n, slug, author, ...(publicOnly ? [] : readerArgs(reader)))
       .first<{ n: number; kind: Kind; body_key: string; index_entry: string | null }>();
   }
 
-  async viewableWithVersions(author: string, slug: string, publicOnly: boolean) {
+  async viewableWithVersions(author: string, slug: string, publicOnly: boolean, reader?: ShareReader) {
     const r = await this.db
       .prepare(`SELECT d.slug, d.title, d.description, d.public, d.latest_version, d.updated_at, d.expires_at, v.n, v.kind
         FROM shares d
         JOIN versions v ON v.slug = d.slug
-        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : ""} ORDER BY v.n DESC`)
-      .bind(slug, author)
+        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : READER} ORDER BY v.n DESC`)
+      .bind(slug, author, ...(publicOnly ? [] : readerArgs(reader)))
       .all<{ slug: string; title: string; description: string | null; public: number; latest_version: number; updated_at: number; expires_at: number | null; n: number; kind: Kind }>();
     const first = r.results[0];
     return first ? { share: first, kept: r.results.map((x) => x.n), kinds: new Map(r.results.map((x) => [x.n, x.kind])) } : null;
   }
 
-  async siteFile(author: string, slug: string, publicOnly: boolean, n: number, path: string): Promise<{ key: string; entry: SiteEntry } | null> {
+  async siteFile(author: string, slug: string, publicOnly: boolean, n: number, path: string, reader?: ShareReader): Promise<{ key: string; entry: SiteEntry } | null> {
     const rawPath = path;
     const safe = !path.includes('"') && !path.includes("\\");
     // Bind `$."..."` directly to avoid `json_each` virtual-table overhead (still linear in SQLite text JSON); preserve `.bind(n, path, slug, author)` for mutation anchors.
@@ -672,8 +720,8 @@ export class Store {
     const row = await this.db
       .prepare(`SELECT v.body_key, ${safe ? "json_extract(v.files, ?2)" : "(SELECT j.value FROM json_each(v.files) j WHERE j.key = ?2)"} AS entry
         FROM shares d JOIN versions v ON v.slug = d.slug AND v.n = ?1 AND v.kind = 'site'
-        WHERE d.slug = ?3 AND d.author = ?4 AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : ""}`)
-      .bind(n, path, slug, author)
+        WHERE d.slug = ?3 AND d.author = ?4 AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : READER}`)
+      .bind(n, path, slug, author, ...(publicOnly ? [] : readerArgs(reader)))
       .first<{ body_key: string; entry: string | null }>();
     return row?.entry != null ? { key: row.body_key, entry: decodeEntry(rawPath, row.entry) } : null;
   }

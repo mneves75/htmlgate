@@ -60,15 +60,18 @@ describe("a write in flight when its token is revoked", () => {
     ["PUT", "", { html: "<p>late</p>" }],
     ["PATCH", "", { title: "late" }],
     ["POST", "/visibility", { public: true }],
+    ["PATCH", "/settings", { visibility: "public", tags: { late: "yes" } }],
   ] as const)("%s %s on a Share is refused and changes nothing", async (method, suffix, body) => {
     const slug = (await i.api("POST", "/api/shares", { html: PAGE, title: "kept" })).json.slug as string;
     const start = (await i.api("GET", `/api/shares/${slug}`)).json;
+    const startSettings = (await i.api("GET", `/api/shares/${slug}/settings`)).json;
     const { token, revoke } = await freshToken();
     const res = await heldWrite(method, `/api/shares/${slug}${suffix}`, body, token, revoke);
     expect(res.status).toBe(401);
     const end = (await i.api("GET", `/api/shares/${slug}`)).json;
     expect({ title: end.title, public: end.public, latest: end.latest_version, changed_at: end.changed_at })
       .toEqual({ title: start.title, public: start.public, latest: start.latest_version, changed_at: start.changed_at });
+    expect((await i.api("GET", `/api/shares/${slug}/settings`)).json).toEqual(startSettings);
   });
 
   test.each([

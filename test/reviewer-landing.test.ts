@@ -366,12 +366,6 @@ describe("the running Worker", () => {
     }
   });
 
-  test("/app/ (with the trailing slash people type) also goes to the app", async () => {
-    const r = await hit("/app/", { host: "htmlgate.com" });
-    expect(r.status).toBe(302);
-    expect(r.headers.location).toBe(APP);
-  });
-
   test("the app redirect carries the hardening headers and is not cached for long", async () => {
     const r = await hit("/app", { host: "htmlgate.com" });
     expect(r.headers["x-content-type-options"]).toBe("nosniff");

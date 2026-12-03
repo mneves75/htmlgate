@@ -30,7 +30,7 @@ async function refusal(path: string): Promise<CliError> {
 describe("publishing a folder", () => {
   test("zips its files, leaving out dotfiles and __MACOSX, and accepts a trailing slash on the folder path", async () => {
     const dir = folder("site", {
-      "index.html": "<!doctype html><title>t</title>", "css/a.css": "p{}", "css-reset.css": "body{}", ".env": "SECRET=1", ".git/config": "x", "img/.DS_Store": "x", "__MACOSX/._index.html": "junk",
+      "index.html": "<!doctype html><title>t</title>", "css/a.css": "p{}", "css-reset.css": "body{}", ".fixture-note": "local note", ".env": "SECRET=1", ".git/config": "x", "img/.DS_Store": "x", "__MACOSX/._index.html": "junk",
     });
     const { content } = await loadPublishable(dir + "/");
     expect(content.kind).toBe("site");

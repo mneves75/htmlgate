@@ -4,6 +4,11 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+- Set a Share to Author-only, restrict it to a list of signed-in email addresses, keep its Instance Allowlist, or publish it. A custom-domain Instance can enable guest sign-in for recipients outside the Instance Allowlist.
+- Read or edit a Share's visibility, recipients and existing key/value Tags with `htmlgate settings`.
+- Verify audience changes, ticket reads and legacy unpublishing in the bounded `AudienceLifecycle` model.
+- Use losslessly compressed landing posters and the patched Miniflare WebSocket dependency.
+
 ## [0.3.0] - 2026-12-01
 
 ### Performance

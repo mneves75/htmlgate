@@ -18,7 +18,7 @@ Agent-first HTML hosting that you run in your own Cloudflare account. A Publishe
 
 | Path | Who | What |
 |---|---|---|
-| `/s/<slug>`, `/s/<slug>/raw` and `/s/<slug>/pdf` | people on the Allowlist, signed in | any Share (viewer, raw HTML, or printable PDF export) |
+| `/s/<slug>`, `/s/<slug>/raw` and `/s/<slug>/pdf` | signed-in readers authorized for this Share | viewer, raw HTML or printable PDF |
 | `/f/<ticket>/<path>` | whoever holds the ticket, for up to an hour | a Gated site's files |
 | `/p/<slug>`, `/p/<slug>/raw` and `/p/<slug>/pdf` | anyone | Public Shares only (viewer, raw HTML, or printable PDF export) |
 | `/p/<slug>/<version>/<path>` | anyone | a Public site's files |
@@ -98,6 +98,23 @@ htmlgate public <slug>                                 # anyone with the link ca
 With several Instances, put `api_url = "https://..."` in a project's `.htmlgate/config` to choose one there. In CI, set `HTMLGATE_URL` and `HTMLGATE_TOKEN` instead of signing in. [packages/cli/README.md](packages/cli/README.md) lists every command, flag and exit code. The full list of API requests is at `GET /api/onboard` on your Instance. Agents can use the Publisher skill in [skills/htmlgate/SKILL.md](skills/htmlgate/SKILL.md).
 
 ## Sharing a link
+
+Choose who can open a Share. Existing links and newly published Shares keep their Instance Allowlist behavior until the Author changes their settings.
+
+| Visibility | Who can read |
+|---|---|
+| Gated | The Author and signed-in people on the Instance Allowlist |
+| Private | The signed-in Author |
+| Restricted | The Author and signed-in people whose email is listed for this Share |
+| Public | Anyone with the public URL |
+
+For recipients outside the Instance Allowlist, the Operator enables guest sign-in on the custom domain. The Author sends the link to the recipients. Editing the recipient list takes effect on subsequent reads, including requests that use an existing site ticket. [Guest sign-in setup](docs/operator.md)
+
+```sh
+htmlgate settings <slug> --visibility restricted --email reader@example.org --metadata project=atlas
+htmlgate settings <slug> --visibility private
+htmlgate list --metadata project=atlas
+```
 
 A **Public** Share's link unfurls with a card: its title, its description, and the Instance's poster image, which every
 Instance serves itself at `/p/<slug>/card.jpg` (one branded JPEG, no session needed). `htmlgate publish` and `htmlgate public`

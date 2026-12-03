@@ -25,6 +25,44 @@ let dir: string;
 beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "htmlgate-cli-safety-")); });
 afterAll(async () => { for (const s of servers) await new Promise<void>((r) => s.close(() => r())); });
 
+describe("Share settings", () => {
+  test("reads and patches only supplied settings, including empty lists", async () => {
+    const settings = { visibility: "gated", tags: ["prior"], emails: [] };
+    const requests: unknown[] = [];
+    const s = await serve(async (req, res) => {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const patch = raw ? JSON.parse(raw) : null;
+      requests.push([req.method, req.url, patch]);
+      jsonRes(res, 200, Object.assign(settings, patch));
+    });
+    const run = (...args: string[]) => htmlgate(dir, { HOME: dir, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["settings", "example-slug", ...args]);
+    expect((await run()).out).toEqual(settings);
+    const update = { visibility: "restricted", emails: ["Exact@example.com", "other@example.com"], tags: ["one", "two words"] } as const;
+    expect((await run("--visibility", "restricted", "--email", update.emails[0], "--email", update.emails[1], "--tag", "one", "--tag", "two words")).out).toEqual(update);
+    expect((await run("--clear-tags")).out).toEqual({ ...update, tags: [] });
+    expect((await run("--visibility", "private", "--clear-emails")).out).toEqual({ visibility: "private", tags: [], emails: [] });
+    expect(requests).toEqual([
+      ["GET", "/api/shares/example-slug/settings", null],
+      ["PATCH", "/api/shares/example-slug/settings", update],
+      ["PATCH", "/api/shares/example-slug/settings", { tags: [] }],
+      ["PATCH", "/api/shares/example-slug/settings", { visibility: "private", emails: [] }],
+    ]);
+    for (const args of [["--tag", "x", "--clear-tags"], ["--email", ""], ["--visibility", "unknown"]]) {
+      expect((await run(...args)).code).toBe(7);
+    }
+    expect(requests).toHaveLength(4);
+  });
+
+  test("an error response cannot echo recipient details", async () => {
+    const email = "recipient@example.com";
+    const s = await serve((_req, res) => jsonRes(res, 400, { error: { code: email, message: email } }));
+    const result = await htmlgate(dir, { HOME: dir, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["settings", "example-slug", "--email", email]);
+    expect(result.code).toBe(7);
+    expect(result.stderr).not.toContain(email);
+  });
+});
+
 describe("the CLI's token goes only where it was meant to", () => {
   test("a redirect fails with exit 8 and the token never reaches the redirect's target", async () => {
     const target = await serve((_req, res) => jsonRes(res, 200, { data: [], pagination: { total_pages: 1 } }));

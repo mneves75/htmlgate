@@ -92,6 +92,7 @@ htmlgate url <slug>
 htmlgate delete <slug>
 htmlgate public <slug>
 htmlgate gate <slug>
+htmlgate settings <slug> [--visibility private|public|restricted|gated] [--tag <tag> ... | --clear-tags] [--email <address> ... | --clear-emails]
 htmlgate versions <slug>
 htmlgate tokens list
 htmlgate tokens revoke <id>
@@ -105,6 +106,7 @@ htmlgate tokens revoke <id>
 - **update:** `--file` makes a new Version, from a page, a `.zip` or a folder. Without it, only the fields change. `--metadata` replaces every tag, and `--clear-metadata` removes them all (on its own when `--file` is a site). `--expires` changes the expiry date.
 - **list:** reads every page. `--metadata` filters are ANDed together. At a terminal it shows each Share's expiry date; in JSON, `expires_at`.
 - **versions:** each kept Version, page or site.
+- **settings:** reads the Share's visibility, tags and exact recipient addresses. Set `--visibility private` for author-only access, `restricted` for specified recipients, `gated` for the Instance Allowlist, or `public` for anyone with the link. Repeat `--tag` or `--email` to replace its list. Use `--clear-tags` or `--clear-emails` to empty a list. Omitted fields keep their current values. This command requires an Instance with Share settings support.
 - **public / gate:** `public` opens every retained Version to anyone with its link. Later Versions are public while the Share stays public, including updates by slug or metadata upsert. To share only the current content, publish it as a new Share without `--slug` or `--upsert` and make that new Share public. `gate` closes public links from the next request.
 - **tokens:** list the Author's tokens, which never includes their secrets, or revoke one. A token can never create a token.
 

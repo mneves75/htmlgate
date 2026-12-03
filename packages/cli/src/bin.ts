@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { basename, extname } from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
-import { InstanceApi, type Share, type Fields } from "./api.js";
+import { InstanceApi, isVisibility, type ShareSettings, type Share, type Fields } from "./api.js";
 import { checkToken, checkWritable, forget, instanceOrigin, paths, resolve, save, selectInstance, type Paths } from "./config.js";
 import { CliError, exitCodeFor } from "./errors.js";
 import { loadPublishable, parseExpires, parseMetadata } from "./files.js";
@@ -46,6 +46,8 @@ Usage:
   htmlgate delete <slug>
   htmlgate public <slug>
   htmlgate gate <slug>
+  htmlgate settings <slug> [--visibility private|public|restricted|gated]
+                   [--tag <tag> ... | --clear-tags] [--email <address> ... | --clear-emails]
   htmlgate versions <slug>
   htmlgate tokens list
   htmlgate tokens revoke <id>
@@ -92,6 +94,11 @@ const OPTIONS = {
   publish: { title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, upsert: { type: "boolean" }, slug: { type: "string" }, expires: { type: "string" } },
   update: { file: { type: "string" }, title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" }, expires: { type: "string" } },
   list: { metadata: { type: "string", multiple: true }, public: { type: "boolean" }, gated: { type: "boolean" }, limit: { type: "string", short: "n" } },
+  settings: {
+    visibility: { type: "string" },
+    tag: { type: "string", multiple: true }, "clear-tags": { type: "boolean" },
+    email: { type: "string", multiple: true }, "clear-emails": { type: "boolean" },
+  },
   url: {}, delete: {}, public: {}, gate: {}, versions: {}, tokens: {},
 } as const satisfies Record<string, ParseArgsConfig["options"]>;
 
@@ -110,7 +117,7 @@ function parse(argv: string[]) {
   try {
     parsed = parseArgs({ args: argv, options: { ...GLOBAL, ...OPTIONS[name] }, strict: true, allowPositionals: true });
   } catch (e) {
-    throw new CliError("invalid_arg", (e as Error).message, { hint: "Run `htmlgate --help`." });
+    throw new CliError("invalid_arg", name === "settings" ? "Invalid settings options." : (e as Error).message, { hint: "Run `htmlgate --help`." });
   }
   const output = parsed.values.output;
   if (output !== undefined && output !== "json" && output !== "text") throw new CliError("invalid_arg", "--output is text or json.");
@@ -333,6 +340,29 @@ async function main(): Promise<void> {
       return update(p, args, values);
     case "list":
       return listShares(p, args, values);
+    case "settings": {
+      if (args.length > 1) throw new CliError("invalid_arg", "Pass a single Share slug to settings.");
+      const slug = shareSlug(args);
+      const patch: Partial<ShareSettings> = {};
+      if (values.visibility !== undefined) {
+        if (!isVisibility(values.visibility)) throw new CliError("invalid_arg", "--visibility must be private, public, restricted or gated.");
+        patch.visibility = values.visibility;
+      }
+      for (const [field, flag] of [["tags", "tag"], ["emails", "email"]] as const) {
+        const entries = values[flag];
+        const clear = values[`clear-${field}`];
+        if (Array.isArray(entries)) {
+          if (clear) throw new CliError("invalid_arg", `--${flag} and --clear-${field} are mutually exclusive.`);
+          if (entries.some((entry) => !entry.trim())) throw new CliError("invalid_arg", `--${flag} requires a nonblank value.`);
+          patch[field] = entries;
+        } else if (clear) {
+          patch[field] = [];
+        }
+      }
+      if (patch.visibility === "public" && !json && process.stdin.isTTY && process.stderr.isTTY) process.stderr.write(PUBLIC_SCOPE + "\n");
+      const settings = await (await connect(p)).settings(slug, Object.keys(patch).length ? patch : undefined);
+      return emit(settings, () => `Visibility: ${settings.visibility}\nTags: ${safeJson(settings.tags)}\nEmails: ${safeJson(settings.emails)}\n`);
+    }
     case "url": {
       maxArgs(args, 1);
       const d = await (await connect(p)).getShare(shareSlug(args));

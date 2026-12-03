@@ -471,20 +471,61 @@ test("setup names R2's 'not enabled' answer, and only that, as a missing subscri
 
 describe("guest Access", () => {
   const inst = { name: "my-bin", domain: "app.example.com", guestAccess: true, allowlist: ["me@example.com"] };
+  const management = {
+    ...accessApp(inst, "worker"),
+    aud: "management-aud",
+    allowed_idps: ["idp-one"],
+    mfa_config: { mfa_disabled: false, allowed_authenticators: ["security_key"], session_duration: "4h" },
+    session_duration: "8h",
+  };
+  const auth = {
+    allowed_idps: ["idp-one"], allow_authenticate_via_warp: false, session_duration: "8h",
+    mfa_config: { mfa_disabled: false, allowed_authenticators: ["security_key"], session_duration: "4h" },
+  };
   const app = {
     type: "self_hosted", name: "htmlgate: my-bin guests", id: "guest-app", aud: "guest-aud",
-    domain: "app.example.com/s/*", session_duration: "24h", app_launcher_visible: false,
+    domain: "app.example.com/s/*", app_launcher_visible: false, ...auth,
     same_site_cookie_attribute: "lax", http_only_cookie_attribute: true,
     policies: [{ name: "htmlgate: my-bin guests", decision: "allow", include: [{ everyone: {} }] }],
   };
 
-  test("authenticates guests only under the Share path with an independent audience", () => {
+  test("copies live sign-in requirements and verifies them on the independent guest audience", () => {
     const { id, aud, ...body } = app;
-    expect(guestAccessApp(inst)).toEqual(body);
+    expect(guestAccessApp(inst, management)).toEqual(body);
     expect(findGuestApp(inst, [app])).toBe(app);
-    expect(verifyGuestApp(app, inst, "management-aud")).toBeUndefined();
-    expect(() => verifyGuestApp(app, inst, aud)).toThrow(/audience/i);
-    expect(() => verifyGuestApp({ ...app, policies: [{ decision: "bypass" }] }, inst, "management-aud")).toThrow(/policy/i);
+    expect(verifyGuestApp(app, inst, management)).toBeUndefined();
+    expect(() => verifyGuestApp({ ...app, aud: management.aud }, inst, management)).toThrow(/audience/i);
+  });
+
+  test.each([
+    { allowed_idps: [] },
+    { allow_authenticate_via_warp: true },
+    { session_duration: "24h" },
+    { mfa_config: { ...auth.mfa_config, allowed_authenticators: ["totp"] } },
+    { mfa_config: { ...auth.mfa_config, session_duration: "24h" } },
+    { mfa_config: { mfa_disabled: true } },
+    { policies: [{ ...app.policies[0], decision: "bypass" }] },
+    { policies: [{ ...app.policies[0], mfa_config: { mfa_disabled: true } }] },
+  ])("refuses guest sign-in drift %j", (fields) => {
+    expect(() => verifyGuestApp({ ...app, ...fields }, inst, management)).toThrow(/Guest Access/i);
+  });
+
+  test.each([
+    { require: [{ device_posture: { integration_uid: "posture" } }] },
+    { exclude: [{ email: { email: "blocked@example.com" } }] },
+    { mfa_config: { mfa_disabled: false } },
+    { approval_required: true },
+    { purpose_justification_required: true },
+    { session_duration: "1h" },
+    { include: [{ email: { email: "different@example.com" } }] },
+  ])("refuses a management policy that guest activation cannot preserve %j", (fields) => {
+    expect(() => guestAccessApp(inst, {
+      ...management, policies: [{ ...management.policies[0], ...fields }],
+    })).toThrow(/management Access policy/i);
+  });
+
+  test("requires an explicit management IdP list", () => {
+    expect(() => guestAccessApp(inst, { ...management, allowed_idps: [] })).toThrow(/identity providers/i);
   });
 
   test("refuses a conflicting destination, stale opt-in or same-name application on another host", () => {

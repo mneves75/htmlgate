@@ -51,6 +51,7 @@ const MUTATIONS = [
   return m?.[1] || m?.[2] || null;`, "test/cli-config.test.ts"],
   ["the Access cookie goes with cross-site requests", "scripts/setup.mjs", 'same_site_cookie_attribute: "lax",', "", "test/operator.test.ts"],
   ["the Access cookie is readable by scripts", "scripts/setup.mjs", "http_only_cookie_attribute: true,", "http_only_cookie_attribute: false,", "test/operator.test.ts"],
+  ["guest Access accepts a different IdP list", "scripts/setup.mjs", " || !sameStrings(app.allowed_idps, expected.allowed_idps)", "", "test/operator.test.ts"],
   ["smoke sends its requests back to back", "scripts/smoke.mjs", "  if (wait > 0) await new Promise((r) => setTimeout(r, wait));\n", "", "test/reviewer-release-tools.test.ts"],
   ["bench --live loads pages back to back", "scripts/bench.ts", "    await pace(2);\n", "", "test/reviewer-release-tools.test.ts"],
   ["bench --live sends its API requests back to back", "scripts/bench.ts", "  await pace(1);\n  return fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });", "  return fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });", "test/reviewer-release-tools.test.ts"],

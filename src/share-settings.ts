@@ -1,7 +1,9 @@
+import { checkJsonShape } from "./api";
 import { readCappedBytes, redirect, text } from "./http";
 import { notFoundPage, shareSettingsPage, type Visitor } from "./pages";
 
 import type { ShareVisibility } from "./share-visibility";
+import type { TagFacet } from "./store";
 
 export interface ShareSettings {
   visibility: ShareVisibility;
@@ -9,11 +11,16 @@ export interface ShareSettings {
   tags: Record<string, string>;
 }
 
+export type ShareSettingsRead =
+  | ShareSettings
+  | { title?: string; settings: ShareSettings; suggestedTags?: TagFacet[]; revision?: string };
+
 // The shared settings validator owns email normalization and metadata constraints.
 export async function readShareSettingsForm(req: Request): Promise<{
   visibility: string;
   emails: string[];
   tags: Record<string, unknown>;
+  revision: string;
 } | 400 | 413> {
   if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") return 400;
   const raw = await readCappedBytes(req, 102_400);
@@ -26,12 +33,16 @@ export async function readShareSettingsForm(req: Request): Promise<{
     return 400;
   }
   const fields = new URLSearchParams(encoded);
-  const names = ["visibility", "emails", "tags"];
+  const names = ["visibility", "emails", "tags", "revision"];
   if ([...fields].length !== names.length || names.some((name) => fields.getAll(name).length !== 1)) return 400;
+  const revision = fields.get("revision")!;
+  if (!/^[0-9]{1,16}$/.test(revision)) return 400;
 
   let tags: unknown;
   try {
-    tags = JSON.parse(fields.get("tags")!.trim() || "{}");
+    const rawTags = fields.get("tags")!.trim() || "{}";
+    checkJsonShape(rawTags);
+    tags = JSON.parse(rawTags);
   } catch {
     return 400;
   }
@@ -40,6 +51,7 @@ export async function readShareSettingsForm(req: Request): Promise<{
     visibility: fields.get("visibility")!,
     emails: fields.get("emails")!.split(/\r\n|\r|\n/).filter((line) => /[^ \t]/.test(line)),
     tags: tags as Record<string, unknown>,
+    revision,
   };
 }
 
@@ -52,8 +64,11 @@ export async function serveShareSettings(
   issuedAt: number,
   sameOrigin: boolean,
   settings: {
-    read: () => Promise<ShareSettings | null>;
-    write: (fields: FormFields, issuedAt: number) => Promise<"saved" | "invalid" | "stale" | "missing">;
+    read: () => Promise<ShareSettingsRead | null>;
+    write: (
+      fields: FormFields,
+      issuedAt: number,
+    ) => Promise<"saved" | "invalid" | "stale" | "conflict" | "missing" | { status: "stale" | "conflict"; current: ShareSettingsRead }>;
   },
 ): Promise<Response> {
   const page = async (status: number, result: ReturnType<typeof shareSettingsPage>) => {
@@ -66,6 +81,7 @@ export async function serveShareSettings(
 
   let status = 200;
   let note: Parameters<typeof shareSettingsPage>[3];
+  let prefetched: ShareSettingsRead | undefined;
   if (req.method === "POST") {
     if (!Number.isFinite(issuedAt) || issuedAt <= 0) {
       status = 403;
@@ -77,15 +93,21 @@ export async function serveShareSettings(
         note = form === 413 ? "large" : "invalid";
       } else {
         const result = await settings.write(form, issuedAt);
-        if (result === "saved") return redirect(`/shares/${encodeURIComponent(slug)}/settings?saved=1`);
-        if (result === "missing") return missing();
-        status = result === "stale" ? 403 : 400;
-        note = result;
+        const outcome = typeof result === "string" ? result : result.status;
+        if (typeof result !== "string") prefetched = result.current;
+        if (outcome === "saved") return redirect(`/shares/${encodeURIComponent(slug)}/settings?saved=1`);
+        if (outcome === "missing") return missing();
+        status = outcome === "stale" ? 403 : outcome === "conflict" ? 409 : 400;
+        note = outcome;
       }
     }
   } else if (new URL(req.url).searchParams.get("saved") === "1") {
     note = "saved";
   }
-  const current = await settings.read();
-  return current ? page(status, shareSettingsPage(visitor, slug, current, note)) : missing();
+  const current = prefetched ?? await settings.read();
+  if (!current) return missing();
+  if ("settings" in current) {
+    return page(status, shareSettingsPage(visitor, slug, current.settings, note, { title: current.title, suggestedTags: current.suggestedTags, revision: current.revision }));
+  }
+  return page(status, shareSettingsPage(visitor, slug, current, note));
 }

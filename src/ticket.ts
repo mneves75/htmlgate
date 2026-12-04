@@ -10,7 +10,7 @@ export interface Ticket {
 }
 
 const TICKET_KEY_FORMAT = /^[A-Za-z0-9_-]{43}$/;
-const SEALED = /^[A-Za-z0-9_-]{40,1024}$/;
+const SEALED = /^[A-Za-z0-9_-]{40,1536}$/;
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
 let cachedAud: string | undefined;
@@ -67,7 +67,7 @@ export async function openTicket(key: CryptoKey, aud: string, sealed: string): P
   if (!Array.isArray(v) || v.length !== 4) return null;
   const [slug, n, email, exp] = v as unknown[];
   if (typeof slug !== "string" || !SLUG.test(slug) || typeof email !== "string" || !EMAIL.test(email)) return null;
-  if (!Number.isSafeInteger(n) || (n as number) < 1 || !Number.isSafeInteger(exp)) return null;
+  if (!Number.isSafeInteger(n) || (n as number) < 1 || !Number.isSafeInteger(exp) || (exp as number) <= 0) return null;
   return { slug, n: n as number, email, exp: exp as number };
 }
 

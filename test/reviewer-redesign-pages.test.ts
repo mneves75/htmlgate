@@ -21,8 +21,9 @@ async function pages(lang: Language): Promise<Record<string, PageResult>> {
   const full: HomeList = { total: 80, publicTotal: 2, shares: [share(1, { public: 1 }), share(2, { changed_by_name: null }), share(3, { title: HOSTILE, changed_by_name: HOSTILE })] };
   const d = { slug: "ZQviewer0001", title: HOSTILE, public: 0, updated_at: 1_700_000_000_000, expires_at: null };
   return {
-    "home empty": await homePage(v, { total: 0, publicTotal: 0, shares: [] }),
-    "home full": await homePage(v, full),
+    "home empty": await homePage(v, { total: 0, publicTotal: 0, shares: [] }, undefined, undefined, true),
+    "home full": await homePage(v, full, undefined, undefined, true),
+    "home erase confirm": await homePage(v, full, { confirm: { slug: "ZQshare00001", title: HOSTILE } }),
     "home viewer": await homePage(visitor(lang, false), null),
     "tokens empty": await tokensPage(v, []),
     "tokens list": await tokensPage(v, tokens),
@@ -39,7 +40,7 @@ async function pages(lang: Language): Promise<Record<string, PageResult>> {
   };
 }
 
-const withoutStyle = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/, "");
+const withoutStyle = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/, "").replace(/<script id="htmlgate-boot" type="application\/json">[\s\S]*?<\/script>/, "");
 /** Visible text nodes plus the texts carried by attributes (labels, titles, placeholders). */
 function texts(html: string): string[] {
   const out: string[] = [];
@@ -60,7 +61,7 @@ describe("every Instance page exists in both languages", () => {
       const ptTexts = new Set(texts(pt[name]!.body));
       for (const t of texts(en[name]!.body)) {
         // Identifiers, hosts, commands, timestamps and the title "Tokens · htmlgate" are the same in every language.
-        if (t.includes("ZQ") || SHARED.has(t) || /^[\w.$/@:-]+$/.test(t) || t.startsWith("htmlgate ") || t.endsWith(" UTC") || t === "Tokens · htmlgate") continue;
+        if (t.includes("ZQ") || SHARED.has(t) || /^[\w.$/@:-]+$/.test(t) || /^v?\d+\.\d+\.\d+\b/.test(t) || t.startsWith("htmlgate ") || t.endsWith(" UTC") || t === "Tokens · htmlgate") continue;
         if (ptTexts.has(t)) untranslated.push(`${name}: ${JSON.stringify(t)}`);
       }
     }
@@ -95,15 +96,34 @@ describe("every Instance page exists in both languages", () => {
 });
 
 describe("what every page must never contain", () => {
-  test("no script, no inline event handler, no style attribute, one stylesheet, no external resource", async () => {
+  test("zero-script pages run no script; Author app pages allow only same-origin module bundle and JSON boot data, with zero inline handlers or external resources", async () => {
     for (const lang of LANGS) {
       for (const [name, p] of Object.entries(await pages(lang))) {
         const body = withoutStyle(p.body);
-        expect(body, `${lang} ${name}`).not.toMatch(/<script/i);
+        const isAuthorApp = name === "home full";
+        if (isAuthorApp) {
+          const scripts = [...p.body.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+          expect(scripts.length, `${lang} ${name}`).toBe(2);
+          for (const [, attrs, inner] of scripts) {
+            if (attrs?.includes('type="application/json"')) {
+              expect(attrs).toContain('id="htmlgate-boot"');
+              expect(() => JSON.parse(inner ?? "")).not.toThrow();
+            } else {
+              expect(attrs).toMatch(/type="module" src="\/assets\/app\.[0-9a-f]{12}\.js"/);
+              expect(inner).toBe("");
+            }
+          }
+          expect(p.body, `${lang} ${name}`).not.toMatch(/<(img|object|embed|base)\b/i);
+          for (const link of p.body.matchAll(/<link\b[^>]*>/gi)) {
+            expect(link[0], `${lang} ${name}`).toMatch(/rel="stylesheet" href="\/assets\/app\.[0-9a-f]{12}\.css"/);
+          }
+        } else {
+          expect(body, `${lang} ${name}`).not.toMatch(/<script/i);
+          expect(p.body, `${lang} ${name}`).not.toMatch(/<(link|img|object|embed|base)\b/i);
+        }
         for (const tag of body.matchAll(/<[a-z][^>]*>/gi)) expect(tag[0].replace(/"[^"]*"/g, '""'), `${lang} ${name}`).not.toMatch(/\son[a-z]+\s*=/i);
         expect(body, `${lang} ${name}`).not.toMatch(/\sstyle\s*=/i);
         expect(p.body.match(/<style>/g), `${lang} ${name}`).toHaveLength(1);
-        expect(p.body, `${lang} ${name}`).not.toMatch(/<(link|img|object|embed|base)\b/i);
         // Every URL-carrying attribute is relative to the Instance or a fragment.
         for (const m of body.matchAll(/\s(?:href|src|action)="([^"]*)"/g)) expect(m[1], `${lang} ${name}`).toMatch(/^(\/(?!\/)|#)/);
         // No remote resource in the stylesheet either.
@@ -180,7 +200,9 @@ describe("security headers of the pages", () => {
         const digest = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(css))).toString("base64");
         expect(p.csp, `${lang} ${name}`).toContain(`style-src 'sha256-${digest}'`);
         expect(p.csp, `${lang} ${name}`).toContain("default-src 'none'");
-        expect(p.csp, `${lang} ${name}`).not.toMatch(/unsafe-inline|unsafe-eval|script-src/);
+        expect(p.csp, `${lang} ${name}`).not.toMatch(/unsafe-inline|unsafe-eval/);
+        if (name === "home full") expect(p.csp, `${lang} ${name}`).toContain("script-src 'self'");
+        else expect(p.csp, `${lang} ${name}`).not.toContain("script-src");
         expect(p.csp, `${lang} ${name}`).toContain("frame-ancestors 'none'");
       }
     }

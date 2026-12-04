@@ -23,7 +23,8 @@ Agent-first HTML hosting that you run in your own Cloudflare account. A Publishe
 | `/p/<slug>`, `/p/<slug>/raw` and `/p/<slug>/pdf` | anyone | Public Shares only (viewer, raw HTML, or printable PDF export) |
 | `/p/<slug>/<version>/<path>` | anyone | a Public site's files |
 | `/api/*` | Publishers, with a token | the Publisher API |
-| `/`, `/tokens` and `/metrics` | signed in; the Shares list, tokens and view counts for the Author only | home (the Author's Shares), token management, views per Share |
+| `/`, `/shares/<slug>/settings`, `/tokens` and `/metrics` | signed in; the Shares board, Share settings, tokens and view counts for the Author only | home (searchable, filterable, grouped, paginated, resizable Shares board), Share audience/tags settings, token management, views per Share |
+| `/ui/api/*` and `/assets/app.<hash>.{js,css}` | signed-in Author on the management audience only | Author UI JSON API and content-hashed app bundle |
 
 ## Requirements
 
@@ -198,8 +199,9 @@ The mutation-runner and terminology tests use the isolated `typescript-classic@6
 dependency for the legacy JavaScript compiler API.
 
 ```sh
-pnpm run check         # AST lint, formal Store/revokeAll model check, typecheck, and end-to-end tests through `wrangler dev`, including the htmlgate CLI
-pnpm run lint          # 9 AST invariant rules plus version sync (`pnpm run version:sync <ver> && pnpm run cli:formula` updates packages, pages and the Homebrew formula)
+pnpm run build:ui      # bundle `src/ui/` into content-hashed immutable assets (`--check` verifies parity)
+pnpm run check         # UI asset parity, AST lint, formal Store/revokeAll model check, typecheck, and end-to-end tests through `wrangler dev`, including the htmlgate CLI
+pnpm run lint          # 9 AST invariant rules plus version/release-date sync (`pnpm run version:sync <ver> [YYYY-MM-DD] && pnpm run cli:formula`)
 pnpm run verify:model  # exhaustive BFS model check of D1/R2 Store lifecycle (2 concurrent emptyTrash workers) and revokeAll containment + 9 historical bug replays
 pnpm run mutate        # requires an assertion to catch each violation; runner failures are BROKEN
 pnpm run bench         # every page's load time in headless Chrome, the landing's included; fails at 50 ms p95

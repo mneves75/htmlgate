@@ -1,0 +1,381 @@
+// End-to-end verification of the redesigned Author app (/ and /shares/:slug/settings):
+// TanStack Table v9 + TanStack Query v5 + ui-sdk, plus Author-only /ui/api/* trust boundaries.
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { AUTHOR, VIEWER } from "./global-setup";
+import { axeViolations } from "./a11y";
+import { accessJwt, api, asPerson, base, localSql, mintToken, page } from "./helpers";
+import { RELEASE_DATE, VERSION } from "../src/version";
+
+const run = promisify(execFile);
+const BIN = join(process.cwd(), "node_modules/.bin/agent-browser");
+const SESSION = `htmlgate-uiapp-${process.pid}`;
+const ab = async (...args: string[]) => (await run(BIN, ["--session", SESSION, ...args], { timeout: 30_000 })).stdout.trim();
+
+describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filtering", () => {
+  let call: ReturnType<typeof api>;
+  const slugs: string[] = [];
+
+  beforeAll(async () => {
+    call = api(await mintToken("ui-api-test"));
+    for (let i = 0; i < 12; i++) {
+      const tagSet = i % 3 === 0 ? { team: "finance", env: "prod" } : i % 3 === 1 ? { team: "design" } : { topic: "" };
+      const { json } = await call("POST", "/api/shares", {
+        title: `UI Board Item ${String(i + 1).padStart(2, "0")}`,
+        html: page(`item ${i}`),
+        metadata: tagSet,
+      });
+      slugs.push(json.slug as string);
+    }
+    await call("PATCH", `/api/shares/${slugs[0]}/settings`, {
+      visibility: "restricted",
+      emails: ["secret-guest@example.test"],
+    });
+    await call("PATCH", `/api/shares/${slugs[1]}/settings`, { visibility: "private" });
+    await call("PATCH", `/api/shares/${slugs[2]}/settings`, { visibility: "public" });
+  }, 120_000);
+
+  test("rejects anonymous, Viewer, and Guest requests on /ui/api/* and never leaks recipient emails on list", async () => {
+    const guestHeaders = { "cf-access-jwt-assertion": await accessJwt("secret-guest@example.test", { aud: "htmlgate-test-guests" }) };
+    const guestAuthorHeaders = { "cf-access-jwt-assertion": await accessJwt(AUTHOR, { aud: "htmlgate-test-guests" }) };
+    for (const path of ["/ui/api/shares", `/ui/api/shares/${slugs[0]}/settings`]) {
+      expect((await fetch(base + path)).status, `anon ${path}`).toBe(404);
+      expect((await fetch(base + path, await asPerson(VIEWER))).status, `viewer ${path}`).toBe(404);
+      expect((await fetch(base + path, { headers: guestHeaders })).status, `guest ${path}`).toBe(404);
+      expect((await fetch(base + path, { headers: guestAuthorHeaders })).status, `guest-author ${path}`).toBe(404);
+    }
+
+    const listRes = await fetch(`${base}/ui/api/shares?page=1&pageSize=10&q=UI%20Board%20Item`, await asPerson(AUTHOR));
+    expect(listRes.status).toBe(200);
+    expect(listRes.headers.get("cache-control")).toBe("no-store");
+    const listBody = await listRes.text();
+    expect(listBody).not.toContain("secret-guest@example.test");
+    const parsed = JSON.parse(listBody) as {
+      shares: { slug: string; visibility: string; tags: Record<string, string> }[];
+      filteredTotal: number;
+      allTags: { key: string; value: string; count: number }[];
+      pagination: { page: number; pageSize: number; totalPages: number };
+    };
+    expect(parsed.filteredTotal).toBe(12);
+    expect(parsed.shares).toHaveLength(10);
+    expect(parsed.pagination).toEqual({ page: 1, pageSize: 10, totalPages: 2 });
+    expect(parsed.allTags.some((t) => t.key === "team" && t.value === "finance")).toBe(true);
+
+    const page2 = await (await fetch(`${base}/ui/api/shares?page=2&pageSize=10&q=UI%20Board%20Item`, await asPerson(AUTHOR))).json() as {
+      shares: { slug: string }[];
+    };
+    expect(page2.shares).toHaveLength(2);
+
+    const byTag = await (await fetch(`${base}/ui/api/shares?q=UI%20Board%20Item&tag=team%3Dfinance`, await asPerson(AUTHOR))).json() as {
+      filteredTotal: number;
+      shares: { tags: Record<string, string> }[];
+    };
+    expect(byTag.filteredTotal).toBe(4);
+    expect(byTag.shares.every((s) => s.tags.team === "finance")).toBe(true);
+
+    const byVisibility = await (await fetch(`${base}/ui/api/shares?q=UI%20Board%20Item&visibility=restricted`, await asPerson(AUTHOR))).json() as {
+      filteredTotal: number;
+      shares: { slug: string; visibility: string }[];
+    };
+    expect(byVisibility.filteredTotal).toBe(1);
+    expect(byVisibility.shares[0]?.slug).toBe(slugs[0]);
+  });
+
+  test("PATCH /ui/api/shares/:slug/settings enforces sameOrigin CSRF and revocation fence", async () => {
+    const target = slugs[0]!;
+    const path = `/ui/api/shares/${target}/settings`;
+    const initialRes = await fetch(base + path, await asPerson(AUTHOR));
+    expect(initialRes.status).toBe(200);
+    const initialRev = ((await initialRes.json()) as any).revision as string;
+    const body = JSON.stringify({
+      visibility: "restricted",
+      emails: ["alice@example.test"],
+      tags: { team: "finance", status: "ok" },
+      expectedRevision: initialRev,
+    });
+
+    // Cross-site request refused
+    const crossSite = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "cross-site" },
+      body,
+    }));
+    expect(crossSite.status).toBe(403);
+
+    // Access change without expectedRevision is rejected with 400
+    const missingRev = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ visibility: "restricted", emails: ["alice@example.test"] }),
+    }));
+    expect(missingRev.status).toBe(400);
+
+    // Same-origin with expectedRevision succeeds and returns new revision
+    const ok = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body,
+    }));
+    expect(ok.status).toBe(200);
+    const saved = (await ok.json()) as any;
+    expect(saved.visibility).toBe("restricted");
+    expect(saved.emails).toEqual(["alice@example.test"]);
+    expect(saved.tags).toEqual({ team: "finance", status: "ok" });
+    expect(typeof saved.revision).toBe("string");
+
+    // Two-session conflict protection: Tab A holds stale revision from Public state,
+    // Tab B changes Share to Private -> Tab A's stale access change gets 409 and Share stays Private;
+    // Tab A's tag-only save succeeds without restoring Public or removed recipients.
+    const pubSave = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ visibility: "public", expectedRevision: saved.revision }),
+    }));
+    expect(pubSave.status).toBe(200);
+    const staleRev = ((await pubSave.json()) as any).revision as string;
+
+    const privSave = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ visibility: "private", emails: [], expectedRevision: staleRev }),
+    }));
+    expect(privSave.status).toBe(200);
+    const privRev = ((await privSave.json()) as any).revision as string;
+
+    const conflictUi = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ visibility: "public", emails: ["alice@example.test"], expectedRevision: staleRev }),
+    }));
+    expect(conflictUi.status).toBe(409);
+
+    const conflictSsr = await fetch(`${base}/shares/${target}/settings`, await asPerson(AUTHOR, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin" },
+      body: new URLSearchParams({ visibility: "public", emails: "alice@example.test", tags: "{}", revision: staleRev }),
+    }));
+    expect(conflictSsr.status).toBe(409);
+
+    // SSR POST without revision is rejected with 400
+    const missingRevSsr = await fetch(`${base}/shares/${target}/settings`, await asPerson(AUTHOR, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin" },
+      body: new URLSearchParams({ visibility: "public", emails: "", tags: "{}" }),
+    }));
+    expect(missingRevSsr.status).toBe(400);
+
+    // Tag-only save succeeds without expectedRevision and without re-opening Private Share
+    const tagOnly = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ tags: { team: "finance", reviewed: "yes" } }),
+    }));
+    expect(tagOnly.status).toBe(200);
+    const afterTagOnly = (await tagOnly.json()) as any;
+    expect(afterTagOnly.visibility).toBe("private");
+    expect(afterTagOnly.emails).toEqual([]);
+    expect(afterTagOnly.tags).toEqual({ team: "finance", reviewed: "yes" });
+    expect(Number(afterTagOnly.revision)).toBeGreaterThan(Number(privRev));
+
+    // Confirm Share remains Private to anonymous and removed recipient
+    expect((await fetch(`${base}/p/${target}`)).status).toBe(404);
+    expect((await fetch(`${base}/s/${target}`, await asPerson("alice@example.test"))).status).toBe(404);
+
+    // Confirm /erase confirmation and error pages stay strictly zero-script even when Author has Shares
+    const eraseConfirm = await fetch(`${base}/erase`, await asPerson(AUTHOR, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin" },
+      body: new URLSearchParams({ share: target }),
+    }));
+    expect(eraseConfirm.status).toBe(200);
+    expect(eraseConfirm.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(eraseConfirm.headers.get("content-security-policy")).not.toContain("script-src");
+    expect(await eraseConfirm.text()).not.toContain("<script");
+
+    // Stale sign-in after revoke-all refused
+    await localSql(`INSERT INTO revocations (id, at) VALUES (1, ${Date.now() + 60_000}) ON CONFLICT(id) DO UPDATE SET at = excluded.at`);
+    try {
+      const stale = await fetch(base + path, await asPerson(AUTHOR, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+        body: JSON.stringify({ visibility: "public", emails: [], tags: {}, expectedRevision: afterTagOnly.revision }),
+      }));
+      expect(stale.status).toBe(403);
+    } finally {
+      await localSql("DELETE FROM revocations WHERE id = 1");
+    }
+  });
+});
+
+describe("Redesigned Author UI in a real headless browser", () => {
+  let call: ReturnType<typeof api>;
+  let targetSlug = "";
+
+  beforeAll(async () => {
+    call = api(await mintToken("ui-browser-test"));
+    for (let i = 0; i < 12; i++) {
+      const { json } = await call("POST", "/api/shares", {
+        title: `Browser Table Share ${String(i + 1).padStart(2, "0")}`,
+        html: page(`browser ${i}`),
+        metadata: i % 2 === 0 ? { sprint: "q4", squad: "core" } : { squad: "growth" },
+      });
+      if (i === 0) targetSlug = json.slug as string;
+    }
+    await ab("open", "about:blank");
+    await ab("set", "viewport", "1280", "900");
+    await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
+  }, 120_000);
+
+  afterAll(async () => {
+    await ab("close").catch(() => {});
+  });
+
+  test("Author home mounts TanStack Table + Query with pagination, tag filter, grouping, column resizing, and version+date", async () => {
+    await ab("open", `${base}/`);
+    await ab("wait", "--fn", `document.getElementById('htmlgate-shares-root')?.dataset.uiMounted === 'true'`);
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length > 0`);
+
+    // Version + release date visible in footer
+    const footText = await ab("get", "text", "footer.foot");
+    expect(footText).toContain(`htmlgate ${VERSION}`);
+    expect(footText).toContain(RELEASE_DATE);
+
+    // Search filter narrows rows via TanStack Query
+    await ab("find", "label", "Filter shares", "fill", "Browser Table Share");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 12`);
+
+    // Click a row tag pill to filter by tag
+    await ab("click", ".hg-row-tag");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 6`);
+
+    // Clear filters via Reset button
+    await ab("find", "role", "button", "click", "--name", "Reset");
+    await ab("find", "label", "Filter shares", "fill", "Browser Table Share");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 12`);
+
+    // Change page size to 10 and paginate to page 2
+    await ab("click", ".hg-size-trigger");
+    await ab("find", "role", "option", "click", "--name", "10");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 10`);
+    await ab("find", "role", "button", "click", "--name", "Next");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 2`);
+    await ab("find", "role", "button", "click", "--name", "Previous");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 10`);
+
+    // Group by Primary tag and collapse/expand group row
+    await ab("click", 'button[aria-label="Group by"]');
+    await ab("find", "role", "option", "click", "--name", "Primary tag");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-group-row').length >= 2`);
+    const beforeCollapse = Number(await ab("eval", "document.querySelectorAll('.hg-data-row').length"));
+    await ab("click", ".hg-group-toggle");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length < ${beforeCollapse}`);
+
+    // Column resizing via keyboard on separator changes header width
+    const beforeWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-title').getBoundingClientRect().width)`));
+    await ab("focus", 'div[aria-label="Resize Share column"]');
+    await ab("press", "ArrowRight");
+    await ab("press", "ArrowRight");
+    const afterWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-title').getBoundingClientRect().width)`));
+    expect(afterWidth).toBeGreaterThan(beforeWidth);
+
+    // Zero axe WCAG 2.2 AA violations on desktop & 320px mobile
+    expect(await axeViolations(ab), "desktop redesigned home").toEqual([]);
+    await ab("set", "viewport", "320", "640");
+    await ab("wait", "--fn", "document.getAnimations().length === 0");
+    expect(await axeViolations(ab), "320px redesigned home").toEqual([]);
+    const overflow = await ab("eval", `JSON.stringify({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, offenders: [...document.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 6).map((e) => ({ tag: e.tagName, cls: String(e.className), r: Math.round(e.getBoundingClientRect().right), w: Math.round(e.getBoundingClientRect().width) })) })`);
+    const parsedOverflow = JSON.parse(JSON.parse(overflow)) as { sw: number; iw: number; offenders: unknown[] };
+    expect(parsedOverflow.sw, JSON.stringify(parsedOverflow)).toBeLessThanOrEqual(parsedOverflow.iw);
+  }, 120_000);
+
+  test("Share settings renders easy Email & Tag chip inputs with validation and persists via PATCH", async () => {
+    await ab("set", "viewport", "1280", "900");
+    await ab("open", `${base}/shares/${targetSlug}/settings`);
+    await ab("wait", "--fn", `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
+
+    // Select Restricted mode via ui-sdk Radio card
+    await ab("click", 'label.hg-mode-card:has([value="restricted"])');
+
+    // Reject invalid email with visible inline error
+    await ab("fill", "#settings-emails-input", "not-an-email");
+    await ab("find", "role", "button", "click", "--name", "Add");
+    await ab("wait", "--text", "Invalid email address");
+
+    // Add two valid emails via comma-separated list
+    await ab("fill", "#settings-emails-input", "Alice@Example.Test, bob@example.test");
+    await ab("find", "role", "button", "click", "--name", "Add");
+    await ab("wait", "--text", "alice@example.test");
+    await ab("wait", "--text", "bob@example.test");
+
+    // Remove one email chip
+    await ab("click", 'button[aria-label="Remove bob@example.test"]');
+    await ab("wait", "--fn", `!document.body.innerText.includes('bob@example.test')`);
+
+    // Add a simple tag AND a key:value tag (no JSON!)
+    await ab("fill", "#settings-tags-input", "urgent, owner:marcus");
+    await ab("find", "role", "button", "click", "--name", "Add tag");
+    await ab("wait", "--text", "urgent");
+    await ab("wait", "--text", "marcus");
+
+    // Save via TanStack Query mutation
+    await ab("find", "role", "button", "click", "--name", "Save settings");
+    await ab("wait", "--text", "Settings saved.");
+
+    // Verify persisted via backend API
+    const persisted = (await call("GET", `/api/shares/${targetSlug}/settings`)).json as {
+      visibility: string;
+      emails: string[];
+      tags: Record<string, string>;
+    };
+    expect(persisted.visibility).toBe("restricted");
+    expect(persisted.emails).toEqual(["alice@example.test"]);
+    expect(persisted.tags).toMatchObject({ urgent: "", owner: "marcus" });
+
+    // Zero axe violations in light & dark mode
+    expect(await axeViolations(ab), "settings light").toEqual([]);
+    await ab("set", "media", "dark");
+    await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
+    await ab("open", `${base}/shares/${targetSlug}/settings`);
+    await ab("wait", "--fn", `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
+    expect(await axeViolations(ab), "settings dark").toEqual([]);
+
+    // Two-session browser conflict: dirty draft keeps its original base.revision when another
+    // session restricts the Share to Private before Save is clicked.
+    await ab("set", "media", "light");
+    await ab("fill", "#settings-emails-input", "carol@example.test");
+    await ab("find", "role", "button", "click", "--name", "Add");
+    await ab("wait", "--text", "carol@example.test");
+
+    const cur = (await (await fetch(`${base}/ui/api/shares/${targetSlug}/settings`, await asPerson(AUTHOR))).json()) as any;
+    const otherSession = await fetch(`${base}/ui/api/shares/${targetSlug}/settings`, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ visibility: "private", emails: [], expectedRevision: cur.revision }),
+    }));
+    expect(otherSession.status).toBe(200);
+
+    await ab("find", "role", "button", "click", "--name", "Save settings");
+    await ab("wait", "--fn", `Boolean(document.querySelector('.hg-settings-form .notice'))`);
+    const noticeText = await ab("get", "text", ".hg-settings-form .notice");
+    expect(noticeText).toContain("Settings changed in another tab or session");
+    expect(noticeText).toContain("Load latest");
+
+    // Share must remain Private and removed recipient stays denied
+    const afterConflict = (await call("GET", `/api/shares/${targetSlug}/settings`)).json as {
+      visibility: string;
+      emails: string[];
+    };
+    expect(afterConflict.visibility).toBe("private");
+    expect(afterConflict.emails).toEqual([]);
+    expect((await fetch(`${base}/s/${targetSlug}`, await asPerson("alice@example.test"))).status).toBe(404);
+    expect((await fetch(`${base}/s/${targetSlug}`, await asPerson("carol@example.test"))).status).toBe(404);
+
+    // Explicit Load latest clears conflict and shows Private state with cleared draft
+    await ab("find", "role", "button", "click", "--name", "Load latest");
+    await ab("wait", "--fn", `!document.body.innerText.includes('Settings changed in another tab or session')`);
+    await ab("wait", "--fn", `!document.body.innerText.includes('carol@example.test')`);
+    expect(await ab("eval", `Boolean(document.querySelector('input[value="private"]')?.checked)`)).toBe("true");
+  }, 120_000);
+});

@@ -9,9 +9,9 @@ import { encodeIndex, listIndex, readSite, SITE_LIMITS, SiteError, type SiteEntr
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 500;
-const MAX_TAGS = 10;
-const TAG_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
-const MAX_TAG_VALUE = 256;
+export const MAX_TAGS = 10;
+export const TAG_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
+export const MAX_TAG_VALUE = 256;
 // JSON escaping can make a body up to six times longer (\u0001 for one byte), plus the other fields.
 const MAX_REQUEST_BYTES = 6 * MAX_HTML_BYTES + 64 * 1024;
 const MAX_FIELDS_BYTES = 64 * 1024;
@@ -269,7 +269,7 @@ async function mustShare(store: Store, cfg: Config, slug: string): Promise<Share
 const MAX_JSON_DEPTH = 8;
 const MAX_JSON_STRUCT = 1000;
 
-function checkJsonShape(raw: string): void {
+export function checkJsonShape(raw: string): void {
   let depth = 0;
   let tokens = 0;
   let inString = false;
@@ -339,7 +339,7 @@ export function parseSettings(body: Record<string, unknown>): Partial<ShareSetti
     for (const item of emails) {
       if (typeof item !== "string" || item.length > 254) throw invalid();
       const email = item.replace(/^[ \t]+|[ \t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase());
-      if (!EMAIL.test(email) || /[\x00-\x1f\x7f]/.test(email)) throw invalid();
+      if (!EMAIL.test(email) || /[\p{Cc}\p{Cf}]/u.test(email)) throw invalid();
       recipients.add(email);
     }
     settings.emails = [...recipients];
@@ -347,6 +347,7 @@ export function parseSettings(body: Record<string, unknown>): Partial<ShareSetti
   if (tags !== undefined) {
     settings.tags = parseFields({ metadata: tags }, ["metadata"]).metadata;
   }
+  if (Object.keys(settings).length === 0) throw invalid();
   return settings;
 }
 

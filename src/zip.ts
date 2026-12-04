@@ -145,7 +145,7 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
       if (type !== S_IFREG && !(type === S_IFDIR && isDir) && type !== 0) throw invalid(`${quoted(raw)} is not a regular file.`);
     }
     const path = (isDir ? name.slice(0, -1) : name).normalize("NFC");
-    if (!topFolder) checkPath(path, raw);
+    if (!topFolder) checkPath(path, raw, false);
 
     // The local header must agree with the directory on flags, method, name, and (unless bit 3 defers them to a
     // data descriptor) CRC and sizes, and the file's bytes must end before the directory.
@@ -197,6 +197,10 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
   if ((byStart.length === 0 ? cdStart : byStart[0]!.start) !== 0) throw invalid("The zip has data before its first entry.");
   for (let i = 1; i < byStart.length; i++) {
     if (byStart[i]!.start < byStart[i - 1]!.end) throw invalid(`${quoted(byStart[i]!.path)} and ${quoted(byStart[i - 1]!.path)} overlap in the zip.`);
+    if (byStart[i]!.start > byStart[i - 1]!.end) throw invalid("The zip has unreferenced data between its entries.");
+  }
+  if (byStart.length > 0 && byStart[byStart.length - 1]!.end < cdStart) {
+    throw invalid("The zip has unreferenced data before its directory.");
   }
 
   let total = 0;
@@ -223,6 +227,23 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
       throw invalid("A site needs an index.html at the top of the zip.");
     }
   }
+  const finalPaths = new Set<string>();
+  for (const e of files) {
+    if (enc.encode(e.path).length > SITE_LIMITS.pathBytes) {
+      throw invalid(`${quoted(e.path)} is too long: a path is at most ${SITE_LIMITS.pathBytes} bytes.`);
+    }
+    finalPaths.add(e.path);
+  }
+  for (const e of files) {
+    let slash = e.path.indexOf("/");
+    while (slash !== -1) {
+      const parent = e.path.slice(0, slash);
+      if (finalPaths.has(parent)) {
+        throw invalid(`${quoted(parent)} is both a file and a folder in the zip.`);
+      }
+      slash = e.path.indexOf("/", slash + 1);
+    }
+  }
 
   // Verify every non-directory entry (including skipped macOS metadata) and any directory carrying compressed bytes.
   const inflates: Found[] = [];
@@ -244,10 +265,11 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
   return files.map(({ path, offset, csize, size, method }) => ({ path, offset, csize, size, method }));
 }
 
-function checkPath(path: string, raw: string): void {
+function checkPath(path: string, raw: string, enforceLimit = true): void {
   if (path.includes("\\")) throw invalid(`${quoted(raw)} has a backslash in its path. Use / between folders.`);
   if (/(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u.test(path)) throw invalid(`${quoted(raw)} has a control character in its name.`);
-  if (enc.encode(path).length > SITE_LIMITS.pathBytes) throw invalid(`${quoted(raw)} is too long: a path is at most ${SITE_LIMITS.pathBytes} bytes.`);
+  const maxBytes = enforceLimit ? SITE_LIMITS.pathBytes : SITE_LIMITS.pathBytes * 2;
+  if (enc.encode(path).length > maxBytes) throw invalid(`${quoted(raw)} is too long: a path is at most ${SITE_LIMITS.pathBytes} bytes.`);
   if (path.startsWith("/") || path.split("/").some((s) => s === "" || s === "." || s === "..")) {
     throw invalid(`${quoted(raw)} points outside the site, or has an empty, "." or ".." part.`);
   }

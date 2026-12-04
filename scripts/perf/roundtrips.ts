@@ -107,10 +107,30 @@ export async function measureRoutes() {
     ["GET /metrics", "GET /metrics", () => call("/metrics", { as: AUTHOR, headers: NAV }), 200],
     ["GET /tokens", "GET /tokens", () => call("/tokens", { as: AUTHOR, headers: NAV }), 200],
     ["GET /shares/<slug>/settings", "GET /shares/<slug>/settings", () => call(`/shares/${slug}/settings`, { as: AUTHOR }), 200],
-    ["POST /shares/<slug>/settings", "POST /shares/<slug>/settings", () => call(`/shares/${slug}/settings`, {
+    ["POST /shares/<slug>/settings", "POST /shares/<slug>/settings", async () => {
+      const rev = String(i.fake.one<{ changed_at: number }>("SELECT changed_at FROM shares WHERE slug = ?", slug).changed_at);
+      return call(`/shares/${slug}/settings`, {
+        as: AUTHOR, method: "POST", headers: { origin: i.HOST },
+        body: new URLSearchParams({ visibility: "gated", emails: "", tags: "{}", revision: rev }),
+      });
+    }, 303],
+    ["POST /shares/<slug>/settings (conflict)", "POST /shares/<slug>/settings (conflict)", () => call(`/shares/${slug}/settings`, {
       as: AUTHOR, method: "POST", headers: { origin: i.HOST },
-      body: new URLSearchParams({ visibility: "gated", emails: "", tags: "{}" }),
-    }), 303],
+      body: new URLSearchParams({ visibility: "public", emails: "", tags: "{}", revision: "1" }),
+    }), 409],
+    ["GET /ui/api/shares", "GET /ui/api/shares", () => call("/ui/api/shares?page=1&pageSize=25", { as: AUTHOR }), 200],
+    ["GET /ui/api/shares/<slug>/settings", "GET /ui/api/shares/<slug>/settings", () => call(`/ui/api/shares/${slug}/settings`, { as: AUTHOR }), 200],
+    ["PATCH /ui/api/shares/<slug>/settings", "PATCH /ui/api/shares/<slug>/settings", async () => {
+      const rev = String(i.fake.one<{ changed_at: number }>("SELECT changed_at FROM shares WHERE slug = ?", slug).changed_at);
+      return call(`/ui/api/shares/${slug}/settings`, {
+        as: AUTHOR, method: "PATCH", headers: { origin: i.HOST, "content-type": "application/json" },
+        body: JSON.stringify({ visibility: "gated", emails: [], tags: { demo: "yes" }, expectedRevision: rev }),
+      });
+    }, 200],
+    ["PATCH /ui/api/shares/<missing>/settings", "PATCH /ui/api/shares/<missing>/settings", () => call("/ui/api/shares/zzzzzzzzzzzz/settings", {
+      as: AUTHOR, method: "PATCH", headers: { origin: i.HOST, "content-type": "application/json" },
+      body: JSON.stringify({ tags: { demo: "yes" } }),
+    }), 404],
     ["GET /s/<slug>", "GET /s/<slug> (Gated page)", () => call(`/s/${slug}`, { as: AUTHOR, headers: NAV }), 200],
     ["GET /s/<slug>/raw", "GET /s/<slug>/raw (Gated body)", () => call(`/s/${slug}/raw`, { as: AUTHOR }), 200],
     ["GET /s/<slug>/pdf", "GET /s/<slug>/pdf (Gated PDF export)", () => call(`/s/${slug}/pdf`, { as: AUTHOR }), 200],

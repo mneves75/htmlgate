@@ -346,7 +346,7 @@ describe("property tests for all historical htmlgate bug classes", () => {
             updated_at: Date.now(),
             changed_by_name: evil,
           }],
-        }),
+        }, undefined, undefined, true),
         viewerPage(
           visitor.lang,
           { slug: "AbCdEf012345", title: evil, description: evil, public: 0, updated_at: Date.now(), expires_at: null },
@@ -363,8 +363,25 @@ describe("property tests for all historical htmlgate bug classes", () => {
         notFoundPage(visitor.lang, { home: "author" }),
       ]);
 
-      for (const p of pages) {
-        expect(p.body).not.toContain("<script");
+      for (const [idx, p] of pages.entries()) {
+        if (idx === 0) {
+          const scripts = [...p.body.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+          expect(scripts.length).toBe(2);
+          for (const [, attrs, inner] of scripts) {
+            if (attrs?.includes('type="application/json"')) {
+              expect(inner).not.toContain("<");
+              expect(() => JSON.parse(inner ?? "")).not.toThrow();
+            } else {
+              expect(attrs).toMatch(/type="module" src="\/assets\/app\.[0-9a-f]{12}\.js"/);
+              expect(inner).toBe("");
+            }
+          }
+          expect(p.csp).toContain("script-src 'self'");
+          expect(p.csp).not.toMatch(/unsafe-inline|unsafe-eval/);
+        } else {
+          expect(p.body).not.toContain("<script");
+          expect(p.csp).not.toContain("script-src");
+        }
         expect(p.body).not.toContain("allow-same-origin");
         const styleMatches = [...p.body.matchAll(/<style>([\s\S]*?)<\/style>/g)];
         expect(styleMatches.length).toBe(1);

@@ -10,6 +10,8 @@ import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { SHARE_SANDBOX, HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeNote, type PageResult, type Visitor } from "./pages";
 import { CLEANUP_BATCH, Store, type ShareReader } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "./ticket";
+import { handleUiApi } from "./ui-api";
+import { UI_CSS, UI_CSS_PATH, UI_JS, UI_JS_PATH } from "./ui/generated-assets";
 import { decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
 
 async function html(status: number, page: PageResult | Promise<PageResult>): Promise<Response> {
@@ -142,21 +144,48 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   const store = new Store(env.DB, env.BODIES);
   const lost = () => notFound(cfg.language, { home: isAuthor ? "author" : "viewer" });
 
+  if (isAuthor && req.method === "GET" && (path === UI_JS_PATH || path === UI_CSS_PATH)) {
+    const isJs = path === UI_JS_PATH;
+    return text(200, isJs ? UI_JS : UI_CSS, isJs ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8", {
+      "cache-control": "private, max-age=31536000, immutable",
+      "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+    });
+  }
+
+  if (path.startsWith("/ui/api/")) {
+    if (!isAuthor) return lost();
+    const uiRes = await handleUiApi(req, url, cfg.author, signedIn.issuedAt, sameOrigin(req, url), store);
+    return uiRes ?? lost();
+  }
+
   const settings = SETTINGS.exec(path);
   if (settings) {
     const slug = settings[1]!;
     return serveShareSettings(req, visitor, slug, signedIn.issuedAt, sameOrigin(req, url), {
-      read: () => store.getSettings(cfg.author, slug),
+      read: () => store.getSettingsWithMeta(cfg.author, slug),
       write: async (form, issuedAt) => {
+        const { revision, ...rest } = form;
         let fields;
         try {
-          fields = parseSettings(form);
+          fields = parseSettings(rest);
         } catch (error) {
           if (error instanceof HttpError && error.status === 400) return "invalid";
           throw error;
         }
-        if (await store.updateSettings(cfg.author, slug, fields, { kind: "author", issuedAt }, Date.now())) return "saved";
-        return await store.isSignInStale(issuedAt) ? "stale" : "missing";
+        const expectedRev = revision !== undefined ? Number(revision) : undefined;
+        const res = await store.updateSettingsAtomic(cfg.author, slug, fields, issuedAt, Date.now(), expectedRev, true);
+        if ((res.status === "conflict" || res.status === "stale") && res.current) {
+          return {
+            status: res.status,
+            current: {
+              title: res.title ?? slug,
+              settings: res.current,
+              suggestedTags: res.suggestedTags ?? [],
+              revision: res.revision ?? "",
+            },
+          };
+        }
+        return res.status;
       },
     });
   }
@@ -167,7 +196,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     const [target, recent] = asked
       ? await store.homeWithErased(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29), erased)
       : [null, await (isAuthor ? store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29)) : null)];
-    return html(200, homePage(visitor, recent, asked && !target ? { erased } : undefined, recent?.views));
+    return html(200, homePage(visitor, recent, asked && !target ? { erased } : undefined, recent?.views, true));
   }
 
   if (path === "/erase") {

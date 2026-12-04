@@ -53,10 +53,44 @@ export interface Expiry {
 
 export type Body = { body: string; kind: "page"; files: null } | { body: Uint8Array; kind: "site"; files: string };
 
-type RecentShareRow = ShareScope & { slug: string; title: string; latest_version: number; updated_at: number; changed_by_name: string | null; total: number; public_total: number; views_total: number; views_recent: number };
+type RecentShareRow = ShareScope & { slug: string; title: string; tags: string; latest_version: number; created_at: number; updated_at: number; expires_at: number | null; changed_by_name: string | null; total: number; public_total: number; views_total: number; views_recent: number };
+
+export interface TagFacet {
+  key: string;
+  value: string;
+  count: number;
+}
+
+export interface UiShareItem extends ShareScope {
+  slug: string;
+  title: string;
+  tags: Record<string, string>;
+  latest_version: number;
+  created_at: number;
+  updated_at: number;
+  expires_at: number | null;
+  changed_by_name: string | null;
+  views_recent: number;
+  views_total: number;
+}
+
+export type UiShareSortBy = "updated_at" | "created_at" | "title" | "latest_version" | "views_recent" | "visibility";
+
+export interface UiSharesQuery {
+  page: number;
+  pageSize: number;
+  q: string;
+  visibility: "all" | "private" | "restricted" | "gated" | "public";
+  tags: [string, string | null][];
+  sortBy: UiShareSortBy;
+  sortDir: "asc" | "desc";
+  sinceDay: string;
+}
 
 type SettingsAuthority = { kind: "token"; id: string } | { kind: "author"; issuedAt: number };
 type SettingsRow = ShareScope & { recipient_emails: string; tags: string };
+type SettingsRevRow = SettingsRow & { changed_at: number };
+type SettingsMetaRow = SettingsRevRow & { title: string };
 export type ShareReader = { email: string; member: boolean };
 
 const SETTINGS_COLUMNS = "public, read_scope, recipient_emails, tags";
@@ -403,7 +437,7 @@ export class Store {
           SELECT slug, latest_version + 1, ?, ?, ?, ?, ?, ? FROM shares WHERE slug = ? AND author = ? AND ${live()} AND ${RESERVED} AND ${LIVE_TOKEN}`)
         .bind(key, size, now, tokenId, input.kind, input.files, slug, author, key, tokenId),
       this.db.prepare(`UPDATE shares SET latest_version = latest_version + 1, ${FIELDS}, ${EXPIRY},
-          updated_at = ?, changed_by = ?, changed_at = ? WHERE slug = ? AND author = ? AND ${WROTE}`)
+          updated_at = ?, changed_by = ?, changed_at = MAX(?, changed_at + 1) WHERE slug = ? AND author = ? AND ${WROTE}`)
         .bind(title ?? null, description !== undefined ? 1 : 0, description ?? null, tags ?? null, ...expiryArgs(expiry), now, tokenId, now, slug, author, key),
       this.db.prepare(`INSERT INTO trash (body_key, size, due_at, nonce) SELECT body_key, MAX(size, ${VERSION_FLOOR}), ?, ${TRASH_NONCE} FROM versions WHERE ${pruned} AND ${WROTE} ON CONFLICT (body_key) DO NOTHING`)
         .bind(now, slug, slug, key),
@@ -425,7 +459,7 @@ export class Store {
     const set = expiresAt !== undefined ? 1 : 0;
     const r = await this.db
       .prepare(`UPDATE shares SET ${FIELDS}, expires_at = CASE WHEN ? = 1 THEN ? ELSE expires_at END, expiry_set = MAX(expiry_set, ?),
-        updated_at = ?, changed_by = ?, changed_at = ? WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
+        updated_at = ?, changed_by = ?, changed_at = MAX(?, changed_at + 1) WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
       .bind(title ?? null, description !== undefined ? 1 : 0, description ?? null, tags ?? null,
         set, expiresAt ?? null, set, now, tokenId, now, slug, author, tokenId)
       .run<Omit<ShareRow, "changed_by_name">>();
@@ -438,7 +472,7 @@ export class Store {
   async setPublic(author: string, slug: string, value: boolean, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }): Promise<boolean> {
     const r = await this.db
       .prepare(`UPDATE shares SET public = ?1, read_scope = CASE WHEN ?1 THEN NULL ELSE read_scope END,
-        recipient_emails = CASE WHEN ?1 THEN '[]' ELSE recipient_emails END, changed_by = ?, changed_at = ?
+        recipient_emails = CASE WHEN ?1 THEN '[]' ELSE recipient_emails END, changed_by = ?, changed_at = MAX(?, changed_at + 1)
         WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
       .bind(value ? 1 : 0, tokenId, now, slug, author, tokenId)
       .run<Omit<ShareRow, "changed_by_name">>();
@@ -454,25 +488,119 @@ export class Store {
     return row ? settingsFromRow(row) : null;
   }
 
-  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, authority: SettingsAuthority, now: number): Promise<ShareSettings | null> {
-    if (authority.kind === "author" && (!Number.isFinite(authority.issuedAt) || authority.issuedAt <= 0)) return null;
+  private tagFacetsStatement(author: string) {
+    return this.db
+      .prepare(`SELECT j.key AS key, CAST(j.value AS TEXT) AS value, COUNT(*) AS count
+        FROM shares d, json_each(d.tags) j
+        WHERE d.author = ? AND ${live("d.")}
+        GROUP BY j.key, CAST(j.value AS TEXT)
+        ORDER BY count DESC, j.key ASC, value ASC
+        LIMIT 200`)
+      .bind(author);
+  }
+
+  async getSettingsWithMeta(author: string, slug: string): Promise<{ title: string; settings: ShareSettings; suggestedTags: TagFacet[]; revision: string } | null> {
+    const results = await this.db.batch([
+      this.db.prepare(`SELECT title, changed_at, ${SETTINGS_COLUMNS} FROM shares WHERE author = ? AND slug = ? AND ${live()}`).bind(author, slug),
+      this.tagFacetsStatement(author),
+    ]);
+    const row = (results[0]?.results?.[0] ?? null) as SettingsMetaRow | null;
+    if (!row) return null;
+    const suggestedTags = ((results[1]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }));
+    return { title: row.title, settings: settingsFromRow(row), suggestedTags, revision: String(row.changed_at) };
+  }
+
+  private updateSettingsStatement(
+    author: string,
+    slug: string,
+    settings: Partial<ShareSettings>,
+    authority: SettingsAuthority,
+    now: number,
+    expectedRevision?: number,
+  ) {
     const fence = authority.kind === "token" ? LIVE_TOKEN : NOT_REVOKED_SINCE;
     // Token IDs are hex. The Author's marker cannot match one in the display-name join.
     const changedBy = authority.kind === "token" ? authority.id : "author";
     const scope = settings.visibility === "private" || settings.visibility === "restricted" ? settings.visibility : null;
-    const result = await this.db.prepare(`UPDATE shares
+    const revClause = expectedRevision !== undefined ? " AND changed_at = ?" : "";
+    const args: (string | number | null)[] = [
+      settings.visibility === undefined ? null : Number(settings.visibility === "public"),
+      Number(settings.visibility !== undefined),
+      scope,
+      settings.emails ? JSON.stringify(settings.emails) : null,
+      settings.tags ? JSON.stringify(settings.tags) : null,
+      changedBy,
+      now,
+      Number(settings.tags !== undefined),
+      now,
+      slug,
+      author,
+      authority.kind === "token" ? authority.id : authority.issuedAt,
+      ...(expectedRevision !== undefined ? [expectedRevision] : []),
+    ];
+    return this.db.prepare(`UPDATE shares
       SET public = COALESCE(?1, public), read_scope = CASE WHEN ? THEN ? ELSE read_scope END,
         recipient_emails = CASE WHEN COALESCE(?1, public) THEN '[]' ELSE COALESCE(?, recipient_emails) END,
         tags = COALESCE(?, shares.tags),
-        changed_by = ?, changed_at = ?, updated_at = ?
-      WHERE slug = ? AND author = ? AND ${live()} AND ${fence} RETURNING ${SETTINGS_COLUMNS}`)
-      .bind(settings.visibility === undefined ? null : Number(settings.visibility === "public"),
-        Number(settings.visibility !== undefined), scope, settings.emails ? JSON.stringify(settings.emails) : null,
-        settings.tags ? JSON.stringify(settings.tags) : null,
-        changedBy, now, now, slug, author,
-        authority.kind === "token" ? authority.id : authority.issuedAt)
-      .first<SettingsRow>();
+        changed_by = ?, changed_at = MAX(?, changed_at + 1), updated_at = CASE WHEN ? THEN ? ELSE updated_at END
+      WHERE slug = ? AND author = ? AND ${live()} AND ${fence}${revClause} RETURNING ${SETTINGS_COLUMNS}, changed_at`)
+      .bind(...args);
+  }
+
+  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, authority: { kind: "token"; id: string }, now: number): Promise<ShareSettings | null> {
+    const result = await this.updateSettingsStatement(author, slug, settings, authority, now).first<SettingsRevRow>();
     return result ? settingsFromRow(result) : null;
+  }
+
+  async updateSettingsAtomic(
+    author: string,
+    slug: string,
+    settings: Partial<ShareSettings>,
+    issuedAt: number,
+    now: number,
+    expectedRevision?: number,
+    includeMeta = false,
+  ): Promise<
+    | { status: "saved"; settings: ShareSettings; revision: string }
+    | { status: "conflict"; current: ShareSettings; revision: string; title?: string; suggestedTags?: TagFacet[] }
+    | { status: "stale"; current?: ShareSettings; revision?: string; title?: string; suggestedTags?: TagFacet[] }
+    | { status: "missing" }
+  > {
+    if (!Number.isFinite(issuedAt) || issuedAt <= 0) return { status: "stale" };
+    // Access edits always require an expected revision; fail closed with an impossible revision if omitted.
+    const checkedRevision =
+      expectedRevision !== undefined
+        ? expectedRevision
+        : settings.visibility !== undefined || settings.emails !== undefined
+          ? -1
+          : undefined;
+    const results = await this.db.batch([
+      this.updateSettingsStatement(author, slug, settings, { kind: "author", issuedAt }, now, checkedRevision),
+      this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(issuedAt),
+      this.db.prepare(`SELECT title, ${SETTINGS_COLUMNS}, changed_at FROM shares WHERE slug = ? AND author = ? AND ${live()}`).bind(slug, author),
+      ...(includeMeta ? [this.tagFacetsStatement(author)] : []),
+    ]);
+    const updated = results[0]?.results?.[0] as SettingsRevRow | undefined;
+    if (updated) return { status: "saved", settings: settingsFromRow(updated), revision: String(updated.changed_at) };
+    const existing = results[2]?.results?.[0] as SettingsMetaRow | undefined;
+    const suggestedTags = includeMeta
+      ? ((results[3]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }))
+      : undefined;
+    if ((results[1]?.results?.length ?? 0) > 0) {
+      if (includeMeta && existing) {
+        return { status: "stale", current: settingsFromRow(existing), title: existing.title, revision: String(existing.changed_at), suggestedTags };
+      }
+      return { status: "stale" };
+    }
+    if (existing) {
+      return {
+        status: "conflict",
+        current: settingsFromRow(existing),
+        revision: String(existing.changed_at),
+        ...(includeMeta ? { title: existing.title, suggestedTags } : {}),
+      };
+    }
+    return { status: "missing" };
   }
 
   async deleteShare(author: string, slug: string, tokenId: string, now: number): Promise<boolean> {
@@ -634,7 +762,7 @@ export class Store {
   private recentSharesStatement(author: string, limit: number, sinceDay: string) {
     return this.db
       .prepare(`WITH top AS (
-          SELECT d.slug, d.title, d.public, d.read_scope, d.latest_version, d.updated_at, t.name AS changed_by_name
+          SELECT d.slug, d.title, d.public, d.read_scope, d.tags, d.latest_version, d.created_at, d.updated_at, d.expires_at, t.name AS changed_by_name
           FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
           WHERE d.author = ?1 AND ${live("d.")} ORDER BY d.updated_at DESC, d.slug LIMIT ?2
         )
@@ -647,7 +775,17 @@ export class Store {
       .bind(author, limit, sinceDay);
   }
 
-  private parseRecentShares(rows: RecentShareRow[]) {
+  private parseTags(raw: string | null | undefined): Record<string, string> {
+    if (!raw || raw === "{}") return {};
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private parseRecentShares(rows: RecentShareRow[], allTags: TagFacet[] = []) {
     const first = rows[0];
     const views = new Map<string, { total: number; recent: number }>();
     for (const r of rows) {
@@ -656,24 +794,119 @@ export class Store {
     return {
       total: first?.total ?? 0,
       publicTotal: first?.public_total ?? 0,
-      shares: rows.map(({ total: _t, public_total: _p, views_total: _vt, views_recent: _vr, ...d }) => d),
+      shares: rows.map(({ total: _t, public_total: _p, views_total: _vt, views_recent: _vr, tags, ...d }) => ({
+        ...d,
+        tags: this.parseTags(tags),
+      })),
       views,
+      allTags,
     };
   }
 
   async recentSharesWithViews(author: string, limit: number, sinceDay: string) {
-    const rows = await this.recentSharesStatement(author, limit, sinceDay).all<RecentShareRow>();
-    return this.parseRecentShares(rows.results);
+    const results = await this.db.batch([
+      this.recentSharesStatement(author, limit, sinceDay),
+      this.tagFacetsStatement(author),
+    ]);
+    const rows = (results[0]?.results ?? []) as RecentShareRow[];
+    const allTags = ((results[1]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }));
+    return this.parseRecentShares(rows, allTags);
   }
 
   async homeWithErased(author: string, limit: number, sinceDay: string, erasedSlug: string) {
     const results = await this.db.batch([
       this.db.prepare("SELECT 1 AS found FROM shares WHERE slug = ? AND author = ?").bind(erasedSlug, author),
       this.recentSharesStatement(author, limit, sinceDay),
+      this.tagFacetsStatement(author),
     ]);
     const exists = (results[0]?.results?.length ?? 0) > 0;
-    const recent = this.parseRecentShares((results[1]?.results ?? []) as RecentShareRow[]);
+    const allTags = ((results[2]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }));
+    const recent = this.parseRecentShares((results[1]?.results ?? []) as RecentShareRow[], allTags);
     return [exists, recent] as const;
+  }
+
+  async uiSharesPage(author: string, q: UiSharesQuery): Promise<{
+    total: number;
+    publicTotal: number;
+    filteredTotal: number;
+    shares: UiShareItem[];
+    allTags: TagFacet[];
+  }> {
+    const clauses = ["d.author = ?", live("d.")];
+    const args: (string | number)[] = [author];
+    if (q.visibility === "public") clauses.push("d.public = 1");
+    else if (q.visibility === "private") clauses.push("d.public = 0 AND d.read_scope = 'private'");
+    else if (q.visibility === "restricted") clauses.push("d.public = 0 AND d.read_scope = 'restricted'");
+    else if (q.visibility === "gated") clauses.push("d.public = 0 AND d.read_scope IS NULL");
+    for (const [k, v] of q.tags) {
+      if (v === null) {
+        clauses.push("json_type(d.tags, ?) IS NOT NULL");
+        args.push(`$."${k}"`);
+      } else {
+        clauses.push("json_extract(d.tags, ?) = ?");
+        args.push(`$."${k}"`, v);
+      }
+    }
+    const trimmed = q.q.trim();
+    if (trimmed !== "") {
+      const escaped = `%${trimmed.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      clauses.push("(LOWER(d.title) LIKE ? ESCAPE '\\' OR LOWER(d.slug) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.name, '')) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM json_each(d.tags) j WHERE LOWER(j.key) LIKE ? ESCAPE '\\' OR LOWER(CAST(j.value AS TEXT)) LIKE ? ESCAPE '\\'))");
+      args.push(escaped, escaped, escaped, escaped, escaped);
+    }
+    const page = Math.max(1, Math.trunc(Number.isFinite(q.page) ? q.page : 1));
+    const w = clauses.join(" AND ");
+    const dir = q.sortDir === "asc" ? "ASC" : "DESC";
+    const orderBy = q.sortBy === "created_at" ? `d.created_at ${dir}, d.slug ASC`
+      : q.sortBy === "title" ? `LOWER(d.title) ${dir}, d.slug ASC`
+      : q.sortBy === "latest_version" ? `d.latest_version ${dir}, d.updated_at DESC, d.slug ASC`
+      : q.sortBy === "views_recent" ? `views_recent ${dir}, d.updated_at DESC, d.slug ASC`
+      : q.sortBy === "visibility" ? `CASE WHEN d.public = 1 THEN 3 WHEN d.read_scope IS NULL THEN 2 WHEN d.read_scope = 'restricted' THEN 1 ELSE 0 END ${dir}, d.updated_at DESC, d.slug ASC`
+      : `d.updated_at ${dir}, d.slug ASC`;
+
+    const results = await this.db.batch([
+      this.db.prepare(`SELECT
+          (SELECT COUNT(*) FROM shares WHERE author = ? AND ${live()}) AS total,
+          (SELECT COUNT(*) FROM shares WHERE author = ? AND ${live()} AND public = 1) AS public_total,
+          (SELECT COUNT(*) FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by WHERE ${w}) AS filtered_total`)
+        .bind(author, author, ...args),
+      this.db.prepare(`SELECT d.slug, d.title, d.public, d.read_scope, d.tags, d.latest_version,
+          d.created_at, d.updated_at, d.expires_at, t.name AS changed_by_name,
+          COALESCE((SELECT SUM(views) FROM share_views WHERE slug = d.slug), 0) AS views_total,
+          COALESCE((SELECT SUM(views) FROM share_views WHERE slug = d.slug AND day >= ?), 0) AS views_recent
+        FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
+        WHERE ${w}
+        ORDER BY ${orderBy}
+        LIMIT ? OFFSET ?`)
+        .bind(q.sinceDay, ...args, q.pageSize, (page - 1) * q.pageSize),
+      this.tagFacetsStatement(author),
+    ]);
+
+    const counts = (results[0]?.results?.[0] ?? { total: 0, public_total: 0, filtered_total: 0 }) as { total: number; public_total: number; filtered_total: number };
+    const rows = (results[1]?.results ?? []) as (ShareScope & {
+      slug: string; title: string; tags: string; latest_version: number; created_at: number; updated_at: number;
+      expires_at: number | null; changed_by_name: string | null; views_total: number; views_recent: number;
+    })[];
+    const allTags = ((results[2]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }));
+    return {
+      total: Number(counts.total ?? 0),
+      publicTotal: Number(counts.public_total ?? 0),
+      filteredTotal: Number(counts.filtered_total ?? 0),
+      shares: rows.map((r) => ({
+        slug: r.slug,
+        title: r.title,
+        public: r.public,
+        read_scope: r.read_scope,
+        tags: this.parseTags(r.tags),
+        latest_version: r.latest_version,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        expires_at: r.expires_at,
+        changed_by_name: r.changed_by_name,
+        views_recent: Number(r.views_recent ?? 0),
+        views_total: Number(r.views_total ?? 0),
+      })),
+      allTags,
+    };
   }
 
   async versions(author: string, slug: string) {

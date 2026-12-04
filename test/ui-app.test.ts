@@ -357,8 +357,10 @@ describe("Redesigned Author UI in a real headless browser", () => {
     expect(otherSession.status).toBe(200);
 
     await ab("find", "role", "button", "click", "--name", "Save settings");
-    await ab("wait", "--text", "Settings changed in another tab or session");
-    await ab("wait", "--text", "Load latest");
+    await ab("wait", "--fn", `Boolean(document.querySelector('.hg-settings-form .notice'))`);
+    const noticeText = await ab("get", "text", ".hg-settings-form .notice");
+    expect(noticeText).toContain("Settings changed in another tab or session");
+    expect(noticeText).toContain("Load latest");
 
     // Share must remain Private and removed recipient stays denied
     const afterConflict = (await call("GET", `/api/shares/${targetSlug}/settings`)).json as {

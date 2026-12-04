@@ -93,7 +93,7 @@ describe("headers of every page of a pt-BR Instance", () => {
     const pages: [string, Awaited<ReturnType<typeof get>>, boolean][] = [
       ["author home", await get("/", AUTHOR), true],
       ["viewer home", await get("/", VIEWER), false],
-      ["tokens", await get("/tokens", AUTHOR), false],
+      ["tokens", await get("/tokens", AUTHOR), true],
       ["viewer share", await get(`/s/${d.slug}`, VIEWER), false],
       ["not found", await get("/nada"), false],
       ["anon share", await get(`/s/${d.slug}`), false],

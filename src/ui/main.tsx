@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
+import { MetricsBoardApp } from "./components/MetricsBoardApp";
 import { ShareSettingsApp } from "./components/ShareSettingsApp";
 import { SharesBoardApp } from "./components/SharesBoardApp";
+import { TokensBoardApp } from "./components/TokensBoardApp";
 import type { BootPayload } from "./types";
 
 function readBootPayload(): BootPayload | null {
@@ -36,6 +38,30 @@ function mount() {
     createRoot(target).render(
       <QueryClientProvider client={queryClient}>
         <SharesBoardApp lang={boot.lang} initial={boot.initial} />
+      </QueryClientProvider>,
+    );
+    return;
+  }
+
+  if (boot.kind === "metrics") {
+    const target = document.getElementById("htmlgate-metrics-root");
+    if (!target) return;
+    target.dataset.uiMounted = "true";
+    createRoot(target).render(
+      <QueryClientProvider client={queryClient}>
+        <MetricsBoardApp lang={boot.lang} initial={boot.initial} />
+      </QueryClientProvider>,
+    );
+    return;
+  }
+
+  if (boot.kind === "tokens") {
+    const target = document.getElementById("htmlgate-tokens-root");
+    if (!target) return;
+    target.dataset.uiMounted = "true";
+    createRoot(target).render(
+      <QueryClientProvider client={queryClient}>
+        <TokensBoardApp lang={boot.lang} initial={boot.initial} />
       </QueryClientProvider>,
     );
     return;

@@ -40,7 +40,7 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
   test("rejects anonymous, Viewer, and Guest requests on /ui/api/* and never leaks recipient emails on list", async () => {
     const guestHeaders = { "cf-access-jwt-assertion": await accessJwt("secret-guest@example.test", { aud: "htmlgate-test-guests" }) };
     const guestAuthorHeaders = { "cf-access-jwt-assertion": await accessJwt(AUTHOR, { aud: "htmlgate-test-guests" }) };
-    for (const path of ["/ui/api/shares", `/ui/api/shares/${slugs[0]}/settings`]) {
+    for (const path of ["/ui/api/shares", "/ui/api/tokens", `/ui/api/shares/${slugs[0]}/settings`]) {
       expect((await fetch(base + path)).status, `anon ${path}`).toBe(404);
       expect((await fetch(base + path, await asPerson(VIEWER))).status, `viewer ${path}`).toBe(404);
       expect((await fetch(base + path, { headers: guestHeaders })).status, `guest ${path}`).toBe(404);
@@ -81,6 +81,37 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
     };
     expect(byVisibility.filteredTotal).toBe(1);
     expect(byVisibility.shares[0]?.slug).toBe(slugs[0]);
+
+    const byTotalViews = await fetch(`${base}/ui/api/shares?q=UI%20Board%20Item&sortBy=views_total&sortDir=desc`, await asPerson(AUTHOR));
+    expect(byTotalViews.status).toBe(200);
+
+    // /ui/api/tokens returns Author tokens with filtering/pagination and never leaks token hashes or plaintext
+    const tokRes = await fetch(`${base}/ui/api/tokens?page=1&pageSize=10&q=ui-api-test&status=active`, await asPerson(AUTHOR));
+    expect(tokRes.status).toBe(200);
+    expect(tokRes.headers.get("cache-control")).toBe("no-store");
+    const tokRaw = await tokRes.text();
+    expect(tokRaw).not.toContain("digest");
+    expect(tokRaw).not.toContain("hg_");
+    const tokJson = JSON.parse(tokRaw) as {
+      tokens: { id: string; name: string; revoked_at: number | null }[];
+      filteredTotal: number;
+      activeTotal: number;
+    };
+    expect(tokJson.filteredTotal).toBeGreaterThanOrEqual(1);
+    expect(tokJson.tokens.some((k) => k.name === "ui-api-test" && k.revoked_at === null)).toBe(true);
+
+    // POST /tokens (minted plaintext token response) stays strictly zero-script (default-src 'none')
+    const mintRes = await fetch(`${base}/tokens`, await asPerson(AUTHOR, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin" },
+      body: new URLSearchParams({ name: "zero-script-mint-check" }),
+    }));
+    expect(mintRes.status).toBe(200);
+    expect(mintRes.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(mintRes.headers.get("content-security-policy")).not.toContain("script-src");
+    const mintBody = await mintRes.text();
+    expect(mintBody).toContain('id="new-token"');
+    expect(mintBody).not.toContain("<script");
   });
 
   test("PATCH /ui/api/shares/:slug/settings enforces sameOrigin CSRF and revocation fence", async () => {
@@ -377,5 +408,117 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await ab("wait", "--fn", `!document.body.innerText.includes('Settings changed in another tab or session')`);
     await ab("wait", "--fn", `!document.body.innerText.includes('carol@example.test')`);
     expect(await ab("eval", `Boolean(document.querySelector('input[value="private"]')?.checked)`)).toBe("true");
+  }, 120_000);
+
+  test("Metrics page mounts TanStack Table + Query with pagination, tag filter, grouping, sorting, column resizing, and zero axe violations", async () => {
+    await ab("set", "viewport", "1280", "900");
+    await ab("set", "media", "light");
+    await ab("open", `${base}/metrics`);
+    await ab("wait", "--fn", `document.getElementById('htmlgate-metrics-root')?.dataset.uiMounted === 'true'`);
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length > 0`);
+
+    // Search narrows rows
+    await ab("find", "label", "Filter metrics", "fill", "Browser Table Share");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 12`);
+
+    // Click a row tag pill to filter by tag
+    await ab("click", ".hg-row-tag");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 6`);
+
+    // Clear filters via Reset button
+    await ab("find", "role", "button", "click", "--name", "Reset");
+    await ab("find", "label", "Filter metrics", "fill", "Browser Table Share");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 12`);
+
+    // Sort by All time views
+    await ab("find", "role", "button", "click", "--name", "All time");
+    await ab("wait", "--fn", `document.querySelector('th.hg-col-views_total')?.getAttribute('aria-sort') !== null`);
+
+    // Paginate with page size 10
+    await ab("click", ".hg-size-trigger");
+    await ab("find", "role", "option", "click", "--name", "10");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 10`);
+    await ab("find", "role", "button", "click", "--name", "Next");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 2`);
+    await ab("find", "role", "button", "click", "--name", "Previous");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 10`);
+
+    // Group by 30-day activity
+    await ab("click", 'button[aria-label="Group by"]');
+    await ab("find", "role", "option", "click", "--name", "30-day activity");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-group-row').length >= 1`);
+
+    // Column resizing via keyboard
+    const beforeWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-title').getBoundingClientRect().width)`));
+    await ab("focus", 'div[aria-label="Resize Share column"]');
+    await ab("press", "ArrowRight");
+    await ab("press", "ArrowRight");
+    const afterWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-title').getBoundingClientRect().width)`));
+    expect(afterWidth).toBeGreaterThan(beforeWidth);
+
+    // Zero axe WCAG 2.2 AA violations on desktop light/dark & 320px mobile
+    expect(await axeViolations(ab), "metrics desktop light").toEqual([]);
+    await ab("set", "media", "dark");
+    expect(await axeViolations(ab), "metrics desktop dark").toEqual([]);
+    await ab("set", "media", "light");
+    await ab("set", "viewport", "320", "640");
+    await ab("wait", "--fn", "document.getAnimations().length === 0");
+    expect(await axeViolations(ab), "metrics 320px").toEqual([]);
+    const overflow = await ab("eval", `JSON.stringify({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })`);
+    const parsedOverflow = JSON.parse(JSON.parse(overflow)) as { sw: number; iw: number };
+    expect(parsedOverflow.sw).toBeLessThanOrEqual(parsedOverflow.iw);
+  }, 120_000);
+
+  test("Tokens page mounts TanStack Table + Query with search, status filter, grouping, column resizing, revoke popover, and zero axe violations", async () => {
+    // Ensure a dedicated token we can search and revoke via the redesigned UI
+    await mintToken("ui-table-revoke-target");
+    await ab("set", "viewport", "1280", "900");
+    await ab("set", "media", "light");
+    await ab("open", `${base}/tokens`);
+    await ab("wait", "--fn", `document.getElementById('htmlgate-tokens-root')?.dataset.uiMounted === 'true'`);
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length > 0`);
+
+    // Search for the dedicated token
+    await ab("find", "label", "Filter tokens", "fill", "ui-table-revoke-target");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 1`);
+
+    // Column resizing via keyboard
+    const beforeWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-name').getBoundingClientRect().width)`));
+    await ab("focus", 'div[aria-label="Resize Token column"]');
+    await ab("press", "ArrowRight");
+    await ab("press", "ArrowRight");
+    const afterWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-name').getBoundingClientRect().width)`));
+    expect(afterWidth).toBeGreaterThan(beforeWidth);
+
+    // Revoke via accessible Popover form (submits hardened POST /tokens/:id/revoke -> 303 /tokens)
+    await ab("find", "role", "button", "click", "--name", "Revoke ui-table-revoke-target");
+    await ab("wait", "--text", "Revoke this token?");
+    await ab("find", "role", "button", "click", "--name", "Confirm revoke");
+    await ab("wait", "--fn", `document.getElementById('htmlgate-tokens-root')?.dataset.uiMounted === 'true' && !document.body.innerText.includes('Revoke this token?') && document.querySelectorAll('.hg-data-row.is-revoked').length >= 1`);
+
+    // Filter by Revoked status and group by Status
+    await ab("wait", "--load", "networkidle");
+    await ab("click", 'button[aria-label="Status"]');
+    await ab("wait", "--fn", `document.querySelector('button[aria-label="Status"]')?.getAttribute('aria-expanded') === 'true'`);
+    await ab("find", "role", "option", "click", "--name", "Revoked");
+    await ab("find", "label", "Filter tokens", "fill", "ui-table-revoke-target");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row.is-revoked').length === 1`);
+
+    await ab("find", "role", "button", "click", "--name", "Reset");
+    await ab("click", 'button[aria-label="Group by"]');
+    await ab("find", "role", "option", "click", "--name", "Status");
+    await ab("wait", "--fn", `document.querySelectorAll('.hg-group-row').length >= 1`);
+
+    // Zero axe WCAG 2.2 AA violations on desktop light/dark & 320px mobile
+    expect(await axeViolations(ab), "tokens desktop light").toEqual([]);
+    await ab("set", "media", "dark");
+    expect(await axeViolations(ab), "tokens desktop dark").toEqual([]);
+    await ab("set", "media", "light");
+    await ab("set", "viewport", "320", "640");
+    await ab("wait", "--fn", "document.getAnimations().length === 0");
+    expect(await axeViolations(ab), "tokens 320px").toEqual([]);
+    const overflow = await ab("eval", `JSON.stringify({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })`);
+    const parsedOverflow = JSON.parse(JSON.parse(overflow)) as { sw: number; iw: number };
+    expect(parsedOverflow.sw).toBeLessThanOrEqual(parsedOverflow.iw);
   }, 120_000);
 });

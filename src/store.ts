@@ -74,7 +74,7 @@ export interface UiShareItem extends ShareScope {
   views_total: number;
 }
 
-export type UiShareSortBy = "updated_at" | "created_at" | "title" | "latest_version" | "views_recent" | "visibility";
+export type UiShareSortBy = "updated_at" | "created_at" | "title" | "latest_version" | "views_recent" | "views_total" | "visibility";
 
 export interface UiSharesQuery {
   page: number;
@@ -85,6 +85,25 @@ export interface UiSharesQuery {
   sortBy: UiShareSortBy;
   sortDir: "asc" | "desc";
   sinceDay: string;
+}
+
+export interface UiTokenItem {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
+
+export type UiTokenSortBy = "created_at" | "last_used_at" | "name" | "status";
+
+export interface UiTokensQuery {
+  page: number;
+  pageSize: number;
+  q: string;
+  status: "all" | "active" | "revoked";
+  sortBy: UiTokenSortBy;
+  sortDir: "asc" | "desc";
 }
 
 type SettingsAuthority = { kind: "token"; id: string } | { kind: "author"; issuedAt: number };
@@ -860,6 +879,7 @@ export class Store {
       : q.sortBy === "title" ? `LOWER(d.title) ${dir}, d.slug ASC`
       : q.sortBy === "latest_version" ? `d.latest_version ${dir}, d.updated_at DESC, d.slug ASC`
       : q.sortBy === "views_recent" ? `views_recent ${dir}, d.updated_at DESC, d.slug ASC`
+      : q.sortBy === "views_total" ? `views_total ${dir}, views_recent DESC, d.updated_at DESC, d.slug ASC`
       : q.sortBy === "visibility" ? `CASE WHEN d.public = 1 THEN 3 WHEN d.read_scope IS NULL THEN 2 WHEN d.read_scope = 'restricted' THEN 1 ELSE 0 END ${dir}, d.updated_at DESC, d.slug ASC`
       : `d.updated_at ${dir}, d.slug ASC`;
 
@@ -906,6 +926,65 @@ export class Store {
         views_total: Number(r.views_total ?? 0),
       })),
       allTags,
+    };
+  }
+
+  async uiTokensPage(author: string, q: UiTokensQuery): Promise<{
+    total: number;
+    activeTotal: number;
+    revokedTotal: number;
+    filteredTotal: number;
+    tokens: UiTokenItem[];
+  }> {
+    const clauses = ["author = ?"];
+    const args: (string | number)[] = [author];
+    if (q.status === "active") clauses.push("revoked_at IS NULL");
+    else if (q.status === "revoked") clauses.push("revoked_at IS NOT NULL");
+    const trimmed = q.q.trim();
+    if (trimmed !== "") {
+      const escaped = `%${trimmed.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      clauses.push("(LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(id) LIKE ? ESCAPE '\\')");
+      args.push(escaped, escaped);
+    }
+    const page = Math.max(1, Math.trunc(Number.isFinite(q.page) ? q.page : 1));
+    const w = clauses.join(" AND ");
+    const dir = q.sortDir === "asc" ? "ASC" : "DESC";
+    const orderBy = q.sortBy === "name" ? `LOWER(name) ${dir}, id ASC`
+      : q.sortBy === "last_used_at" ? `COALESCE(last_used_at, 0) ${dir}, created_at DESC, id ASC`
+      : q.sortBy === "status" ? `CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END ${dir}, created_at DESC, id ASC`
+      : `created_at ${dir}, id ASC`;
+
+    const results = await this.db.batch([
+      this.db.prepare(`SELECT
+          (SELECT COUNT(*) FROM tokens WHERE author = ?) AS total,
+          (SELECT COUNT(*) FROM tokens WHERE author = ? AND revoked_at IS NULL) AS active_total,
+          (SELECT COUNT(*) FROM tokens WHERE author = ? AND revoked_at IS NOT NULL) AS revoked_total,
+          (SELECT COUNT(*) FROM tokens WHERE ${w}) AS filtered_total`)
+        .bind(author, author, author, ...args),
+      this.db.prepare(`SELECT id, name, created_at, last_used_at, revoked_at
+        FROM tokens
+        WHERE ${w}
+        ORDER BY ${orderBy}
+        LIMIT ? OFFSET ?`)
+        .bind(...args, q.pageSize, (page - 1) * q.pageSize),
+    ]);
+
+    const counts = (results[0]?.results?.[0] ?? { total: 0, active_total: 0, revoked_total: 0, filtered_total: 0 }) as {
+      total: number; active_total: number; revoked_total: number; filtered_total: number;
+    };
+    const rows = (results[1]?.results ?? []) as UiTokenItem[];
+    return {
+      total: Number(counts.total ?? 0),
+      activeTotal: Number(counts.active_total ?? 0),
+      revokedTotal: Number(counts.revoked_total ?? 0),
+      filteredTotal: Number(counts.filtered_total ?? 0),
+      tokens: rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        created_at: r.created_at,
+        last_used_at: r.last_used_at,
+        revoked_at: r.revoked_at,
+      })),
     };
   }
 

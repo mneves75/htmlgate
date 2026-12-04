@@ -1,5 +1,5 @@
 import type { ShareVisibility } from "../share-visibility";
-import type { UiShareSettingsData, UiSharesResponse } from "./types";
+import type { UiShareSettingsData, UiSharesResponse, UiTokensResponse } from "./types";
 
 export class UiApiError extends Error {
   constructor(
@@ -68,6 +68,33 @@ export async function fetchUiShares(params: SharesFetchParams): Promise<UiShares
     signal: AbortSignal.timeout(15_000),
   });
   return readJsonResponse<UiSharesResponse>(res);
+}
+
+export interface TokensFetchParams {
+  page: number;
+  pageSize: number;
+  q: string;
+  status: "all" | "active" | "revoked";
+  sortBy: string;
+  sortDir: "asc" | "desc";
+}
+
+export async function fetchUiTokens(params: TokensFetchParams): Promise<UiTokensResponse> {
+  const qs = new URLSearchParams();
+  qs.set("page", String(params.page));
+  qs.set("pageSize", String(params.pageSize));
+  if (params.q.trim()) qs.set("q", params.q.trim().slice(0, 200));
+  if (params.status !== "all") qs.set("status", params.status);
+  qs.set("sortBy", params.sortBy);
+  qs.set("sortDir", params.sortDir);
+
+  const res = await fetch(`/ui/api/tokens?${qs.toString()}`, {
+    method: "GET",
+    headers: { accept: "application/json" },
+    redirect: "manual",
+    signal: AbortSignal.timeout(15_000),
+  });
+  return readJsonResponse<UiTokensResponse>(res);
 }
 
 export async function fetchUiShareSettings(slug: string): Promise<UiShareSettingsData> {

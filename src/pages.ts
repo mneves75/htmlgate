@@ -580,8 +580,8 @@ p.ver { margin: 0; color: var(--muted); font-family: var(--mono); font-size: .75
 
 const HOME_VIEWER_CSS = minifyCss(BASE_CSS + CHROME_CSS);
 const HOME_AUTHOR_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + QUIET_BUTTON_CSS + DANGER_BUTTON_CSS + PANEL_CSS + FORM_CSS + STATE_CSS + TIME_CSS + ROWS_CSS + HOME_CSS);
-const METRICS_PAGE_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + QUIET_BUTTON_CSS + PANEL_CSS + ROWS_CSS + METRICS_CSS);
-const TOKENS_PAGE_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + DANGER_BUTTON_CSS + PANEL_CSS + FORM_CSS + CONFIRM_CSS + TIME_CSS + TOKENS_CSS);
+const METRICS_PAGE_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + QUIET_BUTTON_CSS + PANEL_CSS + STATE_CSS + TIME_CSS + ROWS_CSS + METRICS_CSS);
+const TOKENS_PAGE_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + DANGER_BUTTON_CSS + PANEL_CSS + FORM_CSS + CONFIRM_CSS + STATE_CSS + TIME_CSS + TOKENS_CSS);
 const VIEWER_PAGE_CSS = minifyCss(BASE_CSS + STATE_CSS + TIME_CSS + VIEWER_CSS);
 const VIEWER_ERASE_CSS = minifyCss(BASE_CSS + STATE_CSS + TIME_CSS + BUTTON_CSS + DANGER_BUTTON_CSS + CONFIRM_CSS + VIEWER_CSS + VIEWER_CONFIRM_CSS);
 const NOT_FOUND_CSS = minifyCss(BASE_CSS + BUTTON_CSS + LOST_CSS);
@@ -740,7 +740,12 @@ export interface ShareViews {
   recent: number;
 }
 
-export function metricsPage(v: Visitor, shares: HomeList["shares"], views: Map<string, ShareViews>): Promise<PageResult> {
+export function metricsPage(
+  v: Visitor,
+  shares: HomeList["shares"],
+  views: Map<string, ShareViews>,
+  meta?: { total?: number; publicTotal?: number; allTags?: TagFacet[]; interactive?: boolean },
+): Promise<PageResult> {
   const t = STRINGS[v.lang];
   const rows = shares.map((d) => {
     const seen = views.get(d.slug);
@@ -753,6 +758,43 @@ export function metricsPage(v: Visitor, shares: HomeList["shares"], views: Map<s
 <span class="m-open"><a class="button quiet" href="/s/${d.slug}">${t.metricsOpen}${ARROW}</a></span>
 </li>`;
   }).join("\n");
+  const useApp = Boolean(meta?.interactive) && v.isAuthor && shares.length > 0;
+  const total = meta?.total ?? shares.length;
+  const publicTotal = meta?.publicTotal ?? shares.filter((d) => d.public === 1).length;
+  const bootScript = useApp
+    ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
+        kind: "metrics",
+        lang: v.lang,
+        origin: v.origin,
+        version: VERSION,
+        releaseDate: RELEASE_DATE,
+        initial: {
+          shares: shares.slice(0, HOME_SHARES).map((d) => ({
+            slug: d.slug,
+            title: d.title,
+            visibility: shareVisibility(d),
+            public: d.public === 1,
+            tags: d.tags ?? {},
+            latest_version: d.latest_version,
+            created_at: d.created_at ?? d.updated_at,
+            updated_at: d.updated_at,
+            ...(d.expires_at != null ? { expires_at: d.expires_at } : {}),
+            ...(d.changed_by_name !== null ? { changed_by_name: d.changed_by_name } : {}),
+            views_recent: views.get(d.slug)?.recent ?? 0,
+            views_total: views.get(d.slug)?.total ?? 0,
+          })),
+          total,
+          publicTotal,
+          filteredTotal: total,
+          allTags: meta?.allTags ?? [],
+          pagination: {
+            page: 1,
+            pageSize: HOME_SHARES,
+            totalPages: Math.max(1, Math.ceil(total / HOME_SHARES)),
+          },
+        },
+      })}</script>`
+    : "";
   return layout(v.lang, `${t.metricsTitle} · htmlgate`, `${skip(v.lang)}
 ${header(v, "metrics")}
 <main id="main" class="page">
@@ -761,17 +803,19 @@ ${header(v, "metrics")}
 <p class="lead">${t.metricsLead}</p>
 </div>
 ${rows
-    ? `<div class="metrics">
+    ? `<div id="htmlgate-metrics-root">
+<div class="metrics">
 <div class="metrics-head" aria-hidden="true"><span>${t.metricsShare}</span><span class="m-views">${t.metricsViews}</span><span class="m-total">${t.metricsTotal}</span><span></span></div>
 <ol class="rows">
 ${rows}
 </ol>
+</div>
 </div>`
     : `<section class="panel quiet"><div class="empty">
 <h2>${t.metricsEmpty}</h2>
 <p>${t.metricsEmptyLead}</p>
-</div></section>`}
-</main>`, { css: METRICS_PAGE_CSS });
+</div></section>`}${bootScript}
+</main>`, { css: METRICS_PAGE_CSS, app: useApp });
 }
 
 const SETTINGS = {
@@ -998,8 +1042,40 @@ export function tokensPage(
   tokens: { id: string; name: string; created_at: number; last_used_at: number | null; revoked_at: number | null }[],
   created?: { name: string; token: string },
   error?: TokenError,
+  interactive = false,
 ): Promise<PageResult> {
   const t = STRINGS[v.lang];
+  // Never load scripts on responses that display a newly minted plaintext token or a security error.
+  const useApp = interactive && v.isAuthor && tokens.length > 0 && !created && !error;
+  const activeTotal = tokens.filter((k) => k.revoked_at === null).length;
+  const revokedTotal = tokens.length - activeTotal;
+  const bootScript = useApp
+    ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
+        kind: "tokens",
+        lang: v.lang,
+        origin: v.origin,
+        version: VERSION,
+        releaseDate: RELEASE_DATE,
+        initial: {
+          tokens: tokens.slice(0, HOME_SHARES).map((k) => ({
+            id: k.id,
+            name: k.name,
+            created_at: k.created_at,
+            last_used_at: k.last_used_at,
+            revoked_at: k.revoked_at,
+          })),
+          total: tokens.length,
+          activeTotal,
+          revokedTotal,
+          filteredTotal: tokens.length,
+          pagination: {
+            page: 1,
+            pageSize: HOME_SHARES,
+            totalPages: Math.max(1, Math.ceil(tokens.length / HOME_SHARES)),
+          },
+        },
+      })}</script>`
+    : "";
   const items = tokens.map((k) => {
     const name = escapeHtml(k.name);
     const live = k.revoked_at === null;
@@ -1045,13 +1121,15 @@ ${created ? `<div class="pass reveal" role="status">
 <section class="list" aria-labelledby="yours">
 <h2 id="yours">${t.yours}</h2>
 ${items
-    ? `<div class="list-head" aria-hidden="true"><span>${t.name}</span><span>${t.createdLabel}</span><span>${t.lastUsed}</span><span>${t.state}</span><span></span></div>
+    ? `<div id="htmlgate-tokens-root">
+<div class="list-head" aria-hidden="true"><span>${t.name}</span><span>${t.createdLabel}</span><span>${t.lastUsed}</span><span>${t.state}</span><span></span></div>
 <ul class="tokens">
 ${items}
-</ul>`
+</ul>
+</div>`
     : `<p class="empty">${t.noTokens}</p>`}
-</section>
-</main>`, { css: TOKENS_PAGE_CSS });
+</section>${bootScript}
+</main>`, { css: TOKENS_PAGE_CSS, app: useApp });
 }
 
 export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; updated_at: number; expires_at: number | null } & ShareScope, prefix: "s" | "p", shown: number,

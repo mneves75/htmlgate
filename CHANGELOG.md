@@ -2,6 +2,14 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] - 2026-12-04
+
+### Added
+
+- **Redesigned Metrics (`/metrics`) and Tokens (`/tokens`) boards (`src/ui/components/MetricsBoardApp.tsx`, `src/ui/components/TokensBoardApp.tsx`, `src/ui-api.ts`, `src/store.ts`, `src/pages.ts`):** brought full `@tanstack/react-table` v9 + `@tanstack/react-query` v5 + `@ui-sdk/react` parity to both Author management screens, including pagination (10/25/50/100), live search, access/status filters, multi-select tag filters & clickable row tag pills on Metrics, collapsible grouping (Access, Primary tag, 30-day activity on Metrics; Status on Tokens), sorting (adding `views_total` to `Store.uiSharesPage`), column visibility toggles, pointer/keyboard column resizing, and an accessible `@ui-sdk/react/popover` revoke confirmation submitting the hardened `POST /tokens/:id/revoke` route.
+- **Single-wave Tokens UI API (`GET /ui/api/tokens`, `Store.uiTokensPage`):** added Author-only paginated/filtered token listing in 1 D1 wave (`docs/perf/budgets.json`), excluding token `digest` and plaintext secrets.
+- **Zero-script guard on minted tokens (`src/pages.ts`, `scripts/mutate.mjs`):** `GET /metrics` and `GET /tokens` opt in explicitly to the Author UI bundle only when items exist, while `POST /tokens` (newly minted plaintext `hg_...` token or security errors) remains strictly zero-script (`default-src 'none'`), enforced by a new mutation control (317 unique anchors).
+
 ## [0.5.0] - 2026-12-04
 
 ### Added

@@ -21,6 +21,8 @@
 }
 
 #htmlgate-shares-root,
+#htmlgate-metrics-root,
+#htmlgate-tokens-root,
 #htmlgate-settings-root {
   min-width: 0;
   max-width: 100%;
@@ -405,12 +407,46 @@
   font-size: 0.75rem;
 }
 
+.hg-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Departure Board TanStack Table */
 .hg-table-wrap {
+  background: var(--board);
+  color: var(--board-ink);
+  border: 1px solid var(--board-edge);
+  border-radius: var(--radius);
   overflow-x: auto;
   max-inline-size: 100%;
   min-width: 0;
   container-type: inline-size;
+}
+
+.hg-empty-board {
+  background: var(--board);
+  color: var(--board-ink);
+  border: 1px solid var(--board-edge);
+  border-radius: var(--radius);
+  padding: 2rem 1.25rem;
+}
+
+.hg-empty-board .empty {
+  display: grid;
+  gap: 0.65rem;
+  justify-items: start;
+}
+
+.hg-empty-board p {
+  color: var(--board-dim);
 }
 
 .hg-table {
@@ -722,7 +758,7 @@
     padding: 0;
   }
 
-  .hg-data-row td[data-label]:not(.hg-col-visibility):not(.hg-col-title)::before {
+  .hg-data-row td[data-label]:not(.hg-col-visibility):not(.hg-col-title):not(.hg-col-name):not(.hg-col-status)::before {
     content: attr(data-label) " ";
     font-size: 0.75rem;
     font-weight: 700;
@@ -1114,6 +1150,82 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+}
+
+.hg-zero {
+  color: var(--board-dim);
+}
+
+.hg-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+}
+
+.hg-token-name {
+  font-weight: 650;
+  color: var(--board-ink);
+  word-break: break-word;
+}
+
+.hg-token-name.is-revoked {
+  color: var(--board-dim);
+  text-decoration: line-through;
+}
+
+.hg-token-revoked-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.hg-token-revoked-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--cell);
+  color: var(--board-ink);
+  border: 1px solid var(--board-rule);
+}
+
+.hg-btn-danger-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid color-mix(in oklab, var(--board-danger) 55%, var(--board-rule));
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--board-danger);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.hg-btn-danger-ghost:hover {
+  background: color-mix(in oklab, var(--board-danger) 16%, transparent);
+}
+
+.hg-revoke-popover {
+  max-width: min(20rem, calc(100vw - 2rem));
+  padding: 0.85rem 0.95rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.hg-revoke-form {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 0.2rem;
 }
 
 @media (forced-colors: active) {

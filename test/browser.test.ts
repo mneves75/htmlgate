@@ -99,37 +99,37 @@ describe("accessibility of every page, in light and dark", () => {
     // One navigation to the Share, so the metrics table has a row to audit rather than its empty state.
     await abIn(AUDIT, "open", `${base}/s/${d.slug}`);
     await settle(AUDIT);
-    // The report's numbers have to be readable in a real browser: visible text, inside the card, and no dark flap
-    // cells on the light ground (the first version of this page passed its HTML test and still showed empty cells).
+    // The report's numbers have to be readable in a real browser: visible text, inside the board, and no hidden
+    // count cells (the first version of this page passed its HTML test and still showed empty cells).
     await abIn(AUDIT, "open", `${base}/metrics`);
+    await abIn(AUDIT, "wait", ".hg-data-row .hg-col-views_recent .hg-views-num");
     await settle(AUDIT);
     // `eval` answers with the printed value, so a JSON string comes back quoted once more.
     const printed: unknown = JSON.parse(await abIn(AUDIT, "eval", `JSON.stringify((() => {
-      const card = document.querySelector(".metrics").getBoundingClientRect();
-      const cell = document.querySelector(".metrics-row .m-views");
+      const table = document.querySelector(".hg-table").getBoundingClientRect();
+      const cell = document.querySelector(".hg-data-row .hg-col-views_recent");
       const box = cell.getBoundingClientRect();
-      // The number itself, not the cell: the lbl span holds "30 days", whose digits would satisfy a looser check.
-      const number = cell.querySelector(":scope > span:not(.lbl)");
-      const total = document.querySelector(".metrics-row .m-total");
+      const number = cell.querySelector(".hg-views-num");
+      const total = document.querySelector(".hg-data-row .hg-col-views_total .hg-views-num");
       return {
-        flaps: document.querySelectorAll(".metrics-row .flap").length,
         number: number ? number.textContent.trim() : "",
-        numberVisible: number ? number.getBoundingClientRect().width > 0 : false,
-        totalVisible: total ? total.getBoundingClientRect().width > 0 : false,
+        numberVisible: number ? number.getBoundingClientRect().width > 0 && number.checkVisibility({ visibilityProperty: true }) : false,
+        total: total ? total.textContent.trim() : "",
+        totalVisible: total ? total.getBoundingClientRect().width > 0 && total.checkVisibility({ visibilityProperty: true }) : false,
         width: Math.round(box.width),
-        inside: box.right <= card.right + 1 && box.left >= card.left - 1,
-        rows: document.querySelectorAll(".metrics-row").length,
+        inside: box.right <= table.right + 1 && box.left >= table.left - 1,
+        rows: document.querySelectorAll(".hg-data-row").length,
       };
     })())`));
     const layout = (typeof printed === "string" ? JSON.parse(printed) : printed) as {
-      flaps: number; number: string; numberVisible: boolean; totalVisible: boolean; width: number; inside: boolean; rows: number;
+      number: string; numberVisible: boolean; total: string; totalVisible: boolean; width: number; inside: boolean; rows: number;
     };
-    expect(layout.flaps, "no board flaps on the report").toBe(0);
     expect(layout.rows).toBeGreaterThan(0);
     expect(layout.width).toBeGreaterThan(0);
-    expect(layout.inside, "the count stays inside the card").toBe(true);
+    expect(layout.inside, "the count stays inside the table").toBe(true);
     expect(layout.number, "the count cell holds the number itself").toMatch(/^\d+$/);
     expect(layout.numberVisible, "the number is rendered, not hidden").toBe(true);
+    expect(layout.total, "the all-time cell holds the number itself").toMatch(/^\d+$/);
     expect(layout.totalVisible, "the all-time count is rendered too").toBe(true);
     for (const [label, path] of [["home", "/"], ["tokens", "/tokens"], ["metrics", "/metrics"], ["viewer", `/s/${d.slug}`]]) {
       await abIn(AUDIT, "open", `${base}${path}`);
@@ -155,13 +155,18 @@ describe("accessibility of every page, in light and dark", () => {
       expect(await violations(), `${label} at 390 px`).toEqual([]);
       expect(await abIn(AUDIT, "eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${label} scrolls sideways`).toBe("true");
       if (path === "/metrics") {
-        expect(await abIn(AUDIT, "eval", `Array.from(document.querySelectorAll('.metrics-row')).every(row => {
-          const label = row.querySelector('.m-total > .lbl');
-          const number = row.querySelector('.m-total > span:not(.lbl)');
-          return label?.textContent.trim() === 'All time' &&
-            getComputedStyle(label).clipPath === 'none' && label.checkVisibility({ visibilityProperty: true }) &&
-            /^\\d+$/.test(number?.textContent.trim() ?? '') && number.checkVisibility({ visibilityProperty: true });
-        }) && document.querySelector('.metrics-row') !== null`), "each phone metrics row shows a labeled all-time count").toBe("true");
+        await abIn(AUDIT, "wait", ".hg-data-row .hg-col-views_total .hg-views-num");
+        expect(await abIn(AUDIT, "eval", `(() => {
+          const header = document.querySelector('.hg-th.hg-col-views_total');
+          const rows = Array.from(document.querySelectorAll('.hg-data-row'));
+          return rows.length > 0 && header !== null && header.textContent.trim().includes('All time') &&
+            rows.every(row => {
+              const cell = row.querySelector('.hg-col-views_total');
+              const number = cell?.querySelector('.hg-views-num');
+              return cell?.getAttribute('data-label') === 'All time' &&
+                /^\\d+$/.test(number?.textContent.trim() ?? '') && number.checkVisibility({ visibilityProperty: true });
+            });
+        })()`), "each phone metrics row shows a labeled all-time count").toBe("true");
       }
     }
     await abIn(AUDIT, "find", "role", "link", "click", "--name", "Public link");
@@ -222,8 +227,8 @@ describe("the token page in a real browser", () => {
     await ab("click", 'details[data-token-name="browser revoke"] summary');
     await ab("wait", "--text", "stop working on their next request");
     await ab("find", "role", "button", "click", "--name", "Revoke browser revoke");
-    // Other tests revoke the same Author's tokens, so "Revoked" alone may already be on the page: wait for this row.
-    await ab("wait", "--fn", `!document.querySelector('details[data-token-name="browser revoke"]') && [...document.querySelectorAll('li.token.revoked .t-name')].some((e) => e.textContent.startsWith('browser revoke'))`);
+    // After POST /tokens/:id/revoke redirects to GET /tokens, the interactive tokens board renders the revoked row.
+    await ab("wait", "--fn", `!document.querySelector('button[aria-label="Revoke browser revoke"]') && [...document.querySelectorAll('.hg-data-row.is-revoked .hg-token-name')].some((e) => e.textContent.trim() === 'browser revoke')`);
     expect((await api(token)("GET", "/api/shares")).status).toBe(401);
   });
 

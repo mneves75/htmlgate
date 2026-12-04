@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bodiesBucket, cf, checkOwnership, checkSameAccount, findDatabase, generatedConfig, isDefaultBucketJurisdiction, listApplications, listWorkers, putTicketKey, readInstance, wranglerWho } from "./setup.mjs";
+import { bodiesBucket, cf, checkOwnership, checkSameAccount, findDatabase, findGuestApp, generatedConfig, isDefaultBucketJurisdiction, listApplications, listWorkers, putTicketKey, readInstance, wranglerWho } from "./setup.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
@@ -82,8 +82,14 @@ export function revokeAll({ checkAccount, revokeSessions, revokeTokens, rotateTi
 
 function revocationTarget(inst, accountId) {
   const db = findDatabase(inst);
-  const { worker, app } = checkOwnership(inst, db, listWorkers(cf), listApplications(), { requireAppAudience: true });
+  const apps = listApplications();
+  const guest = findGuestApp(inst, apps);
+  if (inst.guestAccess && (typeof guest?.aud !== "string" || !guest.aud.trim())) {
+    throw new Error("Could not establish ownership of the Guest Access application.");
+  }
+  const { worker, app } = checkOwnership(inst, db, listWorkers(cf), apps, { requireAppAudience: true, guestAudience: guest?.aud });
   if (!worker || !app) throw new Error("Could not establish ownership of a deployed Instance and its Access application.");
+  if (guest && (guest.aud === app.aud || guest.id === app.id)) throw new Error("Guest Access must use a distinct Access application.");
 
   const generated = JSON.parse(readFileSync(generatedConfig(inst), "utf8").replace(/^\/\/[^\n]*\n/, ""));
   const database = generated?.d1_databases;
@@ -91,10 +97,11 @@ function revocationTarget(inst, accountId) {
   if (generated?.name !== worker.name || (Object.hasOwn(generated, "account_id") && generated.account_id !== accountId)
     || !Array.isArray(database) || database.length !== 1 || database[0]?.binding !== "DB" || database[0].database_id !== db.uuid || database[0].database_name !== db.name
     || !Array.isArray(buckets) || buckets.length !== 1 || buckets[0]?.binding !== "BODIES" || buckets[0].bucket_name !== bodiesBucket(inst) || !isDefaultBucketJurisdiction(buckets[0].jurisdiction)
+    || generated.vars?.ACCESS_GUEST_AUD !== guest?.aud
     || generated.vars?.ACCESS_AUD !== app.aud || (Object.hasOwn(generated.vars, "HTMLGATE_INSTANCE") && generated.vars.HTMLGATE_INSTANCE !== inst.name)) {
     throw new Error("The generated configuration does not match the verified Instance target. Check the config and run setup before retrying.");
   }
-  return { appId: app.id, config: { account_id: accountId, name: worker.name, d1_databases: [{ binding: "DB", database_name: db.name, database_id: db.uuid }] } };
+  return { appIds: guest ? [app.id, guest.id] : [app.id], config: { account_id: accountId, name: worker.name, d1_databases: [{ binding: "DB", database_name: db.name, database_id: db.uuid }] } };
 }
 
 function activeDeployment(inst) {
@@ -106,11 +113,10 @@ function activeDeployment(inst) {
   return { versions, trigger: deployment.annotations?.["workers/triggered_by"] };
 }
 
-function revokeSessions(appId) {
+function revokeSession(appId) {
   const result = cf("zero-trust", "access", "applications", "revoke-tokens", appId, "--force");
   // cf prints the result of Cloudflare's successful response, an empty object.
   if (!result || typeof result !== "object" || Array.isArray(result) || Object.keys(result).length !== 0) throw new Error("cf did not confirm the session revocation");
-  return "revoked; everyone signs in again";
 }
 
 function main() {
@@ -141,13 +147,13 @@ function main() {
       console.log(`Token ${arg} was already revoked.`);
     } else throw new Error(`No token ${arg} exists.`);
   } else if (cmd === "revoke-all") {
-    let directory, targetConfig, appId;
+    let directory, targetConfig, appIds;
     try {
       revokeAll({
         checkAccount: () => {
           const accountId = checkSameAccount(wranglerWho(), cf("auth", "whoami"), process.env);
           const target = revocationTarget(inst, accountId);
-          appId = target.appId;
+          appIds = target.appIds;
           directory = mkdtempSync(join(dirname(generatedConfig(inst)), ".revoke-"));
           targetConfig = join(directory, "wrangler.json");
           writeFileSync(targetConfig, JSON.stringify(target.config), { mode: 0o600 });
@@ -176,7 +182,10 @@ function main() {
           }
           return "replaced; open tickets end as the new version propagates, unless another deployment or a rollback brings back an older version";
         },
-        revokeSessions: () => revokeSessions(appId),
+        revokeSessions: () => {
+          for (const id of appIds) revokeSession(id);
+          return "revoked; everyone signs in again";
+        },
       }, { local: flags.local, config: flags.config, persistTo: flags.persistTo, say: (line) => console.log(line) });
     } finally {
       if (directory) rmSync(directory, { recursive: true, force: true });

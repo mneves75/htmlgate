@@ -40,7 +40,9 @@ describe("the htmlgate CLI against an Instance", () => {
     expect((await call("GET", `/api/shares/${slug}`)).json).toMatchObject({ title: "Renamed", latest_version: 2 });
 
     expect((await cli("url", slug)).out).toMatchObject({ url: `${base}/s/${slug}`, slug });
-    expect(JSON.stringify((await cli("list", "--metadata", "pr=42")).out)).toContain(slug);
+    expect((await cli("settings", slug, "--visibility", "private")).code).toBe(0);
+    expect((await cli("list", "--gated", "--metadata", "pr=42")).out)
+      .toEqual([expect.objectContaining({ slug, public: false, visibility: "private" })]);
 
     const ups = await cli("publish", "page.html", "--title", "CLI page", "--upsert", "--metadata", "pr=42");
     expect(ups.code, ups.stderr).toBe(0);

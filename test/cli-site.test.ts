@@ -30,12 +30,29 @@ async function refusal(path: string): Promise<CliError> {
 describe("publishing a folder", () => {
   test("zips its files, leaving out dotfiles and __MACOSX, and accepts a trailing slash on the folder path", async () => {
     const dir = folder("site", {
-      "index.html": "<!doctype html><title>t</title>", "css/a.css": "p{}", ".env": "SECRET=1", ".git/config": "x", "img/.DS_Store": "x", "__MACOSX/._index.html": "junk",
+      "index.html": "<!doctype html><title>t</title>", "css/a.css": "p{}", "css-reset.css": "body{}", ".fixture-note": "local note", ".env": "SECRET=1", ".git/config": "x", "img/.DS_Store": "x", "__MACOSX/._index.html": "junk",
     });
     const { content } = await loadPublishable(dir + "/");
     expect(content.kind).toBe("site");
     const site = await readSite((content as { zip: Uint8Array }).zip);
-    expect(site.map((e) => e.path).sort()).toEqual(["css/a.css", "index.html"]);
+    expect(site.map((e) => e.path)).toEqual(["css/a.css", "css-reset.css", "index.html"]);
+  });
+
+  test("applies one scan budget across folders, including ignored and empty entries", async () => {
+    const dir = folder("scan-limit", { "index.html": "x", "assets/a.txt": "a" });
+    for (let n = 0; n < 4093; n++) mkdirSync(join(dir, "assets", ".entry-" + n));
+    expect((await loadPublishable(dir)).content.kind).toBe("site");
+    mkdirSync(join(dir, "empty"));
+    expect((await refusal(dir)).code).toBe("file_too_large");
+  });
+
+  test("applies the 512-byte relative path limit to empty directories", async () => {
+    const dir = folder("path-limit", { "index.html": "x" });
+    const prefix = join("a".repeat(200), "b".repeat(200));
+    mkdirSync(join(dir, prefix, "é".repeat(55)), { recursive: true });
+    expect((await loadPublishable(dir)).content.kind).toBe("site");
+    mkdirSync(join(dir, prefix, "é".repeat(55) + "x"));
+    expect((await refusal(dir)).code).toBe("site_invalid");
   });
 
   test("refuses a symbolic link anywhere inside it", async () => {

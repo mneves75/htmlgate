@@ -24,12 +24,21 @@ const MAX_JWT_BYTES = 8192;
 type Person = { email: string; issuedAt: number };
 
 export async function person(req: Request, cfg: Config): Promise<Person | null> {
+  const signed = await signedPerson(req, cfg, cfg.aud);
+  return signed && cfg.allowlist.has(signed.email) ? signed : null;
+}
+
+export async function guest(req: Request, cfg: Config): Promise<Person | null> {
+  return cfg.guestAud ? signedPerson(req, cfg, cfg.guestAud) : null;
+}
+
+async function signedPerson(req: Request, cfg: Config, audience: string): Promise<Person | null> {
   const token = req.headers.get("cf-access-jwt-assertion");
   if (!token || token.length > MAX_JWT_BYTES) return null;
   try {
     const { payload } = await jwtVerify(token, keys(cfg.teamUrl), {
       issuer: cfg.teamUrl,
-      audience: cfg.aud,
+      audience,
       algorithms: ["RS256"],
       requiredClaims: ["exp", "email"],
     });
@@ -38,7 +47,7 @@ export async function person(req: Request, cfg: Config): Promise<Person | null> 
     // (U+212A KELVIN SIGN, NBSP around the address) into an Allowlisted one.
     const email = typeof payload.email === "string" ? payload.email.replace(/^[ \t]+|[ \t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase()) : "";
     // jose has checked that iat, when present, is a number. Without one the sign-in counts as issued at 0, the oldest.
-    return cfg.allowlist.has(email) ? { email, issuedAt: typeof payload.iat === "number" ? payload.iat * 1000 : 0 } : null;
+    return email ? { email, issuedAt: typeof payload.iat === "number" ? payload.iat * 1000 : 0 } : null;
   } catch (e) {
     const code = String((e as { code?: unknown } | null)?.code ?? "");
     if (!CALLER_CAUSED.test(code)) {

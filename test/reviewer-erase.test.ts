@@ -487,16 +487,20 @@ describe("the privacy notice against the code and docs/privacy.md", () => {
     const i = await startInstance();
     const r = await i.api("POST", "/api/shares", { html: PAGE, title: "Confidential Q4", description: "Private", metadata: { client: "acme" } });
     const slug = r.json.slug as string;
+    expect((await i.api("PATCH", `/api/shares/${slug}/settings`, { visibility: "restricted", emails: ["reader@example.test"] })).status).toBe(200);
     i.fake.sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ?").run(slug);
     await i.cron();
-    const row = i.fake.one<{ title: string; description: string | null; tags: string; expires_at: number | null; author: string; changed_by: string; deleted_at: number | null }>(
-      "SELECT title, description, tags, expires_at, author, changed_by, deleted_at FROM shares WHERE slug = ?",
+    const row = i.fake.one<{ title: string; description: string | null; tags: string; recipient_emails: string; expires_at: number | null; author: string; changed_by: string; deleted_at: number | null }>(
+      "SELECT title, description, tags, recipient_emails, expires_at, author, changed_by, deleted_at FROM shares WHERE slug = ?",
       slug,
     );
     expect(row.deleted_at).not.toBeNull();
     expect(row.title).toBe("");
     expect(row.description).toBeNull();
     expect(row.tags).toBe("{}");
+    expect(row.recipient_emails).toBe("[]");
+    expect(text(pt)).toContain("e-mails dos destinatários");
+    expect(text(en)).toContain("recipient emails");
     expect(row.expires_at).toBeNull();
     expect(row.author).toBe(AUTHOR);
     expect(row.changed_by).toBeTruthy();

@@ -92,19 +92,21 @@ htmlgate url <slug>
 htmlgate delete <slug>
 htmlgate public <slug>
 htmlgate gate <slug>
+htmlgate settings <slug> [--visibility private|public|restricted|gated] [--metadata k=v ... | --clear-metadata] [--email <address> ... | --clear-emails]
 htmlgate versions <slug>
 htmlgate tokens list
 htmlgate tokens revoke <id>
 ```
 
 - **publish:** creates a Share, which starts gated. The title defaults to the file or folder name.
-  - An `.html` file is a page. A `.zip`, or a folder, is a site that opens at its `index.html`. A folder is zipped in memory; names that start with `.` (`.env`, `.git`, `.DS_Store`) are left out, and a symbolic link anywhere inside it refuses the whole publish. A site's links must be relative.
+  - An `.html` file is a page. A `.zip`, or a folder, is a site that opens at its `index.html`. A folder is zipped in memory; names that start with `.` (`.env`, `.git`, `.DS_Store`) are left out, and a symbolic link anywhere inside it refuses the whole publish. The CLI scans at most 4,096 entries across the folder, counting empty directories and skipped names. Included file and directory paths are limited to 512 UTF-8 bytes relative to the folder. A site's links must be relative.
   - `--expires` sets when the Share expires: `never`, `30d`, `12h`, a date (`2026-12-31`, at 00:00 UTC) or a date and time with its zone (`2026-12-31T18:00:00Z`). Without it the Instance's default applies, 30 days after each publish unless set. A date you set stays through later publishes until you change it.
   - `--slug` publishes a new Version of that Share instead, keeping its title unless you pass `--title`. With `--metadata` it also replaces every tag of that Share.
   - `--upsert` looks the Share up by its `--metadata` first. If none matches, it creates one with those tags. If one matches, it adds a Version and keeps that Share's tags and visibility. It also keeps the title unless you pass `--title`. If more than one matches, it refuses rather than guess. The lookup and the write are separate requests, so concurrent publishers can create duplicates or update a Share whose audience has changed since lookup. Coordinate publishers before changing the audience of an upsert target.
 - **update:** `--file` makes a new Version, from a page, a `.zip` or a folder. Without it, only the fields change. `--metadata` replaces every tag, and `--clear-metadata` removes them all (on its own when `--file` is a site). `--expires` changes the expiry date.
 - **list:** reads every page. `--metadata` filters are ANDed together. At a terminal it shows each Share's expiry date; in JSON, `expires_at`.
 - **versions:** each kept Version, page or site.
+- **settings:** reads the Share's visibility, Tags and exact recipient addresses. Set `--visibility private` for author-only access, `restricted` for specified recipients, `gated` for the Instance Allowlist, or `public` for anyone with the link. Repeat `--metadata k=v` to replace the Share's Tags and `--email` to replace its recipients. Use `--clear-metadata` or `--clear-emails` to empty either field. Omitted fields keep their current values. This command requires an Instance with Share settings support.
 - **public / gate:** `public` opens every retained Version to anyone with its link. Later Versions are public while the Share stays public, including updates by slug or metadata upsert. To share only the current content, publish it as a new Share without `--slug` or `--upsert` and make that new Share public. `gate` closes public links from the next request.
 - **tokens:** list the Author's tokens, which never includes their secrets, or revoke one. A token can never create a token.
 

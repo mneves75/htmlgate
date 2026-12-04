@@ -1,4 +1,44 @@
 {
+  "shareAudienceCandidate": {
+    "verifiedSource": "b34224c9440de839a96a29fb25e40dd62ac6a32d",
+    "candidateSuite": {
+      "mainPassed": 1503,
+      "formulaPassed": 10,
+      "formulaTagOnlyExcluded": 2
+    },
+    "formal": {
+      "models": 9,
+      "negativeControlsCaught": 40,
+      "audienceStates": 168168
+    },
+    "newMutationControls": {
+      "anchorsVerified": 312,
+      "caught": [
+        "a restricted recipient loses access to the Share",
+        "saving Private loses retained recipient settings"
+      ]
+    },
+    "production": "awaiting tagged release checks",
+    "pending": [
+      "tagged release validation",
+      "production smoke"
+    ],
+    "landingFlow": {
+      "baselineCommit": "99031b2",
+      "coldRunsPerCell": 3,
+      "mobilePortugueseBytes": [
+        86180,
+        13728
+      ],
+      "desktopPortugueseBytes": [
+        50729,
+        13728
+      ],
+      "candidateMaxTraceCls": 0,
+      "layoutShiftControl": 0.283236,
+      "accessibleExpandedVideoFlow": "passed both locales at 320, 375 and 1280 CSS pixels in light and dark"
+    }
+  },
   "version": "0.1.25",
   "baselineCommit": "d3d5880",
   "updatedAt": "2026-11-28",

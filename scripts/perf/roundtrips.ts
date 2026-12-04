@@ -106,6 +106,11 @@ export async function measureRoutes() {
     ["GET / (Viewer)", "GET / (Viewer)", () => call("/", { as: VIEWER, headers: NAV }), 200],
     ["GET /metrics", "GET /metrics", () => call("/metrics", { as: AUTHOR, headers: NAV }), 200],
     ["GET /tokens", "GET /tokens", () => call("/tokens", { as: AUTHOR, headers: NAV }), 200],
+    ["GET /shares/<slug>/settings", "GET /shares/<slug>/settings", () => call(`/shares/${slug}/settings`, { as: AUTHOR }), 200],
+    ["POST /shares/<slug>/settings", "POST /shares/<slug>/settings", () => call(`/shares/${slug}/settings`, {
+      as: AUTHOR, method: "POST", headers: { origin: i.HOST },
+      body: new URLSearchParams({ visibility: "gated", emails: "", tags: "{}" }),
+    }), 303],
     ["GET /s/<slug>", "GET /s/<slug> (Gated page)", () => call(`/s/${slug}`, { as: AUTHOR, headers: NAV }), 200],
     ["GET /s/<slug>/raw", "GET /s/<slug>/raw (Gated body)", () => call(`/s/${slug}/raw`, { as: AUTHOR }), 200],
     ["GET /s/<slug>/pdf", "GET /s/<slug>/pdf (Gated PDF export)", () => call(`/s/${slug}/pdf`, { as: AUTHOR }), 200],
@@ -115,10 +120,12 @@ export async function measureRoutes() {
     ["GET /p/<missing>", "GET /p/<missing> (not found)", () => call("/p/zzzzzzzzzzzz", { headers: NAV }), 404],
     ["GET /api/shares", "GET /api/shares (list)", () => api("GET", "/api/shares"), 200],
     ["GET /api/shares/<slug>", "GET /api/shares/<slug>", () => api("GET", `/api/shares/${slug}`), 200],
+    ["GET /api/shares/<slug>/settings", "GET /api/shares/<slug>/settings", () => api("GET", `/api/shares/${slug}/settings`), 200],
     ["GET /api/shares/<slug>/versions", "GET /api/shares/<slug>/versions", () => api("GET", `/api/shares/${slug}/versions`), 200],
     ["POST /api/shares", "POST /api/shares (publish html)", () => api("POST", "/api/shares", { html: PAGE, title: "New" }), 201],
     ["PUT /api/shares/<slug>", "PUT /api/shares/<slug> (new Version)", () => api("PUT", `/api/shares/${slug}`, { html: PAGE + "x" }), 200],
     ["PATCH /api/shares/<slug>", "PATCH /api/shares/<slug>", () => api("PATCH", `/api/shares/${slug}`, { title: "Renamed" }), 200],
+    ["PATCH /api/shares/<slug>/settings", "PATCH /api/shares/<slug>/settings", () => api("PATCH", `/api/shares/${slug}/settings`, { tags: { demo: "yes" } }), 200],
     ["POST /api/shares/<slug>/visibility", "POST /api/shares/<slug>/visibility", () => api("POST", `/api/shares/${pslug}/visibility`, { public: true }), 200],
   ];
 

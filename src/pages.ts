@@ -1,4 +1,6 @@
 import type { Language } from "./config";
+import type { ShareSettings } from "./share-settings";
+import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
 import { VERSION } from "./version.ts";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
@@ -42,6 +44,8 @@ const en = {
   signedIn: "Signed in",
   homeOf: "htmlgate home",
   gated: "Gated",
+  private: "Private",
+  restricted: "Restricted",
   public: "Public",
   homeTitle: "Your Shares",
   counts: (n: number, p: number) => `${n} ${n === 1 ? "Share" : "Shares"} · ${p} public`,
@@ -152,6 +156,8 @@ const ptBR: typeof en = {
   signedIn: "Conectado",
   homeOf: "Início do htmlgate",
   gated: "Fechado",
+  private: "Privado",
+  restricted: "Restrito",
   public: "Público",
   homeTitle: "Seus Shares",
   counts: (n: number, p: number) => `${n} ${n === 1 ? "Share" : "Shares"} · ${p} ${p === 1 ? "público" : "públicos"}`,
@@ -671,7 +677,7 @@ export interface Visitor {
 export interface HomeList {
   total: number;
   publicTotal: number;
-  shares: { slug: string; title: string; public: number; latest_version: number; updated_at: number; changed_by_name: string | null }[];
+  shares: ({ slug: string; title: string; latest_version: number; updated_at: number; changed_by_name: string | null } & ShareScope)[];
 }
 
 function header(v: Visitor, current: "home" | "tokens" | "metrics"): string {
@@ -691,8 +697,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const when = (ms: number) => iso(ms).replace("T", " ").slice(0, 16) + " UTC";
 const timeTag = (ms: number, prefix = "") => `<time datetime="${iso(ms)}">${prefix}${when(ms)}</time>`;
 const boardTime = (ms: number) => `<time datetime="${iso(ms)}"><span class="flap">${iso(ms).slice(11, 16)}</span> <span class="date">${iso(ms).slice(0, 10)} UTC</span></time>`;
-const state = (lang: Language, isPublic: boolean) =>
-  isPublic ? `<span class="state state-public">${STRINGS[lang].public}</span>` : `<span class="state state-gated">${STRINGS[lang].gated}</span>`;
+const state = (lang: Language, visibility: ShareVisibility) =>
+  `<span class="state state-${visibility === "public" ? "public" : "gated"}">${STRINGS[lang][visibility]}</span>`;
 
 export function notFoundPage(lang: Language, opts: { signInPath?: string; home?: "author" | "viewer" } = {}): Promise<PageResult> {
   const t = STRINGS[lang];
@@ -748,6 +754,64 @@ ${rows}
 </main>`, { css: METRICS_PAGE_CSS });
 }
 
+const SETTINGS = {
+  en: {
+    title: "Link settings", link: "Settings", open: "Open link", visibility: "Who can open this link?",
+    options: { private: "Private · author only", public: "Public · anyone with the link", restricted: "Restricted · listed email addresses", gated: "Gated · instance allowlist" },
+    emails: "Recipient email addresses", emailHint: "One exact email address per line. Used only for restricted links. Leave blank to clear the list.",
+    tags: "Tags", tagHint: 'Use a JSON object with text keys and values, for example {"project":"design"}. Leave blank to clear tags.',
+    save: "Save settings", saved: "Settings saved.", invalid: "Check the visibility, email addresses and tags.", large: "The form is too large.", stale: "Sign in again to save settings.",
+  },
+  "pt-BR": {
+    title: "Configurações do link", link: "Configurações", open: "Abrir link", visibility: "Quem pode abrir este link?",
+    options: { private: "Privado · somente o autor", public: "Público · qualquer pessoa com o link", restricted: "Restrito · endereços de e-mail da lista", gated: "Protegido · lista de acesso da instância" },
+    emails: "E-mails dos destinatários", emailHint: "Um endereço de e-mail exato por linha. Usado somente em links restritos. Deixe em branco para limpar a lista.",
+    tags: "Tags", tagHint: 'Use um objeto JSON com chaves e valores de texto, por exemplo {"projeto":"design"}. Deixe em branco para limpar as tags.',
+    save: "Salvar configurações", saved: "Configurações salvas.", invalid: "Confira a visibilidade, os endereços de e-mail e as tags.", large: "O formulário é grande demais.", stale: "Entre novamente para salvar as configurações.",
+  },
+} as const;
+
+const SETTINGS_CSS = minifyCss(`${HOME_AUTHOR_CSS}
+.settings { max-width: 40rem; }
+.settings fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.settings legend { font-weight: 650; padding: 0; }
+.settings label { display: flex; align-items: center; gap: .6rem; min-height: 2rem; }
+.settings input[type=radio] { width: 1rem; flex: 0 0 1rem; }
+.settings textarea { display: block; width: 100%; padding: .6rem; font: inherit; background: var(--ground); color: var(--ink); border: 1px solid var(--field); border-radius: var(--radius); resize: vertical; }
+.settings .hint { margin: .3rem 0 1rem; overflow-wrap: anywhere; }
+.settings button { justify-self: start; }
+`);
+
+export function shareSettingsPage(v: Visitor, slug: string, settings: ShareSettings, note?: "saved" | "invalid" | "large" | "stale"): Promise<PageResult> {
+  const t = SETTINGS[v.lang];
+  const path = `/s/${encodeURIComponent(slug)}`;
+  const options = (Object.keys(t.options) as ShareVisibility[]).map((mode) =>
+    `<label><input type="radio" name="visibility" value="${mode}"${mode === settings.visibility ? " checked" : ""}> ${t.options[mode]}</label>`).join("");
+  const message = note ? `<div class="notice${note === "saved" ? "" : " err"}" role="${note === "saved" ? "status" : "alert"}"><p>${t[note]}</p></div>` : "";
+  return layout(v.lang, `${t.title} · htmlgate`, `${skip(v.lang)}
+${header(v, "home")}
+<main id="main" class="page">
+<div class="settings">
+<h1>${t.title}</h1>
+<p><a href="${path}">${t.open}</a> <code>${escapeHtml(slug)}</code></p>
+${message}
+<form method="post" action="/shares/${encodeURIComponent(slug)}/settings" class="panel create">
+<fieldset><legend>${t.visibility}</legend>${options}</fieldset>
+<label for="settings-emails">${t.emails}</label>
+<textarea id="settings-emails" name="emails" rows="4" spellcheck="false" autocomplete="off" aria-describedby="settings-email-hint">
+${escapeHtml(settings.emails.join("\n"))}</textarea>
+<p id="settings-email-hint" class="hint">${t.emailHint}</p>
+<label for="settings-tags">${t.tags}</label>
+<textarea id="settings-tags" name="tags" rows="5" spellcheck="false" autocomplete="off" aria-describedby="settings-tag-hint">
+${escapeHtml(JSON.stringify(settings.tags, null, 2))}</textarea>
+<p id="settings-tag-hint" class="hint">${escapeHtml(t.tagHint)}</p>
+<button type="submit">${t.save}</button>
+</form>
+<form method="post" action="/erase"><input type="hidden" name="share" value="${escapeHtml(slug)}"><button class="danger" type="submit">${STRINGS[v.lang].eraseStart}</button></form>
+</div>
+</main>`, { css: SETTINGS_CSS });
+}
+
 export function homePage(v: Visitor, list: HomeList | null, note?: HomeNote, views?: Map<string, ShareViews>): Promise<PageResult> {
   const t = STRINGS[v.lang];
   if (!list) {
@@ -761,8 +825,8 @@ ${header(v, "home")}
 </main>`, { css: HOME_VIEWER_CSS });
   }
   const rows = list.shares.map((d) => `<li class="row">
-<span class="c-state">${state(v.lang, d.public === 1)}</span>
-<span class="c-share"><a href="/s/${d.slug}">${escapeHtml(d.title)}</a><span class="flap">${d.slug}</span></span>
+<span class="c-state">${state(v.lang, shareVisibility(d))}</span>
+<span class="c-share"><a href="/s/${d.slug}">${escapeHtml(d.title)}</a><span class="flap">${d.slug}</span>${v.isAuthor ? `<a href="/shares/${d.slug}/settings" aria-label="${SETTINGS[v.lang].link} · ${escapeHtml(d.title)}">${SETTINGS[v.lang].link}</a>` : ""}</span>
 <span class="c-ver"><span class="lbl">${t.version} </span><span class="flap">v${d.latest_version}</span></span>
 <span class="c-views"><span class="lbl">${t.metricsViews} </span>${views?.get(d.slug)?.recent ?? 0}</span>
 <span class="c-when"><span class="lbl">${t.updated} </span>${boardTime(d.updated_at)}</span>
@@ -814,8 +878,8 @@ ${steps}
 ` : ""}<section class="panel" aria-labelledby="sharing">
 <h2 id="sharing">${t.whoTitle}</h2>
 <dl class="legend">
-<div><dt>${state(v.lang, false)}</dt><dd>${t.gatedMeans}</dd></div>
-<div><dt>${state(v.lang, true)}</dt><dd>${t.publicMeans}</dd></div>
+<div><dt>${state(v.lang, "gated")}</dt><dd>${t.gatedMeans}</dd></div>
+<div><dt>${state(v.lang, "public")}</dt><dd>${t.publicMeans}</dd></div>
 </dl>
 <p class="hint">${t.requestsListed} <a href="/api/onboard">/api/onboard</a>.</p>
 </section>
@@ -893,8 +957,8 @@ ${items}
 </main>`, { css: TOKENS_PAGE_CSS });
 }
 
-export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; public: number; updated_at: number; expires_at: number | null }, prefix: "s" | "p", shown: number,
-  versions: number[], latest: number, frame?: string, erase = false, origin = ""): Promise<PageResult> {
+export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; updated_at: number; expires_at: number | null } & ShareScope, prefix: "s" | "p", shown: number,
+  versions: number[], latest: number, frame?: string, erase = false, origin = "", authorSettings = false): Promise<PageResult> {
   const t = STRINGS[lang];
   const written = d.description?.trim();
   const card: SocialCard | undefined = prefix === "p" && d.public === 1 && origin !== "" ? {
@@ -918,7 +982,7 @@ export function viewerPage(lang: Language, d: { slug: string; title: string; des
   const mark = prefix === "s" ? `<a class="brand" href="/" aria-label="${t.homeOf}">${MARK}</a>` : MARK;
   return layout(lang, d.title, `<a class="skip" href="#share">${t.skipShare}</a>
 <header class="bar">
-<div class="title">${mark}<h1>${escapeHtml(d.title)}</h1>${state(lang, d.public === 1)}</div>
+<div class="title">${mark}<h1>${escapeHtml(d.title)}</h1>${state(lang, shareVisibility(d))}</div>
 <div class="meta">
 ${timeTag(d.updated_at, t.updatedAt)}
 ${d.expires_at === null ? "" : timeTag(d.expires_at, t.expiresAt)}
@@ -928,6 +992,7 @@ ${d.expires_at === null ? "" : timeTag(d.expires_at, t.expiresAt)}
 </details>
 <a class="open" href="${raw}" target="_blank" rel="noopener">${t.openTab}</a>
 <a class="open" href="${pdf}" target="_blank" rel="noopener">${t.exportPdf}</a>
+${authorSettings ? `<a class="open" href="/shares/${d.slug}/settings">${SETTINGS[lang].link}</a>` : ""}
 ${erase && d.public === 1 ? `<a class="open" href="/p/${d.slug}${shown === latest ? "" : `?v=${shown}`}">${t.publicLink}</a>` : ""}
 <span class="ver">v${VERSION}</span>
 ${erase ? `<details class="confirm">

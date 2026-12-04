@@ -18,7 +18,7 @@ Agent-first HTML hosting that you run in your own Cloudflare account. A Publishe
 
 | Path | Who | What |
 |---|---|---|
-| `/s/<slug>`, `/s/<slug>/raw` and `/s/<slug>/pdf` | people on the Allowlist, signed in | any Share (viewer, raw HTML, or printable PDF export) |
+| `/s/<slug>`, `/s/<slug>/raw` and `/s/<slug>/pdf` | signed-in readers authorized for this Share | viewer, raw HTML or printable PDF |
 | `/f/<ticket>/<path>` | whoever holds the ticket, for up to an hour | a Gated site's files |
 | `/p/<slug>`, `/p/<slug>/raw` and `/p/<slug>/pdf` | anyone | Public Shares only (viewer, raw HTML, or printable PDF export) |
 | `/p/<slug>/<version>/<path>` | anyone | a Public site's files |
@@ -99,6 +99,23 @@ With several Instances, put `api_url = "https://..."` in a project's `.htmlgate/
 
 ## Sharing a link
 
+Choose who can open a Share. Existing links and newly published Shares keep their Instance Allowlist behavior until the Author changes their settings.
+
+| Visibility | Who can read |
+|---|---|
+| Gated | The Author and signed-in people on the Instance Allowlist |
+| Private | The signed-in Author |
+| Restricted | The Author and signed-in people whose email is listed for this Share |
+| Public | Anyone with the public URL |
+
+For recipients outside the Instance Allowlist, the Operator enables guest sign-in on the custom domain. The Author sends the link to the recipients. Editing the recipient list takes effect on subsequent reads, including requests that use an existing site ticket. [Guest sign-in setup](docs/operator.md)
+
+```sh
+htmlgate settings <slug> --visibility restricted --email reader@example.org --metadata project=atlas
+htmlgate settings <slug> --visibility private
+htmlgate list --metadata project=atlas
+```
+
 A **Public** Share's link unfurls with a card: its title, its description, and the Instance's poster image, which every
 Instance serves itself at `/p/<slug>/card.jpg` (one branded JPEG, no session needed). `htmlgate publish` and `htmlgate public`
 print that link (`/p/<slug>`); a link copied from the address bar while signed in is the gated one (`/s/<slug>`), which
@@ -139,7 +156,7 @@ PUT and PATCH preserve fields omitted from the request against the row at commit
 What htmlgate defends against, and what it does not. Security reviews and tests are scoped to this list.
 
 - **Defended:** anyone on the internet; a Viewer on the Allowlist (reads only what the Allowlist and the Public switch allow); a token holder (everything a token can do, above, and no more: never a token, never past the storage cap or the size limits); the HTML of a Share, and every file of a site (sandboxed, so it cannot act as the Viewer); a zip built to attack the Worker (paths out of the site, links, overlapping entries, sizes that lie); and files a cloned repository plants for the CLI to publish, such as `page.html`, a directory that is a link to a secret, or a link inside a folder published as a site.
-- **Accepted:** a ticket is a bearer permission. Anyone holding its URL can read that one Version's files for up to an hour, while the person it was issued to stays on the Allowlist; signing out of Access does not end it. A Share's own scripts can read their URL, as they can already read and send the Share's content, and a Share's markup can set its own referrer policy. Ticket URLs appear in the Viewer's browser history, and can appear in the Operator's Workers logs: in an unexpected error's record, and in every request's if they turn invocation logs on. `pnpm run setup --rotate-ticket-key` ends every ticket at once.
+- **Accepted:** a ticket is a bearer permission. Anyone holding its URL can read that one Version's files for up to an hour, while the person it was issued to retains read access to that Share; signing out of Access does not end it. A Share's own scripts can read their URL, as they can already read and send the Share's content, and a Share's markup can set its own referrer policy. Ticket URLs appear in the Viewer's browser history, and can appear in the Operator's Workers logs: in an unexpected error's record, and in every request's if they turn invocation logs on. `pnpm run setup --rotate-ticket-key` ends every ticket at once.
 - **Not defended:** someone who can write to your working tree, or to a directory above it, while `htmlgate publish` runs. They can already change what you publish. On macOS and Linux the CLI's link check still holds against them; on other systems it is a best-effort check just before the open.
 - **Not defended:** the Operator's own Cloudflare account. Whoever controls it controls the Instance.
 - **Not defended:** an attacker on the network path during a browser's first visit to a plain `http://` link, before the browser has seen `Strict-Transport-Security`. Only HSTS preloading, the domain owner's choice, closes that first visit.

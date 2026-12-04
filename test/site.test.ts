@@ -316,12 +316,22 @@ describe("in a real browser", () => {
     for (const p of [...PAGES, ...PRIVACY]) {
       await ab("open", `${base}${p.path}`);
       await ab("wait", "--fn", "document.readyState === 'complete' && document.getAnimations().length === 0");
+      if (PAGES.some((page) => page.path === p.path)) {
+        const beside = await ab("eval", "document.querySelector('.cmd').getBoundingClientRect().left >= document.querySelector('.copy').getBoundingClientRect().right");
+        expect(beside, `${p.path} command beside intro at desktop width`).toBe(String(w === 1280));
+      }
       expect(await violations(), `${p.path} ${scheme} ${w}`).toEqual([]);
       expect(await ab("eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${p.path} overflow at ${w}`).toBe("true");
       // The first Tab shows the skip link, which must not cover another control (axe target-size).
       await ab("press", "Tab");
       expect(await ab("eval", "document.activeElement.classList.contains('skip')"), `${p.path} first Tab`).toBe("true");
       expect(await violations(), `${p.path} ${scheme} ${w} skip link shown`).toEqual([]);
+      if (PAGES.some((page) => page.path === p.path)) {
+        await ab("click", ".film-picker > summary");
+        const videos = await ab("eval", "Array.from(document.querySelectorAll('.film video')).filter(v => v.controls && v.getBoundingClientRect().width > 0).length");
+        expect(videos, `${p.path} visible videos after expanding`).toBe("2");
+        expect(await violations(), `${p.path} ${scheme} ${w} videos expanded`).toEqual([]);
+      }
     }
   }, 180_000);
 });

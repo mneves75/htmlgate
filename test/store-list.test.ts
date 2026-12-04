@@ -60,6 +60,6 @@ describe("listShares", () => {
   test("returns the row fields the API answers with", async () => {
     const fake = seeded();
     const [first] = (await new Store(fake.db, fake.bucket).listShares(AUTHOR, { tags: [], sort: "updated_at", page: 1, pageSize: 1 })).rows;
-    expect(Object.keys(first!).sort()).toEqual(["changed_at", "changed_by", "changed_by_name", "created_at", "description", "expires_at", "latest_version", "public", "slug", "tags", "title", "updated_at", "author"].sort());
+    expect(Object.keys(first!).sort()).toEqual(["changed_at", "changed_by", "changed_by_name", "created_at", "description", "expires_at", "latest_version", "public", "read_scope", "slug", "tags", "title", "updated_at", "author"].sort());
   });
 });

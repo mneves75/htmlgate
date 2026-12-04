@@ -47,17 +47,18 @@
 <div class="hero">
 <div class="wrap">
 <div class="copy">
-<h1>Seu agente fez um relatório lindo em HTML. E você mandou um print?</h1>
-<p class="sub">Para com isso. O htmlgate dá um link pra cada arquivo que o seu agente gera. O agente publica com um comando, quem abre faz login, e só passa quem está na sua lista. Tudo roda na sua conta Cloudflare.</p>
+<h1>Compartilhe o HTML que seu agente cria.</h1>
+<p class="sub">Publique um relatório ou site estático com um comando. Por padrão, quem recebe o link faz login para abrir. Você controla o acesso na sua conta Cloudflare.</p>
 <div class="actions">
-<a class="button" href="#install">Instalar de graça<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 12h15"/><path d="M13 6l6 6-6 6"/></svg></a>
+<a class="button" href="#install">Instalar o htmlgate<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 12h15"/><path d="M13 6l6 6-6 6"/></svg></a>
 <a class="button quiet" href="#how-it-works">Ver como funciona</a>
 </div>
 <p class="fine">O htmlgate não cobra nada. A conta Cloudflare é sua, e a fatura dela também.</p>
 </div>
+<div class="publish-example">
 <p class="cmd"><span class="prompt" aria-hidden="true">$</span> <code>htmlgate publish fechamento.html <span class="nb">--title</span> "Fechamento de outubro"</code></p>
 <table class="board">
-<caption>Exemplo do quadro de uma instância: os Shares que o seu agente publicou.</caption>
+<caption>Exemplo de quadro de Shares</caption>
 <thead>
 <tr><th scope="col">Status</th><th scope="col">Share</th><th scope="col">Versão</th><th scope="col" class="t">Atualizado</th></tr>
 </thead>
@@ -68,38 +69,18 @@
 <tr><td><span class="st gated">Fechado</span></td><td><span class="name">Revisão do PR 482</span> <span class="flap slug">Bv6tY1nQ8sJx</span></td><td><span class="flap">v12</span></td><td class="t">09:30</td></tr>
 </tbody>
 </table>
-<p class="board-note">Todo Share nasce fechado: só quem está na sua lista lê o conteúdo, depois de entrar.</p>
 </div>
 </div>
-
-<section id="film" class="alt" aria-labelledby="filme-titulo">
-<div class="wrap">
-<div class="head">
-<h2 id="filme-titulo">O htmlgate em movimento</h2>
-<p>Dois cortes do mesmo mundo. O curto resolve tudo em quinze segundos; o longo abre cada peça, do quadro de partidas ao caminho que um pedido percorre antes de virar página.</p>
 </div>
-<div class="film">
-<figure>
-<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-15s.jpg"><source src="/media/htmlgate-15s.mp4" type="video/mp4"></video>
-<figcaption>htmlgate em 15 segundos, com som. <span class="run">0:15</span> · <a href="/media/htmlgate-15s.mp4" download>baixe o arquivo</a></figcaption>
-</figure>
-<figure>
-<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-departures.jpg"><source src="/media/htmlgate-departures.mp4" type="video/mp4"></video>
-<figcaption>O filme completo, com música e efeitos. <span class="run">1:34</span> · <a href="/media/htmlgate-departures.mp4" download>baixe o arquivo</a></figcaption>
-</figure>
-</div>
-</div>
-</section>
 
 <section id="problem" aria-labelledby="problema-titulo">
 <div class="wrap">
 <div class="head">
-<h2 id="problema-titulo">Agente bom entrega HTML. Aí começa a gambiarra.</h2>
+<h2 id="problema-titulo">Envie o relatório com os gráficos interativos.</h2>
 </div>
 <div class="prose">
-<p>Dashboard, relatório, protótipo, comparação de pull request. O agente devolve um arquivo .html caprichado, com gráfico que mexe e tabela que filtra.</p>
-<p>Pra mostrar pra alguém, você manda o arquivo no chat e ninguém abre no celular. Ou sobe num host público e torce pro link não parar onde não devia. Ou tira print, e o gráfico interativo vira foto de gráfico.</p>
-<p>Se você se reconheceu em alguma dessas, relaxa, todo mundo já fez. O htmlgate dá a cada arquivo um endereço fixo, atrás de um login que você controla. Você manda o link e pronto.</p>
+<p>No print, o gráfico fica parado. No Share em HTML, quem lê pode filtrar a tabela e explorar os dados pelo celular ou computador.</p>
+<p>Publique uma revisão no mesmo link e quem abrir verá o relatório atualizado.</p>
 </div>
 </div>
 </section>
@@ -111,7 +92,7 @@
 <p>Você faz o primeiro passo uma vez. Os outros dois viram rotina do agente.</p>
 </div>
 <ol class="route">
-<li><h3>Instale na sua conta</h3><p><code>pnpm run setup</code> cria o banco, o bucket, o Worker e o login do Cloudflare Access. Pode rodar de novo quando quiser: ele atualiza no lugar, sem tirar nada do ar.</p></li>
+<li><h3>Instale na sua conta</h3><p><code>pnpm run setup</code> cria o banco, o bucket, o Worker e o login do Cloudflare Access. Rode o comando novamente para atualizar a Instância.</p></li>
 <li><h3>Dê um token ao agente</h3><p>Um por máquina ou por agente, criado na página de tokens. Vazou? Revogue ali mesmo e ele para de funcionar no pedido seguinte.</p></li>
 <li><h3>O agente publica</h3><p><code>htmlgate publish arquivo.html</code> devolve a URL. Pra atualizar sem trocar o link, publique com <code>--slug</code>: o mesmo endereço ganha uma versão nova, e as 20 últimas ficam guardadas.</p></li>
 </ol>
@@ -128,7 +109,7 @@
 <li><div><h3>Fechado por padrão</h3><p>Todo Share nasce visível só pra quem está na sua lista, depois de entrar pelo Cloudflare Access. <code>htmlgate public</code> abre todas as Versões guardadas e as novas enquanto o Share estiver público. <code>htmlgate gate</code> fecha os links públicos a partir do próximo pedido.</p></div></li>
 <li><div><h3>Na sua conta, com as suas chaves</h3><p>Você instala na sua própria conta Cloudflare. Ninguém mais guarda as suas credenciais, nem quem escreveu o htmlgate.</p></div></li>
 <li><div><h3>HTML do agente na caixa de areia</h3><p>Cada Share roda isolado, numa origem opaca. O script dele não lê os cookies de quem abre e não age em nome dessa pessoa.</p></div></li>
-<li><div><h3>Remova o acesso restrito</h3><p>O Worker confere a lista de acesso em todo pedido restrito. Quem sai da lista perde o acesso restrito no pedido seguinte. Qualquer pessoa com um link público ainda pode abri-lo.</p></div></li>
+<li><div><h3>Remova o acesso restrito</h3><p>Cada Share pode ser privado, restrito a e-mails escolhidos ou aberto à lista da Instância. Remover um destinatário do Share restrito bloqueia a próxima leitura dele. Qualquer pessoa com um link público ainda pode abri-lo.</p></div></li>
 <li><div><h3>Feito pra agente usar</h3><p>CLI com <code>--output json</code>, códigos de saída documentados e uma skill pronta que ensina o seu agente a publicar sozinho.</p></div></li>
 <li><div><h3>Histórico de versões</h3><p>Cada atualização com <code>--slug</code> vira uma versão nova na mesma URL. As 20 mais recentes ficam guardadas, cada uma com o seu link.</p></div></li>
 </ul>
@@ -185,6 +166,26 @@
 </div>
 </section>
 
+<section id="film" aria-labelledby="filme-titulo">
+<div class="wrap">
+<div class="head">
+<h2 id="filme-titulo">O htmlgate em movimento</h2>
+</div>
+<details class="film-picker"><summary>Assistir aos vídeos</summary>
+<div class="film">
+<figure>
+<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-15s.jpg"><source src="/media/htmlgate-15s.mp4" type="video/mp4"></video>
+<figcaption>htmlgate em 15 segundos, com som. <span class="run">0:15</span> · <a href="/media/htmlgate-15s.mp4" download>baixe o arquivo</a></figcaption>
+</figure>
+<figure>
+<video controls playsinline preload="none" loading="lazy" width="1920" height="1080" poster="/media/htmlgate-departures.jpg"><source src="/media/htmlgate-departures.mp4" type="video/mp4"></video>
+<figcaption>O filme completo, com música e efeitos. <span class="run">1:34</span> · <a href="/media/htmlgate-departures.mp4" download>baixe o arquivo</a></figcaption>
+</figure>
+</div>
+</details>
+</div>
+</section>
+
 <section id="install" class="install" aria-labelledby="instalar-titulo">
 <div class="wrap">
 <div class="head">
@@ -209,7 +210,7 @@ htmlgate login https://sua-instancia.example.com</code></pre>
 
 <footer>
 <div class="wrap">
-<p>htmlgate. <span class="version">0.3.0</span></p>
+<p>htmlgate. <span class="version">0.4.0</span></p>
 <nav aria-label="Rodapé">
 <a href="/privacidade/">Privacidade</a>
 <a href="/en/" hreflang="en-US" lang="en-US">English</a>

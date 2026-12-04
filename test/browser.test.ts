@@ -84,6 +84,18 @@ describe("accessibility of every page, in light and dark", () => {
     const { json: d } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Hello</h1>", title: "A Share with a fairly long title for the bar" });
     await call("PUT", `/api/shares/${d.slug}`, { html: "<!doctype html><title>t</title><h1>Two</h1>" });
     expect((await call("POST", `/api/shares/${d.slug}/visibility`, { public: true })).status).toBe(200);
+    await abIn(AUDIT, "open", `${base}/shares/${d.slug}/settings`);
+    await abIn(AUDIT, "wait", "--text", "Link settings");
+    await abIn(AUDIT, "set", "viewport", "375", "812");
+    await settle(AUDIT);
+    expect(await violations(), "settings at phone width").toEqual([]);
+    await abIn(AUDIT, "set", "viewport", "1280", "900");
+    await settle(AUDIT);
+    expect(await violations(), "settings at desktop width").toEqual([]);
+    await abIn(AUDIT, "find", "label", "Tags", "fill", '{"status":"browser"}');
+    await abIn(AUDIT, "find", "role", "button", "click", "--name", "Save settings");
+    await abIn(AUDIT, "wait", "--text", "Settings saved.");
+    expect((await call("GET", `/api/shares/${d.slug}/settings`)).json.tags).toEqual({ status: "browser" });
     // One navigation to the Share, so the metrics table has a row to audit rather than its empty state.
     await abIn(AUDIT, "open", `${base}/s/${d.slug}`);
     await settle(AUDIT);
@@ -142,6 +154,15 @@ describe("accessibility of every page, in light and dark", () => {
       await settle(AUDIT);
       expect(await violations(), `${label} at 390 px`).toEqual([]);
       expect(await abIn(AUDIT, "eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${label} scrolls sideways`).toBe("true");
+      if (path === "/metrics") {
+        expect(await abIn(AUDIT, "eval", `Array.from(document.querySelectorAll('.metrics-row')).every(row => {
+          const label = row.querySelector('.m-total > .lbl');
+          const number = row.querySelector('.m-total > span:not(.lbl)');
+          return label?.textContent.trim() === 'All time' &&
+            getComputedStyle(label).clipPath === 'none' && label.checkVisibility({ visibilityProperty: true }) &&
+            /^\\d+$/.test(number?.textContent.trim() ?? '') && number.checkVisibility({ visibilityProperty: true });
+        }) && document.querySelector('.metrics-row') !== null`), "each phone metrics row shows a labeled all-time count").toBe("true");
+      }
     }
     await abIn(AUDIT, "find", "role", "link", "click", "--name", "Public link");
     expect(await abIn(AUDIT, "get", "url")).toBe(`${base}/p/${d.slug}?v=1`);

@@ -82,7 +82,7 @@ describe("expiry", () => {
     expect(await store.share(AUTHOR, a)).toBeNull();
     expect((await store.listShares(AUTHOR, { tags: [], sort: "updated_at", page: 1, pageSize: 50 })).total).toBe(0);
     expect(await store.recentShares(AUTHOR, 50)).toEqual({ total: 0, publicTotal: 0, shares: [] });
-    expect(await store.viewableVersion(AUTHOR, a, false, null)).toBeNull();
+    expect(await store.viewableVersion(AUTHOR, a, false, null, { email: AUTHOR, member: true })).toBeNull();
     expect(await store.versions(AUTHOR, a)).toEqual([]);
     expect(await store.version(AUTHOR, a, 1)).toBeNull();
     expect(await store.addVersion(version(a, now))).toBe("gone");
@@ -206,16 +206,16 @@ describe("sites", () => {
     const now = Date.now();
     const { input } = await site(store, a, now);
     expect(await store.createShare(input)).toBe("written");
-    expect(await store.viewableVersion(AUTHOR, a, false, null)).toMatchObject({ n: 1, kind: "site" });
+    expect(await store.viewableVersion(AUTHOR, a, false, null, { email: AUTHOR, member: true })).toMatchObject({ n: 1, kind: "site" });
 
-    const css = await store.siteFile(AUTHOR, a, false, 1, "css/style.css");
+    const css = await store.siteFile(AUTHOR, a, false, 1, "css/style.css", { email: AUTHOR, member: true });
     expect(css).not.toBeNull();
     const obj = await store.siteBytes(css!);
     expect(await new Response(obj).text()).toBe("p{color:red}");
 
-    expect(await store.siteFile(AUTHOR, a, false, 1, "CSS/style.css")).toBeNull();
-    expect(await store.siteFile(AUTHOR, a, false, 1, "missing.css")).toBeNull();
-    expect(await store.siteFile(AUTHOR, a, false, 2, "css/style.css")).toBeNull();
+    expect(await store.siteFile(AUTHOR, a, false, 1, "CSS/style.css", { email: AUTHOR, member: true })).toBeNull();
+    expect(await store.siteFile(AUTHOR, a, false, 1, "missing.css", { email: AUTHOR, member: true })).toBeNull();
+    expect(await store.siteFile(AUTHOR, a, false, 2, "css/style.css", { email: AUTHOR, member: true })).toBeNull();
     expect(await store.siteFile(AUTHOR, a, true, 1, "css/style.css")).toBeNull();
     await store.setPublic(AUTHOR, a, true, "tok", now);
     expect(await store.siteFile(AUTHOR, a, true, 1, "css/style.css")).not.toBeNull();
@@ -230,6 +230,6 @@ describe("sites", () => {
     const first = one<{ body_key: string }>("SELECT body_key FROM versions WHERE slug = ? AND n = 1", a).body_key;
     for (let i = 0; i < KEEP_VERSIONS; i++) await store.addVersion(version(a, now + i + 1));
     expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM trash WHERE body_key = ?", first).n).toBe(1);
-    expect(await store.siteFile(AUTHOR, a, false, 1, "css/style.css")).toBeNull();
+    expect(await store.siteFile(AUTHOR, a, false, 1, "css/style.css", { email: AUTHOR, member: true })).toBeNull();
   });
 });

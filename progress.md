@@ -1,4 +1,14 @@
-# htmlgate 0.3.0 release progress
+# Per-Share access and tags
+
+The candidate adds editable key/value tags and per-Share Public, Private and Restricted audiences. Existing Gated Shares retain Instance-wide admission. PR [#59](https://github.com/mneves75/htmlgate/pull/59) holds the integration.
+
+Candidate `b34224c` passed 1,503 tests, ten pre-tag packaging checks and all six CI mutation shards. The audience model explored 168,168 distinct states. Production rollout requires the tagged release checks.
+
+The integrated landing and CLI changes come from [#60](https://github.com/mneves75/htmlgate/pull/60) and [#61](https://github.com/mneves75/htmlgate/pull/61). The optional film section defers poster transfer during the FAQ flow. The CLI bounds directory enumeration before ZIP creation. Both locale pages and the expanded video controls passed the browser and accessibility checks.
+
+## Previous release
+
+### htmlgate 0.3.0 release progress
 
 Release target: `0.3.0` (baseline `0.2.0`, `306240f`). Branch `feat/overhaul-v030`.
 

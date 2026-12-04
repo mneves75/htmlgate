@@ -13,6 +13,7 @@ export interface Share {
   description: string | null;
   url: string;
   public: boolean;
+  visibility: ShareSettings["visibility"];
   latest_version: number;
   metadata: Record<string, string>;
   created_at: number;
@@ -49,10 +50,24 @@ interface Token {
   revoked_at: number | null;
 }
 
+export interface ShareSettings {
+  visibility: "private" | "public" | "restricted" | "gated";
+  tags: Record<string, string>;
+  emails: string[];
+}
+
+export const isVisibility = (value: unknown): value is ShareSettings["visibility"] =>
+  value === "private" || value === "public" || value === "restricted" || value === "gated";
+
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Obj = Record<string, unknown>;
 
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const isStringRecord = (v: unknown): v is Record<string, string> =>
+  isObj(v) && Object.values(v).every((item) => typeof item === "string");
 const isNonNegInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 const MAX_TIME_MS = 8.64e15;
@@ -83,12 +98,14 @@ function asShare(v: unknown, origin: string): Share {
     throw badShape("a Share");
   }
   if (v.expires_at !== undefined && v.expires_at !== null && !isTime(v.expires_at)) throw badShape("a Share");
-  if (v.metadata !== undefined && (!isObj(v.metadata) || Object.values(v.metadata).some((x) => typeof x !== "string"))) throw badShape("a Share");
+  if (v.metadata !== undefined && !isStringRecord(v.metadata)) throw badShape("a Share");
+  if (v.visibility !== undefined && !isVisibility(v.visibility)) throw badShape("a Share");
+  const visibility = v.visibility ?? (v.public ? "public" : "gated");
   const normalized = normalizeShareUrl(v.url, origin);
   if (normalized === null) {
     throw new CliError("bad_response", `The Instance returned an unexpected Share URL: ${v.url}`);
   }
-  return { ...(v as unknown as Share), url: normalized };
+  return { ...(v as unknown as Share), url: normalized, visibility };
 }
 
 function safeSlugPath(slug: string): string {
@@ -168,6 +185,14 @@ export class InstanceApi {
     await this.call("DELETE", `/api/shares/${safeSlugPath(slug)}`);
   }
 
+  async settings(slug: string, patch?: Partial<ShareSettings>): Promise<ShareSettings> {
+    const value = await this.call(patch ? "PATCH" : "GET", `/api/shares/${safeSlugPath(slug)}/settings`, patch, true);
+    if (!isObj(value) || !isVisibility(value.visibility) || !isStringRecord(value.tags) || !isStringList(value.emails)) {
+      throw badShape("Share settings");
+    }
+    return { visibility: value.visibility, tags: value.tags, emails: value.emails };
+  }
+
   setPublic(slug: string, isPublic: boolean): Promise<Share> {
     return this.shareCall("POST", `/api/shares/${safeSlugPath(slug)}/visibility`, { public: isPublic });
   }
@@ -206,7 +231,7 @@ export class InstanceApi {
     await this.call("DELETE", `/api/tokens/${encodeURIComponent(id)}`);
   }
 
-  private async call(method: Method, path: string, body?: unknown): Promise<unknown> {
+  private async call(method: Method, path: string, body?: unknown, omitServerError = false): Promise<unknown> {
     const zip = body instanceof Uint8Array ? body : undefined;
     let res: Response;
     try {
@@ -237,7 +262,12 @@ export class InstanceApi {
     } catch {
       parsed = undefined;
     }
-    if (res.status >= 400) throw httpError(res.status, parsed);
+    if (res.status >= 400) {
+      if (omitServerError && (res.status === 400 || res.status === 422)) {
+        throw new CliError("invalid_arg", `The Instance rejected the Share settings (HTTP ${res.status}).`);
+      }
+      throw httpError(res.status, omitServerError ? undefined : parsed);
+    }
     if (parsed === undefined) throw badShape("JSON");
     return parsed;
   }

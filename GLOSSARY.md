@@ -25,7 +25,7 @@ To remove the Share and all Version records immediately and queue physical delet
 _Avoid_: Purge, wipe, hard delete
 
 **Ticket**:
-A sealed, hour-long permission to read one Version of a Gated Site's files, issued to a person on the Allowlist after the Worker verified their sign-in.
+A sealed, hour-long permission to read one Version of a Gated Site's files, issued after the Worker verifies the reader’s sign-in and permission for that Share. Each file read checks that permission again.
 _Avoid_: Signed URL, capability, session
 
 **Tags**:
@@ -66,7 +66,13 @@ _Avoid_: Whitelist, access list, members
 
 **Gated Share**:
 A Share that only a person on the Allowlist can open, after signing in. Every Share starts gated.
-_Avoid_: Private share, locked share
+_Avoid_: Locked share
+
+**Private Share**:
+A Share only its signed-in Author can open.
+
+**Restricted Share**:
+A Share its Author and the signed-in recipients named on that Share can open.
 
 **Public Share**:
 A Share that anyone holding its URL can open without signing in. Public visibility applies to every retained Version and every later Version while the Share stays public.

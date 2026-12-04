@@ -346,7 +346,7 @@ describe("property tests for all historical htmlgate bug classes", () => {
             updated_at: Date.now(),
             changed_by_name: evil,
           }],
-        }),
+        }, undefined, undefined, true),
         viewerPage(
           visitor.lang,
           { slug: "AbCdEf012345", title: evil, description: evil, public: 0, updated_at: Date.now(), expires_at: null },

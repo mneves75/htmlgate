@@ -21,8 +21,9 @@ async function pages(lang: Language): Promise<Record<string, PageResult>> {
   const full: HomeList = { total: 80, publicTotal: 2, shares: [share(1, { public: 1 }), share(2, { changed_by_name: null }), share(3, { title: HOSTILE, changed_by_name: HOSTILE })] };
   const d = { slug: "ZQviewer0001", title: HOSTILE, public: 0, updated_at: 1_700_000_000_000, expires_at: null };
   return {
-    "home empty": await homePage(v, { total: 0, publicTotal: 0, shares: [] }),
-    "home full": await homePage(v, full),
+    "home empty": await homePage(v, { total: 0, publicTotal: 0, shares: [] }, undefined, undefined, true),
+    "home full": await homePage(v, full, undefined, undefined, true),
+    "home erase confirm": await homePage(v, full, { confirm: { slug: "ZQshare00001", title: HOSTILE } }),
     "home viewer": await homePage(visitor(lang, false), null),
     "tokens empty": await tokensPage(v, []),
     "tokens list": await tokensPage(v, tokens),

@@ -12,11 +12,11 @@
       "GET /api/shares/<slug>": 1, "GET /api/shares": 1, "GET /api/shares/<slug>/versions": 1,
       "GET /api/shares/<slug>/settings": 1, "PATCH /api/shares/<slug>/settings": 2,
       "GET /shares/<slug>/settings": 1, "POST /shares/<slug>/settings": 1, "POST /shares/<slug>/settings (conflict)": 1,
-      "GET /ui/api/shares": 1, "GET /ui/api/shares/<slug>/settings": 1, "PATCH /ui/api/shares/<slug>/settings": 1, "PATCH /ui/api/shares/<missing>/settings": 1,
+      "GET /ui/api/shares": 1, "GET /ui/api/tokens": 1, "GET /ui/api/shares/<slug>/settings": 1, "PATCH /ui/api/shares/<slug>/settings": 1, "PATCH /ui/api/shares/<missing>/settings": 1,
       "POST /api/shares": 3, "PUT /api/shares/<slug>": 3, "PATCH /api/shares/<slug>": 2, "POST /api/shares/<slug>/visibility": 2,
       "baseline": { "GET /": 2, "GET /metrics": 2, "GET /api/shares/<slug>": 3, "GET /api/shares": 4, "GET /api/shares/<slug>/versions": 4, "POST /api/shares": 5, "PUT /api/shares/<slug>": 6, "PATCH /api/shares/<slug>": 5, "POST /api/shares/<slug>/visibility": 5 }
     },
-    "bytesPerPage": "no zero-script page above baseline by more than 1% or 1 KB; Author app pages (/, /shares/<slug>/settings) load content-hashed immutable /assets/app.<hash>.{js,css} (approved v0.5.0)",
+    "bytesPerPage": "no zero-script page above baseline by more than 1% or 1 KB; Author app pages (/, /metrics, GET /tokens, /shares/<slug>/settings) load content-hashed immutable /assets/app.<hash>.{js,css} (approved v0.5.0)",
     "requestsPerPage": "no increase on zero-script pages; +2 immutable cacheable assets on Author app pages",
     "labPageLoadP95Ms": { "limit": 50, "tool": "pnpm run bench (existing)" }
   },

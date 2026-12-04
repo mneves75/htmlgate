@@ -2,12 +2,14 @@ import { checkJsonShape, MAX_TAGS, parseSettings, TAG_KEY } from "./api";
 import { fail, HttpError, json, readCapped } from "./http";
 import { POSITIVE, SLUG } from "./ids";
 import { shareVisibility } from "./share-visibility";
-import type { Store, UiShareSortBy, UiSharesQuery } from "./store";
+import type { Store, UiShareSortBy, UiSharesQuery, UiTokenSortBy, UiTokensQuery } from "./store";
 
 const MAX_UI_JSON_BYTES = 64 * 1024;
 const MAX_SEARCH_LENGTH = 200;
 const VISIBILITY_FILTERS = new Set(["all", "private", "restricted", "gated", "public"]);
-const SORT_FIELDS = new Set<UiShareSortBy>(["updated_at", "created_at", "title", "latest_version", "views_recent", "visibility"]);
+const SORT_FIELDS = new Set<UiShareSortBy>(["updated_at", "created_at", "title", "latest_version", "views_recent", "views_total", "visibility"]);
+const TOKEN_STATUS_FILTERS = new Set(["all", "active", "revoked"]);
+const TOKEN_SORT_FIELDS = new Set<UiTokenSortBy>(["created_at", "last_used_at", "name", "status"]);
 
 function dayFrom(ms: number, offsetDays: number): string {
   return new Date(ms + offsetDays * 86_400_000).toISOString().slice(0, 10);
@@ -55,6 +57,30 @@ export function parseUiSharesQuery(url: URL): UiSharesQuery | HttpError {
   };
 }
 
+export function parseUiTokensQuery(url: URL): UiTokensQuery | HttpError {
+  const p = url.searchParams;
+  const rawPage = p.get("page") ?? "1";
+  const rawSize = p.get("pageSize") ?? "25";
+  if (!POSITIVE.test(rawPage)) return new HttpError(400, "invalid_arg", "page must be a positive integer.");
+  if (!POSITIVE.test(rawSize) || Number(rawSize) > 100) return new HttpError(400, "invalid_arg", "pageSize must be from 1 to 100.");
+  const status = p.get("status") ?? "all";
+  if (!TOKEN_STATUS_FILTERS.has(status)) return new HttpError(400, "invalid_arg", "Invalid token status filter.");
+  const sortBy = (p.get("sortBy") ?? "created_at") as UiTokenSortBy;
+  if (!TOKEN_SORT_FIELDS.has(sortBy)) return new HttpError(400, "invalid_arg", "Invalid sortBy column.");
+  const sortDir = p.get("sortDir") ?? "desc";
+  if (sortDir !== "asc" && sortDir !== "desc") return new HttpError(400, "invalid_arg", "sortDir must be asc or desc.");
+  const q = p.get("q") ?? "";
+  if (q.length > MAX_SEARCH_LENGTH) return new HttpError(400, "invalid_arg", "Search query is too long.");
+  return {
+    page: Number(rawPage),
+    pageSize: Number(rawSize),
+    q,
+    status: status as UiTokensQuery["status"],
+    sortBy,
+    sortDir,
+  };
+}
+
 export async function handleUiApi(
   req: Request,
   url: URL,
@@ -87,6 +113,24 @@ export async function handleUiApi(
       publicTotal: result.publicTotal,
       filteredTotal: result.filteredTotal,
       allTags: result.allTags,
+      pagination: {
+        page: query.page,
+        pageSize: query.pageSize,
+        totalPages: Math.max(1, Math.ceil(result.filteredTotal / query.pageSize)),
+      },
+    });
+  }
+
+  if (path === "/ui/api/tokens" && req.method === "GET") {
+    const query = parseUiTokensQuery(url);
+    if (query instanceof HttpError) return fail(query.status, query.code, query.message);
+    const result = await store.uiTokensPage(author, query);
+    return json(200, {
+      tokens: result.tokens,
+      total: result.total,
+      activeTotal: result.activeTotal,
+      revokedTotal: result.revokedTotal,
+      filteredTotal: result.filteredTotal,
       pagination: {
         page: query.page,
         pageSize: query.pageSize,

@@ -46,6 +46,27 @@ export interface UiShareSettingsData {
   revision: string;
 }
 
+export interface UiToken {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
+
+export interface UiTokensResponse {
+  tokens: UiToken[];
+  total: number;
+  activeTotal: number;
+  revokedTotal: number;
+  filteredTotal: number;
+  pagination: {
+    page: number;
+    pageSize: number;
+    totalPages: number;
+  };
+}
+
 export type BootPayload =
   | {
       kind: "home";
@@ -54,6 +75,22 @@ export type BootPayload =
       version: string;
       releaseDate: string;
       initial: UiSharesResponse;
+    }
+  | {
+      kind: "metrics";
+      lang: UiLanguage;
+      origin: string;
+      version: string;
+      releaseDate: string;
+      initial: UiSharesResponse;
+    }
+  | {
+      kind: "tokens";
+      lang: UiLanguage;
+      origin: string;
+      version: string;
+      releaseDate: string;
+      initial: UiTokensResponse;
     }
   | {
       kind: "settings";

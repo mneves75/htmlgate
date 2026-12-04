@@ -246,12 +246,17 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     if (!isAuthor) return lost();
     if (req.method !== "GET") return lost();
     const recent = await store.recentSharesWithViews(cfg.author, METRICS_SHARES, dayFrom(Date.now(), -29));
-    return html(200, metricsPage(visitor, recent.shares, recent.views));
+    return html(200, metricsPage(visitor, recent.shares, recent.views, {
+      total: recent.total,
+      publicTotal: recent.publicTotal,
+      allTags: recent.allTags,
+      interactive: true,
+    }));
   }
 
   if (path === "/tokens" || path.startsWith("/tokens/")) {
     if (!isAuthor) return lost();
-    if (req.method === "GET" && path === "/tokens") return html(200, tokensPage(visitor, await store.listTokens(cfg.author)));
+    if (req.method === "GET" && path === "/tokens") return html(200, tokensPage(visitor, await store.listTokens(cfg.author), undefined, undefined, true));
     if (req.method !== "POST") return lost();
     if (!sameOrigin(req, url)) return html(403, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "refused"));
     if (path === "/tokens") {

@@ -2,7 +2,7 @@
 // every state, written from the acceptance criteria rather than from the implementation.
 import { describe, expect, test } from "vitest";
 import type { Language } from "../src/config";
-import { homePage, notFoundPage, tokensPage, viewerPage, type HomeList, type PageResult, type Visitor } from "../src/pages";
+import { homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeList, type PageResult, type Visitor } from "../src/pages";
 
 const LANGS: Language[] = ["en", "pt-BR"];
 const HOSTILE = `ZQ<img src=x onerror=alert(1)>"&'`;
@@ -25,12 +25,14 @@ async function pages(lang: Language): Promise<Record<string, PageResult>> {
     "home full": await homePage(v, full, undefined, undefined, true),
     "home erase confirm": await homePage(v, full, { confirm: { slug: "ZQshare00001", title: HOSTILE } }),
     "home viewer": await homePage(visitor(lang, false), null),
-    "tokens empty": await tokensPage(v, []),
-    "tokens list": await tokensPage(v, tokens),
-    "tokens created": await tokensPage(v, tokens, { name: HOSTILE, token: "hg_" + "a".repeat(40) }),
-    "tokens refused": await tokensPage(v, [], undefined, "refused"),
-    "tokens too-large": await tokensPage(v, [], undefined, "too-large"),
-    "tokens bad-name": await tokensPage(v, [], undefined, "bad-name"),
+    "metrics empty": await metricsPage(v, [], new Map(), { interactive: true }),
+    "metrics full": await metricsPage(v, full.shares, new Map(), { total: full.total, publicTotal: full.publicTotal, interactive: true }),
+    "tokens empty": await tokensPage(v, [], undefined, undefined, true),
+    "tokens list": await tokensPage(v, tokens, undefined, undefined, true),
+    "tokens created": await tokensPage(v, tokens, { name: HOSTILE, token: "hg_" + "a".repeat(40) }, undefined, true),
+    "tokens refused": await tokensPage(v, [], undefined, "refused", true),
+    "tokens too-large": await tokensPage(v, [], undefined, "too-large", true),
+    "tokens bad-name": await tokensPage(v, [], undefined, "bad-name", true),
     "viewer latest": await viewerPage(lang, d, "s", 3, [1, 2, 3], 3),
     "viewer older": await viewerPage(lang, d, "s", 1, [1, 2, 3], 3),
     "viewer public": await viewerPage(lang, { ...d, public: 1 }, "p", 2, [1, 2, 3], 3),
@@ -100,7 +102,7 @@ describe("what every page must never contain", () => {
     for (const lang of LANGS) {
       for (const [name, p] of Object.entries(await pages(lang))) {
         const body = withoutStyle(p.body);
-        const isAuthorApp = name === "home full";
+        const isAuthorApp = name === "home full" || name === "metrics full" || name === "tokens list";
         if (isAuthorApp) {
           const scripts = [...p.body.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
           expect(scripts.length, `${lang} ${name}`).toBe(2);
@@ -201,7 +203,7 @@ describe("security headers of the pages", () => {
         expect(p.csp, `${lang} ${name}`).toContain(`style-src 'sha256-${digest}'`);
         expect(p.csp, `${lang} ${name}`).toContain("default-src 'none'");
         expect(p.csp, `${lang} ${name}`).not.toMatch(/unsafe-inline|unsafe-eval/);
-        if (name === "home full") expect(p.csp, `${lang} ${name}`).toContain("script-src 'self'");
+        if (name === "home full" || name === "metrics full" || name === "tokens list") expect(p.csp, `${lang} ${name}`).toContain("script-src 'self'");
         else expect(p.csp, `${lang} ${name}`).not.toContain("script-src");
         expect(p.csp, `${lang} ${name}`).toContain("frame-ancestors 'none'");
       }

@@ -55,11 +55,11 @@ export async function fetchUiShares(params: SharesFetchParams): Promise<UiShares
   const qs = new URLSearchParams();
   qs.set("page", String(params.page));
   qs.set("pageSize", String(params.pageSize));
-  if (params.q.trim()) qs.set("q", params.q.trim());
+  if (params.q.trim()) qs.set("q", params.q.trim().slice(0, 200));
   if (params.visibility !== "all") qs.set("visibility", params.visibility);
   qs.set("sortBy", params.sortBy);
   qs.set("sortDir", params.sortDir);
-  for (const tag of params.tags) qs.append("tag", tag);
+  for (const tag of params.tags.slice(0, 10)) qs.append("tag", tag);
 
   const res = await fetch(`/ui/api/shares?${qs.toString()}`, {
     method: "GET",
@@ -80,10 +80,17 @@ export async function fetchUiShareSettings(slug: string): Promise<UiShareSetting
   return readJsonResponse<UiShareSettingsData>(res);
 }
 
+export interface ShareSettingsPatch {
+  visibility?: ShareVisibility;
+  emails?: string[];
+  tags?: Record<string, string>;
+  expectedRevision?: string;
+}
+
 export async function saveUiShareSettings(
   slug: string,
-  patch: { visibility: ShareVisibility; emails: string[]; tags: Record<string, string> },
-): Promise<{ visibility: ShareVisibility; emails: string[]; tags: Record<string, string> }> {
+  patch: ShareSettingsPatch,
+): Promise<{ visibility: ShareVisibility; emails: string[]; tags: Record<string, string>; revision: string }> {
   const res = await fetch(`/ui/api/shares/${encodeURIComponent(slug)}/settings`, {
     method: "PATCH",
     headers: { "content-type": "application/json", accept: "application/json" },
@@ -91,5 +98,5 @@ export async function saveUiShareSettings(
     redirect: "manual",
     signal: AbortSignal.timeout(15_000),
   });
-  return readJsonResponse<{ visibility: ShareVisibility; emails: string[]; tags: Record<string, string> }>(res);
+  return readJsonResponse<{ visibility: ShareVisibility; emails: string[]; tags: Record<string, string>; revision: string }>(res);
 }

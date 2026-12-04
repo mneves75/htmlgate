@@ -117,6 +117,10 @@ export async function measureRoutes() {
       as: AUTHOR, method: "PATCH", headers: { origin: i.HOST, "content-type": "application/json" },
       body: JSON.stringify({ visibility: "gated", emails: [], tags: { demo: "yes" } }),
     }), 200],
+    ["PATCH /ui/api/shares/<missing>/settings", "PATCH /ui/api/shares/<missing>/settings", () => call("/ui/api/shares/zzzzzzzzzzzz/settings", {
+      as: AUTHOR, method: "PATCH", headers: { origin: i.HOST, "content-type": "application/json" },
+      body: JSON.stringify({ tags: { demo: "yes" } }),
+    }), 404],
     ["GET /s/<slug>", "GET /s/<slug> (Gated page)", () => call(`/s/${slug}`, { as: AUTHOR, headers: NAV }), 200],
     ["GET /s/<slug>/raw", "GET /s/<slug>/raw (Gated body)", () => call(`/s/${slug}/raw`, { as: AUTHOR }), 200],
     ["GET /s/<slug>/pdf", "GET /s/<slug>/pdf (Gated PDF export)", () => call(`/s/${slug}/pdf`, { as: AUTHOR }), 200],

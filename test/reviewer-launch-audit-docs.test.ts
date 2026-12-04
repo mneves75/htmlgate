@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const REPO = join(__dirname, "..");
 const read = (p: string) => readFileSync(join(REPO, p), "utf8");
-const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
 
 describe("checkCleanTree against a real checkout of the current candidate (the working tree is never touched)", () => {
   let sandbox: string;

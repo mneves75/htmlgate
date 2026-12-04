@@ -43,6 +43,7 @@ export interface UiShareSettingsData {
   emails: string[];
   tags: Record<string, string>;
   suggestedTags: TagFacet[];
+  revision: string;
 }
 
 export type BootPayload =
@@ -61,5 +62,5 @@ export type BootPayload =
       version: string;
       releaseDate: string;
       initial: UiShareSettingsData;
-      note?: "saved" | "invalid" | "large" | "stale";
+      note?: "saved" | "invalid" | "large" | "stale" | "conflict";
     };

@@ -65,6 +65,7 @@ interface EmailInputProps {
   onErrorChange: (next: string | null) => void;
   visibility: ShareVisibility;
   dict: UiDict["settings"];
+  disabled?: boolean;
 }
 
 export function EmailInput({
@@ -76,6 +77,7 @@ export function EmailInput({
   onErrorChange,
   visibility,
   dict,
+  disabled = false,
 }: EmailInputProps) {
   const commitTokens = (raw: string) => {
     const res = parseEmailInputDraft(raw, emails, dict);
@@ -122,6 +124,7 @@ export function EmailInput({
             <Button
               type="button"
               className="hg-text-btn"
+              disabled={disabled}
               onClick={() => {
                 onChange([]);
                 onErrorChange(null);
@@ -143,6 +146,7 @@ export function EmailInput({
           <Input
             id="settings-emails-input"
             type="email"
+            disabled={disabled}
             value={draft}
             placeholder={dict.emailsPlaceholder}
             autoComplete="off"
@@ -164,6 +168,7 @@ export function EmailInput({
         <Button
           type="button"
           className="hg-btn-secondary"
+          disabled={disabled}
           onClick={() => commitTokens(draft)}
         >
           <PlusIcon />
@@ -185,6 +190,7 @@ export function EmailInput({
               <button
                 type="button"
                 className="hg-chip-remove"
+                disabled={disabled}
                 aria-label={dict.removeEmail(email)}
                 onClick={() => onChange(emails.filter((item) => item !== email))}
               >

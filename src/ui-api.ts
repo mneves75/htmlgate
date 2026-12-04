@@ -1,4 +1,4 @@
-import { MAX_TAGS, parseSettings, TAG_KEY } from "./api";
+import { checkJsonShape, MAX_TAGS, parseSettings, TAG_KEY } from "./api";
 import { fail, HttpError, json, readCapped } from "./http";
 import { POSITIVE, SLUG } from "./ids";
 import { shareVisibility } from "./share-visibility";
@@ -109,6 +109,7 @@ export async function handleUiApi(
         emails: data.settings.emails,
         tags: data.settings.tags,
         suggestedTags: data.suggestedTags,
+        revision: data.revision,
       });
     }
     if (req.method === "PATCH") {
@@ -118,23 +119,45 @@ export async function handleUiApi(
       if (raw === null) return fail(413, "body_too_large", "The request is too large.");
       let parsed: unknown;
       try {
+        checkJsonShape(raw);
         parsed = JSON.parse(raw);
-      } catch {
+      } catch (error) {
+        if (error instanceof HttpError) return fail(error.status, error.code, error.message);
         return fail(400, "invalid_json", "The body is not valid JSON.");
       }
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
         return fail(400, "invalid_json", "The body must be a JSON object.");
       }
+      const record = parsed as Record<string, unknown>;
+      let expectedRevision: number | undefined;
+      if (Object.hasOwn(record, "expectedRevision")) {
+        const revRaw = record.expectedRevision;
+        if (typeof revRaw !== "string" || !/^[0-9]{1,16}$/.test(revRaw)) {
+          return fail(400, "invalid_arg", "Invalid expectedRevision.");
+        }
+        expectedRevision = Number(revRaw);
+      }
+      const settingsInput: Record<string, unknown> = Object.create(null);
+      for (const [k, v] of Object.entries(record)) {
+        if (k !== "expectedRevision") settingsInput[k] = v;
+      }
       let fields;
       try {
-        fields = parseSettings(parsed as Record<string, unknown>);
+        fields = parseSettings(settingsInput);
       } catch (error) {
         if (error instanceof HttpError) return fail(error.status, error.code, error.message);
         throw error;
       }
-      const updated = await store.updateSettings(author, slug, fields, { kind: "author", issuedAt }, Date.now());
-      if (updated) return json(200, updated);
-      if (await store.isSignInStale(issuedAt)) return fail(403, "stale_sign_in", "Sign in again to save settings.");
+      const result = await store.updateSettingsAtomic(author, slug, fields, issuedAt, Date.now(), expectedRevision);
+      if (result.status === "saved") return json(200, { ...result.settings, revision: result.revision });
+      if (result.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");
+      if (result.status === "conflict") {
+        return json(409, {
+          error: { code: "conflict", message: "Settings changed in another session." },
+          current: result.current,
+          revision: result.revision,
+        });
+      }
       return fail(404, "not_found", "No such Share.");
     }
   }

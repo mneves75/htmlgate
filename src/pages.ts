@@ -780,14 +780,14 @@ const SETTINGS = {
     options: { private: "Private · author only", public: "Public · anyone with the link", restricted: "Restricted · listed email addresses", gated: "Gated · instance allowlist" },
     emails: "Recipient email addresses", emailHint: "One exact email address per line. Used only for restricted links. Leave blank to clear the list.",
     tags: "Tags", tagHint: 'Use a JSON object with text keys and values, for example {"project":"design"}. Leave blank to clear tags.',
-    save: "Save settings", saved: "Settings saved.", invalid: "Check the visibility, email addresses and tags.", large: "The form is too large.", stale: "Sign in again to save settings.",
+    save: "Save settings", saved: "Settings saved.", invalid: "Check the visibility, email addresses and tags.", large: "The form is too large.", stale: "Sign in again to save settings.", conflict: "Settings changed in another tab or session. Review the current policy below before saving again.",
   },
   "pt-BR": {
     title: "Configurações do link", link: "Configurações", open: "Abrir link", visibility: "Quem pode abrir este link?",
     options: { private: "Privado · somente o autor", public: "Público · qualquer pessoa com o link", restricted: "Restrito · endereços de e-mail da lista", gated: "Protegido · lista de acesso da instância" },
     emails: "E-mails dos destinatários", emailHint: "Um endereço de e-mail exato por linha. Usado somente em links restritos. Deixe em branco para limpar a lista.",
     tags: "Tags", tagHint: 'Use um objeto JSON com chaves e valores de texto, por exemplo {"projeto":"design"}. Deixe em branco para limpar as tags.',
-    save: "Salvar configurações", saved: "Configurações salvas.", invalid: "Confira a visibilidade, os endereços de e-mail e as tags.", large: "O formulário é grande demais.", stale: "Entre novamente para salvar as configurações.",
+    save: "Salvar configurações", saved: "Configurações salvas.", invalid: "Confira a visibilidade, os endereços de e-mail e as tags.", large: "O formulário é grande demais.", stale: "Entre novamente para salvar as configurações.", conflict: "As configurações mudaram em outra aba ou sessão. Revise o acesso atual abaixo antes de salvar novamente.",
   },
 } as const;
 
@@ -809,13 +809,14 @@ export function shareSettingsPage(
   v: Visitor,
   slug: string,
   settings: ShareSettings,
-  note?: "saved" | "invalid" | "large" | "stale",
-  meta?: { title?: string; suggestedTags?: TagFacet[] },
+  note?: "saved" | "invalid" | "large" | "stale" | "conflict",
+  meta?: { title?: string; suggestedTags?: TagFacet[]; revision?: string },
 ): Promise<PageResult> {
   const t = SETTINGS[v.lang];
   const s = STRINGS[v.lang];
   const path = `/s/${encodeURIComponent(slug)}`;
   const shareTitle = meta?.title ?? slug;
+  const revision = meta?.revision ?? "0";
   const options = (Object.keys(t.options) as ShareVisibility[]).map((mode) =>
     `<label><input type="radio" name="visibility" value="${mode}"${mode === settings.visibility ? " checked" : ""}> ${t.options[mode]}</label>`).join("");
   const message = note ? `<div class="notice${note === "saved" ? "" : " err"}" role="${note === "saved" ? "status" : "alert"}"><p>${t[note]}</p></div>` : "";
@@ -832,6 +833,7 @@ export function shareSettingsPage(
       emails: settings.emails,
       tags: settings.tags,
       suggestedTags: meta?.suggestedTags ?? [],
+      revision,
     },
     ...(note ? { note } : {}),
   };
@@ -846,6 +848,7 @@ ${header(v, "home")}
 <div id="htmlgate-settings-root">
 ${message}
 <form method="post" action="/shares/${encodeURIComponent(slug)}/settings" class="panel create">
+${meta?.revision ? `<input type="hidden" name="revision" value="${escapeHtml(meta.revision)}">` : ""}
 <fieldset><legend>${t.visibility}</legend>${options}</fieldset>
 <label for="settings-emails">${t.emails}</label>
 <textarea id="settings-emails" name="emails" rows="4" spellcheck="false" autocomplete="off" aria-describedby="settings-email-hint">

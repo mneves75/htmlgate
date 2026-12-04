@@ -179,9 +179,9 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
     () => ({
       page: pagination.pageIndex + 1,
       pageSize: pagination.pageSize,
-      q: debouncedSearch,
+      q: debouncedSearch.slice(0, 200),
       visibility: visibilityFilter,
-      tags: selectedTags,
+      tags: selectedTags.slice(0, 10),
       sortBy,
       sortDir,
     }),
@@ -193,11 +193,27 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
     queryFn: () => fetchUiShares(fetchParams),
     initialData: isInitialRequest ? initial : undefined,
     placeholderData: keepPreviousData,
+    structuralSharing: false,
     staleTime: 15_000,
   });
 
-  const data = query.data ?? initial;
+  const [lastGoodData, setLastGoodData] = useState<UiSharesResponse>(initial);
+  const [tagLimitHit, setTagLimitHit] = useState(false);
+
+  useEffect(() => {
+    if (query.data) setLastGoodData(query.data);
+  }, [query.data]);
+
+  const data = query.data ?? lastGoodData;
   const rows = data.shares.length > 0 ? data.shares : EMPTY_ROWS;
+
+  // Clamp page index whenever filtered results shrink below the active page.
+  useEffect(() => {
+    const maxIndex = Math.max(0, data.pagination.totalPages - 1);
+    if (pagination.pageIndex > maxIndex) {
+      setPagination((prev) => ({ ...prev, pageIndex: maxIndex }));
+    }
+  }, [data.pagination.totalPages, pagination.pageIndex]);
 
   const grouping: GroupingState = useMemo(
     () => (groupMode === "none" ? [] : [groupMode]),
@@ -205,9 +221,18 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
   );
 
   const toggleTagFilter = (param: string) => {
-    setSelectedTags((prev) =>
-      prev.includes(param) ? prev.filter((item) => item !== param) : [...prev, param],
-    );
+    setSelectedTags((prev) => {
+      if (prev.includes(param)) {
+        setTagLimitHit(false);
+        return prev.filter((item) => item !== param);
+      }
+      if (prev.length >= 10) {
+        setTagLimitHit(true);
+        return prev;
+      }
+      setTagLimitHit(false);
+      return [...prev, param];
+    });
     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
   };
 
@@ -475,13 +500,14 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
             <Input
               id="hg-shares-search"
               type="search"
+              maxLength={200}
               value={searchText}
               placeholder={t.searchPlaceholder}
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
-              onValueChange={(value) => setSearchText(value)}
+              onValueChange={(value) => setSearchText(value.slice(0, 200))}
             />
             {searchText ? (
               <InputClear className="hg-input-clear" aria-label={t.clearSearch}>
@@ -602,7 +628,13 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
               value={selectedTags}
               onValueChange={(nextValue) => {
                 const list = Array.isArray(nextValue) ? nextValue : nextValue ? [nextValue] : [];
-                setSelectedTags(list);
+                if (list.length > 10) {
+                  setTagLimitHit(true);
+                  setSelectedTags(list.slice(0, 10));
+                } else {
+                  setTagLimitHit(false);
+                  setSelectedTags(list);
+                }
                 setPagination((prev) => ({ ...prev, pageIndex: 0 }));
               }}
               itemToLabel={tagLabelOf}
@@ -654,6 +686,7 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
                 </ComboboxList>
               </ComboboxContent>
             </Combobox>
+            {tagLimitHit ? <p className="hg-field-error" role="status">{t.tagFilterLimit}</p> : null}
           </div>
         ) : null}
       </search>

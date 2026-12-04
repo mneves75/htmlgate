@@ -57,8 +57,9 @@ const TYPES: Record<string, string> = Object.assign(Object.create(null) as Recor
 });
 
 export function contentTypeFor(path: string): string {
+  const slash = path.lastIndexOf("/");
   const dot = path.lastIndexOf(".");
-  const ext = dot > path.lastIndexOf("/") ? path.slice(dot + 1).toLowerCase() : "";
+  const ext = dot > slash + 1 ? path.slice(dot + 1).toLowerCase() : "";
   return TYPES[ext] ?? "application/octet-stream";
 }
 

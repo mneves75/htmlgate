@@ -1,3 +1,4 @@
+import { checkJsonShape } from "./api";
 import { readCappedBytes, redirect, text } from "./http";
 import { notFoundPage, shareSettingsPage, type Visitor } from "./pages";
 
@@ -12,13 +13,14 @@ export interface ShareSettings {
 
 export type ShareSettingsRead =
   | ShareSettings
-  | { title?: string; settings: ShareSettings; suggestedTags?: TagFacet[] };
+  | { title?: string; settings: ShareSettings; suggestedTags?: TagFacet[]; revision?: string };
 
 // The shared settings validator owns email normalization and metadata constraints.
 export async function readShareSettingsForm(req: Request): Promise<{
   visibility: string;
   emails: string[];
   tags: Record<string, unknown>;
+  revision?: string;
 } | 400 | 413> {
   if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") return 400;
   const raw = await readCappedBytes(req, 102_400);
@@ -31,12 +33,21 @@ export async function readShareSettingsForm(req: Request): Promise<{
     return 400;
   }
   const fields = new URLSearchParams(encoded);
-  const names = ["visibility", "emails", "tags"];
-  if ([...fields].length !== names.length || names.some((name) => fields.getAll(name).length !== 1)) return 400;
+  const required = ["visibility", "emails", "tags"];
+  const allowed = new Set([...required, "revision"]);
+  const entries = [...fields];
+  if (entries.some(([k]) => !allowed.has(k))) return 400;
+  if (required.some((name) => fields.getAll(name).length !== 1)) return 400;
+  const revisions = fields.getAll("revision");
+  if (revisions.length > 1) return 400;
+  const revision = revisions[0];
+  if (revision !== undefined && !/^[0-9]{1,16}$/.test(revision)) return 400;
 
   let tags: unknown;
   try {
-    tags = JSON.parse(fields.get("tags")!.trim() || "{}");
+    const rawTags = fields.get("tags")!.trim() || "{}";
+    checkJsonShape(rawTags);
+    tags = JSON.parse(rawTags);
   } catch {
     return 400;
   }
@@ -45,6 +56,7 @@ export async function readShareSettingsForm(req: Request): Promise<{
     visibility: fields.get("visibility")!,
     emails: fields.get("emails")!.split(/\r\n|\r|\n/).filter((line) => /[^ \t]/.test(line)),
     tags: tags as Record<string, unknown>,
+    ...(revision !== undefined ? { revision } : {}),
   };
 }
 
@@ -58,7 +70,7 @@ export async function serveShareSettings(
   sameOrigin: boolean,
   settings: {
     read: () => Promise<ShareSettingsRead | null>;
-    write: (fields: FormFields, issuedAt: number) => Promise<"saved" | "invalid" | "stale" | "missing">;
+    write: (fields: FormFields, issuedAt: number) => Promise<"saved" | "invalid" | "stale" | "conflict" | "missing">;
   },
 ): Promise<Response> {
   const page = async (status: number, result: ReturnType<typeof shareSettingsPage>) => {
@@ -84,7 +96,7 @@ export async function serveShareSettings(
         const result = await settings.write(form, issuedAt);
         if (result === "saved") return redirect(`/shares/${encodeURIComponent(slug)}/settings?saved=1`);
         if (result === "missing") return missing();
-        status = result === "stale" ? 403 : 400;
+        status = result === "stale" ? 403 : result === "conflict" ? 409 : 400;
         note = result;
       }
     }
@@ -94,7 +106,7 @@ export async function serveShareSettings(
   const current = await settings.read();
   if (!current) return missing();
   if ("settings" in current) {
-    return page(status, shareSettingsPage(visitor, slug, current.settings, note, { title: current.title, suggestedTags: current.suggestedTags }));
+    return page(status, shareSettingsPage(visitor, slug, current.settings, note, { title: current.title, suggestedTags: current.suggestedTags, revision: current.revision }));
   }
   return page(status, shareSettingsPage(visitor, slug, current, note));
 }

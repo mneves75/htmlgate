@@ -47,6 +47,12 @@ export function decodeTagToken(raw: string): { key: string; value: string } | nu
   };
 }
 
+export function cloneTagMap(src: Record<string, string>): Record<string, string> {
+  const out = Object.create(null) as Record<string, string>;
+  for (const [k, v] of Object.entries(src)) out[k] = v;
+  return out;
+}
+
 export function parseTagInputDraft(
   raw: string,
   current: Record<string, string>,
@@ -55,7 +61,7 @@ export function parseTagInputDraft(
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true, next: current };
 
-  const next: Record<string, string> = { ...current };
+  const next = cloneTagMap(current);
 
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
     try {
@@ -66,7 +72,7 @@ export function parseTagInputDraft(
       for (const [k, v] of Object.entries(parsed)) {
         if (!TAG_KEY_RE.test(k)) return { ok: false, error: dict.tagInvalidKey(k) };
         if (typeof v !== "string" || v.length > MAX_TAG_VALUE) return { ok: false, error: dict.tagInvalidValue };
-        if (!(k in next) && Object.keys(next).length >= MAX_TAGS) return { ok: false, error: dict.tagLimit };
+        if (!Object.hasOwn(next, k) && Object.keys(next).length >= MAX_TAGS) return { ok: false, error: dict.tagLimit };
         next[k] = v;
       }
       return { ok: true, next };
@@ -84,7 +90,7 @@ export function parseTagInputDraft(
     if (!parsed) continue;
     if (!TAG_KEY_RE.test(parsed.key)) return { ok: false, error: dict.tagInvalidKey(parsed.key) };
     if (parsed.value.length > MAX_TAG_VALUE) return { ok: false, error: dict.tagInvalidValue };
-    if (!(parsed.key in next) && Object.keys(next).length >= MAX_TAGS) return { ok: false, error: dict.tagLimit };
+    if (!Object.hasOwn(next, parsed.key) && Object.keys(next).length >= MAX_TAGS) return { ok: false, error: dict.tagLimit };
     next[parsed.key] = parsed.value;
   }
   return { ok: true, next };
@@ -99,6 +105,7 @@ interface TagInputProps {
   onErrorChange: (next: string | null) => void;
   suggestedTags: TagFacet[];
   dict: UiDict["settings"];
+  disabled?: boolean;
 }
 
 export function TagInput({
@@ -110,8 +117,21 @@ export function TagInput({
   onErrorChange,
   suggestedTags,
   dict,
+  disabled = false,
 }: TagInputProps) {
   const [open, setOpen] = useState(false);
+
+  const existingByToken = useMemo(() => {
+    const map = new Map<string, { key: string; value: string }>();
+    for (const [k, v] of Object.entries(tags)) map.set(encodeTagToken(k, v), { key: k, value: v });
+    return map;
+  }, [tags]);
+
+  const suggestionByToken = useMemo(() => {
+    const map = new Map<string, { key: string; value: string }>();
+    for (const f of suggestedTags) map.set(encodeTagToken(f.key, f.value), { key: f.key, value: f.value });
+    return map;
+  }, [suggestedTags]);
 
   const selectedTokens = useMemo(
     () => Object.entries(tags).map(([k, v]) => encodeTagToken(k, v)),
@@ -141,9 +161,10 @@ export function TagInput({
   const hasSuggestions = matchingSuggestions.length > 0;
 
   const applyTokens = (tokens: string[]) => {
-    const next: Record<string, string> = {};
+    const next = Object.create(null) as Record<string, string>;
     for (const token of tokens) {
-      const parsed = decodeTagToken(token);
+      // Preserve exact stored or suggested values instead of re-parsing & trimming existing chips.
+      const parsed = existingByToken.get(token) ?? suggestionByToken.get(token) ?? decodeTagToken(token);
       if (!parsed) continue;
       if (!TAG_KEY_RE.test(parsed.key)) {
         onErrorChange(dict.tagInvalidKey(parsed.key));
@@ -153,7 +174,7 @@ export function TagInput({
         onErrorChange(dict.tagInvalidValue);
         return false;
       }
-      if (!(parsed.key in next) && Object.keys(next).length >= MAX_TAGS) {
+      if (!Object.hasOwn(next, parsed.key) && Object.keys(next).length >= MAX_TAGS) {
         onErrorChange(dict.tagLimit);
         return false;
       }
@@ -199,8 +220,9 @@ export function TagInput({
             <Button
               type="button"
               className="hg-text-btn"
+              disabled={disabled}
               onClick={() => {
-                onChange({});
+                onChange(Object.create(null) as Record<string, string>);
                 onErrorChange(null);
               }}
             >
@@ -215,7 +237,8 @@ export function TagInput({
       <div className="hg-tag-composer">
         <Combobox
           multiple
-          open={hasSuggestions && open}
+          disabled={disabled}
+          open={!disabled && hasSuggestions && open}
           onOpenChange={(nextOpen) => setOpen(hasSuggestions && nextOpen)}
           value={selectedTokens}
           query={draft}
@@ -316,6 +339,7 @@ export function TagInput({
         <Button
           type="button"
           className="hg-btn-secondary"
+          disabled={disabled}
           onClick={() => commitQuery(draft)}
         >
           <PlusIcon />

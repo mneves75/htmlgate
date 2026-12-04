@@ -269,7 +269,7 @@ async function mustShare(store: Store, cfg: Config, slug: string): Promise<Share
 const MAX_JSON_DEPTH = 8;
 const MAX_JSON_STRUCT = 1000;
 
-function checkJsonShape(raw: string): void {
+export function checkJsonShape(raw: string): void {
   let depth = 0;
   let tokens = 0;
   let inString = false;
@@ -339,7 +339,7 @@ export function parseSettings(body: Record<string, unknown>): Partial<ShareSetti
     for (const item of emails) {
       if (typeof item !== "string" || item.length > 254) throw invalid();
       const email = item.replace(/^[ \t]+|[ \t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase());
-      if (!EMAIL.test(email) || /[\x00-\x1f\x7f]/.test(email)) throw invalid();
+      if (!EMAIL.test(email) || /[\p{Cc}\p{Cf}]/u.test(email)) throw invalid();
       recipients.add(email);
     }
     settings.emails = [...recipients];
@@ -347,6 +347,7 @@ export function parseSettings(body: Record<string, unknown>): Partial<ShareSetti
   if (tags !== undefined) {
     settings.tags = parseFields({ metadata: tags }, ["metadata"]).metadata;
   }
+  if (Object.keys(settings).length === 0) throw invalid();
   return settings;
 }
 

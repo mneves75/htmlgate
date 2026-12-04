@@ -95,14 +95,67 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
     }));
     expect(crossSite.status).toBe(403);
 
-    // Same-origin succeeds
+    const target = slugs[0]!;
+    // Same-origin succeeds and returns revision
     const ok = await fetch(base + path, await asPerson(AUTHOR, {
       method: "PATCH",
       headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
       body,
     }));
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ visibility: "restricted", emails: ["alice@example.test"], tags: { team: "finance", status: "ok" } });
+    const saved = (await ok.json()) as any;
+    expect(saved.visibility).toBe("restricted");
+    expect(saved.emails).toEqual(["alice@example.test"]);
+    expect(saved.tags).toEqual({ team: "finance", status: "ok" });
+    expect(typeof saved.revision).toBe("string");
+
+    // Two-session conflict protection: Tab A holds stale revision from Public state,
+    // Tab B changes Share to Private -> Tab A's stale access change gets 409 and Share stays Private;
+    // Tab A's tag-only save succeeds without restoring Public or removed recipients.
+    const pubSave = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ visibility: "public", expectedRevision: saved.revision }),
+    }));
+    expect(pubSave.status).toBe(200);
+    const staleRev = ((await pubSave.json()) as any).revision as string;
+
+    const privSave = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ visibility: "private", emails: [], expectedRevision: staleRev }),
+    }));
+    expect(privSave.status).toBe(200);
+
+    const conflictUi = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ visibility: "public", emails: ["alice@example.test"], expectedRevision: staleRev }),
+    }));
+    expect(conflictUi.status).toBe(409);
+
+    const conflictSsr = await fetch(`${base}/shares/${target}/settings`, await asPerson(AUTHOR, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin" },
+      body: new URLSearchParams({ visibility: "public", emails: "alice@example.test", tags: "{}", revision: staleRev }),
+    }));
+    expect(conflictSsr.status).toBe(409);
+
+    // Tag-only save succeeds without re-opening Private Share
+    const tagOnly = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ tags: { team: "finance", reviewed: "yes" } }),
+    }));
+    expect(tagOnly.status).toBe(200);
+    const afterTagOnly = (await tagOnly.json()) as any;
+    expect(afterTagOnly.visibility).toBe("private");
+    expect(afterTagOnly.emails).toEqual([]);
+    expect(afterTagOnly.tags).toEqual({ team: "finance", reviewed: "yes" });
+
+    // Confirm Share remains Private to anonymous and removed recipient
+    expect((await fetch(`${base}/p/${target}`)).status).toBe(404);
+    expect((await fetch(`${base}/s/${target}`, await asPerson("alice@example.test"))).status).toBe(404);
 
     // Stale sign-in after revoke-all refused
     await localSql(`INSERT INTO revocations (id, at) VALUES (1, ${Date.now() + 60_000}) ON CONFLICT(id) DO UPDATE SET at = excluded.at`);

@@ -164,15 +164,17 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     return serveShareSettings(req, visitor, slug, signedIn.issuedAt, sameOrigin(req, url), {
       read: () => store.getSettingsWithMeta(cfg.author, slug),
       write: async (form, issuedAt) => {
+        const { revision, ...rest } = form;
         let fields;
         try {
-          fields = parseSettings(form);
+          fields = parseSettings(rest);
         } catch (error) {
           if (error instanceof HttpError && error.status === 400) return "invalid";
           throw error;
         }
-        if (await store.updateSettings(cfg.author, slug, fields, { kind: "author", issuedAt }, Date.now())) return "saved";
-        return await store.isSignInStale(issuedAt) ? "stale" : "missing";
+        const expectedRev = revision !== undefined ? Number(revision) : undefined;
+        const res = await store.updateSettingsAtomic(cfg.author, slug, fields, issuedAt, Date.now(), expectedRev);
+        return res.status;
       },
     });
   }

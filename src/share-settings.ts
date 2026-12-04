@@ -65,7 +65,10 @@ export async function serveShareSettings(
   sameOrigin: boolean,
   settings: {
     read: () => Promise<ShareSettingsRead | null>;
-    write: (fields: FormFields, issuedAt: number) => Promise<"saved" | "invalid" | "stale" | "conflict" | "missing">;
+    write: (
+      fields: FormFields,
+      issuedAt: number,
+    ) => Promise<"saved" | "invalid" | "stale" | "conflict" | "missing" | { status: "stale" | "conflict"; current: ShareSettingsRead }>;
   },
 ): Promise<Response> {
   const page = async (status: number, result: ReturnType<typeof shareSettingsPage>) => {
@@ -78,6 +81,7 @@ export async function serveShareSettings(
 
   let status = 200;
   let note: Parameters<typeof shareSettingsPage>[3];
+  let prefetched: ShareSettingsRead | undefined;
   if (req.method === "POST") {
     if (!Number.isFinite(issuedAt) || issuedAt <= 0) {
       status = 403;
@@ -89,16 +93,18 @@ export async function serveShareSettings(
         note = form === 413 ? "large" : "invalid";
       } else {
         const result = await settings.write(form, issuedAt);
-        if (result === "saved") return redirect(`/shares/${encodeURIComponent(slug)}/settings?saved=1`);
-        if (result === "missing") return missing();
-        status = result === "stale" ? 403 : result === "conflict" ? 409 : 400;
-        note = result;
+        const outcome = typeof result === "string" ? result : result.status;
+        if (typeof result !== "string") prefetched = result.current;
+        if (outcome === "saved") return redirect(`/shares/${encodeURIComponent(slug)}/settings?saved=1`);
+        if (outcome === "missing") return missing();
+        status = outcome === "stale" ? 403 : outcome === "conflict" ? 409 : 400;
+        note = outcome;
       }
     }
   } else if (new URL(req.url).searchParams.get("saved") === "1") {
     note = "saved";
   }
-  const current = await settings.read();
+  const current = prefetched ?? await settings.read();
   if (!current) return missing();
   if ("settings" in current) {
     return page(status, shareSettingsPage(visitor, slug, current.settings, note, { title: current.title, suggestedTags: current.suggestedTags, revision: current.revision }));

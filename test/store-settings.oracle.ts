@@ -357,6 +357,7 @@ oracleProperty({
       canAnonPublic: boolean;
     }> = [];
 
+    let rev = startNow;
     for (const op of plan.ops) {
       now += 1000;
       if (op.op === "set-vis") {
@@ -372,7 +373,9 @@ oracleProperty({
         if (op.visibility === "public") observe("reach", "public-clears-recipients");
         lastPayload = { visibility: op.visibility, emails: dedup(op.emails), tags: toTagObj(op.tags) };
       }
-      const saved = await store.updateSettings(author, slug, lastPayload, { kind: "author", issuedAt: startNow }, now);
+      const res = await store.updateSettingsAtomic(author, slug, lastPayload, startNow, now, rev);
+      const saved = res.status === "saved" ? res.settings : null;
+      if (res.status === "saved") rev = Number(res.revision);
       const row = await store.share(author, slug);
       const canAuthor = (await store.viewableVersion(author, slug, false, null, { email: author, member: true })) !== null;
       const canMember = (await store.viewableVersion(author, slug, false, null, { email: "member@example.com", member: true })) !== null;
@@ -388,7 +391,7 @@ oracleProperty({
       });
     }
     // Check idempotence by repeating the last settings update.
-    await store.updateSettings(author, slug, lastPayload, { kind: "author", issuedAt: startNow }, now + 500);
+    await store.updateSettingsAtomic(author, slug, lastPayload, startNow, now + 500, rev);
     const afterRepeat = await store.getSettings(author, slug);
     observe("snapshots", snapshots);
     observe("idempotentSettings", afterRepeat);
@@ -515,7 +518,7 @@ oracleProperty({
       body: "<h1>c</h1>", kind: "page", files: null, size: 10, tokenId: "000000000001",
       now: 3000, limit: 5_000_000_000, expiry: { at: null, set: false },
     });
-    await store.updateSettings(author, "cccccccccccc", { visibility: "private" }, { kind: "author", issuedAt: now }, 3001);
+    await store.updateSettingsAtomic(author, "cccccccccccc", { visibility: "private" }, now, 3001, 3000);
     // Add expired, deleted, and foreign-Author Shares that must never appear.
     await store.createShare({
       slug: "dddddddddddd", author, title: "Expired Report", description: null, tags: JSON.stringify({ env: "prod" }),

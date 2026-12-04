@@ -114,6 +114,10 @@ export async function measureRoutes() {
         body: new URLSearchParams({ visibility: "gated", emails: "", tags: "{}", revision: rev }),
       });
     }, 303],
+    ["POST /shares/<slug>/settings (conflict)", "POST /shares/<slug>/settings (conflict)", () => call(`/shares/${slug}/settings`, {
+      as: AUTHOR, method: "POST", headers: { origin: i.HOST },
+      body: new URLSearchParams({ visibility: "public", emails: "", tags: "{}", revision: "1" }),
+    }), 409],
     ["GET /ui/api/shares", "GET /ui/api/shares", () => call("/ui/api/shares?page=1&pageSize=25", { as: AUTHOR }), 200],
     ["GET /ui/api/shares/<slug>/settings", "GET /ui/api/shares/<slug>/settings", () => call(`/ui/api/shares/${slug}/settings`, { as: AUTHOR }), 200],
     ["PATCH /ui/api/shares/<slug>/settings", "PATCH /ui/api/shares/<slug>/settings", async () => {

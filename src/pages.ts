@@ -870,7 +870,7 @@ ${escapeHtml(JSON.stringify(settings.tags, null, 2))}</textarea>
 </main>`, { css: SETTINGS_CSS, app: true });
 }
 
-export function homePage(v: Visitor, list: HomeList | null, note?: HomeNote, views?: Map<string, ShareViews>): Promise<PageResult> {
+export function homePage(v: Visitor, list: HomeList | null, note?: HomeNote, views?: Map<string, ShareViews>, interactive = false): Promise<PageResult> {
   const t = STRINGS[v.lang];
   if (!list) {
     return layout(v.lang, "htmlgate", `${skip(v.lang)}
@@ -900,7 +900,7 @@ ${rows}
 </div>${list.total > list.shares.length ? `\n<p class="hint">${t.truncated(list.shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : ""}
 </div>`
     : "";
-  const useApp = v.isAuthor && list.shares.length > 0;
+  const useApp = interactive && v.isAuthor && list.shares.length > 0;
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
         kind: "home",

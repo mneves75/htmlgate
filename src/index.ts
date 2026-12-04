@@ -173,7 +173,18 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
           throw error;
         }
         const expectedRev = revision !== undefined ? Number(revision) : undefined;
-        const res = await store.updateSettingsAtomic(cfg.author, slug, fields, issuedAt, Date.now(), expectedRev);
+        const res = await store.updateSettingsAtomic(cfg.author, slug, fields, issuedAt, Date.now(), expectedRev, true);
+        if ((res.status === "conflict" || res.status === "stale") && res.current) {
+          return {
+            status: res.status,
+            current: {
+              title: res.title ?? slug,
+              settings: res.current,
+              suggestedTags: res.suggestedTags ?? [],
+              revision: res.revision ?? "",
+            },
+          };
+        }
         return res.status;
       },
     });
@@ -185,7 +196,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     const [target, recent] = asked
       ? await store.homeWithErased(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29), erased)
       : [null, await (isAuthor ? store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29)) : null)];
-    return html(200, homePage(visitor, recent, asked && !target ? { erased } : undefined, recent?.views));
+    return html(200, homePage(visitor, recent, asked && !target ? { erased } : undefined, recent?.views, true));
   }
 
   if (path === "/erase") {

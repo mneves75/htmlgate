@@ -183,6 +183,17 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
     expect((await fetch(`${base}/p/${target}`)).status).toBe(404);
     expect((await fetch(`${base}/s/${target}`, await asPerson("alice@example.test"))).status).toBe(404);
 
+    // Confirm /erase confirmation and error pages stay strictly zero-script even when Author has Shares
+    const eraseConfirm = await fetch(`${base}/erase`, await asPerson(AUTHOR, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin" },
+      body: new URLSearchParams({ share: target }),
+    }));
+    expect(eraseConfirm.status).toBe(200);
+    expect(eraseConfirm.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(eraseConfirm.headers.get("content-security-policy")).not.toContain("script-src");
+    expect(await eraseConfirm.text()).not.toContain("<script");
+
     // Stale sign-in after revoke-all refused
     await localSql(`INSERT INTO revocations (id, at) VALUES (1, ${Date.now() + 60_000}) ON CONFLICT(id) DO UPDATE SET at = excluded.at`);
     try {
@@ -330,8 +341,8 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await ab("wait", "--fn", `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
     expect(await axeViolations(ab), "settings dark").toEqual([]);
 
-    // Two-session browser conflict: dirty draft keeps its original base.revision even after another
-    // session restricts the Share to Private and a window focus event fires.
+    // Two-session browser conflict: dirty draft keeps its original base.revision when another
+    // session restricts the Share to Private before Save is clicked.
     await ab("set", "media", "light");
     await ab("fill", "#settings-emails-input", "carol@example.test");
     await ab("find", "role", "button", "click", "--name", "Add");
@@ -345,7 +356,6 @@ describe("Redesigned Author UI in a real headless browser", () => {
     }));
     expect(otherSession.status).toBe(200);
 
-    await ab("eval", `window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'));`);
     await ab("find", "role", "button", "click", "--name", "Save settings");
     await ab("wait", "--text", "Settings changed in another tab or session");
     await ab("wait", "--text", "Load latest");

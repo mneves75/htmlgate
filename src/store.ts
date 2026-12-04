@@ -547,8 +547,7 @@ export class Store {
       .bind(...args);
   }
 
-  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, authority: SettingsAuthority, now: number): Promise<ShareSettings | null> {
-    if (authority.kind === "author" && (!Number.isFinite(authority.issuedAt) || authority.issuedAt <= 0)) return null;
+  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, authority: { kind: "token"; id: string }, now: number): Promise<ShareSettings | null> {
     const result = await this.updateSettingsStatement(author, slug, settings, authority, now).first<SettingsRevRow>();
     return result ? settingsFromRow(result) : null;
   }
@@ -560,10 +559,11 @@ export class Store {
     issuedAt: number,
     now: number,
     expectedRevision?: number,
+    includeMeta = false,
   ): Promise<
     | { status: "saved"; settings: ShareSettings; revision: string }
-    | { status: "conflict"; current: ShareSettings; revision: string }
-    | { status: "stale" }
+    | { status: "conflict"; current: ShareSettings; revision: string; title?: string; suggestedTags?: TagFacet[] }
+    | { status: "stale"; current?: ShareSettings; revision?: string; title?: string; suggestedTags?: TagFacet[] }
     | { status: "missing" }
   > {
     if (!Number.isFinite(issuedAt) || issuedAt <= 0) return { status: "stale" };
@@ -577,13 +577,29 @@ export class Store {
     const results = await this.db.batch([
       this.updateSettingsStatement(author, slug, settings, { kind: "author", issuedAt }, now, checkedRevision),
       this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(issuedAt),
-      this.db.prepare(`SELECT ${SETTINGS_COLUMNS}, changed_at FROM shares WHERE slug = ? AND author = ? AND ${live()}`).bind(slug, author),
+      this.db.prepare(`SELECT title, ${SETTINGS_COLUMNS}, changed_at FROM shares WHERE slug = ? AND author = ? AND ${live()}`).bind(slug, author),
+      ...(includeMeta ? [this.tagFacetsStatement(author)] : []),
     ]);
     const updated = results[0]?.results?.[0] as SettingsRevRow | undefined;
     if (updated) return { status: "saved", settings: settingsFromRow(updated), revision: String(updated.changed_at) };
-    if ((results[1]?.results?.length ?? 0) > 0) return { status: "stale" };
-    const existing = results[2]?.results?.[0] as SettingsRevRow | undefined;
-    if (existing) return { status: "conflict", current: settingsFromRow(existing), revision: String(existing.changed_at) };
+    const existing = results[2]?.results?.[0] as SettingsMetaRow | undefined;
+    const suggestedTags = includeMeta
+      ? ((results[3]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }))
+      : undefined;
+    if ((results[1]?.results?.length ?? 0) > 0) {
+      if (includeMeta && existing) {
+        return { status: "stale", current: settingsFromRow(existing), title: existing.title, revision: String(existing.changed_at), suggestedTags };
+      }
+      return { status: "stale" };
+    }
+    if (existing) {
+      return {
+        status: "conflict",
+        current: settingsFromRow(existing),
+        revision: String(existing.changed_at),
+        ...(includeMeta ? { title: existing.title, suggestedTags } : {}),
+      };
+    }
     return { status: "missing" };
   }
 

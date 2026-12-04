@@ -62,6 +62,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
   const [tagDraft, setTagDraft] = useState("");
   const [tagError, setTagError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(initialNote === "conflict");
+  const [reloading, setReloading] = useState(false);
   const [banner, setBanner] = useState<{ kind: "status" | "error"; text: string } | null>(() => {
     if (!initialNote) return null;
     if (initialNote === "saved") return { kind: "status", text: dict.saved };
@@ -123,29 +124,36 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
     },
   });
 
+  const busy = mutation.isPending || reloading;
+
   const handleReloadLatest = async () => {
-    if (mutation.isPending || settingsQuery.isFetching) return;
-    const res = await settingsQuery.refetch();
-    if (!res.isSuccess || res.isError || !res.data) {
-      setBanner({ kind: "error", text: dict.saveError });
-      return;
+    if (busy || settingsQuery.isFetching) return;
+    setReloading(true);
+    try {
+      const res = await settingsQuery.refetch();
+      if (!res.isSuccess || res.isError || !res.data) {
+        setBanner({ kind: "error", text: dict.saveError });
+        return;
+      }
+      const nextTags = cloneTagMap(res.data.tags);
+      setBase({ visibility: res.data.visibility, emails: res.data.emails, tags: nextTags, revision: res.data.revision });
+      setVisibility(res.data.visibility);
+      setEmails(res.data.emails);
+      setTags(nextTags);
+      setEmailDraft("");
+      setTagDraft("");
+      setEmailError(null);
+      setTagError(null);
+      setConflict(false);
+      setBanner(null);
+    } finally {
+      setReloading(false);
     }
-    const nextTags = cloneTagMap(res.data.tags);
-    setBase({ visibility: res.data.visibility, emails: res.data.emails, tags: nextTags, revision: res.data.revision });
-    setVisibility(res.data.visibility);
-    setEmails(res.data.emails);
-    setTags(nextTags);
-    setEmailDraft("");
-    setTagDraft("");
-    setEmailError(null);
-    setTagError(null);
-    setConflict(false);
-    setBanner(null);
   };
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (mutation.isPending) return;
+    if (busy) return;
     setBanner(null);
 
     let nextEmails = emails;
@@ -202,7 +210,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
             <Button
               type="button"
               className="hg-btn-secondary"
-              disabled={mutation.isPending || settingsQuery.isFetching}
+              disabled={busy || settingsQuery.isFetching}
               onClick={() => void handleReloadLatest()}
             >
               {dict.reloadLatest}
@@ -216,7 +224,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
         <RadioGroup
           name="visibility"
           className="hg-mode-grid"
-          disabled={mutation.isPending}
+          disabled={busy}
           value={visibility}
           onValueChange={(value) => {
             if (value === "private" || value === "restricted" || value === "gated" || value === "public") {
@@ -258,7 +266,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
           onErrorChange={setEmailError}
           visibility={visibility}
           dict={dict}
-          disabled={mutation.isPending}
+          disabled={busy}
         />
       </div>
 
@@ -275,7 +283,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
           onErrorChange={setTagError}
           suggestedTags={saved.suggestedTags}
           dict={dict}
-          disabled={mutation.isPending}
+          disabled={busy}
         />
       </div>
 
@@ -283,12 +291,12 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
         <Button
           type="submit"
           className="button hg-save-btn"
-          disabled={mutation.isPending}
+          disabled={busy}
           pendingAnnouncement={dict.saving}
         >
           {mutation.isPending ? dict.saving : dict.save}
         </Button>
-        {dirty && !mutation.isPending ? (
+        {dirty && !busy ? (
           <span className="hg-dirty-indicator" role="status">
             {dict.unsavedChanges}
           </span>

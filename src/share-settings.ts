@@ -20,7 +20,7 @@ export async function readShareSettingsForm(req: Request): Promise<{
   visibility: string;
   emails: string[];
   tags: Record<string, unknown>;
-  revision?: string;
+  revision: string;
 } | 400 | 413> {
   if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") return 400;
   const raw = await readCappedBytes(req, 102_400);
@@ -33,15 +33,10 @@ export async function readShareSettingsForm(req: Request): Promise<{
     return 400;
   }
   const fields = new URLSearchParams(encoded);
-  const required = ["visibility", "emails", "tags"];
-  const allowed = new Set([...required, "revision"]);
-  const entries = [...fields];
-  if (entries.some(([k]) => !allowed.has(k))) return 400;
-  if (required.some((name) => fields.getAll(name).length !== 1)) return 400;
-  const revisions = fields.getAll("revision");
-  if (revisions.length > 1) return 400;
-  const revision = revisions[0];
-  if (revision !== undefined && !/^[0-9]{1,16}$/.test(revision)) return 400;
+  const names = ["visibility", "emails", "tags", "revision"];
+  if ([...fields].length !== names.length || names.some((name) => fields.getAll(name).length !== 1)) return 400;
+  const revision = fields.get("revision")!;
+  if (!/^[0-9]{1,16}$/.test(revision)) return 400;
 
   let tags: unknown;
   try {
@@ -56,7 +51,7 @@ export async function readShareSettingsForm(req: Request): Promise<{
     visibility: fields.get("visibility")!,
     emails: fields.get("emails")!.split(/\r\n|\r|\n/).filter((line) => /[^ \t]/.test(line)),
     tags: tags as Record<string, unknown>,
-    ...(revision !== undefined ? { revision } : {}),
+    revision,
   };
 }
 

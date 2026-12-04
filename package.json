@@ -21,7 +21,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit && tsc -p packages/cli --noEmit",
     "test": "vitest run",
     "test:oracles": "vitest run --config vitest.oracle.config.ts",
-    "check": "pnpm run build:ui --check && pnpm run lint && pnpm run verify:model && pnpm typecheck && pnpm test",
+    "check": "pnpm run build:ui --check && pnpm run lint && pnpm run verify:model && pnpm typecheck && pnpm run test:oracles && pnpm test",
     "setup": "node scripts/setup.mjs",
     "token": "node scripts/token.mjs",
     "mutate": "node scripts/mutate.mjs",

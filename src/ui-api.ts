@@ -148,6 +148,9 @@ export async function handleUiApi(
         if (error instanceof HttpError) return fail(error.status, error.code, error.message);
         throw error;
       }
+      if ((fields.visibility !== undefined || fields.emails !== undefined) && expectedRevision === undefined) {
+        return fail(400, "invalid_arg", "expectedRevision is required for access changes.");
+      }
       const result = await store.updateSettingsAtomic(author, slug, fields, issuedAt, Date.now(), expectedRevision);
       if (result.status === "saved") return json(200, { ...result.settings, revision: result.revision });
       if (result.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");

@@ -37,18 +37,19 @@ describe("Share settings form", () => {
 
   it("preserves key/value tags and sends explicit clears", async () => {
     expect(await readShareSettingsForm(form({
-      visibility: "restricted", emails: "one@example.test\r\n\r\ntwo@example.test", tags: '{"status":"a=b\\nline"}',
-    }))).toEqual({ visibility: "restricted", emails: ["one@example.test", "two@example.test"], tags: { status: "a=b\nline" } });
-    expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "" }))).toEqual({
-      visibility: "private", emails: [], tags: {},
+      visibility: "restricted", emails: "one@example.test\r\n\r\ntwo@example.test", tags: '{"status":"a=b\\nline"}', revision: "1000",
+    }))).toEqual({ visibility: "restricted", emails: ["one@example.test", "two@example.test"], tags: { status: "a=b\nline" }, revision: "1000" });
+    expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "", revision: "1001" }))).toEqual({
+      visibility: "private", emails: [], tags: {}, revision: "1001",
     });
   });
 
   it("rejects missing, malformed, ambiguous and oversized form data", async () => {
     expect(await readShareSettingsForm(form({ visibility: "private" }))).toBe(400);
-    expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "[]" }))).toBe(400);
-    expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "x".repeat(102_400) }))).toBe(413);
-    const duplicate = new Request(visitor.origin, { method: "POST", body: new URLSearchParams("visibility=private&visibility=public&emails=&tags=") });
+    expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "{}" }))).toBe(400);
+    expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "[]", revision: "1" }))).toBe(400);
+    expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "x".repeat(102_400), revision: "1" }))).toBe(413);
+    const duplicate = new Request(visitor.origin, { method: "POST", body: new URLSearchParams("visibility=private&visibility=public&emails=&tags=&revision=1") });
     expect(await readShareSettingsForm(duplicate)).toBe(400);
   });
 
@@ -69,7 +70,7 @@ describe("Share settings form", () => {
     const denied = await serveShareSettings(new Request(url), { ...visitor, isAuthor: false }, slug, 1, false, settings);
     expect(denied.status).toBe(404);
     expect(await denied.text()).not.toContain("reader@example.test");
-    const post = () => form({ visibility: "gated", emails: "", tags: "" });
+    const post = () => form({ visibility: "gated", emails: "", tags: "", revision: "1" });
     expect((await serveShareSettings(post(), visitor, slug, 1, false, settings)).status).toBe(404);
     expect(reads).toEqual([]);
     expect((await serveShareSettings(post(), visitor, slug, 0, true, settings)).status).toBe(403);

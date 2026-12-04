@@ -437,7 +437,7 @@ export class Store {
           SELECT slug, latest_version + 1, ?, ?, ?, ?, ?, ? FROM shares WHERE slug = ? AND author = ? AND ${live()} AND ${RESERVED} AND ${LIVE_TOKEN}`)
         .bind(key, size, now, tokenId, input.kind, input.files, slug, author, key, tokenId),
       this.db.prepare(`UPDATE shares SET latest_version = latest_version + 1, ${FIELDS}, ${EXPIRY},
-          updated_at = ?, changed_by = ?, changed_at = ? WHERE slug = ? AND author = ? AND ${WROTE}`)
+          updated_at = ?, changed_by = ?, changed_at = MAX(?, changed_at + 1) WHERE slug = ? AND author = ? AND ${WROTE}`)
         .bind(title ?? null, description !== undefined ? 1 : 0, description ?? null, tags ?? null, ...expiryArgs(expiry), now, tokenId, now, slug, author, key),
       this.db.prepare(`INSERT INTO trash (body_key, size, due_at, nonce) SELECT body_key, MAX(size, ${VERSION_FLOOR}), ?, ${TRASH_NONCE} FROM versions WHERE ${pruned} AND ${WROTE} ON CONFLICT (body_key) DO NOTHING`)
         .bind(now, slug, slug, key),
@@ -459,7 +459,7 @@ export class Store {
     const set = expiresAt !== undefined ? 1 : 0;
     const r = await this.db
       .prepare(`UPDATE shares SET ${FIELDS}, expires_at = CASE WHEN ? = 1 THEN ? ELSE expires_at END, expiry_set = MAX(expiry_set, ?),
-        updated_at = ?, changed_by = ?, changed_at = ? WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
+        updated_at = ?, changed_by = ?, changed_at = MAX(?, changed_at + 1) WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
       .bind(title ?? null, description !== undefined ? 1 : 0, description ?? null, tags ?? null,
         set, expiresAt ?? null, set, now, tokenId, now, slug, author, tokenId)
       .run<Omit<ShareRow, "changed_by_name">>();
@@ -472,7 +472,7 @@ export class Store {
   async setPublic(author: string, slug: string, value: boolean, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }): Promise<boolean> {
     const r = await this.db
       .prepare(`UPDATE shares SET public = ?1, read_scope = CASE WHEN ?1 THEN NULL ELSE read_scope END,
-        recipient_emails = CASE WHEN ?1 THEN '[]' ELSE recipient_emails END, changed_by = ?, changed_at = ?
+        recipient_emails = CASE WHEN ?1 THEN '[]' ELSE recipient_emails END, changed_by = ?, changed_at = MAX(?, changed_at + 1)
         WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
       .bind(value ? 1 : 0, tokenId, now, slug, author, tokenId)
       .run<Omit<ShareRow, "changed_by_name">>();
@@ -567,8 +567,15 @@ export class Store {
     | { status: "missing" }
   > {
     if (!Number.isFinite(issuedAt) || issuedAt <= 0) return { status: "stale" };
+    // Access edits always require an expected revision; fail closed with an impossible revision if omitted.
+    const checkedRevision =
+      expectedRevision !== undefined
+        ? expectedRevision
+        : settings.visibility !== undefined || settings.emails !== undefined
+          ? -1
+          : undefined;
     const results = await this.db.batch([
-      this.updateSettingsStatement(author, slug, settings, { kind: "author", issuedAt }, now, expectedRevision),
+      this.updateSettingsStatement(author, slug, settings, { kind: "author", issuedAt }, now, checkedRevision),
       this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(issuedAt),
       this.db.prepare(`SELECT ${SETTINGS_COLUMNS}, changed_at FROM shares WHERE slug = ? AND author = ? AND ${live()}`).bind(slug, author),
     ]);

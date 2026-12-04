@@ -41,6 +41,19 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
   });
 
   const saved = settingsQuery.data;
+  // Snapshot the exact revision and values the Author is editing; never advance base.revision on a
+  // background refetch while any field is dirty or in conflict.
+  const [base, setBase] = useState<{
+    visibility: ShareVisibility;
+    emails: string[];
+    tags: Record<string, string>;
+    revision: string;
+  }>(() => ({
+    visibility: saved.visibility,
+    emails: saved.emails,
+    tags: cloneTagMap(saved.tags),
+    revision: saved.revision,
+  }));
   const [visibility, setVisibility] = useState<ShareVisibility>(saved.visibility);
   const [emails, setEmails] = useState<string[]>(saved.emails);
   const [emailDraft, setEmailDraft] = useState("");
@@ -57,25 +70,21 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
     return { kind: "error", text: dict.saveError };
   });
 
-  // Track which fields the Author has edited locally so a background refetch never overwrites dirty drafts.
-  const [dirtyFields, setDirtyFields] = useState<{ visibility: boolean; emails: boolean; tags: boolean }>({
-    visibility: false,
-    emails: false,
-    tags: false,
-  });
-
-  useEffect(() => {
-    if (!dirtyFields.visibility) setVisibility(saved.visibility);
-    if (!dirtyFields.emails && emailDraft.trim() === "") setEmails(saved.emails);
-    if (!dirtyFields.tags && tagDraft.trim() === "") setTags(cloneTagMap(saved.tags));
-  }, [saved.revision, saved.visibility, saved.emails, saved.tags, dirtyFields.visibility, dirtyFields.emails, dirtyFields.tags, emailDraft, tagDraft]);
-
   const dirty =
-    visibility !== saved.visibility ||
-    !sameEmails(emails, saved.emails) ||
-    !sameTags(tags, saved.tags) ||
+    visibility !== base.visibility ||
+    !sameEmails(emails, base.emails) ||
+    !sameTags(tags, base.tags) ||
     emailDraft.trim() !== "" ||
     tagDraft.trim() !== "";
+
+  useEffect(() => {
+    if (dirty || conflict || saved.revision === base.revision) return;
+    const nextTags = cloneTagMap(saved.tags);
+    setBase({ visibility: saved.visibility, emails: saved.emails, tags: nextTags, revision: saved.revision });
+    setVisibility(saved.visibility);
+    setEmails(saved.emails);
+    setTags(nextTags);
+  }, [saved.revision, saved.visibility, saved.emails, saved.tags, base.revision, dirty, conflict]);
 
   const mutation = useMutation({
     mutationFn: (payload: ShareSettingsPatch) => saveUiShareSettings(initial.slug, payload),
@@ -87,10 +96,10 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
           : { ...initial, visibility: next.visibility, emails: next.emails, tags: nextTags, revision: next.revision },
       );
       void queryClient.invalidateQueries({ queryKey: ["ui-shares"] });
+      setBase({ visibility: next.visibility, emails: next.emails, tags: nextTags, revision: next.revision });
       setVisibility(next.visibility);
       setEmails(next.emails);
       setTags(nextTags);
-      setDirtyFields({ visibility: false, emails: false, tags: false });
       setConflict(false);
       setBanner({ kind: "status", text: dict.saved });
     },
@@ -115,19 +124,23 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
   });
 
   const handleReloadLatest = async () => {
+    if (mutation.isPending || settingsQuery.isFetching) return;
     const res = await settingsQuery.refetch();
-    if (res.data) {
-      setVisibility(res.data.visibility);
-      setEmails(res.data.emails);
-      setTags(cloneTagMap(res.data.tags));
-      setEmailDraft("");
-      setTagDraft("");
-      setEmailError(null);
-      setTagError(null);
-      setDirtyFields({ visibility: false, emails: false, tags: false });
-      setConflict(false);
-      setBanner(null);
+    if (!res.isSuccess || res.isError || !res.data) {
+      setBanner({ kind: "error", text: dict.saveError });
+      return;
     }
+    const nextTags = cloneTagMap(res.data.tags);
+    setBase({ visibility: res.data.visibility, emails: res.data.emails, tags: nextTags, revision: res.data.revision });
+    setVisibility(res.data.visibility);
+    setEmails(res.data.emails);
+    setTags(nextTags);
+    setEmailDraft("");
+    setTagDraft("");
+    setEmailError(null);
+    setTagError(null);
+    setConflict(false);
+    setBanner(null);
   };
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -158,11 +171,11 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
       setTagError(null);
     }
 
-    // Send only fields that actually changed so a tag-only save can never overwrite a concurrent access change.
+    // Send only fields that actually changed vs the snapshot the Author edited, binding access changes to base.revision.
     const patch: ShareSettingsPatch = {};
-    const visibilityChanged = visibility !== saved.visibility;
-    const emailsChanged = !sameEmails(nextEmails, saved.emails);
-    const tagsChanged = !sameTags(nextTags, saved.tags);
+    const visibilityChanged = visibility !== base.visibility;
+    const emailsChanged = !sameEmails(nextEmails, base.emails);
+    const tagsChanged = !sameTags(nextTags, base.tags);
     if (visibilityChanged) patch.visibility = visibility;
     if (emailsChanged) patch.emails = nextEmails;
     if (tagsChanged) patch.tags = nextTags;
@@ -171,7 +184,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
       return;
     }
     if (visibilityChanged || emailsChanged) {
-      patch.expectedRevision = saved.revision;
+      patch.expectedRevision = base.revision;
     }
 
     mutation.mutate(patch);
@@ -186,7 +199,12 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
         >
           <p>{banner.text}</p>
           {conflict ? (
-            <Button type="button" className="hg-btn-secondary" onClick={() => void handleReloadLatest()}>
+            <Button
+              type="button"
+              className="hg-btn-secondary"
+              disabled={mutation.isPending || settingsQuery.isFetching}
+              onClick={() => void handleReloadLatest()}
+            >
               {dict.reloadLatest}
             </Button>
           ) : null}
@@ -203,7 +221,6 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
           onValueChange={(value) => {
             if (value === "private" || value === "restricted" || value === "gated" || value === "public") {
               setVisibility(value);
-              setDirtyFields((prev) => ({ ...prev, visibility: value !== saved.visibility }));
               setBanner(null);
             }
           }}
@@ -233,7 +250,6 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
           emails={emails}
           onChange={(next) => {
             setEmails(next);
-            setDirtyFields((prev) => ({ ...prev, emails: !sameEmails(next, saved.emails) }));
             setBanner(null);
           }}
           draft={emailDraft}
@@ -251,7 +267,6 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
           tags={tags}
           onChange={(next) => {
             setTags(next);
-            setDirtyFields((prev) => ({ ...prev, tags: !sameTags(next, saved.tags) }));
             setBanner(null);
           }}
           draft={tagDraft}

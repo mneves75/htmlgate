@@ -11,9 +11,15 @@ test("the Worker saves the Author's management form", async () => {
   const cli = (...args: string[]) => htmlgate(tmpdir(), { HOME: tmpdir(), HTMLGATE_URL: base, HTMLGATE_TOKEN: token }, ["settings", json.slug, ...args]);
   expect((await cli("--metadata", "status=draft")).code).toBe(0);
   const open = async (who: string, init?: RequestInit) => fetch(base + path, await asPerson(who, init));
-  const save = (tags: string) => open(AUTHOR, {
+  const currentRev = async () => {
+    const html = await (await open(AUTHOR)).text();
+    const m = /name="revision" value="([0-9]+)"/.exec(html);
+    expect(m?.[1]).toBeTruthy();
+    return m![1]!;
+  };
+  const save = async (tags: string, rev?: string) => open(AUTHOR, {
     method: "POST", headers: { origin: base }, redirect: "manual",
-    body: new URLSearchParams({ visibility: "restricted", emails: VIEWER, tags }),
+    body: new URLSearchParams({ visibility: "restricted", emails: VIEWER, tags, revision: rev ?? await currentRev() }),
   });
   expect((await open(VIEWER)).status).toBe(404);
   const guestHeaders = async (email: string) => ({

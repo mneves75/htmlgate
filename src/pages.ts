@@ -848,7 +848,7 @@ ${header(v, "home")}
 <div id="htmlgate-settings-root">
 ${message}
 <form method="post" action="/shares/${encodeURIComponent(slug)}/settings" class="panel create">
-${meta?.revision ? `<input type="hidden" name="revision" value="${escapeHtml(meta.revision)}">` : ""}
+<input type="hidden" name="revision" value="${escapeHtml(revision)}">
 <fieldset><legend>${t.visibility}</legend>${options}</fieldset>
 <label for="settings-emails">${t.emails}</label>
 <textarea id="settings-emails" name="emails" rows="4" spellcheck="false" autocomplete="off" aria-describedby="settings-email-hint">

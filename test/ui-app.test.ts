@@ -84,8 +84,17 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
   });
 
   test("PATCH /ui/api/shares/:slug/settings enforces sameOrigin CSRF and revocation fence", async () => {
-    const path = `/ui/api/shares/${slugs[0]}/settings`;
-    const body = JSON.stringify({ visibility: "restricted", emails: ["alice@example.test"], tags: { team: "finance", status: "ok" } });
+    const target = slugs[0]!;
+    const path = `/ui/api/shares/${target}/settings`;
+    const initialRes = await fetch(base + path, await asPerson(AUTHOR));
+    expect(initialRes.status).toBe(200);
+    const initialRev = ((await initialRes.json()) as any).revision as string;
+    const body = JSON.stringify({
+      visibility: "restricted",
+      emails: ["alice@example.test"],
+      tags: { team: "finance", status: "ok" },
+      expectedRevision: initialRev,
+    });
 
     // Cross-site request refused
     const crossSite = await fetch(base + path, await asPerson(AUTHOR, {
@@ -95,8 +104,15 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
     }));
     expect(crossSite.status).toBe(403);
 
-    const target = slugs[0]!;
-    // Same-origin succeeds and returns revision
+    // Access change without expectedRevision is rejected with 400
+    const missingRev = await fetch(base + path, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ visibility: "restricted", emails: ["alice@example.test"] }),
+    }));
+    expect(missingRev.status).toBe(400);
+
+    // Same-origin with expectedRevision succeeds and returns new revision
     const ok = await fetch(base + path, await asPerson(AUTHOR, {
       method: "PATCH",
       headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
@@ -126,6 +142,7 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
       body: JSON.stringify({ visibility: "private", emails: [], expectedRevision: staleRev }),
     }));
     expect(privSave.status).toBe(200);
+    const privRev = ((await privSave.json()) as any).revision as string;
 
     const conflictUi = await fetch(base + path, await asPerson(AUTHOR, {
       method: "PATCH",
@@ -141,7 +158,15 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
     }));
     expect(conflictSsr.status).toBe(409);
 
-    // Tag-only save succeeds without re-opening Private Share
+    // SSR POST without revision is rejected with 400
+    const missingRevSsr = await fetch(`${base}/shares/${target}/settings`, await asPerson(AUTHOR, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin" },
+      body: new URLSearchParams({ visibility: "public", emails: "", tags: "{}" }),
+    }));
+    expect(missingRevSsr.status).toBe(400);
+
+    // Tag-only save succeeds without expectedRevision and without re-opening Private Share
     const tagOnly = await fetch(base + path, await asPerson(AUTHOR, {
       method: "PATCH",
       headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
@@ -152,6 +177,7 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
     expect(afterTagOnly.visibility).toBe("private");
     expect(afterTagOnly.emails).toEqual([]);
     expect(afterTagOnly.tags).toEqual({ team: "finance", reviewed: "yes" });
+    expect(Number(afterTagOnly.revision)).toBeGreaterThan(Number(privRev));
 
     // Confirm Share remains Private to anonymous and removed recipient
     expect((await fetch(`${base}/p/${target}`)).status).toBe(404);
@@ -163,7 +189,7 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
       const stale = await fetch(base + path, await asPerson(AUTHOR, {
         method: "PATCH",
         headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
-        body: JSON.stringify({ visibility: "public", emails: [], tags: {} }),
+        body: JSON.stringify({ visibility: "public", emails: [], tags: {}, expectedRevision: afterTagOnly.revision }),
       }));
       expect(stale.status).toBe(403);
     } finally {
@@ -303,5 +329,41 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await ab("open", `${base}/shares/${targetSlug}/settings`);
     await ab("wait", "--fn", `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
     expect(await axeViolations(ab), "settings dark").toEqual([]);
+
+    // Two-session browser conflict: dirty draft keeps its original base.revision even after another
+    // session restricts the Share to Private and a window focus event fires.
+    await ab("set", "media", "light");
+    await ab("fill", "#settings-emails-input", "carol@example.test");
+    await ab("find", "role", "button", "click", "--name", "Add");
+    await ab("wait", "--text", "carol@example.test");
+
+    const cur = (await (await fetch(`${base}/ui/api/shares/${targetSlug}/settings`, await asPerson(AUTHOR))).json()) as any;
+    const otherSession = await fetch(`${base}/ui/api/shares/${targetSlug}/settings`, await asPerson(AUTHOR, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ visibility: "private", emails: [], expectedRevision: cur.revision }),
+    }));
+    expect(otherSession.status).toBe(200);
+
+    await ab("eval", `window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'));`);
+    await ab("find", "role", "button", "click", "--name", "Save settings");
+    await ab("wait", "--text", "Settings changed in another tab or session");
+    await ab("wait", "--text", "Load latest");
+
+    // Share must remain Private and removed recipient stays denied
+    const afterConflict = (await call("GET", `/api/shares/${targetSlug}/settings`)).json as {
+      visibility: string;
+      emails: string[];
+    };
+    expect(afterConflict.visibility).toBe("private");
+    expect(afterConflict.emails).toEqual([]);
+    expect((await fetch(`${base}/s/${targetSlug}`, await asPerson("alice@example.test"))).status).toBe(404);
+    expect((await fetch(`${base}/s/${targetSlug}`, await asPerson("carol@example.test"))).status).toBe(404);
+
+    // Explicit Load latest clears conflict and shows Private state with cleared draft
+    await ab("find", "role", "button", "click", "--name", "Load latest");
+    await ab("wait", "--fn", `!document.body.innerText.includes('Settings changed in another tab or session')`);
+    await ab("wait", "--fn", `!document.body.innerText.includes('carol@example.test')`);
+    expect(await ab("eval", `Boolean(document.querySelector('input[value="private"]')?.checked)`)).toBe("true");
   }, 120_000);
 });

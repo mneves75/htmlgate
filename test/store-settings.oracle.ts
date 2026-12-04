@@ -183,7 +183,7 @@ oracleProperty({
     const req = new Request("https://app.example.com/shares/aaaaaaaaaaaa/settings", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: `visibility=gated&emails=&tags=${encodeURIComponent(nested)}`,
+      body: `visibility=gated&emails=&tags=${encodeURIComponent(nested)}&revision=1`,
     });
     const res = await readShareSettingsForm(req);
     observe("result", { outcome: res === 400 ? "rejected-400" : "ACCEPTED" });

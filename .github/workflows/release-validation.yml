@@ -94,12 +94,12 @@ jobs:
         if: ${{ inputs.mode != 'benchmark' && inputs.mode != 'candidate' }}
         run: |
           set -o pipefail
-          (pnpm typecheck && pnpm test) 2>&1 | tee .scratch/ci-evidence/check.log
+          (pnpm typecheck && pnpm run test:oracles && pnpm test) 2>&1 | tee .scratch/ci-evidence/check.log
       - name: Full typecheck and integration tests (untagged candidate)
         if: ${{ inputs.mode == 'candidate' }}
         run: |
           set -o pipefail
-          (pnpm typecheck && pnpm exec vitest run --exclude test/cli-release-tags.test.ts && pnpm exec vitest run test/cli-release-tags.test.ts -t "current formula archive|release validation tag policy") 2>&1 | tee .scratch/ci-evidence/check.log
+          (pnpm typecheck && pnpm run test:oracles && pnpm exec vitest run --exclude test/cli-release-tags.test.ts && pnpm exec vitest run test/cli-release-tags.test.ts -t "current formula archive|release validation tag policy") 2>&1 | tee .scratch/ci-evidence/check.log
       - name: Confirm restoration and rebuild the CLI
         if: ${{ !cancelled() }}
         run: |

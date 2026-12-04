@@ -78,10 +78,10 @@ jobs:
         run: |
           set -o pipefail
           pnpm audit --audit-level high 2>&1 | tee .scratch/ci-evidence/audit.log
-      - name: Structural lint and version sync
+      - name: Structural lint, UI bundle parity, and version sync
         run: |
           set -o pipefail
-          pnpm run lint 2>&1 | tee .scratch/ci-evidence/lint.log
+          (pnpm run build:ui --check && pnpm run lint) 2>&1 | tee .scratch/ci-evidence/lint.log
       - name: Formal state-machine verification and bug replays
         run: |
           set -o pipefail

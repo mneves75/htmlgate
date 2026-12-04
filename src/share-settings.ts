@@ -2,12 +2,17 @@ import { readCappedBytes, redirect, text } from "./http";
 import { notFoundPage, shareSettingsPage, type Visitor } from "./pages";
 
 import type { ShareVisibility } from "./share-visibility";
+import type { TagFacet } from "./store";
 
 export interface ShareSettings {
   visibility: ShareVisibility;
   emails: string[];
   tags: Record<string, string>;
 }
+
+export type ShareSettingsRead =
+  | ShareSettings
+  | { title?: string; settings: ShareSettings; suggestedTags?: TagFacet[] };
 
 // The shared settings validator owns email normalization and metadata constraints.
 export async function readShareSettingsForm(req: Request): Promise<{
@@ -52,7 +57,7 @@ export async function serveShareSettings(
   issuedAt: number,
   sameOrigin: boolean,
   settings: {
-    read: () => Promise<ShareSettings | null>;
+    read: () => Promise<ShareSettingsRead | null>;
     write: (fields: FormFields, issuedAt: number) => Promise<"saved" | "invalid" | "stale" | "missing">;
   },
 ): Promise<Response> {
@@ -87,5 +92,9 @@ export async function serveShareSettings(
     note = "saved";
   }
   const current = await settings.read();
-  return current ? page(status, shareSettingsPage(visitor, slug, current, note)) : missing();
+  if (!current) return missing();
+  if ("settings" in current) {
+    return page(status, shareSettingsPage(visitor, slug, current.settings, note, { title: current.title, suggestedTags: current.suggestedTags }));
+  }
+  return page(status, shareSettingsPage(visitor, slug, current, note));
 }

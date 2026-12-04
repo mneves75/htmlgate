@@ -111,6 +111,12 @@ export async function measureRoutes() {
       as: AUTHOR, method: "POST", headers: { origin: i.HOST },
       body: new URLSearchParams({ visibility: "gated", emails: "", tags: "{}" }),
     }), 303],
+    ["GET /ui/api/shares", "GET /ui/api/shares", () => call("/ui/api/shares?page=1&pageSize=25", { as: AUTHOR }), 200],
+    ["GET /ui/api/shares/<slug>/settings", "GET /ui/api/shares/<slug>/settings", () => call(`/ui/api/shares/${slug}/settings`, { as: AUTHOR }), 200],
+    ["PATCH /ui/api/shares/<slug>/settings", "PATCH /ui/api/shares/<slug>/settings", () => call(`/ui/api/shares/${slug}/settings`, {
+      as: AUTHOR, method: "PATCH", headers: { origin: i.HOST, "content-type": "application/json" },
+      body: JSON.stringify({ visibility: "gated", emails: [], tags: { demo: "yes" } }),
+    }), 200],
     ["GET /s/<slug>", "GET /s/<slug> (Gated page)", () => call(`/s/${slug}`, { as: AUTHOR, headers: NAV }), 200],
     ["GET /s/<slug>/raw", "GET /s/<slug>/raw (Gated body)", () => call(`/s/${slug}/raw`, { as: AUTHOR }), 200],
     ["GET /s/<slug>/pdf", "GET /s/<slug>/pdf (Gated PDF export)", () => call(`/s/${slug}/pdf`, { as: AUTHOR }), 200],

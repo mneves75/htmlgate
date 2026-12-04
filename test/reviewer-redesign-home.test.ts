@@ -90,12 +90,21 @@ describe("headers of every page of a pt-BR Instance", () => {
   test("no-store, a hashed-stylesheet CSP and html content type on home, tokens, a viewer and not-found; a Viewer's refused tokens page equals not-found", async () => {
     const c = api(await mintToken("cabecalhos", inst.base), inst.base);
     const d = (await c("POST", "/api/shares", { html: page("x"), title: "Cabeçalhos" })).json as { slug: string };
-    const pages = [await get("/", AUTHOR), await get("/", VIEWER), await get("/tokens", AUTHOR), await get(`/s/${d.slug}`, VIEWER), await get("/nada"), await get(`/s/${d.slug}`)];
-    for (const r of pages) {
-      expect(r.headers.get("cache-control")).toBe("no-store");
-      expect(r.headers.get("content-type")).toBe("text/html; charset=utf-8");
-      expect(r.headers.get("content-security-policy")).toMatch(/style-src 'sha256-[A-Za-z0-9+/]+=*'/);
-      expect(r.headers.get("content-security-policy")).not.toMatch(/script-src|unsafe-/);
+    const pages: [string, Awaited<ReturnType<typeof get>>, boolean][] = [
+      ["author home", await get("/", AUTHOR), true],
+      ["viewer home", await get("/", VIEWER), false],
+      ["tokens", await get("/tokens", AUTHOR), false],
+      ["viewer share", await get(`/s/${d.slug}`, VIEWER), false],
+      ["not found", await get("/nada"), false],
+      ["anon share", await get(`/s/${d.slug}`), false],
+    ];
+    for (const [label, r, isApp] of pages) {
+      expect(r.headers.get("cache-control"), label).toBe("no-store");
+      expect(r.headers.get("content-type"), label).toBe("text/html; charset=utf-8");
+      expect(r.headers.get("content-security-policy"), label).toMatch(/style-src 'sha256-[A-Za-z0-9+/]+=*'/);
+      expect(r.headers.get("content-security-policy"), label).not.toMatch(/unsafe-/);
+      if (isApp) expect(r.headers.get("content-security-policy"), label).toContain("script-src 'self'");
+      else expect(r.headers.get("content-security-policy"), label).not.toContain("script-src");
     }
     const missing = await get("/s/ZZZZZZZZZZZZ", VIEWER);
     const refused = await get("/tokens", VIEWER);

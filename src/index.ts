@@ -10,6 +10,8 @@ import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { SHARE_SANDBOX, HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeNote, type PageResult, type Visitor } from "./pages";
 import { CLEANUP_BATCH, Store, type ShareReader } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "./ticket";
+import { handleUiApi } from "./ui-api";
+import { UI_CSS, UI_CSS_PATH, UI_JS, UI_JS_PATH } from "./ui/generated-assets";
 import { decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
 
 async function html(status: number, page: PageResult | Promise<PageResult>): Promise<Response> {
@@ -142,11 +144,25 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   const store = new Store(env.DB, env.BODIES);
   const lost = () => notFound(cfg.language, { home: isAuthor ? "author" : "viewer" });
 
+  if (isAuthor && req.method === "GET" && (path === UI_JS_PATH || path === UI_CSS_PATH)) {
+    const isJs = path === UI_JS_PATH;
+    return text(200, isJs ? UI_JS : UI_CSS, isJs ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8", {
+      "cache-control": "private, max-age=31536000, immutable",
+      "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+    });
+  }
+
+  if (path.startsWith("/ui/api/")) {
+    if (!isAuthor) return lost();
+    const uiRes = await handleUiApi(req, url, cfg.author, signedIn.issuedAt, sameOrigin(req, url), store);
+    return uiRes ?? lost();
+  }
+
   const settings = SETTINGS.exec(path);
   if (settings) {
     const slug = settings[1]!;
     return serveShareSettings(req, visitor, slug, signedIn.issuedAt, sameOrigin(req, url), {
-      read: () => store.getSettings(cfg.author, slug),
+      read: () => store.getSettingsWithMeta(cfg.author, slug),
       write: async (form, issuedAt) => {
         let fields;
         try {

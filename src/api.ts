@@ -9,9 +9,9 @@ import { encodeIndex, listIndex, readSite, SITE_LIMITS, SiteError, type SiteEntr
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 500;
-const MAX_TAGS = 10;
-const TAG_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
-const MAX_TAG_VALUE = 256;
+export const MAX_TAGS = 10;
+export const TAG_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
+export const MAX_TAG_VALUE = 256;
 // JSON escaping can make a body up to six times longer (\u0001 for one byte), plus the other fields.
 const MAX_REQUEST_BYTES = 6 * MAX_HTML_BYTES + 64 * 1024;
 const MAX_FIELDS_BYTES = 64 * 1024;

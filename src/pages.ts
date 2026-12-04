@@ -1,7 +1,9 @@
 import type { Language } from "./config";
 import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
-import { VERSION } from "./version.ts";
+import type { TagFacet } from "./store";
+import { UI_CSS_PATH, UI_JS_PATH } from "./ui/generated-assets.ts";
+import { RELEASE_DATE, VERSION } from "./version.ts";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
 
@@ -68,6 +70,8 @@ const en = {
   step3Label: "Command to publish a Share",
   publishExample: `htmlgate publish page.html --title "My page"`,
   whoTitle: "Who can open a Share",
+  privateMeans: "Only you (the Author), after signing in.",
+  restrictedMeans: "Only the specific email addresses you list for that Share, after signing in with Cloudflare Access.",
   gatedMeans: "People on your Allowlist, after signing in. Every Share starts here, and a new Version never changes it.",
   publicMeans: "Anyone with a <code>/p/</code> link can open any retained Version. New Versions are public while the Share stays public.",
   requestsListed: "Every request is listed at",
@@ -180,6 +184,8 @@ const ptBR: typeof en = {
   step3Label: "Comando para publicar um Share",
   publishExample: `htmlgate publish pagina.html --title "Minha página"`,
   whoTitle: "Quem pode abrir um Share",
+  privateMeans: "Somente você (o autor), depois de entrar.",
+  restrictedMeans: "Somente os endereços de e-mail listados para aquele Share, após entrar pelo Cloudflare Access.",
   gatedMeans: "Quem está na sua lista de acesso, depois de entrar. Todo Share nasce assim, e uma nova Versão não muda isso.",
   publicMeans: "Qualquer pessoa com um link <code>/p/</code> pode abrir qualquer Versão guardada. As novas Versões ficam públicas enquanto o Share estiver público.",
   requestsListed: "Todos os pedidos estão listados em",
@@ -323,10 +329,11 @@ h2 { font-size: 1.0625rem; line-height: 1.3; font-weight: 700; letter-spacing: -
 .top nav a[aria-current] { border-bottom-color: var(--signal); }
 .who { margin-left: auto; color: var(--board-dim); font-size: .875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16rem; }
 @media (max-width: 40rem) { .host, .who { display: none; } }
-main.page { max-width: 64rem; margin: 0 auto; padding: 2.25rem clamp(1rem, 4vw, 2rem) 4rem; display: grid; gap: 1.5rem; }
+@media (max-width: 24rem) { .top { gap: .6rem; padding: 0 .75rem; } .top nav { gap: .75rem; } .top nav a { font-size: .875rem; } }
+main.page { max-width: 76rem; margin: 0 auto; padding: 2.25rem clamp(1rem, 4vw, 2rem) 4rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
 .lead { color: var(--muted); margin-top: .45rem; max-width: 62ch; font-variant-numeric: tabular-nums; }
 /* The release an Operator is running: a footer under the Instance's pages, a chip in the viewer's bar. */
-.foot { max-width: 64rem; margin: 0 auto; padding: .9rem clamp(1rem, 4vw, 2rem) 1.5rem; color: var(--muted); font-family: var(--mono); font-size: .75rem; }
+.foot { max-width: 76rem; margin: 0 auto; padding: .9rem clamp(1rem, 4vw, 2rem) 1.5rem; color: var(--muted); font-family: var(--mono); font-size: .75rem; font-variant-numeric: tabular-nums; }
 @media print { .top nav, .foot { display: none !important; } }
 `;
 
@@ -606,6 +613,16 @@ const MARK = `<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentC
 const ARROW = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg>`;
 
 const VER = `htmlgate ${VERSION}`;
+const VER_HTML = `htmlgate ${VERSION} · <time datetime="${RELEASE_DATE}">${RELEASE_DATE}</time>`;
+
+function safeJsonScript(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
 
 export interface SocialCard {
   title: string;
@@ -637,7 +654,7 @@ function cardMeta(c: SocialCard): string {
 <meta name="twitter:image:alt" content="${e(c.imageAlt)}">`;
 }
 
-async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; sandbox?: boolean; card?: SocialCard } = {}): Promise<PageResult> {
+async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; sandbox?: boolean; card?: SocialCard; app?: boolean } = {}): Promise<PageResult> {
   const css = opts.css ?? NOT_FOUND_CSS;
   const styleHash = () => hashOf(css);
   const html = `<!doctype html>
@@ -646,19 +663,21 @@ async function layout(lang: Language, title: string, body: string, opts: { css?:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="robots" content="noindex, nofollow">
+<meta name="robots" content="noindex, nofollow">${opts.app ? '\n<meta property="csp-nonce">' : ""}
 <title>${escapeHtml(title)}</title>${opts.card ? "\n" + cardMeta(opts.card) : ""}
-<style>${css}</style>
+<style>${css}</style>${opts.app ? `\n<link rel="stylesheet" href="${UI_CSS_PATH}">` : ""}
 </head>
 <body${opts.bodyClass ? ` class="${opts.bodyClass}"` : ""}>
 ${body}${opts.bodyClass === "viewer" || opts.sandbox ? "" : `
-<footer class="foot">${VER}</footer>`}
+<footer class="foot">${VER_HTML}</footer>`}${opts.app ? `\n<script type="module" src="${UI_JS_PATH}"></script>` : ""}
 </body>
 </html>`;
   const csp = [
     "default-src 'none'",
     opts.sandbox ? "sandbox" : "",
-    `style-src 'sha256-${await styleHash()}'`,
+    opts.app ? "script-src 'self'" : "",
+    `style-src 'sha256-${await styleHash()}'${opts.app ? " 'self'" : ""}`,
+    opts.app ? "connect-src 'self'" : "",
     opts.frames ? "frame-src 'self'" : "",
     "form-action 'self'",
     "base-uri 'none'",
@@ -677,7 +696,8 @@ export interface Visitor {
 export interface HomeList {
   total: number;
   publicTotal: number;
-  shares: ({ slug: string; title: string; latest_version: number; updated_at: number; changed_by_name: string | null } & ShareScope)[];
+  shares: ({ slug: string; title: string; tags?: Record<string, string>; latest_version: number; created_at?: number; updated_at: number; expires_at?: number | null; changed_by_name: string | null } & ShareScope)[];
+  allTags?: TagFacet[];
 }
 
 function header(v: Visitor, current: "home" | "tokens" | "metrics"): string {
@@ -710,7 +730,7 @@ export function notFoundPage(lang: Language, opts: { signInPath?: string; home?:
 <h1>${t.notFound}</h1>
 <p>${t.notFoundLead}</p>
 ${signInPath ? `<a class="button" href="${escapeHtml(signInPath)}">${t.signInRetry}${ARROW}</a>` : ""}${home ? `<a class="button" href="/">${home === "author" ? t.backToShares : t.goHome}${ARROW}</a>` : ""}
-<p class="ver">${VER}</p>
+<p class="ver">${VER_HTML}</p>
 </div>
 </main>`, { sandbox: true });
 }
@@ -772,7 +792,9 @@ const SETTINGS = {
 } as const;
 
 const SETTINGS_CSS = minifyCss(`${HOME_AUTHOR_CSS}
-.settings { max-width: 40rem; }
+.settings { max-width: 48rem; display: grid; gap: 1.25rem; }
+.settings-head { display: grid; gap: .45rem; }
+.settings-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; color: var(--muted); font-size: .9375rem; }
 .settings fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .settings legend { font-weight: 650; padding: 0; }
 .settings label { display: flex; align-items: center; gap: .6rem; min-height: 2rem; }
@@ -780,20 +802,48 @@ const SETTINGS_CSS = minifyCss(`${HOME_AUTHOR_CSS}
 .settings textarea { display: block; width: 100%; padding: .6rem; font: inherit; background: var(--ground); color: var(--ink); border: 1px solid var(--field); border-radius: var(--radius); resize: vertical; }
 .settings .hint { margin: .3rem 0 1rem; overflow-wrap: anywhere; }
 .settings button { justify-self: start; }
+.settings-danger { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 `);
 
-export function shareSettingsPage(v: Visitor, slug: string, settings: ShareSettings, note?: "saved" | "invalid" | "large" | "stale"): Promise<PageResult> {
+export function shareSettingsPage(
+  v: Visitor,
+  slug: string,
+  settings: ShareSettings,
+  note?: "saved" | "invalid" | "large" | "stale",
+  meta?: { title?: string; suggestedTags?: TagFacet[] },
+): Promise<PageResult> {
   const t = SETTINGS[v.lang];
+  const s = STRINGS[v.lang];
   const path = `/s/${encodeURIComponent(slug)}`;
+  const shareTitle = meta?.title ?? slug;
   const options = (Object.keys(t.options) as ShareVisibility[]).map((mode) =>
     `<label><input type="radio" name="visibility" value="${mode}"${mode === settings.visibility ? " checked" : ""}> ${t.options[mode]}</label>`).join("");
   const message = note ? `<div class="notice${note === "saved" ? "" : " err"}" role="${note === "saved" ? "status" : "alert"}"><p>${t[note]}</p></div>` : "";
+  const boot = {
+    kind: "settings" as const,
+    lang: v.lang,
+    origin: v.origin,
+    version: VERSION,
+    releaseDate: RELEASE_DATE,
+    initial: {
+      slug,
+      title: shareTitle,
+      visibility: settings.visibility,
+      emails: settings.emails,
+      tags: settings.tags,
+      suggestedTags: meta?.suggestedTags ?? [],
+    },
+    ...(note ? { note } : {}),
+  };
   return layout(v.lang, `${t.title} · htmlgate`, `${skip(v.lang)}
 ${header(v, "home")}
 <main id="main" class="page">
 <div class="settings">
+<div class="settings-head">
 <h1>${t.title}</h1>
-<p><a href="${path}">${t.open}</a> <code>${escapeHtml(slug)}</code></p>
+<p class="settings-sub">${meta?.title ? `<strong>${escapeHtml(meta.title)}</strong> · ` : ""}<a href="${path}">${t.open}</a> <code>${escapeHtml(slug)}</code> · <a href="/">${s.backToShares}</a></p>
+</div>
+<div id="htmlgate-settings-root">
 ${message}
 <form method="post" action="/shares/${encodeURIComponent(slug)}/settings" class="panel create">
 <fieldset><legend>${t.visibility}</legend>${options}</fieldset>
@@ -807,9 +857,14 @@ ${escapeHtml(JSON.stringify(settings.tags, null, 2))}</textarea>
 <p id="settings-tag-hint" class="hint">${escapeHtml(t.tagHint)}</p>
 <button type="submit">${t.save}</button>
 </form>
-<form method="post" action="/erase"><input type="hidden" name="share" value="${escapeHtml(slug)}"><button class="danger" type="submit">${STRINGS[v.lang].eraseStart}</button></form>
 </div>
-</main>`, { css: SETTINGS_CSS });
+<section class="panel settings-danger" aria-labelledby="erase-settings">
+<h2 id="erase-settings">${s.eraseTitle}</h2>
+<form method="post" action="/erase"><input type="hidden" name="share" value="${escapeHtml(slug)}"><button class="danger" type="submit">${s.eraseStart}</button></form>
+</section>
+<script id="htmlgate-boot" type="application/json">${safeJsonScript(boot)}</script>
+</div>
+</main>`, { css: SETTINGS_CSS, app: true });
 }
 
 export function homePage(v: Visitor, list: HomeList | null, note?: HomeNote, views?: Map<string, ShareViews>): Promise<PageResult> {
@@ -833,12 +888,49 @@ ${header(v, "home")}
 <span class="c-by">${d.changed_by_name === null ? "" : `<span class="lbl">${t.by} </span>${escapeHtml(d.changed_by_name)}`}</span>
 </li>`).join("\n");
   const board = rows
-    ? `<div class="board">
+    ? `<div id="htmlgate-shares-root">
+<div class="board">
 <div class="board-head" aria-hidden="true"><span>${t.status}</span><span>${t.share}</span><span>${t.version}</span><span>${t.metricsViews}</span><span>${t.updated}</span><span>${t.by}</span></div>
 <ol class="rows" aria-label="${t.boardLabel}">
 ${rows}
 </ol>
-</div>${list.total > list.shares.length ? `\n<p class="hint">${t.truncated(list.shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : ""}`
+</div>${list.total > list.shares.length ? `\n<p class="hint">${t.truncated(list.shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : ""}
+</div>`
+    : "";
+  const useApp = v.isAuthor && list.shares.length > 0;
+  const bootScript = useApp
+    ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
+        kind: "home",
+        lang: v.lang,
+        origin: v.origin,
+        version: VERSION,
+        releaseDate: RELEASE_DATE,
+        initial: {
+          shares: list.shares.map((d) => ({
+            slug: d.slug,
+            title: d.title,
+            visibility: shareVisibility(d),
+            public: d.public === 1,
+            tags: d.tags ?? {},
+            latest_version: d.latest_version,
+            created_at: d.created_at ?? d.updated_at,
+            updated_at: d.updated_at,
+            ...(d.expires_at != null ? { expires_at: d.expires_at } : {}),
+            ...(d.changed_by_name !== null ? { changed_by_name: d.changed_by_name } : {}),
+            views_recent: views?.get(d.slug)?.recent ?? 0,
+            views_total: views?.get(d.slug)?.total ?? 0,
+          })),
+          total: list.total,
+          publicTotal: list.publicTotal,
+          filteredTotal: list.total,
+          allTags: list.allTags ?? [],
+          pagination: {
+            page: 1,
+            pageSize: HOME_SHARES,
+            totalPages: Math.max(1, Math.ceil(list.total / HOME_SHARES)),
+          },
+        },
+      })}</script>`
     : "";
   const config = `htmlgate login ${v.origin}`;
   const steps = `<ol class="steps">
@@ -878,6 +970,8 @@ ${steps}
 ` : ""}<section class="panel" aria-labelledby="sharing">
 <h2 id="sharing">${t.whoTitle}</h2>
 <dl class="legend">
+<div><dt>${state(v.lang, "private")}</dt><dd>${t.privateMeans}</dd></div>
+<div><dt>${state(v.lang, "restricted")}</dt><dd>${t.restrictedMeans}</dd></div>
 <div><dt>${state(v.lang, "gated")}</dt><dd>${t.gatedMeans}</dd></div>
 <div><dt>${state(v.lang, "public")}</dt><dd>${t.publicMeans}</dd></div>
 </dl>
@@ -892,8 +986,8 @@ ${steps}
 <span id="erase-hint" class="hint">${t.eraseHint}</span>
 </form>
 </section>
-</div>
-</main>`, { css: HOME_AUTHOR_CSS });
+</div>${bootScript}
+</main>`, { css: HOME_AUTHOR_CSS, app: useApp });
 }
 
 export function tokensPage(
@@ -994,7 +1088,7 @@ ${d.expires_at === null ? "" : timeTag(d.expires_at, t.expiresAt)}
 <a class="open" href="${pdf}" target="_blank" rel="noopener">${t.exportPdf}</a>
 ${authorSettings ? `<a class="open" href="/shares/${d.slug}/settings">${SETTINGS[lang].link}</a>` : ""}
 ${erase && d.public === 1 ? `<a class="open" href="/p/${d.slug}${shown === latest ? "" : `?v=${shown}`}">${t.publicLink}</a>` : ""}
-<span class="ver">v${VERSION}</span>
+<span class="ver">v${VERSION} · <time datetime="${RELEASE_DATE}">${RELEASE_DATE}</time></span>
 ${erase ? `<details class="confirm">
 <summary>${t.erase}</summary>
 <div class="ask">

@@ -2,6 +2,20 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-04
+
+### Added
+
+- **Redesigned Author Shares board (`src/ui/`, `src/ui-api.ts`, `src/pages.ts`, `src/store.ts`):** upgraded `https://app.htmlgate.com/` (Author home) with `@tanstack/react-table` v9, `@tanstack/react-query` v5, and `@ui-sdk/react` under strict same-origin CSP (`script-src 'self'`, Constructable Stylesheets with zero `unsafe-inline`). Supports pagination (10/25/50/100 rows), live text search, visibility filter, multi-select tag filter and clickable row tag pills, grouping by Access, Primary Tag, or Published by (with collapsible group headers and counts), sorting, column visibility toggles, and pointer/keyboard column resizing with double-click/`Home` reset.
+- **Easy Tags and Recipient Emails inputs on Share settings (`/shares/<slug>/settings`):** replaced raw JSON and line-by-line textareas with accessible `@ui-sdk/react` chip/tag and email inputs supporting comma/Enter/paste entry, autocomplete suggestions from existing Instance tags, inline validation, duplicate normalization, and JSON paste fallback while preserving full SSR form fallback.
+- **Author UI JSON API (`src/ui-api.ts`, `docs/perf/budgets.json`):** added `GET /ui/api/shares`, `GET /ui/api/shares/:slug/settings`, and `PATCH /ui/api/shares/:slug/settings`, each budgeted to 1 D1 wave, gated strictly to the signed-in Author on the management audience, fenced against `revocations(at)` (`NOT_REVOKED_SINCE`) and `sameOrigin` Fetch Metadata/Origin checks, with 3 new mutation controls (`scripts/mutate.mjs`, 315 unique anchors).
+- **Version and release date display (`src/version.ts`, `scripts/sync-version.mjs`, `src/pages.ts`, `site/`):** synchronized `RELEASE_DATE` alongside `VERSION` across Instance footers, viewer bar, not-found plate, and all landing pages (`0.5.0 · 2026-12-04`).
+- **Deterministic UI bundle build (`scripts/build-ui.mjs`, `tsconfig.ui.json`):** added `pnpm run build:ui` (and `--check` in `pnpm run check` and `release-validation.yml`) generating content-hashed immutable `/assets/app.<hash>.{js,css}` bundles served strictly to authenticated Authors. Viewer (`/s/*`, `/p/*`), Not-Found, Tokens, Metrics, Viewer Home, and the landing remain 100% zero-script.
+
+### Fixed
+
+- **320 px header overflow (`src/pages.ts`):** tightened top-bar nav wrapping below `24rem` and added `minmax(0, 1fr)` layout bounds so every Instance page maintains 0 px horizontal scroll at 320 px width.
+
 ## [0.4.0] - 2026-12-03
 
 - Set a Share to Author-only, restrict it to a list of signed-in email addresses, keep its Instance Allowlist, or publish it. A custom-domain Instance can enable guest sign-in for recipients outside the Instance Allowlist.

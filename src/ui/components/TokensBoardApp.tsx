@@ -284,7 +284,7 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
           if (item.revoked_at !== null) return <span className="hg-by-cell">—</span>;
           return (
             <Popover>
-              <PopoverTrigger className="hg-btn-danger-ghost">
+              <PopoverTrigger className="hg-btn-danger-ghost" aria-label={tk.revokeNamed(item.name)}>
                 {tk.revoke}
               </PopoverTrigger>
               <PopoverContent className="hg-popup hg-revoke-popover" align="end" sideOffset={6}>
@@ -293,13 +293,13 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
                   {tk.revokeAsk(item.name)}
                 </PopoverDescription>
                 <form method="post" action={`/tokens/${item.id}/revoke`} className="hg-revoke-form">
-                  <button
+                  <Button
                     className="danger"
                     type="submit"
-                    aria-label={tk.revokeNamed(item.name)}
+                    data-agent-confirm={tk.revokeAsk(item.name)}
                   >
-                    {tk.revokeNamed(item.name)}
-                  </button>
+                    {tk.revokeConfirm}
+                  </Button>
                 </form>
               </PopoverContent>
             </Popover>

@@ -491,9 +491,9 @@ describe("Redesigned Author UI in a real headless browser", () => {
     expect(afterWidth).toBeGreaterThan(beforeWidth);
 
     // Revoke via accessible Popover form (submits hardened POST /tokens/:id/revoke -> 303 /tokens)
-    await ab("find", "role", "button", "click", "--name", "Revoke");
-    await ab("wait", "--text", "Revoke this token?");
     await ab("find", "role", "button", "click", "--name", "Revoke ui-table-revoke-target");
+    await ab("wait", "--text", "Revoke this token?");
+    await ab("find", "role", "button", "click", "--name", "Confirm revoke");
     await ab("wait", "--fn", `document.getElementById('htmlgate-tokens-root')?.dataset.uiMounted === 'true' && !document.body.innerText.includes('Revoke this token?') && document.querySelectorAll('.hg-data-row.is-revoked').length >= 1`);
 
     // Filter by Revoked status and group by Status

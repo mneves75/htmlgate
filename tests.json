@@ -1,8 +1,8 @@
 {
   "shareAudienceCandidate": {
-    "verifiedSource": "56a347909fd70983a586e406dc091602bc82ed02",
+    "verifiedSource": "b34224c9440de839a96a29fb25e40dd62ac6a32d",
     "candidateSuite": {
-      "mainPassed": 1502,
+      "mainPassed": 1503,
       "formulaPassed": 10,
       "formulaTagOnlyExcluded": 2
     },
@@ -18,13 +18,10 @@
         "saving Private loses retained recipient settings"
       ]
     },
-    "production": "blocked",
+    "production": "awaiting tagged release checks",
     "pending": [
-      "integrated mutation CI",
-      "independent acceptance",
-      "staging guest login, denial and revocation",
-      "SEC-02 resolution",
-      "migration-compatible rollback acceptance"
+      "tagged release validation",
+      "production smoke"
     ],
     "landingFlow": {
       "baselineCommit": "99031b2",

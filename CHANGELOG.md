@@ -2,7 +2,7 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-03
 
 - Set a Share to Author-only, restrict it to a list of signed-in email addresses, keep its Instance Allowlist, or publish it. A custom-domain Instance can enable guest sign-in for recipients outside the Instance Allowlist.
 - Read or edit a Share's visibility, recipients and existing key/value Tags with `htmlgate settings`.

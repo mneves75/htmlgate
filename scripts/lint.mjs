@@ -12,7 +12,7 @@ function walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...walk(full));
-    else if (/\.(?:ts|mjs)$/.test(entry.name) && !entry.name.endsWith(".d.ts")) out.push(full);
+    else if (/\.(?:tsx?|mjs)$/.test(entry.name) && !entry.name.endsWith(".d.ts")) out.push(full);
   }
   return out.sort();
 }
@@ -55,10 +55,175 @@ function hasObjectSpread(obj) {
   return ts.isObjectLiteralExpression(obj) && obj.properties.some((p) => ts.isSpreadAssignment(p));
 }
 
+function isInsideCssVariable(node) {
+  let cur = node.parent;
+  while (cur) {
+    if (ts.isVariableDeclaration(cur) && ts.isIdentifier(cur.name) && cur.name.text.endsWith("_CSS")) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function isInsideAsciiLowercaseReplace(node, sf) {
+  let cur = node.parent;
+  while (cur) {
+    if ((ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) && cur.parent && ts.isCallExpression(cur.parent)) {
+      const call = cur.parent;
+      if (ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === "replace" && call.arguments.length >= 2) {
+        const firstArg = call.arguments[0].getText(sf);
+        if (firstArg === "/[A-Z]/g") return true;
+      }
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function scriptKindFor(relPath) {
+  if (relPath.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (relPath.endsWith(".ts")) return ts.ScriptKind.TS;
+  return ts.ScriptKind.JS;
+}
+
+export function lintCss(relPath, content) {
+  const findings = [];
+  const report = (rule, line, message) => findings.push({ rule, file: relPath, line, message });
+  const stripped = content.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  const lines = stripped.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (/\burl\s*\(|@font-face\b|@import\b/i.test(lines[i])) {
+      report("no-css-url-or-font-face", i + 1, "Do not use url(), @font-face, or @import in stylesheets. Use system fonts and CSS gradients only.");
+    }
+  }
+  return findings;
+}
+
+function extractRootTokens(cssText) {
+  const match = /:root\s*\{([^}]+)\}/.exec(cssText);
+  if (!match) return null;
+  const tokens = Object.create(null);
+  const normalize = (val) => val
+    .replace(/\s+/g, " ")
+    .replace(/\s*,\s*/g, ",")
+    .replace(/\b0+(\.\d+)/g, "$1")
+    .trim();
+  for (const part of match[1].split(";")) {
+    const colon = part.indexOf(":");
+    if (colon === -1) continue;
+    const key = part.slice(0, colon).trim();
+    if (!key.startsWith("--")) continue;
+    tokens[key] = normalize(part.slice(colon + 1));
+  }
+  return tokens;
+}
+
+export const SHARED_DESIGN_TOKENS = [
+  "--ground", "--sunken", "--ink", "--muted", "--rule",
+  "--board", "--board-edge", "--board-ink", "--board-dim", "--board-rule",
+  "--cell", "--hinge", "--signal", "--signal-hover", "--signal-ink",
+  "--public", "--radius", "--sans", "--mono",
+];
+
+export function checkDesignTokenSync(root = ROOT) {
+  const findings = [];
+  const pagesPath = join(root, "src/pages.ts");
+  const siteCssPath = join(root, "site/public/style.css");
+  const pagesSrc = readFileSync(pagesPath, "utf8");
+  const baseCssMatch = /const BASE_CSS = `([\s\S]*?)`;/.exec(pagesSrc);
+  const instanceTokens = baseCssMatch ? extractRootTokens(baseCssMatch[1]) : null;
+  const siteTokens = extractRootTokens(readFileSync(siteCssPath, "utf8"));
+  if (!instanceTokens) {
+    findings.push({ rule: "design-tokens-in-sync", file: "src/pages.ts", line: 1, message: "Could not parse :root design tokens in BASE_CSS." });
+    return findings;
+  }
+  if (!siteTokens) {
+    findings.push({ rule: "design-tokens-in-sync", file: "site/public/style.css", line: 1, message: "Could not parse :root design tokens in site/public/style.css." });
+    return findings;
+  }
+  for (const token of SHARED_DESIGN_TOKENS) {
+    if (instanceTokens[token] !== siteTokens[token]) {
+      findings.push({
+        rule: "design-tokens-in-sync",
+        file: "site/public/style.css",
+        line: 1,
+        message: `Shared design token ${token} differs between src/pages.ts (${instanceTokens[token] ?? "missing"}) and site/public/style.css (${siteTokens[token] ?? "missing"}). Change both together.`,
+      });
+    }
+  }
+  if (instanceTokens["--focus-ground"] !== siteTokens["--focus"]) {
+    findings.push({
+      rule: "design-tokens-in-sync",
+      file: "site/public/style.css",
+      line: 1,
+      message: `Focus token differs between src/pages.ts --focus-ground (${instanceTokens["--focus-ground"] ?? "missing"}) and site/public/style.css --focus (${siteTokens["--focus"] ?? "missing"}).`,
+    });
+  }
+  if (siteTokens["--accent"] !== "var(--signal)") {
+    findings.push({
+      rule: "design-tokens-in-sync",
+      file: "site/public/style.css",
+      line: 1,
+      message: `Landing --accent must alias var(--signal) (got ${siteTokens["--accent"] ?? "missing"}).`,
+    });
+  }
+  return findings;
+}
+
+export function checkCiAndHygiene(root = ROOT) {
+  const findings = [];
+  const nvmrc = readFileSync(join(root, ".nvmrc"), "utf8").trim();
+  const majorMatch = /^(\d+)\./.exec(nvmrc);
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const expectedEngine = majorMatch ? `>=${majorMatch[1]}.0.0 <${Number(majorMatch[1]) + 1}.0.0` : "";
+  if (!majorMatch || pkg.engines?.node !== expectedEngine) {
+    findings.push({
+      rule: "ci-and-hygiene-invariants",
+      file: "package.json",
+      line: 1,
+      message: `package.json engines.node (${pkg.engines?.node ?? "missing"}) must match .nvmrc major (${nvmrc} -> "${expectedEngine}").`,
+    });
+  }
+  const workflow = readFileSync(join(root, ".github/workflows/release-validation.yml"), "utf8");
+  const setupNodes = workflow.split(/^      - /m).filter((step) => /^uses: actions\/setup-node@/m.test(step));
+  if (setupNodes.length === 0) {
+    findings.push({ rule: "ci-and-hygiene-invariants", file: ".github/workflows/release-validation.yml", line: 1, message: "Release validation workflow must configure actions/setup-node." });
+  }
+  for (const step of setupNodes) {
+    if (!/^          node-version-file: \.nvmrc$/m.test(step)) {
+      findings.push({ rule: "ci-and-hygiene-invariants", file: ".github/workflows/release-validation.yml", line: 1, message: "Every actions/setup-node step in release-validation.yml must use `node-version-file: .nvmrc`." });
+    }
+  }
+  if (typeof pkg.packageManager === "string" && pkg.packageManager.startsWith("pnpm@")) {
+    const pinnedPnpm = pkg.packageManager;
+    const pnpmInstalls = [...workflow.matchAll(/\bpnpm@[\d.]+/g)].map((m) => m[0]);
+    if (pnpmInstalls.length === 0 || pnpmInstalls.some((p) => p !== pinnedPnpm)) {
+      findings.push({
+        rule: "ci-and-hygiene-invariants",
+        file: ".github/workflows/release-validation.yml",
+        line: 1,
+        message: `release-validation.yml pnpm pin (${pnpmInstalls.join(", ") || "none"}) must match package.json packageManager (${pinnedPnpm}).`,
+      });
+    }
+  }
+  const gitignoreLines = new Set(readFileSync(join(root, ".gitignore"), "utf8").split(/\r?\n/).map((l) => l.trim()));
+  for (const required of [".scratch/", ".instance/", "docs/handoffs/", "instance.json", "credentials.json", ".dev.vars*", ".env*"]) {
+    if (!gitignoreLines.has(required)) {
+      findings.push({
+        rule: "ci-and-hygiene-invariants",
+        file: ".gitignore",
+        line: 1,
+        message: `.gitignore must keep "${required}" ignored so account/local data never ships in this public repository.`,
+      });
+    }
+  }
+  return findings;
+}
+
 export function lintSource(relPath, content) {
   const findings = [];
   const report = (rule, line, message) => findings.push({ rule, file: relPath, line, message });
-  const sf = ts.createSourceFile(relPath, content, ts.ScriptTarget.Latest, true, relPath.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS);
+  if (relPath === "src/ui/generated-assets.ts") return findings;
+  const sf = ts.createSourceFile(relPath, content, ts.ScriptTarget.Latest, true, scriptKindFor(relPath));
   const inWorkerSrc = relPath.startsWith("src/");
   const inSiteSrc = relPath.startsWith("site/src/");
   const inCliSrc = relPath.startsWith("packages/cli/src/");
@@ -229,6 +394,43 @@ export function lintSource(relPath, content) {
       }
     }
 
+    if ((inWorkerSrc || inSiteSrc) && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node))) {
+      const txt = node.text;
+      if (/'unsafe-(?:inline|eval)'/i.test(txt)) {
+        report("no-unsafe-inline-csp", lineOf(sf, node.getStart(sf)), "Never use 'unsafe-inline' or 'unsafe-eval' in CSP. Use SHA-256 hashes or Constructable Stylesheets.");
+      }
+      if (inWorkerSrc && /\ballow-modals\b/i.test(txt) && !(relPath === "src/index.ts" && (() => { let c = node.parent; while (c) { if (ts.isVariableDeclaration(c) && ts.isIdentifier(c.name) && c.name.text === "PRINT_HEADERS") return true; c = c.parent; } return false; })())) {
+        report("no-allow-modals-outside-pdf", lineOf(sf, node.getStart(sf)), "Never grant `allow-modals` outside PRINT_HEADERS (/pdf) in src/index.ts.");
+      }
+      if (relPath === "src/pages.ts" && isInsideCssVariable(node)) {
+        if (/\burl\s*\(|@font-face\b|@import\b/i.test(txt)) {
+          report("no-css-url-or-font-face", lineOf(sf, node.getStart(sf)), "Do not use url(), @font-face, or @import in Instance CSS. Use system fonts and CSS gradients only.");
+        }
+      }
+    }
+
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text;
+      if (relPath === "src/access.ts" && isInsideFunction(node, "signedPerson")) {
+        const isUnicodeMethod = method === "trim" || method === "trimStart" || method === "trimEnd"
+          || method === "toLowerCase" || method === "toLocaleLowerCase" || method === "toUpperCase" || method === "toLocaleUpperCase";
+        if (isUnicodeMethod && !isInsideAsciiLowercaseReplace(node, sf)) {
+          report("no-unicode-email-fold", lineOf(sf, node.getStart(sf)), "Never apply Unicode-wide trim()/toLowerCase() to sign-in email claims in src/access.ts; trim only [ \\t] and lowercase only [A-Z].");
+        }
+      } else if ((relPath === "src/config.ts" || relPath === "src/ui/components/EmailInput.tsx" || relPath === "scripts/setup.mjs")
+        && (method === "toLowerCase" || method === "toLocaleLowerCase")
+        && !isInsideAsciiLowercaseReplace(node, sf)) {
+        const recv = node.expression.expression.getText(sf);
+        const isSetupRejectionGuard = relPath === "scripts/setup.mjs"
+          && recv === "folded"
+          && node.parent && ts.isBinaryExpression(node.parent)
+          && node.parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+        if (!isSetupRejectionGuard && (/\b(?:email|folded)\b/i.test(recv) || (relPath === "src/ui/components/EmailInput.tsx" && isInsideFunction(node, "normalizeEmail")))) {
+          report("no-unicode-email-fold", lineOf(sf, node.getStart(sf)), "Lowercase emails only in ASCII A-Z via `.replace(/[A-Z]/g, (c) => c.toLowerCase())`, never Unicode-wide `.toLowerCase()`.");
+        }
+      }
+    }
+
     ts.forEachChild(node, visit);
   };
   visit(sf);
@@ -244,6 +446,11 @@ export function lintRepo(root = ROOT) {
       findings.push(...lintSource(rel, readFileSync(full, "utf8")));
     }
   }
+  for (const cssRel of ["src/ui/app.css", "site/public/style.css"]) {
+    findings.push(...lintCss(cssRel, readFileSync(join(root, cssRel), "utf8")));
+  }
+  findings.push(...checkDesignTokenSync(root));
+  findings.push(...checkCiAndHygiene(root));
   const { mismatches } = checkVersionSync(root);
   for (const m of mismatches) {
     findings.push({ rule: "version-in-sync", file: "package.json", line: 1, message: `${m}. Fix: run \`pnpm run version:sync && pnpm run cli:formula\`.` });

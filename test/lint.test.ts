@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
-import { lintRepo, lintSource } from "../scripts/lint.mjs";
+import { checkCiAndHygiene, checkDesignTokenSync, lintCss, lintRepo, lintSource } from "../scripts/lint.mjs";
+import { UI_STRINGS } from "../src/ui/i18n";
 // @ts-expect-error plain JavaScript module
 import { checkVersionSync, syncVersion } from "../scripts/sync-version.mjs";
 
@@ -150,5 +151,94 @@ describe("repository structural lint", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("no-unicode-email-fold catches Unicode trim()/toLowerCase() on sign-in and email helpers", () => {
+    const accessTrim = lintSource("src/access.ts", "async function signedPerson(payload: { email: string }) { return payload.email.trim(); }");
+    expect(accessTrim.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
+
+    const accessLower = lintSource("src/access.ts", "async function signedPerson(payload: { email: string }) { return payload.email.toLowerCase(); }");
+    expect(accessLower.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
+
+    const accessOk = lintSource("src/access.ts", 'async function signedPerson(payload: { email: string }) { return payload.email.replace(/^[ \\t]+|[ \\t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase()); }');
+    expect(accessOk.filter((h: { rule: string }) => h.rule === "no-unicode-email-fold")).toEqual([]);
+
+    const configLower = lintSource("src/config.ts", "const fold = (email: string) => email.trim().toLowerCase();");
+    expect(configLower.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
+
+    const uiLower = lintSource("src/ui/components/EmailInput.tsx", "function normalizeEmail(raw: string) { return raw.toLowerCase(); }");
+    expect(uiLower.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
+  });
+
+  test("no-unsafe-inline-csp and no-allow-modals-outside-pdf catch CSP regressions", () => {
+    const inlineHits = lintSource("src/pages.ts", `const csp = "default-src 'none'; style-src 'unsafe-inline'";`);
+    expect(inlineHits.map((h: { rule: string }) => h.rule)).toContain("no-unsafe-inline-csp");
+
+    const evalHits = lintSource("site/src/worker.ts", `const csp = "script-src 'unsafe-eval'";`);
+    expect(evalHits.map((h: { rule: string }) => h.rule)).toContain("no-unsafe-inline-csp");
+
+    const rawModals = lintSource("src/index.ts", `const RAW_HEADERS = { "content-security-policy": "sandbox allow-scripts allow-modals" };`);
+    expect(rawModals.map((h: { rule: string }) => h.rule)).toContain("no-allow-modals-outside-pdf");
+
+    const printModalsOk = lintSource("src/index.ts", `const PRINT_HEADERS = { "content-security-policy": "sandbox allow-scripts allow-modals; frame-ancestors 'none'" };`);
+    expect(printModalsOk.filter((h: { rule: string }) => h.rule === "no-allow-modals-outside-pdf")).toEqual([]);
+
+    const tsxAny = lintSource("src/ui/components/SharesBoardApp.tsx", "export function Bad(x: any) { return <div>{x}</div>; }");
+    expect(tsxAny.map((h: { rule: string }) => h.rule)).toContain("no-any-or-ts-suppression");
+  });
+
+  test("no-css-url-or-font-face catches url(), @font-face, and @import in CSS files and pages.ts", () => {
+    expect(lintCss("src/ui/app.css", "body { background: url(https://cdn.example/bg.png); }").map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
+    expect(lintCss("site/public/style.css", "@font-face { font-family: X; }").map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
+    expect(lintCss("site/public/style.css", "/* url(ignored in comment) */\nbody { color: var(--ink); }")).toEqual([]);
+    const pagesCss = lintSource("src/pages.ts", "const EXTRA_CSS = `.x { background: url(/a.png); }`;");
+    expect(pagesCss.map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
+  });
+
+  test("design-tokens-in-sync catches token drift between Instance and landing", () => {
+    expect(checkDesignTokenSync(process.cwd())).toEqual([]);
+    const dir = mkdtempSync(join(tmpdir(), "htmlgate-tokens-"));
+    try {
+      cpSync(join(process.cwd(), "src/pages.ts"), join(dir, "src/pages.ts"), { recursive: true });
+      cpSync(join(process.cwd(), "site/public/style.css"), join(dir, "site/public/style.css"), { recursive: true });
+      const css = readFileSync(join(dir, "site/public/style.css"), "utf8").replace("--signal:oklch(86% .175 92)", "--signal:oklch(80% .15 92)");
+      writeFileSync(join(dir, "site/public/style.css"), css);
+      const drift = checkDesignTokenSync(dir);
+      expect(drift.map((h: { rule: string }) => h.rule)).toContain("design-tokens-in-sync");
+      expect(drift[0].message).toContain("--signal");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("ci-and-hygiene-invariants catches .nvmrc/workflow/gitignore drift", () => {
+    expect(checkCiAndHygiene(process.cwd())).toEqual([]);
+    const dir = mkdtempSync(join(tmpdir(), "htmlgate-ci-hygiene-"));
+    try {
+      for (const rel of [".nvmrc", "package.json", ".github/workflows/release-validation.yml", ".gitignore"]) {
+        cpSync(join(process.cwd(), rel), join(dir, rel), { recursive: true });
+      }
+      writeFileSync(join(dir, ".nvmrc"), "24.0.0\n");
+      const drift = checkCiAndHygiene(dir);
+      expect(drift.map((h: { rule: string }) => h.rule)).toContain("ci-and-hygiene-invariants");
+      expect(drift[0].message).toContain(".nvmrc");
+
+      writeFileSync(join(dir, ".nvmrc"), readFileSync(join(process.cwd(), ".nvmrc"), "utf8"));
+      writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
+      const ignoreDrift = checkCiAndHygiene(dir);
+      expect(ignoreDrift.some((h: { message: string }) => h.message.includes("docs/handoffs/"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("UI i18n dictionaries have symmetric non-empty keys between en and pt-BR", () => {
+    const walkKeys = (obj: unknown, prefix = ""): string[] => {
+      if (typeof obj !== "object" || obj === null) return [prefix];
+      return Object.entries(obj as Record<string, unknown>)
+        .flatMap(([k, v]) => walkKeys(v, prefix ? `${prefix}.${k}` : k))
+        .sort();
+    };
+    expect(walkKeys(UI_STRINGS["pt-BR"])).toEqual(walkKeys(UI_STRINGS.en));
   });
 });

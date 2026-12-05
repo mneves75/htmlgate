@@ -166,6 +166,9 @@ describe("repository structural lint", () => {
     const callbackBypass = lintSource("src/access.ts", "function f(email: string) { return email.replace(/[A-Z]/g, (c) => email.toLowerCase()); }");
     expect(callbackBypass.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
 
+    const callbackReassignBypass = lintSource("src/access.ts", "function f(email: string) { return email.replace(/[A-Z]/g, (c) => { c = email; return c.toLowerCase(); }); }");
+    expect(callbackReassignBypass.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
+
     const accessOk = lintSource("src/access.ts", 'async function signedPerson(payload: { email: string }) { return payload.email.replace(/^[ \\t]+|[ \\t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase()); }');
     expect(accessOk.filter((h: { rule: string }) => h.rule === "no-unicode-email-fold")).toEqual([]);
 
@@ -199,6 +202,8 @@ describe("repository structural lint", () => {
   test("no-css-url-or-font-face catches url(), CSS hex escapes, @font-face, and @import in linear time", () => {
     expect(lintCss("src/ui/app.css", "body { background: url(https://cdn.example/bg.png); }").map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
     expect(lintCss("src/ui/app.css", "body { background: \\75rl(https://cdn.example/bg.png); }").map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
+    expect(lintCss("src/ui/app.css", '.a { content: "/*"; }\n.b { background: url(https://cdn.example/x.png); }').map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
+    expect(lintCss("src/ui/app.css", "@im\\\nport 'evil.css';").map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
     expect(lintCss("site/public/style.css", "@font-face { font-family: X; }").map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
     expect(lintCss("site/public/style.css", "/* url(ignored in comment) */\nbody { color: var(--ink); }")).toEqual([]);
     expect(lintCss("site/public/style.css", "/*".repeat(5000) + "body { color: var(--ink); }")).toEqual([]);
@@ -242,7 +247,7 @@ describe("repository structural lint", () => {
       writeFileSync(join(dir, ".gitignore"), readFileSync(join(process.cwd(), ".gitignore"), "utf8"));
       const wf = readFileSync(join(dir, ".github/workflows/release-validation.yml"), "utf8");
       const lastPnpmIdx = wf.lastIndexOf("pnpm@");
-      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.slice(0, lastPnpmIdx) + "pnpm" + wf.slice(lastPnpmIdx + 11));
+      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.slice(0, lastPnpmIdx) + "pnpm # pnpm@12.9.1" + wf.slice(lastPnpmIdx + 11));
       const jobPinDrift = checkCiAndHygiene(dir);
       expect(jobPinDrift.some((h: { message: string }) => h.message.includes('Job "mutate"'))).toBe(true);
     } finally {

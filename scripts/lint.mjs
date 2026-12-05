@@ -69,22 +69,18 @@ function isAsciiCharLowercaseCall(callNode, sf) {
   if (!ts.isPropertyAccessExpression(callNode.expression) || callNode.expression.name.text !== "toLowerCase") return false;
   if (!ts.isIdentifier(callNode.expression.expression)) return false;
   const recvName = callNode.expression.expression.text;
-  let cur = callNode.parent;
-  while (cur) {
-    if (ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) {
-      if (cur.parameters.length >= 1 && ts.isIdentifier(cur.parameters[0].name) && cur.parameters[0].name.text === recvName) {
-        const parentCall = cur.parent;
-        if (parentCall && ts.isCallExpression(parentCall) && ts.isPropertyAccessExpression(parentCall.expression)
-          && parentCall.expression.name.text === "replace" && parentCall.arguments.length >= 2
-          && parentCall.arguments[1] === cur && parentCall.arguments[0].getText(sf) === "/[A-Z]/g") {
-          return true;
-        }
-      }
-      return false;
-    }
-    cur = cur.parent;
-  }
-  return false;
+  const fn = callNode.parent;
+  if (!fn || !ts.isArrowFunction(fn) || fn.body !== callNode) return false;
+  if (fn.parameters.length !== 1 || !ts.isIdentifier(fn.parameters[0].name) || fn.parameters[0].name.text !== recvName) return false;
+  const parentCall = fn.parent;
+  return Boolean(
+    parentCall && ts.isCallExpression(parentCall)
+    && ts.isPropertyAccessExpression(parentCall.expression)
+    && parentCall.expression.name.text === "replace"
+    && parentCall.arguments.length >= 2
+    && parentCall.arguments[1] === fn
+    && parentCall.arguments[0].getText(sf) === "/[A-Z]/g",
+  );
 }
 
 function stripCssCommentsLinear(css) {
@@ -92,7 +88,20 @@ function stripCssCommentsLinear(css) {
   let i = 0;
   const n = css.length;
   while (i < n) {
-    if (css.charCodeAt(i) === 47 && i + 1 < n && css.charCodeAt(i + 1) === 42) {
+    const ch = css.charCodeAt(i);
+    if (ch === 34 || ch === 39) { // " or '
+      const quote = ch;
+      out += css[i++];
+      while (i < n) {
+        const c = css.charCodeAt(i);
+        out += css[i++];
+        if (c === 92 && i < n) { // backslash escape inside string
+          out += css[i++];
+        } else if (c === quote) {
+          break;
+        }
+      }
+    } else if (ch === 47 && i + 1 < n && css.charCodeAt(i + 1) === 42) { // /*
       out += "  ";
       i += 2;
       while (i < n) {
@@ -105,21 +114,23 @@ function stripCssCommentsLinear(css) {
         i++;
       }
     } else {
-      out += css[i];
-      i++;
+      out += css[i++];
     }
   }
   return out;
 }
 
-function decodeCssEscapes(line) {
-  return line.replace(/\\([0-9a-fA-F]{1,6})[ \t]?|\\([^\n])/g, (_m, hex, ch) => {
-    if (hex) {
-      const cp = parseInt(hex, 16);
-      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-    }
-    return ch ?? "";
-  });
+function decodeCssEscapes(css) {
+  // CSS Syntax 3: backslash + newline is a line continuation inside strings/tokens; hex escapes consume optional trailing whitespace.
+  return css
+    .replace(/\\\r?\n/g, "")
+    .replace(/\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|\\([^\r\n])/g, (_m, hex, ch) => {
+      if (hex) {
+        const cp = parseInt(hex, 16);
+        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      }
+      return ch ?? "";
+    });
 }
 
 function scriptKindFor(relPath) {
@@ -131,11 +142,10 @@ function scriptKindFor(relPath) {
 export function lintCss(relPath, content) {
   const findings = [];
   const report = (rule, line, message) => findings.push({ rule, file: relPath, line, message });
-  const stripped = stripCssCommentsLinear(content);
-  const lines = stripped.split("\n");
+  const decoded = decodeCssEscapes(stripCssCommentsLinear(content));
+  const lines = decoded.split("\n");
   for (let i = 0; i < lines.length; i++) {
-    const decoded = decodeCssEscapes(lines[i]);
-    if (/\burl\s*\(|@font-face\b|@import\b/i.test(decoded)) {
+    if (/\burl\s*\(|@font-face\b|@import\b/i.test(lines[i])) {
       report("no-css-url-or-font-face", i + 1, "Do not use url(), @font-face, or @import in stylesheets. Use system fonts and CSS gradients only.");
     }
   }
@@ -244,13 +254,18 @@ export function checkCiAndHygiene(root = ROOT) {
       }
     }
     if (pinnedPnpm) {
-      const pnpmInstalls = [...jobBlock.matchAll(/\bpnpm@[\d.]+/g)].map((m) => m[0]);
-      if (pnpmInstalls.length === 0 || pnpmInstalls.some((p) => p !== pinnedPnpm)) {
+      const nonCommentLines = jobBlock
+        .split(/\r?\n/)
+        .map((line) => line.replace(/#.*$/, ""))
+        .join("\n");
+      const pnpmInstalls = [...nonCommentLines.matchAll(/\bnpm\s+install\b[^\n]*\b(pnpm@[\d.]+)/g)].map((m) => m[1]);
+      const anyPnpmPin = [...nonCommentLines.matchAll(/\bpnpm@[\d.]+/g)].map((m) => m[0]);
+      if (pnpmInstalls.length === 0 || anyPnpmPin.some((p) => p !== pinnedPnpm)) {
         findings.push({
           rule: "ci-and-hygiene-invariants",
           file: ".github/workflows/release-validation.yml",
           line: 1,
-          message: `Job "${jobName}" pnpm pin (${pnpmInstalls.join(", ") || "none"}) must match package.json packageManager (${pinnedPnpm}).`,
+          message: `Job "${jobName}" pnpm install pin (${pnpmInstalls.join(", ") || "none"}) must match package.json packageManager (${pinnedPnpm}).`,
         });
       }
     }
@@ -261,13 +276,13 @@ export function checkCiAndHygiene(root = ROOT) {
   const gitignoreRaw = readFileSync(join(root, ".gitignore"), "utf8").split(/\r?\n/).map((l) => l.trim());
   const gitignoreLines = new Set(gitignoreRaw);
   const requiredIgnores = [
-    { pattern: ".scratch/", sample: ".scratch/probe.txt" },
-    { pattern: ".instance/", sample: ".instance/production.json" },
-    { pattern: "docs/handoffs/", sample: "docs/handoffs/probe.md" },
-    { pattern: "instance.json", sample: "instance.json" },
-    { pattern: "credentials.json", sample: "credentials.json" },
-    { pattern: ".dev.vars*", sample: ".dev.vars" },
-    { pattern: ".env*", sample: ".env" },
+    { pattern: ".scratch/", samples: [".scratch/probe.txt", "nested/.scratch/probe.txt"] },
+    { pattern: ".instance/", samples: [".instance/production.json", "nested/.instance/production.json"] },
+    { pattern: "docs/handoffs/", samples: ["docs/handoffs/probe.md"] },
+    { pattern: "instance.json", samples: ["instance.json", "nested/instance.json"] },
+    { pattern: "credentials.json", samples: ["credentials.json", "nested/credentials.json"] },
+    { pattern: ".dev.vars*", samples: [".dev.vars", "nested/.dev.vars.local"] },
+    { pattern: ".env*", samples: [".env", "nested/.env.local"] },
   ];
   for (const { pattern } of requiredIgnores) {
     if (!gitignoreLines.has(pattern)) {
@@ -289,22 +304,48 @@ export function checkCiAndHygiene(root = ROOT) {
     }
   }
   if (existsSync(join(root, ".git"))) {
-    const checkIgnore = spawnSync("git", ["check-ignore", "--no-index", ...requiredIgnores.map((r) => r.sample)], { cwd: root, encoding: "utf8" });
-    if (checkIgnore.status === 0 || checkIgnore.status === 1) {
+    const allSamples = requiredIgnores.flatMap((r) => r.samples);
+    const checkIgnore = spawnSync("git", ["check-ignore", "--no-index", ...allSamples], { cwd: root, encoding: "utf8" });
+    if (checkIgnore.error || (checkIgnore.status !== 0 && checkIgnore.status !== 1)) {
+      findings.push({
+        rule: "ci-and-hygiene-invariants",
+        file: ".gitignore",
+        line: 1,
+        message: `git check-ignore failed (status=${checkIgnore.status ?? "err"}): ${checkIgnore.error?.message || checkIgnore.stderr?.trim() || "unknown error"}.`,
+      });
+    } else {
       const ignoredSet = new Set(checkIgnore.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
-      for (const { pattern, sample } of requiredIgnores) {
-        if (!ignoredSet.has(sample)) {
-          findings.push({
-            rule: "ci-and-hygiene-invariants",
-            file: ".gitignore",
-            line: 1,
-            message: `git check-ignore --no-index does not ignore "${sample}" (required by "${pattern}").`,
-          });
+      for (const { pattern, samples } of requiredIgnores) {
+        for (const sample of samples) {
+          if (!ignoredSet.has(sample)) {
+            findings.push({
+              rule: "ci-and-hygiene-invariants",
+              file: ".gitignore",
+              line: 1,
+              message: `git check-ignore --no-index does not ignore "${sample}" (required by "${pattern}").`,
+            });
+          }
         }
       }
     }
-    const tracked = spawnSync("git", ["ls-files", ".scratch", ".instance", "docs/handoffs", "instance.json", "credentials.json", ".dev.vars*", ".env*"], { cwd: root, encoding: "utf8" });
-    if (tracked.status === 0) {
+    const tracked = spawnSync("git", [
+      "ls-files", "--",
+      ":(glob)**/.scratch/**",
+      ":(glob)**/.instance/**",
+      ":(glob)docs/handoffs/**",
+      ":(glob)**/instance.json",
+      ":(glob)**/credentials.json",
+      ":(glob)**/.dev.vars*",
+      ":(glob)**/.env*",
+    ], { cwd: root, encoding: "utf8" });
+    if (tracked.error || tracked.status !== 0) {
+      findings.push({
+        rule: "ci-and-hygiene-invariants",
+        file: ".gitignore",
+        line: 1,
+        message: `git ls-files failed (status=${tracked.status ?? "err"}): ${tracked.error?.message || tracked.stderr?.trim() || "unknown error"}.`,
+      });
+    } else {
       for (const file of tracked.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
         findings.push({
           rule: "ci-and-hygiene-invariants",
@@ -320,10 +361,10 @@ export function checkCiAndHygiene(root = ROOT) {
 
 export function extractHorizontalScrollClasses(cssText) {
   const classes = new Set();
-  const stripped = stripCssCommentsLinear(cssText);
+  const decoded = decodeCssEscapes(stripCssCommentsLinear(cssText));
   const blockRe = /([^{}]+)\{([^{}]+)\}/g;
   let m;
-  while ((m = blockRe.exec(stripped)) !== null) {
+  while ((m = blockRe.exec(decoded)) !== null) {
     if (/overflow-x\s*:\s*(?:auto|scroll)\b/i.test(m[2])) {
       for (const hit of m[1].matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
         classes.add(hit[1]);

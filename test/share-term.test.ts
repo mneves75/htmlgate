@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript-classic";
 import { expect, test } from "vitest";
@@ -75,9 +75,8 @@ test("the term guard detects the former name and identifiers while allowing Engl
 test("shipping source, pages and current documentation use Share throughout", () => {
   const paths = [
     ...["src", "packages/cli/src", "scripts", "site/public"].flatMap((dir) => files(join(root, dir))),
-    ...["README.md", "PRODUCT.md", "AGENTS.md", "DESIGN.md", "docs/operator.md", "docs/privacy.md", "skills/htmlgate/SKILL.md", "GLOSSARY.md", "packages/cli/README.md", "package.json", "packages/cli/package.json", "wrangler.jsonc", "site/wrangler.jsonc"]
-      .map((file) => join(root, file))
-      .filter((file) => existsSync(file)),
+    ...["README.md", "AGENTS.md", "docs/operator.md", "docs/privacy.md", "skills/htmlgate/SKILL.md", "packages/cli/README.md", "package.json", "packages/cli/package.json", "wrangler.jsonc", "site/wrangler.jsonc"]
+      .map((file) => join(root, file)),
   ];
   const hits: string[] = [];
   for (const file of paths) {

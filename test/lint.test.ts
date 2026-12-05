@@ -153,12 +153,18 @@ describe("repository structural lint", () => {
     }
   });
 
-  test("no-unicode-email-fold catches Unicode trim()/toLowerCase() on sign-in and email helpers", () => {
+  test("no-unicode-email-fold catches Unicode trim()/toLowerCase() on sign-in, helpers, and replace-callback bypasses", () => {
     const accessTrim = lintSource("src/access.ts", "async function signedPerson(payload: { email: string }) { return payload.email.trim(); }");
     expect(accessTrim.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
 
     const accessLower = lintSource("src/access.ts", "async function signedPerson(payload: { email: string }) { return payload.email.toLowerCase(); }");
     expect(accessLower.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
+
+    const accessHelperBypass = lintSource("src/access.ts", "function normalize(s: string) { return s.toLowerCase(); }");
+    expect(accessHelperBypass.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
+
+    const callbackBypass = lintSource("src/access.ts", "function f(email: string) { return email.replace(/[A-Z]/g, (c) => email.toLowerCase()); }");
+    expect(callbackBypass.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
 
     const accessOk = lintSource("src/access.ts", 'async function signedPerson(payload: { email: string }) { return payload.email.replace(/^[ \\t]+|[ \\t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase()); }');
     expect(accessOk.filter((h: { rule: string }) => h.rule === "no-unicode-email-fold")).toEqual([]);
@@ -166,11 +172,11 @@ describe("repository structural lint", () => {
     const configLower = lintSource("src/config.ts", "const fold = (email: string) => email.trim().toLowerCase();");
     expect(configLower.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
 
-    const uiLower = lintSource("src/ui/components/EmailInput.tsx", "function normalizeEmail(raw: string) { return raw.toLowerCase(); }");
+    const uiLower = lintSource("src/ui/components/EmailInput.tsx", "function otherHelper(x: string) { return x.toLowerCase(); }");
     expect(uiLower.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
   });
 
-  test("no-unsafe-inline-csp and no-allow-modals-outside-pdf catch CSP regressions", () => {
+  test("no-unsafe-inline-csp and no-allow-modals-outside-pdf catch CSP regressions and PRINT_HEADERS misuse", () => {
     const inlineHits = lintSource("src/pages.ts", `const csp = "default-src 'none'; style-src 'unsafe-inline'";`);
     expect(inlineHits.map((h: { rule: string }) => h.rule)).toContain("no-unsafe-inline-csp");
 
@@ -180,17 +186,22 @@ describe("repository structural lint", () => {
     const rawModals = lintSource("src/index.ts", `const RAW_HEADERS = { "content-security-policy": "sandbox allow-scripts allow-modals" };`);
     expect(rawModals.map((h: { rule: string }) => h.rule)).toContain("no-allow-modals-outside-pdf");
 
-    const printModalsOk = lintSource("src/index.ts", `const PRINT_HEADERS = { "content-security-policy": "sandbox allow-scripts allow-modals; frame-ancestors 'none'" };`);
+    const printReuse = lintSource("src/index.ts", `function serveRaw(body: string) { return text(200, body, "text/html", PRINT_HEADERS); }`);
+    expect(printReuse.map((h: { rule: string }) => h.rule)).toContain("no-allow-modals-outside-pdf");
+
+    const printModalsOk = lintSource("src/index.ts", `const PRINT_HEADERS = { "content-security-policy": "sandbox allow-scripts allow-modals; frame-ancestors 'none'" }; function serveShare(b: string) { return text(200, withPrintHelper(b), "text/html; charset=utf-8", PRINT_HEADERS); }`);
     expect(printModalsOk.filter((h: { rule: string }) => h.rule === "no-allow-modals-outside-pdf")).toEqual([]);
 
     const tsxAny = lintSource("src/ui/components/SharesBoardApp.tsx", "export function Bad(x: any) { return <div>{x}</div>; }");
     expect(tsxAny.map((h: { rule: string }) => h.rule)).toContain("no-any-or-ts-suppression");
   });
 
-  test("no-css-url-or-font-face catches url(), @font-face, and @import in CSS files and pages.ts", () => {
+  test("no-css-url-or-font-face catches url(), CSS hex escapes, @font-face, and @import in linear time", () => {
     expect(lintCss("src/ui/app.css", "body { background: url(https://cdn.example/bg.png); }").map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
+    expect(lintCss("src/ui/app.css", "body { background: \\75rl(https://cdn.example/bg.png); }").map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
     expect(lintCss("site/public/style.css", "@font-face { font-family: X; }").map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
     expect(lintCss("site/public/style.css", "/* url(ignored in comment) */\nbody { color: var(--ink); }")).toEqual([]);
+    expect(lintCss("site/public/style.css", "/*".repeat(5000) + "body { color: var(--ink); }")).toEqual([]);
     const pagesCss = lintSource("src/pages.ts", "const EXTRA_CSS = `.x { background: url(/a.png); }`;");
     expect(pagesCss.map((h: { rule: string }) => h.rule)).toContain("no-css-url-or-font-face");
   });
@@ -224,9 +235,16 @@ describe("repository structural lint", () => {
       expect(drift[0].message).toContain(".nvmrc");
 
       writeFileSync(join(dir, ".nvmrc"), readFileSync(join(process.cwd(), ".nvmrc"), "utf8"));
-      writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
-      const ignoreDrift = checkCiAndHygiene(dir);
-      expect(ignoreDrift.some((h: { message: string }) => h.message.includes("docs/handoffs/"))).toBe(true);
+      writeFileSync(join(dir, ".gitignore"), ".scratch/\n.instance/\ndocs/handoffs/\ninstance.json\ncredentials.json\n.dev.vars*\n.env*\n!.env\n");
+      const negDrift = checkCiAndHygiene(dir);
+      expect(negDrift.some((h: { message: string }) => h.message.includes("negate"))).toBe(true);
+
+      writeFileSync(join(dir, ".gitignore"), readFileSync(join(process.cwd(), ".gitignore"), "utf8"));
+      const wf = readFileSync(join(dir, ".github/workflows/release-validation.yml"), "utf8");
+      const lastPnpmIdx = wf.lastIndexOf("pnpm@");
+      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.slice(0, lastPnpmIdx) + "pnpm" + wf.slice(lastPnpmIdx + 11));
+      const jobPinDrift = checkCiAndHygiene(dir);
+      expect(jobPinDrift.some((h: { message: string }) => h.message.includes('Job "mutate"'))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -260,14 +278,18 @@ describe("repository structural lint", () => {
     expect(ok.filter((h: { rule: string }) => h.rule === "no-unfocusable-scroll-region")).toEqual([]);
   });
 
-  test("no-broken-local-doc-links catches dangling local markdown links", () => {
+  test("no-broken-local-doc-links catches dangling local markdown links, broken anchors, reference links, and missing required docs", () => {
     expect(checkBrokenLocalDocLinks(process.cwd())).toEqual([]);
     const dir = mkdtempSync(join(tmpdir(), "htmlgate-doc-links-"));
     try {
-      writeFileSync(join(dir, "README.md"), "See [missing](MISSING.md) and [ok](https://example.com).\n");
+      for (const rel of ["AGENTS.md", "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/operator.md", "docs/privacy.md", "packages/cli/README.md"]) {
+        cpSync(join(process.cwd(), rel), join(dir, rel), { recursive: true });
+      }
+      writeFileSync(join(dir, "README.md"), "See [missing](MISSING.md), [bad anchor](SECURITY.md#nonexistent), [ref][r], and [ok](https://example.com).\n\n[r]: MISSING_REF.md\n");
       const hits = checkBrokenLocalDocLinks(dir);
-      expect(hits.map((h: { rule: string }) => h.rule)).toContain("no-broken-local-doc-links");
-      expect(hits[0].message).toContain("MISSING.md");
+      expect(hits.some((h: { message: string }) => h.message.includes("MISSING.md"))).toBe(true);
+      expect(hits.some((h: { message: string }) => h.message.includes("#nonexistent"))).toBe(true);
+      expect(hits.some((h: { message: string }) => h.message.includes("MISSING_REF.md"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

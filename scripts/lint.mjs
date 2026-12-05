@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,12 +8,12 @@ import { checkVersionSync } from "./sync-version.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function walk(dir) {
+function walk(dir, extRe = /\.(?:tsx?|mjs)$/) {
   const out = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(full));
-    else if (/\.(?:tsx?|mjs)$/.test(entry.name) && !entry.name.endsWith(".d.ts")) out.push(full);
+    if (entry.isDirectory()) out.push(...walk(full, extRe));
+    else if (extRe.test(entry.name) && !entry.name.endsWith(".d.ts")) out.push(full);
   }
   return out.sort();
 }
@@ -64,19 +65,61 @@ function isInsideCssVariable(node) {
   return false;
 }
 
-function isInsideAsciiLowercaseReplace(node, sf) {
-  let cur = node.parent;
+function isAsciiCharLowercaseCall(callNode, sf) {
+  if (!ts.isPropertyAccessExpression(callNode.expression) || callNode.expression.name.text !== "toLowerCase") return false;
+  if (!ts.isIdentifier(callNode.expression.expression)) return false;
+  const recvName = callNode.expression.expression.text;
+  let cur = callNode.parent;
   while (cur) {
-    if ((ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) && cur.parent && ts.isCallExpression(cur.parent)) {
-      const call = cur.parent;
-      if (ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === "replace" && call.arguments.length >= 2) {
-        const firstArg = call.arguments[0].getText(sf);
-        if (firstArg === "/[A-Z]/g") return true;
+    if (ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) {
+      if (cur.parameters.length >= 1 && ts.isIdentifier(cur.parameters[0].name) && cur.parameters[0].name.text === recvName) {
+        const parentCall = cur.parent;
+        if (parentCall && ts.isCallExpression(parentCall) && ts.isPropertyAccessExpression(parentCall.expression)
+          && parentCall.expression.name.text === "replace" && parentCall.arguments.length >= 2
+          && parentCall.arguments[1] === cur && parentCall.arguments[0].getText(sf) === "/[A-Z]/g") {
+          return true;
+        }
       }
+      return false;
     }
     cur = cur.parent;
   }
   return false;
+}
+
+function stripCssCommentsLinear(css) {
+  let out = "";
+  let i = 0;
+  const n = css.length;
+  while (i < n) {
+    if (css.charCodeAt(i) === 47 && i + 1 < n && css.charCodeAt(i + 1) === 42) {
+      out += "  ";
+      i += 2;
+      while (i < n) {
+        if (css.charCodeAt(i) === 42 && i + 1 < n && css.charCodeAt(i + 1) === 47) {
+          out += "  ";
+          i += 2;
+          break;
+        }
+        out += css.charCodeAt(i) === 10 ? "\n" : " ";
+        i++;
+      }
+    } else {
+      out += css[i];
+      i++;
+    }
+  }
+  return out;
+}
+
+function decodeCssEscapes(line) {
+  return line.replace(/\\([0-9a-fA-F]{1,6})[ \t]?|\\([^\n])/g, (_m, hex, ch) => {
+    if (hex) {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    }
+    return ch ?? "";
+  });
 }
 
 function scriptKindFor(relPath) {
@@ -88,10 +131,11 @@ function scriptKindFor(relPath) {
 export function lintCss(relPath, content) {
   const findings = [];
   const report = (rule, line, message) => findings.push({ rule, file: relPath, line, message });
-  const stripped = content.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  const stripped = stripCssCommentsLinear(content);
   const lines = stripped.split("\n");
   for (let i = 0; i < lines.length; i++) {
-    if (/\burl\s*\(|@font-face\b|@import\b/i.test(lines[i])) {
+    const decoded = decodeCssEscapes(lines[i]);
+    if (/\burl\s*\(|@font-face\b|@import\b/i.test(decoded)) {
       report("no-css-url-or-font-face", i + 1, "Do not use url(), @font-face, or @import in stylesheets. Use system fonts and CSS gradients only.");
     }
   }
@@ -184,36 +228,91 @@ export function checkCiAndHygiene(root = ROOT) {
     });
   }
   const workflow = readFileSync(join(root, ".github/workflows/release-validation.yml"), "utf8");
-  const setupNodes = workflow.split(/^      - /m).filter((step) => /^uses: actions\/setup-node@/m.test(step));
-  if (setupNodes.length === 0) {
+  const jobsSectionIdx = workflow.indexOf("\njobs:\n");
+  const jobsSection = jobsSectionIdx >= 0 ? workflow.slice(jobsSectionIdx + 7) : workflow;
+  const jobBlocks = jobsSection.split(/\n(?=  [a-zA-Z0-9_-]+:\n)/).filter((b) => /^  [a-zA-Z0-9_-]+:/m.test(b));
+  const pinnedPnpm = typeof pkg.packageManager === "string" && pkg.packageManager.startsWith("pnpm@") ? pkg.packageManager : null;
+  let setupNodeJobCount = 0;
+  for (const jobBlock of jobBlocks) {
+    const jobName = /^  ([a-zA-Z0-9_-]+):/.exec(jobBlock)?.[1] ?? "unknown";
+    const setupNodes = jobBlock.split(/^      - /m).filter((step) => /^uses: actions\/setup-node@/m.test(step));
+    if (setupNodes.length === 0) continue;
+    setupNodeJobCount++;
+    for (const step of setupNodes) {
+      if (!/^          node-version-file: \.nvmrc$/m.test(step)) {
+        findings.push({ rule: "ci-and-hygiene-invariants", file: ".github/workflows/release-validation.yml", line: 1, message: `Job "${jobName}" actions/setup-node step must use \`node-version-file: .nvmrc\`.` });
+      }
+    }
+    if (pinnedPnpm) {
+      const pnpmInstalls = [...jobBlock.matchAll(/\bpnpm@[\d.]+/g)].map((m) => m[0]);
+      if (pnpmInstalls.length === 0 || pnpmInstalls.some((p) => p !== pinnedPnpm)) {
+        findings.push({
+          rule: "ci-and-hygiene-invariants",
+          file: ".github/workflows/release-validation.yml",
+          line: 1,
+          message: `Job "${jobName}" pnpm pin (${pnpmInstalls.join(", ") || "none"}) must match package.json packageManager (${pinnedPnpm}).`,
+        });
+      }
+    }
+  }
+  if (setupNodeJobCount === 0) {
     findings.push({ rule: "ci-and-hygiene-invariants", file: ".github/workflows/release-validation.yml", line: 1, message: "Release validation workflow must configure actions/setup-node." });
   }
-  for (const step of setupNodes) {
-    if (!/^          node-version-file: \.nvmrc$/m.test(step)) {
-      findings.push({ rule: "ci-and-hygiene-invariants", file: ".github/workflows/release-validation.yml", line: 1, message: "Every actions/setup-node step in release-validation.yml must use `node-version-file: .nvmrc`." });
-    }
-  }
-  if (typeof pkg.packageManager === "string" && pkg.packageManager.startsWith("pnpm@")) {
-    const pinnedPnpm = pkg.packageManager;
-    const pnpmInstalls = [...workflow.matchAll(/\bpnpm@[\d.]+/g)].map((m) => m[0]);
-    if (pnpmInstalls.length === 0 || pnpmInstalls.some((p) => p !== pinnedPnpm)) {
-      findings.push({
-        rule: "ci-and-hygiene-invariants",
-        file: ".github/workflows/release-validation.yml",
-        line: 1,
-        message: `release-validation.yml pnpm pin (${pnpmInstalls.join(", ") || "none"}) must match package.json packageManager (${pinnedPnpm}).`,
-      });
-    }
-  }
-  const gitignoreLines = new Set(readFileSync(join(root, ".gitignore"), "utf8").split(/\r?\n/).map((l) => l.trim()));
-  for (const required of [".scratch/", ".instance/", "docs/handoffs/", "instance.json", "credentials.json", ".dev.vars*", ".env*"]) {
-    if (!gitignoreLines.has(required)) {
+  const gitignoreRaw = readFileSync(join(root, ".gitignore"), "utf8").split(/\r?\n/).map((l) => l.trim());
+  const gitignoreLines = new Set(gitignoreRaw);
+  const requiredIgnores = [
+    { pattern: ".scratch/", sample: ".scratch/probe.txt" },
+    { pattern: ".instance/", sample: ".instance/production.json" },
+    { pattern: "docs/handoffs/", sample: "docs/handoffs/probe.md" },
+    { pattern: "instance.json", sample: "instance.json" },
+    { pattern: "credentials.json", sample: "credentials.json" },
+    { pattern: ".dev.vars*", sample: ".dev.vars" },
+    { pattern: ".env*", sample: ".env" },
+  ];
+  for (const { pattern } of requiredIgnores) {
+    if (!gitignoreLines.has(pattern)) {
       findings.push({
         rule: "ci-and-hygiene-invariants",
         file: ".gitignore",
         line: 1,
-        message: `.gitignore must keep "${required}" ignored so account/local data never ships in this public repository.`,
+        message: `.gitignore must keep "${pattern}" ignored so account/local data never ships in this public repository.`,
       });
+    }
+    const bare = pattern.replace(/\/$/, "").replace(/\*$/, "");
+    if (gitignoreRaw.some((l) => l.startsWith("!") && l.slice(1).includes(bare))) {
+      findings.push({
+        rule: "ci-and-hygiene-invariants",
+        file: ".gitignore",
+        line: 1,
+        message: `.gitignore must not negate required secret/local exclusion "${pattern}".`,
+      });
+    }
+  }
+  if (existsSync(join(root, ".git"))) {
+    const checkIgnore = spawnSync("git", ["check-ignore", "--no-index", ...requiredIgnores.map((r) => r.sample)], { cwd: root, encoding: "utf8" });
+    if (checkIgnore.status === 0 || checkIgnore.status === 1) {
+      const ignoredSet = new Set(checkIgnore.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+      for (const { pattern, sample } of requiredIgnores) {
+        if (!ignoredSet.has(sample)) {
+          findings.push({
+            rule: "ci-and-hygiene-invariants",
+            file: ".gitignore",
+            line: 1,
+            message: `git check-ignore --no-index does not ignore "${sample}" (required by "${pattern}").`,
+          });
+        }
+      }
+    }
+    const tracked = spawnSync("git", ["ls-files", ".scratch", ".instance", "docs/handoffs", "instance.json", "credentials.json", ".dev.vars*", ".env*"], { cwd: root, encoding: "utf8" });
+    if (tracked.status === 0) {
+      for (const file of tracked.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+        findings.push({
+          rule: "ci-and-hygiene-invariants",
+          file,
+          line: 1,
+          message: `Protected/local file "${file}" must never be tracked in git.`,
+        });
+      }
     }
   }
   return findings;
@@ -221,7 +320,7 @@ export function checkCiAndHygiene(root = ROOT) {
 
 export function extractHorizontalScrollClasses(cssText) {
   const classes = new Set();
-  const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+  const stripped = stripCssCommentsLinear(cssText);
   const blockRe = /([^{}]+)\{([^{}]+)\}/g;
   let m;
   while ((m = blockRe.exec(stripped)) !== null) {
@@ -232,6 +331,30 @@ export function extractHorizontalScrollClasses(cssText) {
     }
   }
   return classes;
+}
+
+function markdownHeadingSlugs(mdText) {
+  const slugs = new Set();
+  const counts = Object.create(null);
+  let inFence = false;
+  for (const line of mdText.split(/\r?\n/)) {
+    if (/^(?:```|~~~)/.test(line.trim())) { inFence = !inFence; continue; }
+    if (inFence) continue;
+    const m = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+    if (!m) continue;
+    const raw = m[1]
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]/gu, "")
+      .trim()
+      .replace(/\s+/g, "-");
+    if (!raw) continue;
+    const prev = counts[raw] ?? 0;
+    counts[raw] = prev + 1;
+    slugs.add(prev === 0 ? raw : `${raw}-${prev}`);
+  }
+  return slugs;
 }
 
 export function checkBrokenLocalDocLinks(root = ROOT) {
@@ -245,25 +368,59 @@ export function checkBrokenLocalDocLinks(root = ROOT) {
     "docs/privacy.md",
     "packages/cli/README.md",
   ];
-  const linkRe = /\[[^\]]+\]\(([^)#\s]+)(?:#[^)\s]*)?\)/g;
+  const inlineLinkRe = /\[[^\]]+\]\(([^)\s]+)\)/g;
+  const refDefRe = /^\s*\[[^\]]+\]:\s*<?([^\s>]+)>?/gm;
+  const slugCache = new Map();
+  const slugsFor = (absPath) => {
+    if (!slugCache.has(absPath)) slugCache.set(absPath, markdownHeadingSlugs(readFileSync(absPath, "utf8")));
+    return slugCache.get(absPath);
+  };
   for (const rel of docFiles) {
     const full = join(root, rel);
-    if (!existsSync(full)) continue;
-    const lines = readFileSync(full, "utf8").split("\n");
-    for (let i = 0; i < lines.length; i++) {
-      for (const m of lines[i].matchAll(linkRe)) {
-        const target = m[1];
-        if (/^(?:https?:|mailto:|#)/i.test(target)) continue;
-        const resolved = resolve(dirname(full), target);
-        if (!existsSync(resolved)) {
+    if (!existsSync(full)) {
+      findings.push({
+        rule: "no-broken-local-doc-links",
+        file: rel,
+        line: 1,
+        message: `Required shipping doc "${rel}" is missing.`,
+      });
+      continue;
+    }
+    const content = readFileSync(full, "utf8");
+    const lines = content.split("\n");
+    const checkTarget = (rawTarget, lineNo) => {
+      if (/^(?:https?:|mailto:)/i.test(rawTarget)) return;
+      const hashIdx = rawTarget.indexOf("#");
+      const pathPart = hashIdx >= 0 ? rawTarget.slice(0, hashIdx) : rawTarget;
+      const fragPart = hashIdx >= 0 ? rawTarget.slice(hashIdx + 1) : "";
+      const resolved = pathPart ? resolve(dirname(full), pathPart) : full;
+      if (!existsSync(resolved)) {
+        findings.push({
+          rule: "no-broken-local-doc-links",
+          file: rel,
+          line: lineNo,
+          message: `Broken local markdown link "${rawTarget}" in ${rel}. Update or remove the reference.`,
+        });
+        return;
+      }
+      if (fragPart && resolved.endsWith(".md")) {
+        const slugs = slugsFor(resolved);
+        if (!slugs.has(fragPart.toLowerCase())) {
           findings.push({
             rule: "no-broken-local-doc-links",
             file: rel,
-            line: i + 1,
-            message: `Broken local markdown link "${target}" in ${rel}. Update or remove the reference.`,
+            line: lineNo,
+            message: `Broken local markdown anchor "#${fragPart}" in "${rawTarget}" (${rel}).`,
           });
         }
       }
+    };
+    let inFence = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^(?:```|~~~)/.test(lines[i].trim())) { inFence = !inFence; continue; }
+      if (inFence) continue;
+      for (const m of lines[i].matchAll(inlineLinkRe)) checkTarget(m[1], i + 1);
+      for (const m of lines[i].matchAll(refDefRe)) checkTarget(m[1], i + 1);
     }
   }
   return findings;
@@ -455,9 +612,23 @@ export function lintSource(relPath, content, opts = {}) {
         report("no-allow-modals-outside-pdf", lineOf(sf, node.getStart(sf)), "Never grant `allow-modals` outside PRINT_HEADERS (/pdf) in src/index.ts.");
       }
       if (relPath === "src/pages.ts" && isInsideCssVariable(node)) {
-        if (/\burl\s*\(|@font-face\b|@import\b/i.test(txt)) {
+        const decodedCss = decodeCssEscapes(stripCssCommentsLinear(txt));
+        if (/\burl\s*\(|@font-face\b|@import\b/i.test(decodedCss)) {
           report("no-css-url-or-font-face", lineOf(sf, node.getStart(sf)), "Do not use url(), @font-face, or @import in Instance CSS. Use system fonts and CSS gradients only.");
         }
+      }
+    }
+
+    if (relPath === "src/index.ts" && ts.isIdentifier(node) && node.text === "PRINT_HEADERS") {
+      const isDecl = ts.isVariableDeclaration(node.parent) && node.parent.name === node;
+      const isPrintTextCall = ts.isCallExpression(node.parent)
+        && ts.isIdentifier(node.parent.expression) && node.parent.expression.text === "text"
+        && node.parent.arguments[3] === node
+        && node.parent.arguments[1] && ts.isCallExpression(node.parent.arguments[1])
+        && ts.isIdentifier(node.parent.arguments[1].expression) && node.parent.arguments[1].expression.text === "withPrintHelper"
+        && isInsideFunction(node, "serveShare");
+      if (!isDecl && !isPrintTextCall) {
+        report("no-allow-modals-outside-pdf", lineOf(sf, node.getStart(sf)), "PRINT_HEADERS (which grants allow-modals) may only be passed to text(..., withPrintHelper(...), ..., PRINT_HEADERS) in serveShare().");
       }
     }
 
@@ -486,21 +657,21 @@ export function lintSource(relPath, content, opts = {}) {
 
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const method = node.expression.name.text;
-      if (relPath === "src/access.ts" && isInsideFunction(node, "signedPerson")) {
+      if (relPath === "src/access.ts") {
         const isUnicodeMethod = method === "trim" || method === "trimStart" || method === "trimEnd"
           || method === "toLowerCase" || method === "toLocaleLowerCase" || method === "toUpperCase" || method === "toLocaleUpperCase";
-        if (isUnicodeMethod && !isInsideAsciiLowercaseReplace(node, sf)) {
+        if (isUnicodeMethod && !isAsciiCharLowercaseCall(node, sf)) {
           report("no-unicode-email-fold", lineOf(sf, node.getStart(sf)), "Never apply Unicode-wide trim()/toLowerCase() to sign-in email claims in src/access.ts; trim only [ \\t] and lowercase only [A-Z].");
         }
       } else if ((relPath === "src/config.ts" || relPath === "src/ui/components/EmailInput.tsx" || relPath === "scripts/setup.mjs")
         && (method === "toLowerCase" || method === "toLocaleLowerCase")
-        && !isInsideAsciiLowercaseReplace(node, sf)) {
+        && !isAsciiCharLowercaseCall(node, sf)) {
         const recv = node.expression.expression.getText(sf);
         const isSetupRejectionGuard = relPath === "scripts/setup.mjs"
           && recv === "folded"
           && node.parent && ts.isBinaryExpression(node.parent)
           && node.parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken;
-        if (!isSetupRejectionGuard && (/\b(?:email|folded)\b/i.test(recv) || (relPath === "src/ui/components/EmailInput.tsx" && isInsideFunction(node, "normalizeEmail")))) {
+        if (!isSetupRejectionGuard && (/\b(?:email|folded)\b/i.test(recv) || relPath === "src/ui/components/EmailInput.tsx")) {
           report("no-unicode-email-fold", lineOf(sf, node.getStart(sf)), "Lowercase emails only in ASCII A-Z via `.replace(/[A-Z]/g, (c) => c.toLowerCase())`, never Unicode-wide `.toLowerCase()`.");
         }
       }
@@ -515,16 +686,22 @@ export function lintSource(relPath, content, opts = {}) {
 export function lintRepo(root = ROOT) {
   const dirs = ["src", "site/src", "packages/cli/src", "scripts"];
   const findings = [];
-  const appCssContent = readFileSync(join(root, "src/ui/app.css"), "utf8");
-  const scrollClasses = extractHorizontalScrollClasses(appCssContent);
+  const cssFiles = [...walk(join(root, "src"), /\.css$/), ...walk(join(root, "site/public"), /\.css$/)];
+  const scrollClasses = new Set();
+  for (const full of cssFiles) {
+    const rel = relative(root, full).replace(/\\/g, "/");
+    const css = readFileSync(full, "utf8");
+    findings.push(...lintCss(rel, css));
+    if (rel.startsWith("src/ui/")) {
+      for (const cls of extractHorizontalScrollClasses(css)) scrollClasses.add(cls);
+    }
+  }
   for (const dir of dirs) {
     for (const full of walk(join(root, dir))) {
       const rel = relative(root, full).replace(/\\/g, "/");
       findings.push(...lintSource(rel, readFileSync(full, "utf8"), { scrollClasses }));
     }
   }
-  findings.push(...lintCss("src/ui/app.css", appCssContent));
-  findings.push(...lintCss("site/public/style.css", readFileSync(join(root, "site/public/style.css"), "utf8")));
   findings.push(...checkDesignTokenSync(root));
   findings.push(...checkCiAndHygiene(root));
   findings.push(...checkBrokenLocalDocLinks(root));

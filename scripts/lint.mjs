@@ -256,7 +256,7 @@ export function checkCiAndHygiene(root = ROOT) {
     if (pinnedPnpm) {
       const nonCommentLines = jobBlock
         .split(/\r?\n/)
-        .map((line) => line.replace(/#.*$/, ""));
+        .map((line) => line.replace(/(?:^|[ \t])#.*$/, ""));
       const pnpmInstalls = [];
       for (const line of nonCommentLines) {
         if (/^\s*npm\s+install\b/.test(line)) {
@@ -370,7 +370,7 @@ export function extractHorizontalScrollClasses(cssText) {
   let m;
   while ((m = blockRe.exec(decoded)) !== null) {
     if (/overflow-x\s*:\s*(?:auto|scroll)\b/i.test(m[2])) {
-      for (const hit of m[1].matchAll(/\.([^\s.,>+~:#[\]{}()"']+)/gu)) {
+      for (const hit of m[1].matchAll(/\.([^ \t\n\r\f.,>+~:#[\]{}()"']+)/gu)) {
         classes.add(hit[1]);
       }
     }
@@ -692,7 +692,7 @@ export function lintSource(relPath, content, opts = {}) {
           const text = prop.initializer.getText(sf);
           for (const cls of scrollClasses) {
             const escaped = cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            if (new RegExp(`(?:^|[\\s"'\\x60])${escaped}(?:$|[\\s"'\\x60])`, "u").test(text)) usesScrollClass = true;
+            if (new RegExp(`(?:^|[ \\t\\n\\r\\f"'\\x60])${escaped}(?:$|[ \\t\\n\\r\\f"'\\x60])`, "u").test(text)) usesScrollClass = true;
           }
         }
       }

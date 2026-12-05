@@ -250,6 +250,12 @@ describe("repository structural lint", () => {
       writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.slice(0, lastPnpmIdx) + "pnpm # pnpm@12.9.1" + wf.slice(lastPnpmIdx + 11));
       const jobPinDrift = checkCiAndHygiene(dir);
       expect(jobPinDrift.some((h: { message: string }) => h.message.includes('Job "mutate"'))).toBe(true);
+
+      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.slice(0, lastPnpmIdx) + "pnpm@12.9.1-beta.1" + wf.slice(lastPnpmIdx + 11));
+      expect(checkCiAndHygiene(dir).some((h: { message: string }) => h.message.includes('Job "mutate"'))).toBe(true);
+
+      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.replace("npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1", 'printf "npm install pnpm@12.9.1"'));
+      expect(checkCiAndHygiene(dir).some((h: { message: string }) => h.message.includes('Job "checks"'))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -271,13 +277,17 @@ describe("repository structural lint", () => {
     expect(hits[0].message).toContain("Intl.NumberFormat");
   });
 
-  test("no-unfocusable-scroll-region catches overflow-x: auto containers missing tabIndex={0} (recurring ablation failure mode)", () => {
-    const scrollClasses = extractHorizontalScrollClasses(".hg-table-scroll { overflow-x: auto; }\n.hg-panel { display: grid; }");
+  test("no-unfocusable-scroll-region catches overflow-x: auto containers missing tabIndex={0} including escaped Unicode classes", () => {
+    const scrollClasses = extractHorizontalScrollClasses(".hg-table-scroll { overflow-x: auto; }\n.\\e9 cran { overflow-x: scroll; }\n.hg-panel { display: grid; }");
     expect(scrollClasses.has("hg-table-scroll")).toBe(true);
+    expect(scrollClasses.has("écran")).toBe(true);
     expect(scrollClasses.has("hg-panel")).toBe(false);
 
     const missing = lintSource("src/ui/components/ShareSettingsApp.tsx", 'export function T() { return <div className="hg-table-scroll"><table /></div>; }', { scrollClasses });
     expect(missing.map((h: { rule: string }) => h.rule)).toContain("no-unfocusable-scroll-region");
+
+    const missingUnicode = lintSource("src/ui/components/ShareSettingsApp.tsx", 'export function U() { return <div className="écran"><table /></div>; }', { scrollClasses });
+    expect(missingUnicode.map((h: { rule: string }) => h.rule)).toContain("no-unfocusable-scroll-region");
 
     const ok = lintSource("src/ui/components/ShareSettingsApp.tsx", 'export function T() { return <div className="hg-table-scroll" tabIndex={0}><table /></div>; }', { scrollClasses });
     expect(ok.filter((h: { rule: string }) => h.rule === "no-unfocusable-scroll-region")).toEqual([]);

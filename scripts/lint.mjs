@@ -256,10 +256,14 @@ export function checkCiAndHygiene(root = ROOT) {
     if (pinnedPnpm) {
       const nonCommentLines = jobBlock
         .split(/\r?\n/)
-        .map((line) => line.replace(/#.*$/, ""))
-        .join("\n");
-      const pnpmInstalls = [...nonCommentLines.matchAll(/\bnpm\s+install\b[^\n]*\b(pnpm@[\d.]+)/g)].map((m) => m[1]);
-      const anyPnpmPin = [...nonCommentLines.matchAll(/\bpnpm@[\d.]+/g)].map((m) => m[0]);
+        .map((line) => line.replace(/#.*$/, ""));
+      const pnpmInstalls = [];
+      for (const line of nonCommentLines) {
+        if (/^\s*npm\s+install\b/.test(line)) {
+          for (const m of line.matchAll(/(?:^|\s)(pnpm@[^\s'"`;|&]+)/g)) pnpmInstalls.push(m[1]);
+        }
+      }
+      const anyPnpmPin = nonCommentLines.flatMap((line) => [...line.matchAll(/\bpnpm@[^\s'"`;|&]+/g)].map((m) => m[0]));
       if (pnpmInstalls.length === 0 || anyPnpmPin.some((p) => p !== pinnedPnpm)) {
         findings.push({
           rule: "ci-and-hygiene-invariants",
@@ -366,7 +370,7 @@ export function extractHorizontalScrollClasses(cssText) {
   let m;
   while ((m = blockRe.exec(decoded)) !== null) {
     if (/overflow-x\s*:\s*(?:auto|scroll)\b/i.test(m[2])) {
-      for (const hit of m[1].matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+      for (const hit of m[1].matchAll(/\.([^\s.,>+~:#[\]{}()"']+)/gu)) {
         classes.add(hit[1]);
       }
     }
@@ -687,7 +691,8 @@ export function lintSource(relPath, content, opts = {}) {
         if (attrName === "className" && prop.initializer) {
           const text = prop.initializer.getText(sf);
           for (const cls of scrollClasses) {
-            if (new RegExp(`\\b${cls}\\b`).test(text)) usesScrollClass = true;
+            const escaped = cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            if (new RegExp(`(?:^|[\\s"'\\x60])${escaped}(?:$|[\\s"'\\x60])`, "u").test(text)) usesScrollClass = true;
           }
         }
       }

@@ -2,6 +2,16 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.2] - 2026-12-05
+
+### Added
+
+- **Executable repository invariant lints (`scripts/lint.mjs`, `test/lint.test.ts`):** added 9 automated checks replacing unstructured prose rules and recurring failure modes — `no-unicode-email-fold` (strict ASCII `[A-Z]` arrow folding across `src/access.ts`, `src/config.ts`, `src/ui/components/EmailInput.tsx`, and `scripts/setup.mjs`), `no-unsafe-inline-csp`, `no-allow-modals-outside-pdf` (including `PRINT_HEADERS` call-site restriction), `no-css-url-or-font-face` (string-aware linear CSS scanner with CSS Syntax 3 escape decoding across all shipped stylesheets), `design-tokens-in-sync` (verifying 19 shared `:root` tokens + `--focus`/`--accent` parity between `src/pages.ts` and `site/public/style.css`), `ci-and-hygiene-invariants` (`.nvmrc` ↔ `engines.node`, per-job `pnpm@` install pin, and fail-closed `git check-ignore`/`git ls-files` secret exclusions), `no-unlocalized-tofixed` (enforcing `Intl.NumberFormat` in `src/ui/`), `no-unfocusable-scroll-region` (requiring `tabIndex={0}` on `overflow-x: auto|scroll` containers in `src/ui/components/`), and `no-broken-local-doc-links` (validating relative Markdown paths, reference links, and `#anchor` headings); extended AST walking to `.tsx` files and added `UI_STRINGS` key-symmetry checks.
+
+### Changed
+
+- **Pruned agent-facing prose (`AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `test/share-term.test.ts`):** shrank `AGENTS.md` from 14,479 B to 763 B and removed 7 unopened/drifted internal agent docs and skills (`.claude/skills/store-lifecycle-verification/SKILL.md`, `DESIGN.md`, `GLOSSARY.md`, `PRODUCT.md`, `progress.md`, `formal/AUDIENCE.md`, `docs/agents/issue-tracker.md`) after a 9-replicate blinded ablation showed minimal root instructions matched full docs with 0/9 doc/skill opens. Updated links in `README.md`, `CONTRIBUTING.md`, and `SECURITY.md` to point directly to executable checks.
+
 ## [0.5.1] - 2026-12-04
 
 ### Added

@@ -4,8 +4,8 @@ Thanks for your interest. htmlgate is a self-deployed tool: each Operator runs t
 
 ## Before you start
 
-- Read [GLOSSARY.md](GLOSSARY.md) for the vocabulary. The words are fixed; do not introduce "Drop", "owner", "whitelist" and so on.
-- Read [AGENTS.md](AGENTS.md) for the build, test and security rules the code relies on.
+- Keep terminology consistent (`Share`, `Version`, `Site`, `Instance`, `Author`, `Publisher`, `Token`, `Allowlist`); obsolete terms are guarded by `test/share-term.test.ts`.
+- Read [AGENTS.md](AGENTS.md) for gates, deployment rules, and provenance constraints; structural invariants are enforced by `scripts/lint.mjs`, `formal/tla/`, and `scripts/mutate.mjs`.
 - Node 26 and pnpm (see `packageManager` in `package.json`).
 
 ## Develop

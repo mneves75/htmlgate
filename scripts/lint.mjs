@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript-classic";
@@ -219,16 +219,68 @@ export function checkCiAndHygiene(root = ROOT) {
   return findings;
 }
 
-export function lintSource(relPath, content) {
+export function extractHorizontalScrollClasses(cssText) {
+  const classes = new Set();
+  const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blockRe = /([^{}]+)\{([^{}]+)\}/g;
+  let m;
+  while ((m = blockRe.exec(stripped)) !== null) {
+    if (/overflow-x\s*:\s*(?:auto|scroll)\b/i.test(m[2])) {
+      for (const hit of m[1].matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+        classes.add(hit[1]);
+      }
+    }
+  }
+  return classes;
+}
+
+export function checkBrokenLocalDocLinks(root = ROOT) {
+  const findings = [];
+  const docFiles = [
+    "AGENTS.md",
+    "README.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "docs/operator.md",
+    "docs/privacy.md",
+    "packages/cli/README.md",
+  ];
+  const linkRe = /\[[^\]]+\]\(([^)#\s]+)(?:#[^)\s]*)?\)/g;
+  for (const rel of docFiles) {
+    const full = join(root, rel);
+    if (!existsSync(full)) continue;
+    const lines = readFileSync(full, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      for (const m of lines[i].matchAll(linkRe)) {
+        const target = m[1];
+        if (/^(?:https?:|mailto:|#)/i.test(target)) continue;
+        const resolved = resolve(dirname(full), target);
+        if (!existsSync(resolved)) {
+          findings.push({
+            rule: "no-broken-local-doc-links",
+            file: rel,
+            line: i + 1,
+            message: `Broken local markdown link "${target}" in ${rel}. Update or remove the reference.`,
+          });
+        }
+      }
+    }
+  }
+  return findings;
+}
+
+export function lintSource(relPath, content, opts = {}) {
   const findings = [];
   const report = (rule, line, message) => findings.push({ rule, file: relPath, line, message });
   if (relPath === "src/ui/generated-assets.ts") return findings;
   const sf = ts.createSourceFile(relPath, content, ts.ScriptTarget.Latest, true, scriptKindFor(relPath));
   const inWorkerSrc = relPath.startsWith("src/");
+  const inUiSrc = relPath.startsWith("src/ui/");
   const inSiteSrc = relPath.startsWith("site/src/");
   const inCliSrc = relPath.startsWith("packages/cli/src/");
   const inScripts = relPath.startsWith("scripts/");
   const isStrictTs = inWorkerSrc || inSiteSrc || inCliSrc;
+  const scrollClasses = opts.scrollClasses ?? null;
 
   if (isStrictTs) {
     const lines = content.split("\n");
@@ -409,6 +461,29 @@ export function lintSource(relPath, content) {
       }
     }
 
+    if (inUiSrc && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "toFixed") {
+      report("no-unlocalized-tofixed", lineOf(sf, node.getStart(sf)), "Do not use .toFixed() in src/ui/; format numbers with Intl.NumberFormat(lang, ...) so pt-BR renders localized decimal separators.");
+    }
+
+    if (inUiSrc && scrollClasses && scrollClasses.size > 0 && (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))) {
+      let usesScrollClass = false;
+      let hasTabIndex = false;
+      for (const prop of node.attributes.properties) {
+        if (!ts.isJsxAttribute(prop) || !ts.isIdentifier(prop.name)) continue;
+        const attrName = prop.name.text;
+        if (attrName === "tabIndex") hasTabIndex = true;
+        if (attrName === "className" && prop.initializer) {
+          const text = prop.initializer.getText(sf);
+          for (const cls of scrollClasses) {
+            if (new RegExp(`\\b${cls}\\b`).test(text)) usesScrollClass = true;
+          }
+        }
+      }
+      if (usesScrollClass && !hasTabIndex) {
+        report("no-unfocusable-scroll-region", lineOf(sf, node.getStart(sf)), "Horizontally scrollable containers in src/ui/ must include tabIndex={0} so keyboard users can scroll overflowing columns (WCAG 2.1.1).");
+      }
+    }
+
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const method = node.expression.name.text;
       if (relPath === "src/access.ts" && isInsideFunction(node, "signedPerson")) {
@@ -440,17 +515,19 @@ export function lintSource(relPath, content) {
 export function lintRepo(root = ROOT) {
   const dirs = ["src", "site/src", "packages/cli/src", "scripts"];
   const findings = [];
+  const appCssContent = readFileSync(join(root, "src/ui/app.css"), "utf8");
+  const scrollClasses = extractHorizontalScrollClasses(appCssContent);
   for (const dir of dirs) {
     for (const full of walk(join(root, dir))) {
       const rel = relative(root, full).replace(/\\/g, "/");
-      findings.push(...lintSource(rel, readFileSync(full, "utf8")));
+      findings.push(...lintSource(rel, readFileSync(full, "utf8"), { scrollClasses }));
     }
   }
-  for (const cssRel of ["src/ui/app.css", "site/public/style.css"]) {
-    findings.push(...lintCss(cssRel, readFileSync(join(root, cssRel), "utf8")));
-  }
+  findings.push(...lintCss("src/ui/app.css", appCssContent));
+  findings.push(...lintCss("site/public/style.css", readFileSync(join(root, "site/public/style.css"), "utf8")));
   findings.push(...checkDesignTokenSync(root));
   findings.push(...checkCiAndHygiene(root));
+  findings.push(...checkBrokenLocalDocLinks(root));
   const { mismatches } = checkVersionSync(root);
   for (const m of mismatches) {
     findings.push({ rule: "version-in-sync", file: "package.json", line: 1, message: `${m}. Fix: run \`pnpm run version:sync && pnpm run cli:formula\`.` });

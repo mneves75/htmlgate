@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
-import { checkCiAndHygiene, checkDesignTokenSync, lintCss, lintRepo, lintSource } from "../scripts/lint.mjs";
+import { checkBrokenLocalDocLinks, checkCiAndHygiene, checkDesignTokenSync, extractHorizontalScrollClasses, lintCss, lintRepo, lintSource } from "../scripts/lint.mjs";
 import { UI_STRINGS } from "../src/ui/i18n";
 // @ts-expect-error plain JavaScript module
 import { checkVersionSync, syncVersion } from "../scripts/sync-version.mjs";
@@ -240,5 +240,36 @@ describe("repository structural lint", () => {
         .sort();
     };
     expect(walkKeys(UI_STRINGS["pt-BR"])).toEqual(walkKeys(UI_STRINGS.en));
+  });
+
+  test("no-unlocalized-tofixed catches .toFixed() in src/ui/ (recurring ablation failure mode)", () => {
+    const hits = lintSource("src/ui/components/ShareSettingsApp.tsx", "export const fmt = (n: number) => `${(n / 1024).toFixed(1)} KB`;");
+    expect(hits.map((h: { rule: string }) => h.rule)).toContain("no-unlocalized-tofixed");
+    expect(hits[0].message).toContain("Intl.NumberFormat");
+  });
+
+  test("no-unfocusable-scroll-region catches overflow-x: auto containers missing tabIndex={0} (recurring ablation failure mode)", () => {
+    const scrollClasses = extractHorizontalScrollClasses(".hg-table-scroll { overflow-x: auto; }\n.hg-panel { display: grid; }");
+    expect(scrollClasses.has("hg-table-scroll")).toBe(true);
+    expect(scrollClasses.has("hg-panel")).toBe(false);
+
+    const missing = lintSource("src/ui/components/ShareSettingsApp.tsx", 'export function T() { return <div className="hg-table-scroll"><table /></div>; }', { scrollClasses });
+    expect(missing.map((h: { rule: string }) => h.rule)).toContain("no-unfocusable-scroll-region");
+
+    const ok = lintSource("src/ui/components/ShareSettingsApp.tsx", 'export function T() { return <div className="hg-table-scroll" tabIndex={0}><table /></div>; }', { scrollClasses });
+    expect(ok.filter((h: { rule: string }) => h.rule === "no-unfocusable-scroll-region")).toEqual([]);
+  });
+
+  test("no-broken-local-doc-links catches dangling local markdown links", () => {
+    expect(checkBrokenLocalDocLinks(process.cwd())).toEqual([]);
+    const dir = mkdtempSync(join(tmpdir(), "htmlgate-doc-links-"));
+    try {
+      writeFileSync(join(dir, "README.md"), "See [missing](MISSING.md) and [ok](https://example.com).\n");
+      const hits = checkBrokenLocalDocLinks(dir);
+      expect(hits.map((h: { rule: string }) => h.rule)).toContain("no-broken-local-doc-links");
+      expect(hits[0].message).toContain("MISSING.md");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

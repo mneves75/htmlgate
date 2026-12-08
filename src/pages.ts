@@ -345,7 +345,8 @@ const BUTTON_CSS = `
 .button:hover, button:hover { background: var(--signal-hover); }
 .button svg { width: 1.05rem; height: 1.05rem; flex: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .button, button { transition: background-color .15s ease, translate .1s ease; }
+  .button, button { transition: translate .1s ease; }
+  .button:not(.quiet, .danger) { transition: background-color .15s ease, translate .1s ease; }
   .button:active, button:active { translate: 0 1px; }
 }
 @media (forced-colors: active) { .button, button { border: 1px solid CanvasText; } }

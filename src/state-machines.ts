@@ -318,3 +318,107 @@ export function transitionEraseWorkflow(state: EraseWorkflowState, event: EraseW
   }
   throw new Error(`Invalid EraseWorkflow event ${event.type} in phase ${state.phase}`);
 }
+
+// ---------------------------------------------------------------------------
+// 4. ShareSettingsConcurrency (src/store.ts, src/ui-api.ts, src/share-settings.ts)
+// ---------------------------------------------------------------------------
+
+export type ShareSettingsPhase =
+  | "idle"
+  | "loaded"
+  | "saving"
+  | "saved"
+  | "conflicted"
+  | "stale"
+  | "missing";
+
+export const SHARE_SETTINGS_TRANSITIONS: TransitionGraph<ShareSettingsPhase> = {
+  idle: ["loaded", "missing"],
+  loaded: ["saving", "loaded"],
+  saving: ["saved", "conflicted", "stale", "missing"],
+  saved: ["loaded", "saving"],
+  conflicted: ["loaded", "saving"],
+  stale: [],
+  missing: [],
+};
+
+export function resolveExpectedSettingsRevision(
+  hasAccessChange: boolean,
+  expectedRevision?: number,
+): number | undefined {
+  if (expectedRevision !== undefined) return expectedRevision;
+  return hasAccessChange ? -1 : undefined;
+}
+
+export function decideShareSettingsOutcome(
+  updated: boolean,
+  revocationsFound: number,
+  existingFound: boolean,
+): "saved" | "stale" | "conflict" | "missing" {
+  if (updated) return "saved";
+  // Stale sign-in takes precedence over conflict and missing so revoked sessions cannot probe Share state.
+  if (revocationsFound > 0) return "stale";
+  return existingFound ? "conflict" : "missing";
+}
+
+export type ShareSettingsState =
+  | { phase: "idle"; revision: null }
+  | { phase: "loaded"; revision: number }
+  | { phase: "saving"; revision: number; hasAccessChange: boolean; expectedRevision?: number }
+  | { phase: "saved"; revision: number }
+  | { phase: "conflicted"; revision: number }
+  | { phase: "stale" }
+  | { phase: "missing" };
+
+export type ShareSettingsEvent =
+  | { type: "load"; found: boolean; revision?: number }
+  | { type: "submit"; hasAccessChange: boolean; expectedRevision?: number }
+  | { type: "resolve"; updated: boolean; revocationsFound: number; existingFound: boolean; nextRevision?: number };
+
+export function initialShareSettingsState(): ShareSettingsState {
+  return { phase: "idle", revision: null };
+}
+
+/** Pure transition function for the Author Share Settings optimistic-concurrency lifecycle. */
+export function transitionShareSettings(
+  state: ShareSettingsState,
+  event: ShareSettingsEvent,
+): ShareSettingsState {
+  if ((state.phase === "idle" || state.phase === "loaded" || state.phase === "saved" || state.phase === "conflicted") && event.type === "load") {
+    if (!event.found || event.revision === undefined) {
+      return { phase: transitionPhase(SHARE_SETTINGS_TRANSITIONS, state.phase, "missing", "ShareSettingsConcurrency") };
+    }
+    return {
+      phase: transitionPhase(SHARE_SETTINGS_TRANSITIONS, state.phase, "loaded", "ShareSettingsConcurrency"),
+      revision: event.revision,
+    };
+  }
+  if ((state.phase === "loaded" || state.phase === "saved" || state.phase === "conflicted") && event.type === "submit") {
+    return {
+      phase: transitionPhase(SHARE_SETTINGS_TRANSITIONS, state.phase, "saving", "ShareSettingsConcurrency"),
+      revision: state.revision,
+      hasAccessChange: event.hasAccessChange,
+      expectedRevision: resolveExpectedSettingsRevision(event.hasAccessChange, event.expectedRevision),
+    };
+  }
+  if (state.phase === "saving" && event.type === "resolve") {
+    const outcome = decideShareSettingsOutcome(event.updated, event.revocationsFound, event.existingFound);
+    if (outcome === "saved") {
+      return {
+        phase: transitionPhase(SHARE_SETTINGS_TRANSITIONS, state.phase, "saved", "ShareSettingsConcurrency"),
+        revision: event.nextRevision ?? state.revision + 1,
+      };
+    }
+    if (outcome === "stale") {
+      return { phase: transitionPhase(SHARE_SETTINGS_TRANSITIONS, state.phase, "stale", "ShareSettingsConcurrency") };
+    }
+    if (outcome === "conflict") {
+      return {
+        phase: transitionPhase(SHARE_SETTINGS_TRANSITIONS, state.phase, "conflicted", "ShareSettingsConcurrency"),
+        revision: event.nextRevision ?? state.revision,
+      };
+    }
+    return { phase: transitionPhase(SHARE_SETTINGS_TRANSITIONS, state.phase, "missing", "ShareSettingsConcurrency") };
+  }
+  throw new Error(`Invalid ShareSettingsConcurrency event ${event.type} in phase ${state.phase}`);
+}

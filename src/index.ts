@@ -32,7 +32,7 @@ const shareMode = (suffix: string | undefined): ShareMode => (suffix === "/pdf" 
 const METRICS_SHARES = 500;
 const dayFrom = (ms: number, offsetDays: number) => new Date(ms + offsetDays * 86_400_000).toISOString().slice(0, 10);
 const PUBLIC_FILE = /^\/p\/([A-Za-z0-9]{12})\/([1-9][0-9]{0,8})\/(.*)$/;
-const TICKET_FILE = /^\/f\/([A-Za-z0-9_-]{40,1024})\/(.*)$/;
+const TICKET_FILE = /^\/f\/([A-Za-z0-9_-]{40,1536})\/(.*)$/;
 const MAX_FORM_BYTES = 4 * 1024;
 const TICKET_REDIRECT_GRACE_MS = 24 * 60 * 60 * 1000;
 const PRINT_TICKET_TTL_MS = 2 * 60 * 1000;
@@ -211,7 +211,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     };
     let prefetchedRecent: Awaited<ReturnType<Store["recentSharesWithViews"]>> | undefined;
     if (!sameOrigin(req, url)) return again(403, { error: "refused" });
-    if (signedIn.issuedAt <= 0) return again(403, { error: "stale-sign-in" });
+    if (!Number.isFinite(signedIn.issuedAt) || signedIn.issuedAt <= 0) return again(403, { error: "stale-sign-in" });
     const form = await readCapped(req, MAX_FORM_BYTES);
     if (form === null) return again(413, { error: "too-large" });
     const fields = new URLSearchParams(form);

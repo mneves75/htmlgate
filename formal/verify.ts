@@ -19,7 +19,8 @@ export type ModelName =
   | "ApiWriteLifecycle"
   | "EraseSweepLifecycle"
   | "ZipInflateAbort"
-  | "AudienceLifecycle";
+  | "AudienceLifecycle"
+  | "ShareSettingsConcurrency";
 
 export type StoreBugVariant =
   | "none"
@@ -87,6 +88,15 @@ type AudienceBugVariant =
   | "skip-settings-token-fence"
   | "legacy-unpublish-widens";
 
+export type ShareSettingsBugVariant =
+  | "none"
+  | "skip-revocation-fence"
+  | "skip-revision-check"
+  | "allow-access-without-revision"
+  | "conflict-before-stale"
+  | "non-monotonic-revision"
+  | "tags-overwrite-visibility";
+
 export type AnyBugVariant =
   | StoreBugVariant
   | RevokeBugVariant
@@ -96,7 +106,8 @@ export type AnyBugVariant =
   | ApiWriteBugVariant
   | EraseSweepBugVariant
   | ZipInflateBugVariant
-  | AudienceBugVariant;
+  | AudienceBugVariant
+  | ShareSettingsBugVariant;
 
 export interface Violation {
   invariant: string;
@@ -131,6 +142,7 @@ export const ALL_MODELS: readonly ModelName[] = [
   "EraseSweepLifecycle",
   "ZipInflateAbort",
   "AudienceLifecycle",
+  "ShareSettingsConcurrency",
 ];
 
 export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
@@ -193,6 +205,15 @@ export const HISTORICAL_ZIP_INFLATE_BUGS: readonly { bug: ZipInflateBugVariant; 
   { bug: "swallow-error-on-abort", expectedInvariant: "ErrorAlwaysPropagates", source: "src/zip.ts: SiteError must rethrow before checking batch aborted state" },
 ];
 
+export const HISTORICAL_SHARE_SETTINGS_BUGS: readonly { bug: ShareSettingsBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "skip-revocation-fence", expectedInvariant: "NoStaleSignInCommit", source: "src/store.ts updateSettingsAtomic: must fence author edits with NOT_REVOKED_SINCE" },
+  { bug: "skip-revision-check", expectedInvariant: "NoLostUpdateOnAccess", source: "src/store.ts updateSettingsStatement: must enforce changed_at = ? when expectedRevision is set" },
+  { bug: "allow-access-without-revision", expectedInvariant: "AccessRequiresExpectedRevision", source: "src/ui-api.ts / src/store.ts: access changes must fail closed without expectedRevision" },
+  { bug: "conflict-before-stale", expectedInvariant: "StaleTakesPrecedenceOverConflictAndMissing", source: "src/state-machines.ts decideShareSettingsOutcome: stale sign-in must precede 409/404" },
+  { bug: "non-monotonic-revision", expectedInvariant: "RevisionStrictlyMonotonicOnCommit", source: "src/store.ts updateSettingsStatement: changed_at must advance via MAX(?, changed_at + 1)" },
+  { bug: "tags-overwrite-visibility", expectedInvariant: "TagsOnlyPreservesAccessMode", source: "src/store.ts updateSettingsStatement: tags-only edits must preserve public/read_scope" },
+];
+
 export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; expectedInvariant: string; source: string }[] = [
   ...HISTORICAL_STORE_BUGS.map((b) => ({ model: "StoreLifecycle" as const, ...b })),
   ...HISTORICAL_REVOKE_BUGS.map((b) => ({ model: "RevokeAllContainment" as const, ...b })),
@@ -206,6 +227,7 @@ export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; e
   { model: "AudienceLifecycle", bug: "use-latest-version", expectedInvariant: "TicketUsesClaimedVersion", source: "abstract control: replace ticket Version with latest" },
   { model: "AudienceLifecycle", bug: "skip-settings-token-fence", expectedInvariant: "SettingsCommitRequiresLiveToken", source: "abstract control: authorize settings only at request start" },
   { model: "AudienceLifecycle", bug: "legacy-unpublish-widens", expectedInvariant: "LegacyUnpublishPreservesNarrowAudience", source: "abstract control: reset a narrow audience on legacy unpublish" },
+  ...HISTORICAL_SHARE_SETTINGS_BUGS.map((b) => ({ model: "ShareSettingsConcurrency" as const, ...b })),
 ];
 
 function parseEverystateOutput(model: ModelName, variant: AnyBugVariant, output: string, ok: boolean): CheckResult {
@@ -309,12 +331,14 @@ export interface ConformanceSources {
   api?: string;
   zip?: string;
   stateMachines?: string;
+  uiApi?: string;
+  shareSettings?: string;
 }
 
 export function detectCodeDeviationsFromSource(
   store: string,
   token: string,
-  extra?: { index?: string; pages?: string; setup?: string; api?: string; zip?: string; stateMachines?: string },
+  extra?: { index?: string; pages?: string; setup?: string; api?: string; zip?: string; stateMachines?: string; uiApi?: string; shareSettings?: string },
 ): ConformanceFinding[] {
   const findings: ConformanceFinding[] = [];
 
@@ -756,6 +780,90 @@ export function detectCodeDeviationsFromSource(
         detail: "ERASE_SWEEP_TRANSITIONS must model backed_off and absent transitions.",
       });
     }
+    const settingsTable = extractBody(extra.stateMachines, "src/state-machines.ts", "const", "SHARE_SETTINGS_TRANSITIONS");
+    const decideSettingsFn = extractBody(extra.stateMachines, "src/state-machines.ts", "function", "decideShareSettingsOutcome");
+    const decideSettingsBody = decideSettingsFn.slice(decideSettingsFn.indexOf("{"));
+    if (
+      !settingsTable.includes('"conflicted"')
+      || !settingsTable.includes('"stale"')
+      || !decideSettingsFn
+      || decideSettingsBody.indexOf("revocationsFound > 0") === -1
+      || decideSettingsBody.indexOf("existingFound") === -1
+      || decideSettingsBody.indexOf("revocationsFound > 0") > decideSettingsBody.indexOf("existingFound")
+    ) {
+      findings.push({
+        codeFile: "src/state-machines.ts",
+        symbol: "decideShareSettingsOutcome",
+        model: "ShareSettingsConcurrency",
+        detectedVariant: "conflict-before-stale",
+        detail: "decideShareSettingsOutcome() must evaluate revocationsFound > 0 before existingFound.",
+      });
+    }
+  }
+
+  const updateSettingsAtomicFn = extractBody(store, "src/store.ts", "method", "updateSettingsAtomic");
+  const updateSettingsStmtFn = extractBody(store, "src/store.ts", "method", "updateSettingsStatement");
+  if (!updateSettingsAtomicFn.includes("? -1") || !updateSettingsStmtFn.includes("AND changed_at = ?")) {
+    findings.push({
+      codeFile: "src/store.ts",
+      symbol: "Store.updateSettingsAtomic",
+      model: "ShareSettingsConcurrency",
+      detectedVariant: !updateSettingsAtomicFn.includes("? -1") ? "allow-access-without-revision" : "skip-revision-check",
+      detail: "Store.updateSettingsAtomic() must fail closed (-1) for access edits without expectedRevision and enforce changed_at = ?.",
+    });
+  }
+  if (!updateSettingsStmtFn.includes("changed_at = MAX(?, changed_at + 1)")) {
+    findings.push({
+      codeFile: "src/store.ts",
+      symbol: "Store.updateSettingsStatement",
+      model: "ShareSettingsConcurrency",
+      detectedVariant: "non-monotonic-revision",
+      detail: "Store.updateSettingsStatement() must advance changed_at monotonically via MAX(?, changed_at + 1).",
+    });
+  }
+  if (!updateSettingsAtomicFn.includes("decideShareSettingsOutcome")) {
+    findings.push({
+      codeFile: "src/store.ts",
+      symbol: "Store.updateSettingsAtomic",
+      model: "ShareSettingsConcurrency",
+      detectedVariant: "conflict-before-stale",
+      detail: "Store.updateSettingsAtomic() must resolve outcomes via decideShareSettingsOutcome().",
+    });
+  }
+
+  if (extra?.uiApi) {
+    const handleUiApiFn = extractBody(extra.uiApi, "src/ui-api.ts", "function", "handleUiApi");
+    if (!handleUiApiFn.includes("expectedRevision === undefined")) {
+      findings.push({
+        codeFile: "src/ui-api.ts",
+        symbol: "handleUiApi",
+        model: "ShareSettingsConcurrency",
+        detectedVariant: "allow-access-without-revision",
+        detail: "handleUiApi() must reject access edits lacking expectedRevision with 400.",
+      });
+    }
+    if (!handleUiApiFn.includes("!Number.isFinite(issuedAt) || issuedAt <= 0")) {
+      findings.push({
+        codeFile: "src/ui-api.ts",
+        symbol: "handleUiApi",
+        model: "ShareSettingsConcurrency",
+        detectedVariant: "skip-revocation-fence",
+        detail: "handleUiApi() must reject non-finite or non-positive issuedAt on PATCH.",
+      });
+    }
+  }
+
+  if (extra?.shareSettings) {
+    const serveSettingsFn = extractBody(extra.shareSettings, "src/share-settings.ts", "function", "serveShareSettings");
+    if (!serveSettingsFn.includes("!Number.isFinite(issuedAt) || issuedAt <= 0")) {
+      findings.push({
+        codeFile: "src/share-settings.ts",
+        symbol: "serveShareSettings",
+        model: "ShareSettingsConcurrency",
+        detectedVariant: "skip-revocation-fence",
+        detail: "serveShareSettings() must reject non-finite or non-positive issuedAt on POST.",
+      });
+    }
   }
 
   return findings;
@@ -770,7 +878,9 @@ export function detectCodeDeviations(root = ROOT): ConformanceFinding[] {
   const api = readFileSync(join(root, "src/api.ts"), "utf8");
   const zip = readFileSync(join(root, "src/zip.ts"), "utf8");
   const stateMachines = readFileSync(join(root, "src/state-machines.ts"), "utf8");
-  return detectCodeDeviationsFromSource(store, token, { index, pages, setup, api, zip, stateMachines });
+  const uiApi = readFileSync(join(root, "src/ui-api.ts"), "utf8");
+  const shareSettings = readFileSync(join(root, "src/share-settings.ts"), "utf8");
+  return detectCodeDeviationsFromSource(store, token, { index, pages, setup, api, zip, stateMachines, uiApi, shareSettings });
 }
 
 export function formatResult(r: CheckResult): string {

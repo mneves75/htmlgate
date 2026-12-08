@@ -36,7 +36,7 @@ export async function readShareSettingsForm(req: Request): Promise<{
   const names = ["visibility", "emails", "tags", "revision"];
   if ([...fields].length !== names.length || names.some((name) => fields.getAll(name).length !== 1)) return 400;
   const revision = fields.get("revision")!;
-  if (!/^[0-9]{1,16}$/.test(revision)) return 400;
+  if (!/^[0-9]{1,16}$/.test(revision) || !Number.isSafeInteger(Number(revision))) return 400;
 
   let tags: unknown;
   try {

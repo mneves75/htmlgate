@@ -8,7 +8,7 @@ import { randomHex } from "./ids";
 import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope } from "./share-visibility";
 import { decodeEntry, entryStream, listIndex, type SiteEntry } from "./zip";
-import { decideEraseShareOutcome } from "./state-machines";
+import { decideEraseShareOutcome, decideShareSettingsOutcome } from "./state-machines";
 
 export const KEEP_VERSIONS = 20;
 export const ERASE_SWEEP_BATCH = 10;
@@ -156,6 +156,12 @@ const EXPIRY = "expires_at = CASE WHEN ? = 1 THEN ? WHEN expiry_set = 0 THEN ? E
 const expiryArgs = (e: Expiry) => [e.set ? 1 : 0, e.at, e.at, e.set ? 1 : 0];
 type ShareFields = { title?: string; description?: string | null; tags?: string; expiresAt?: number | null };
 const live = (a = "") => `${a}deleted_at IS NULL AND (${a}expires_at IS NULL OR ${a}expires_at > ${CLOCK})`;
+const MAX_PAGE = 1_000_000_000;
+function paginationBounds(page: number, pageSize: number, maxPageSize: number): { limit: number; offset: number } {
+  const safePage = Number.isFinite(page) ? Math.min(MAX_PAGE, Math.max(1, Math.trunc(page))) : 1;
+  const safeSize = Number.isFinite(pageSize) ? Math.min(maxPageSize, Math.max(1, Math.trunc(pageSize))) : maxPageSize;
+  return { limit: safeSize, offset: (safePage - 1) * safeSize };
+}
 // Bounds a cleanup run, and keeps one ledger statement within D1's 100 bound parameters.
 export const CLEANUP_BATCH = 50;
 
@@ -267,12 +273,13 @@ export class Store {
 
   async useTokenWithShares(digest: string, author: string, q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number }, now: number) {
     const { w, args } = this.listWhere(author, q);
+    const { limit, offset } = paginationBounds(q.page, q.pageSize, 200);
     const { token, extra } = await this.useTokenBatch(digest, now, [
       this.db.prepare(`SELECT COUNT(*) AS n FROM shares d WHERE ${w} AND ${AUTH_DIGEST}`).bind(...args, digest, author),
       this.db
         .prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
           WHERE ${w} AND ${AUTH_DIGEST} ORDER BY d.${q.sort} DESC, d.slug LIMIT ? OFFSET ?`)
-        .bind(...args, digest, author, q.pageSize, (q.page - 1) * q.pageSize),
+        .bind(...args, digest, author, limit, offset),
     ]);
     return {
       token,
@@ -334,7 +341,7 @@ export class Store {
   }
 
   async isSignInStale(signedInAt: number): Promise<boolean> {
-    if (signedInAt <= 0) return true;
+    if (!Number.isFinite(signedInAt) || signedInAt <= 0) return true;
     return (await this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt).first()) !== null;
   }
 
@@ -356,6 +363,7 @@ export class Store {
     signedInAt: number,
     out?: { tokens?: { id: string; name: string; created_at: number; last_used_at: number | null; revoked_at: number | null }[] },
   ): Promise<boolean> {
+    if (!Number.isFinite(signedInAt)) return false;
     if (signedInAt <= 0) return false;
     const insert = this.db
       .prepare(`INSERT INTO tokens (id, author, name, digest, created_at) SELECT ?, ?, ?, ?, ? WHERE ${NOT_REVOKED_SINCE}`)
@@ -380,7 +388,7 @@ export class Store {
   /** `by` is the token that asked, when a token asked rather than the Author's signed-in page. */
   async revokeToken(author: string, id: string, now: number, by: string | null = null, signedInAt?: number): Promise<boolean> {
     if (by === null && signedInAt !== undefined) {
-      if (!(signedInAt > 0)) return false;
+      if (!Number.isFinite(signedInAt) || !(signedInAt > 0)) return false;
       const r = await this.db
         .prepare(`UPDATE tokens SET revoked_at = ? WHERE id = ? AND author = ? AND revoked_at IS NULL AND ${NOT_REVOKED_SINCE}`)
         .bind(now, id, author, signedInAt)
@@ -395,7 +403,7 @@ export class Store {
   }
 
   async revokeTokenFromSignIn(author: string, id: string, now: number, signedInAt: number): Promise<"revoked" | "not-found" | "stale-sign-in"> {
-    if (!(signedInAt > 0)) return "stale-sign-in";
+    if (!Number.isFinite(signedInAt) || !(signedInAt > 0)) return "stale-sign-in";
     const results = await this.db.batch([
       this.db
         .prepare(`UPDATE tokens SET revoked_at = ? WHERE id = ? AND author = ? AND revoked_at IS NULL AND ${NOT_REVOKED_SINCE}`)
@@ -600,18 +608,19 @@ export class Store {
       ...(includeMeta ? [this.tagFacetsStatement(author)] : []),
     ]);
     const updated = results[0]?.results?.[0] as SettingsRevRow | undefined;
-    if (updated) return { status: "saved", settings: settingsFromRow(updated), revision: String(updated.changed_at) };
     const existing = results[2]?.results?.[0] as SettingsMetaRow | undefined;
+    const outcome = decideShareSettingsOutcome(Boolean(updated), results[1]?.results?.length ?? 0, Boolean(existing));
+    if (outcome === "saved" && updated) return { status: "saved", settings: settingsFromRow(updated), revision: String(updated.changed_at) };
     const suggestedTags = includeMeta
       ? ((results[3]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }))
       : undefined;
-    if ((results[1]?.results?.length ?? 0) > 0) {
+    if (outcome === "stale") {
       if (includeMeta && existing) {
         return { status: "stale", current: settingsFromRow(existing), title: existing.title, revision: String(existing.changed_at), suggestedTags };
       }
       return { status: "stale" };
     }
-    if (existing) {
+    if (outcome === "conflict" && existing) {
       return {
         status: "conflict",
         current: settingsFromRow(existing),
@@ -637,7 +646,7 @@ export class Store {
   }
 
   async eraseShare(author: string, slug: string, signedInAt: number): Promise<"erased" | "not-found" | "stale-sign-in"> {
-    if (signedInAt <= 0) return "stale-sign-in";
+    if (!Number.isFinite(signedInAt) || signedInAt <= 0) return "stale-sign-in";
     const own = `SELECT slug FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`;
     const legacy = this.knownLegacy ?? await this.hasLegacyD1BodiesTable();
     const results = await this.db.batch([
@@ -763,12 +772,13 @@ export class Store {
 
   async listShares(author: string, q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number }) {
     const { w, args } = this.listWhere(author, q);
+    const { limit, offset } = paginationBounds(q.page, q.pageSize, 200);
     const [count, rows] = await this.db.batch<{ n: number } & ShareRow>([
       this.db.prepare(`SELECT COUNT(*) AS n FROM shares d WHERE ${w}`).bind(...args),
       this.db
         .prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
           WHERE ${w} ORDER BY d.${q.sort} DESC, d.slug LIMIT ? OFFSET ?`)
-        .bind(...args, q.pageSize, (q.page - 1) * q.pageSize),
+        .bind(...args, limit, offset),
     ]);
     return { total: count?.results[0]?.n ?? 0, rows: (rows?.results ?? []) as ShareRow[] };
   }
@@ -872,7 +882,7 @@ export class Store {
       clauses.push("(LOWER(d.title) LIKE ? ESCAPE '\\' OR LOWER(d.slug) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.name, '')) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM json_each(d.tags) j WHERE LOWER(j.key) LIKE ? ESCAPE '\\' OR LOWER(CAST(j.value AS TEXT)) LIKE ? ESCAPE '\\'))");
       args.push(escaped, escaped, escaped, escaped, escaped);
     }
-    const page = Math.max(1, Math.trunc(Number.isFinite(q.page) ? q.page : 1));
+    const { limit, offset } = paginationBounds(q.page, q.pageSize, 100);
     const w = clauses.join(" AND ");
     const dir = q.sortDir === "asc" ? "ASC" : "DESC";
     const orderBy = q.sortBy === "created_at" ? `d.created_at ${dir}, d.slug ASC`
@@ -897,7 +907,7 @@ export class Store {
         WHERE ${w}
         ORDER BY ${orderBy}
         LIMIT ? OFFSET ?`)
-        .bind(q.sinceDay, ...args, q.pageSize, (page - 1) * q.pageSize),
+        .bind(q.sinceDay, ...args, limit, offset),
       this.tagFacetsStatement(author),
     ]);
 
@@ -946,7 +956,7 @@ export class Store {
       clauses.push("(LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(id) LIKE ? ESCAPE '\\')");
       args.push(escaped, escaped);
     }
-    const page = Math.max(1, Math.trunc(Number.isFinite(q.page) ? q.page : 1));
+    const { limit, offset } = paginationBounds(q.page, q.pageSize, 100);
     const w = clauses.join(" AND ");
     const dir = q.sortDir === "asc" ? "ASC" : "DESC";
     const orderBy = q.sortBy === "name" ? `LOWER(name) ${dir}, id ASC`
@@ -966,7 +976,7 @@ export class Store {
         WHERE ${w}
         ORDER BY ${orderBy}
         LIMIT ? OFFSET ?`)
-        .bind(...args, q.pageSize, (page - 1) * q.pageSize),
+        .bind(...args, limit, offset),
     ]);
 
     const counts = (results[0]?.results?.[0] ?? { total: 0, active_total: 0, revoked_total: 0, filtered_total: 0 }) as {

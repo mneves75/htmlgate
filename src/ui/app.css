@@ -450,18 +450,6 @@
   font-size: 0.75rem;
 }
 
-.hg-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-
 /* Departure Board TanStack Table */
 .hg-table-wrap {
   background: var(--board);
@@ -831,18 +819,9 @@
   min-block-size: 2.5rem;
 }
 
-.hg-table tbody .hg-data-row:nth-child(n+15),
-.board .row:nth-child(n+15) {
-  background: var(--board);
+main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 4.5rem;
-}
-
-.metrics-row:nth-child(n+15),
-.token:nth-child(n+15) {
-  background: var(--ground);
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 4.5rem;
+  contain-intrinsic-block-size: auto 20rem;
 }
 
 .hg-pager-size {

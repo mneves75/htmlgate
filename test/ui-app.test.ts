@@ -330,6 +330,35 @@ describe("Redesigned Author UI in a real headless browser", () => {
     const afterEsc = JSON.parse(await ab("eval", `document.activeElement?.getAttribute('aria-label') ?? ''`)) as string;
     expect(afterEsc).toBe("Group by");
 
+    // Portaled Columns dialog popover filters hidden checkbox inputs so Tab/Shift+Tab preserve focus order
+    await ab("focus", ".hg-columns-btn");
+    await ab("press", "Tab");
+    const closedAfterColumnsTab = JSON.parse(await ab("eval", `JSON.stringify({ tag: document.activeElement?.tagName ?? '', label: document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim() ?? '' })`)) as string;
+    const expectedNextAfterColumns = JSON.parse(closedAfterColumnsTab) as { tag: string; label: string };
+    expect(expectedNextAfterColumns.tag).not.toBe("BODY");
+    expect(expectedNextAfterColumns.label.length).toBeGreaterThan(0);
+
+    await ab("focus", ".hg-columns-btn");
+    await ab("press", "Enter");
+    await ab("wait", "--fn", `document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded') === 'true'`);
+    await ab("press", "Shift+Tab");
+    await ab("wait", "--fn", `document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded') === 'false'`);
+    const columnsShiftTab = JSON.parse(await ab("eval", `document.activeElement?.getAttribute('aria-label') ?? ''`)) as string;
+    expect(columnsShiftTab).toBe("Group by");
+
+    await ab("focus", ".hg-columns-btn");
+    await ab("press", "Enter");
+    await ab("wait", "--fn", `document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded') === 'true'`);
+    for (let step = 0; step < 12; step++) {
+      const expanded = JSON.parse(await ab("eval", `document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded')`)) as string;
+      if (expanded === "false") break;
+      await ab("press", "Tab");
+    }
+    const columnsExpandedAfterTab = JSON.parse(await ab("eval", `document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded')`)) as string;
+    expect(columnsExpandedAfterTab).toBe("false");
+    const columnsAfterTab = JSON.parse(await ab("eval", `JSON.stringify({ tag: document.activeElement?.tagName ?? '', label: document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim() ?? '' })`)) as string;
+    expect(JSON.parse(columnsAfterTab)).toEqual(expectedNextAfterColumns);
+
     // Group by Primary tag and collapse/expand group row
     await ab("click", 'button[aria-label="Group by"]');
     await ab("find", "role", "option", "click", "--name", "Primary tag");

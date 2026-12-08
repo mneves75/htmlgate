@@ -255,6 +255,24 @@ export function UiSelect({
   );
 }
 
+const TABBABLE_SELECTOR = [
+  'button:not([disabled]):not([tabindex="-1"])',
+  'a[href]:not([tabindex="-1"])',
+  'input:not([disabled]):not([type="hidden"]):not([tabindex="-1"])',
+  'select:not([disabled]):not([tabindex="-1"])',
+  'textarea:not([disabled]):not([tabindex="-1"])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
+function getTabbables(container: HTMLElement): HTMLElement[] {
+  return [...container.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)].filter((el) => {
+    if (el.tabIndex < 0) return false;
+    if (el.hasAttribute("hidden") || el.closest("[hidden], [inert], [aria-hidden='true']")) return false;
+    const style = window.getComputedStyle(el);
+    return style.display !== "none" && style.visibility !== "hidden";
+  });
+}
+
 export interface UiPopoverProps {
   triggerClassName: string;
   triggerAriaLabel?: string;
@@ -288,13 +306,12 @@ export function UiPopover({
   }, []);
 
   const posStyle = useFloatingDismiss(open, close, triggerRef, popupRef, align, 6, 260);
-  const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
   useEffect(() => {
     if (!open) return;
     const panel = popupRef.current;
     if (!panel) return;
-    const firstFocusable = panel.querySelector<HTMLElement>(focusableSelector);
+    const firstFocusable = getTabbables(panel)[0];
     (firstFocusable ?? panel).focus({ preventScroll: true });
   }, [open]);
 
@@ -302,7 +319,7 @@ export function UiPopover({
     if (e.key !== "Tab") return;
     const panel = popupRef.current;
     if (!panel) return;
-    const focusables = [...panel.querySelectorAll<HTMLElement>(focusableSelector)];
+    const focusables = getTabbables(panel);
     const first = focusables[0] ?? panel;
     const last = focusables[focusables.length - 1] ?? panel;
     const active = document.activeElement;

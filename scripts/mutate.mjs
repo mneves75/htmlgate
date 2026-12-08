@@ -384,13 +384,15 @@ const TEST_FILE_SECONDS = {
 };
 
 function shardMutations(matched, total, index) {
+  const bucketCount = Math.min(total, matched.length);
+  if (bucketCount === 0 || index > bucketCount) return [];
   const ranked = matched
     .map((m, idx) => ({ m, idx, cost: (TEST_FILE_SECONDS[m[4]] ?? 1.5) + 2 + (m[1].startsWith("packages/cli/") ? 1 : 0) }))
     .sort((a, b) => b.cost - a.cost || a.idx - b.idx);
-  const buckets = Array.from({ length: total }, () => ({ load: 0, items: [] }));
+  const buckets = Array.from({ length: bucketCount }, () => ({ load: 0, items: [] }));
   for (const entry of ranked) {
     let best = buckets[0];
-    for (let i = 1; i < total; i++) {
+    for (let i = 1; i < bucketCount; i++) {
       if (buckets[i].load < best.load) best = buckets[i];
     }
     best.items.push(entry);

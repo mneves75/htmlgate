@@ -14,13 +14,13 @@ const APP = "https://app.htmlgate.com/";
 const CSP = "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const PAGES = [
   {
-    path: "/", lang: "pt-BR", canonical: "https://htmlgate.com/", signIn: "Entrar", other: "/en/",
+    path: "/", lang: "pt-BR", canonical: "https://htmlgate.com/", other: "/en/",
     title: "htmlgate: link privado para o HTML que o seu agente gera",
     description: "Um comando publica, um login protege. Na sua conta Cloudflare.",
     imageAlt: "Marca htmlgate e endereço htmlgate.com.",
   },
   {
-    path: "/en/", lang: "en-US", canonical: "https://htmlgate.com/en/", signIn: "Sign in", other: "/",
+    path: "/en/", lang: "en-US", canonical: "https://htmlgate.com/en/", other: "/",
     title: "htmlgate: private links for the HTML your agent makes",
     description: "One command publishes. One sign-in protects it. In your own Cloudflare account.",
     imageAlt: "htmlgate wordmark and htmlgate.com address.",
@@ -129,11 +129,13 @@ describe("pages", () => {
     expect(r.body).toMatch(new RegExp(`<a [^>]*href="${p.other.replace(/\//g, "\\/")}"[^>]*hreflang=`));
   });
 
-  test.each(PAGES)("$path signs people in at app.htmlgate.com, and links nowhere else on htmlgate.com", async (p) => {
+  test.each([...PAGES, ...PRIVACY])("$path omits the owner-only app.htmlgate.com sign-in button and links nowhere unexpected on htmlgate.com", async (p) => {
     const { body } = await hit(p.path);
-    expect(body).toMatch(new RegExp(`<a [^>]*href="${APP}"[^>]*>${p.signIn}</a>`));
+    expect(body).not.toMatch(/href="https:\/\/app\.htmlgate\.com/i);
+    expect(body).not.toMatch(/class="signin"/i);
+    expect(body).not.toMatch(/O que é o "Entrar" lá em cima\?|What is "Sign in" up top\?/);
     const hosts = [...body.matchAll(/href="https:\/\/([^/"]+)/g)].map((m) => m[1]);
-    for (const h of hosts.filter((h) => h!.endsWith("htmlgate.com"))) expect(["htmlgate.com", "app.htmlgate.com"]).toContain(h);
+    for (const h of hosts.filter((h) => h!.endsWith("htmlgate.com"))) expect(["htmlgate.com"]).toContain(h);
   });
 
   test.each(PAGES)("$path loads nothing from elsewhere and runs no script", async (p) => {

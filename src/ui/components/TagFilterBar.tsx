@@ -1,4 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@ui-sdk/react/button";
 import { Input } from "@ui-sdk/react/input";
 import type { BoardDict } from "../board-i18n";
@@ -38,7 +39,7 @@ export function TagFilterBar({
 
   const close = useCallback((restoreFocus: boolean) => {
     setOpen(false);
-    if (restoreFocus) inputRef.current?.focus();
+    if (restoreFocus) inputRef.current?.focus({ preventScroll: true });
   }, []);
 
   const posStyle = useFloatingDismiss(open, close, rowRef, popupRef, "start", 6);
@@ -140,7 +141,7 @@ export function TagFilterBar({
           <ChevronDownIcon />
         </Button>
       </div>
-      {open ? (
+      {open && typeof document !== "undefined" ? createPortal(
         <div ref={popupRef} className="hg-popup" style={posStyle}>
           {filteredOptions.length === 0 ? (
             <div className="hg-popup-empty">{t.tagsFilterEmpty}</div>
@@ -176,7 +177,8 @@ export function TagFilterBar({
               })}
             </div>
           )}
-        </div>
+        </div>,
+        document.body,
       ) : null}
       {errorText ? <p className="hg-field-error" role="status">{errorText}</p> : null}
     </div>

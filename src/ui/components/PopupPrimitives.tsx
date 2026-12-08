@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@ui-sdk/react/button";
 import { CheckIcon, ChevronDownIcon } from "./Icons";
 
@@ -64,7 +65,12 @@ function useFloatingDismiss(
   sideOffset: number,
   minWidth?: number,
 ): CSSProperties {
-  const [style, setStyle] = useState<CSSProperties>({});
+  const [style, setStyle] = useState<CSSProperties>(() => ({
+    position: "fixed",
+    top: "-9999px",
+    left: "-9999px",
+    zIndex: 40,
+  }));
 
   const updatePos = useCallback(() => {
     setStyle(computeFloatingStyle(triggerRef.current, align, sideOffset, minWidth));
@@ -135,7 +141,7 @@ export function UiSelect({
 
   const close = useCallback((restoreFocus: boolean) => {
     setOpen(false);
-    if (restoreFocus) triggerRef.current?.focus();
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
   }, []);
 
   const posStyle = useFloatingDismiss(open, close, triggerRef, popupRef, align, 6);
@@ -153,7 +159,7 @@ export function UiSelect({
     if (open) {
       const idx = items.findIndex((i) => i.value === value);
       setActiveIndex(idx >= 0 ? idx : 0);
-      popupRef.current?.focus();
+      popupRef.current?.focus({ preventScroll: true });
     }
   }, [open, items, value]);
 
@@ -205,7 +211,7 @@ export function UiSelect({
         <span>{selected?.label ?? value}</span>
         <ChevronDownIcon />
       </Button>
-      {open ? (
+      {open && typeof document !== "undefined" ? createPortal(
         <div
           ref={popupRef}
           id={listId}
@@ -241,7 +247,8 @@ export function UiSelect({
               </div>
             );
           })}
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );
@@ -276,10 +283,20 @@ export function UiPopover({
 
   const close = useCallback((restoreFocus: boolean) => {
     setOpen(false);
-    if (restoreFocus) triggerRef.current?.focus();
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
   }, []);
 
   const posStyle = useFloatingDismiss(open, close, triggerRef, popupRef, align, 6, 260);
+
+  useEffect(() => {
+    if (!open) return;
+    const panel = popupRef.current;
+    if (!panel) return;
+    const firstFocusable = panel.querySelector<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    (firstFocusable ?? panel).focus({ preventScroll: true });
+  }, [open]);
 
   return (
     <div className="hg-popover-wrap">
@@ -295,11 +312,12 @@ export function UiPopover({
       >
         {triggerContent}
       </Button>
-      {open ? (
+      {open && typeof document !== "undefined" ? createPortal(
         <div
           ref={popupRef}
           id={`${titleId}-panel`}
           role="dialog"
+          tabIndex={-1}
           aria-labelledby={titleId}
           aria-describedby={description ? descId : undefined}
           className={contentClassName}
@@ -308,7 +326,8 @@ export function UiPopover({
           <h2 id={titleId} className="hg-popup-title">{title}</h2>
           {description ? <p id={descId} className="hg-popup-desc">{description}</p> : null}
           {children}
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

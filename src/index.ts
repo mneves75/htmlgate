@@ -145,7 +145,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   const lost = () => notFound(cfg.language, { home: isAuthor ? "author" : "viewer" });
 
   if (isAuthor && (req.method === "GET" || req.method === "HEAD")) {
-    const asset = UI_ASSETS[path];
+    const asset = Object.hasOwn(UI_ASSETS, path) ? UI_ASSETS[path] : undefined;
     if (asset) {
       const headers = {
         "cache-control": "private, max-age=31536000, immutable",

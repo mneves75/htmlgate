@@ -157,11 +157,11 @@ describe("links", () => {
     }
   });
 
-  test("the sign-in link, the Worker's APP_URL and the deploy script's check all name the same address", () => {
+  test("the Worker's APP_URL and the deploy script's check both name the same address, while landing pages omit the owner-only sign-in button", () => {
     const wrangler = read(join(SITE, "wrangler.jsonc"));
     expect(/"APP_URL":\s*"([^"]+)"/.exec(wrangler)![1]).toBe(APP);
     expect(/const APP = "([^"]+)"/.exec(read(join(ROOT, "scripts/site-deploy.mjs")))![1]).toBe(APP);
-    for (const [lang, html] of Object.entries(PAGES)) expect(html, lang).toContain(`href="${APP}"`);
+    for (const [lang, html] of Object.entries(PAGES)) expect(html, lang).not.toContain(`href="${APP}"`);
   });
 
   test("the canonical origin in the Worker, the deploy script, the pages and the sitemap are one origin", () => {
@@ -442,7 +442,7 @@ describe("the running Worker", () => {
       expect(await ab("eval", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().length > 0")).toBe("true");
     }, 150_000);
 
-    test.each([["/"], ["/en/"]])("%s: the stylesheet applies, the language link and the sign-in link are keyboard-reachable, and the FAQ opens without script", async (path) => {
+    test.each([["/"], ["/en/"]])("%s: the stylesheet applies, the language link is keyboard-reachable, and the FAQ opens without script", async (path) => {
       await ab("open", "about:blank");
       await ab("set", "viewport", "1280", "900");
       await ab("set", "media", "light");

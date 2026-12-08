@@ -184,7 +184,12 @@
   font-weight: 500;
 }
 
-/* Popups (ui-sdk top layer) */
+.hg-popover-wrap {
+  display: inline-flex;
+  position: relative;
+}
+
+/* Popups */
 .hg-popup {
   min-width: max(var(--anchor-width, 12rem), 12rem);
   max-width: min(24rem, calc(100vw - 1.5rem));
@@ -421,11 +426,11 @@
 }
 
 .hg-ssr-board .row {
-  padding-block: 0.9rem;
+  padding-block: 0.94rem;
 }
 
 .hg-ssr-metrics .metrics-row {
-  padding-block: 1.12rem;
+  padding-block: 1.02rem;
 }
 
 @media (max-width: 44rem) {

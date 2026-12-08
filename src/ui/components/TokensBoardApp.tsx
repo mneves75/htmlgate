@@ -11,13 +11,7 @@ import {
 } from "@tanstack/react-table";
 import { useCallback, useMemo, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@ui-sdk/react/popover";
+import { UiPopover } from "./PopupPrimitives";
 import { fetchUiTokens, type TokensFetchParams } from "../api";
 import { BOARD_STRINGS } from "../board-i18n";
 import type { UiLanguage, UiToken, UiTokensResponse } from "../types";
@@ -203,26 +197,25 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
             const item = info.row.original;
             if (item.revoked_at !== null) return <span className="hg-by-cell">—</span>;
             return (
-              <Popover>
-                <PopoverTrigger className="hg-btn-danger-ghost" aria-label={tk.revokeNamed(item.name)}>
-                  {tk.revoke}
-                </PopoverTrigger>
-                <PopoverContent className="hg-popup hg-revoke-popover" align="end" sideOffset={6}>
-                  <PopoverTitle className="hg-popup-title">{tk.revokeTitle}</PopoverTitle>
-                  <PopoverDescription className="hg-popup-desc">
-                    {tk.revokeAsk(item.name)}
-                  </PopoverDescription>
-                  <form method="post" action={`/tokens/${item.id}/revoke`} className="hg-revoke-form">
-                    <Button
-                      className="danger"
-                      type="submit"
-                      data-agent-confirm={tk.revokeAsk(item.name)}
-                    >
-                      {tk.revokeConfirm}
-                    </Button>
-                  </form>
-                </PopoverContent>
-              </Popover>
+              <UiPopover
+                triggerClassName="hg-btn-danger-ghost"
+                triggerAriaLabel={tk.revokeNamed(item.name)}
+                triggerContent={tk.revoke}
+                contentClassName="hg-popup hg-revoke-popover"
+                title={tk.revokeTitle}
+                description={tk.revokeAsk(item.name)}
+                align="end"
+              >
+                <form method="post" action={`/tokens/${item.id}/revoke`} className="hg-revoke-form">
+                  <Button
+                    className="danger"
+                    type="submit"
+                    data-agent-confirm={tk.revokeAsk(item.name)}
+                  >
+                    {tk.revokeConfirm}
+                  </Button>
+                </form>
+              </UiPopover>
             );
           },
         }),

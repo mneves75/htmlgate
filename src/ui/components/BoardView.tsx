@@ -12,21 +12,7 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from "@ui-sdk/react/pagination";
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@ui-sdk/react/popover";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectItemIndicator,
-  SelectTrigger,
-  SelectValue,
-} from "@ui-sdk/react/select";
+import { UiPopover, UiSelect } from "./PopupPrimitives";
 import type { ShareVisibility } from "../../share-visibility";
 import type { BoardDict } from "../board-i18n";
 import { boardFeatures, formatBoardTime, PAGE_SIZE_ITEMS } from "./board-utils";
@@ -211,95 +197,63 @@ export function BoardView<TData extends RowData>({
           </InputGroup>
 
           <div className="hg-toolbar-controls">
-            <div className="hg-select-wrap">
-              <Select
-                items={filterItems}
-                value={filterValue}
-                onValueChange={(val) => {
-                  if (typeof val === "string") onFilterChange(val);
-                }}
-              >
-                <SelectTrigger className="hg-select-trigger" aria-label={filterLabel}>
-                  <SelectValue />
-                  <ChevronDownIcon />
-                </SelectTrigger>
-                <SelectContent className="hg-popup" sideOffset={6}>
-                  {filterItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value} className="hg-popup-item">
-                      <span>{item.label}</span>
-                      <SelectItemIndicator className="hg-item-check">
-                        <CheckIcon />
-                      </SelectItemIndicator>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <UiSelect
+              items={filterItems}
+              value={filterValue}
+              ariaLabel={filterLabel}
+              onValueChange={onFilterChange}
+            />
 
-            <div className="hg-select-wrap">
-              <Select
-                items={groupItems}
-                value={groupValue}
-                onValueChange={(val) => {
-                  if (typeof val === "string") onGroupChange(val);
-                }}
-              >
-                <SelectTrigger className="hg-select-trigger" aria-label={t.groupByLabel}>
-                  {groupTriggerPrefix ? <span className="hg-trigger-prefix">{groupTriggerPrefix}</span> : null}
-                  <SelectValue />
-                  <ChevronDownIcon />
-                </SelectTrigger>
-                <SelectContent className="hg-popup" sideOffset={6}>
-                  {groupItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value} className="hg-popup-item">
-                      <span>{item.label}</span>
-                      <SelectItemIndicator className="hg-item-check">
-                        <CheckIcon />
-                      </SelectItemIndicator>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <UiSelect
+              items={groupItems}
+              value={groupValue}
+              ariaLabel={t.groupByLabel}
+              triggerPrefix={groupTriggerPrefix}
+              onValueChange={onGroupChange}
+            />
 
-            <Popover>
-              <PopoverTrigger className="hg-select-trigger hg-columns-btn">
-                <ColumnsIcon />
-                <span>{t.columnsButton}</span>
-              </PopoverTrigger>
-              <PopoverContent className="hg-popup hg-columns-popup" align="end" sideOffset={6}>
-                <PopoverTitle className="hg-popup-title">{t.columnsTitle}</PopoverTitle>
-                <PopoverDescription className="hg-popup-desc">{t.columnsDesc}</PopoverDescription>
-                <div className="hg-col-checks">
-                  {toggleableColumns.map((col) => {
-                    const label = typeof col.columnDef.header === "string" ? col.columnDef.header : col.id;
-                    return (
-                      <label key={col.id} className="hg-check-row">
-                        <Checkbox
-                          className="hg-checkbox"
-                          checked={col.getIsVisible()}
-                          onCheckedChange={(checked) => col.toggleVisibility(Boolean(checked))}
-                        >
-                          <CheckboxIndicator className="hg-checkbox-ind">
-                            <CheckIcon />
-                          </CheckboxIndicator>
-                        </Checkbox>
-                        <span>{label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-                {hasCustomSizing ? (
-                  <Button
-                    type="button"
-                    className="hg-text-btn hg-reset-widths"
-                    onClick={() => setColumnSizing({})}
-                  >
-                    {t.resetWidths}
-                  </Button>
-                ) : null}
-              </PopoverContent>
-            </Popover>
+            <UiPopover
+              triggerClassName="hg-select-trigger hg-columns-btn"
+              triggerContent={(
+                <>
+                  <ColumnsIcon />
+                  <span>{t.columnsButton}</span>
+                </>
+              )}
+              contentClassName="hg-popup hg-columns-popup"
+              title={t.columnsTitle}
+              description={t.columnsDesc}
+              align="end"
+            >
+              <div className="hg-col-checks">
+                {toggleableColumns.map((col) => {
+                  const label = typeof col.columnDef.header === "string" ? col.columnDef.header : col.id;
+                  return (
+                    <label key={col.id} className="hg-check-row">
+                      <Checkbox
+                        className="hg-checkbox"
+                        checked={col.getIsVisible()}
+                        onCheckedChange={(checked) => col.toggleVisibility(Boolean(checked))}
+                      >
+                        <CheckboxIndicator className="hg-checkbox-ind">
+                          <CheckIcon />
+                        </CheckboxIndicator>
+                      </Checkbox>
+                      <span>{label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              {hasCustomSizing ? (
+                <Button
+                  type="button"
+                  className="hg-text-btn hg-reset-widths"
+                  onClick={() => setColumnSizing({})}
+                >
+                  {t.resetWidths}
+                </Button>
+              ) : null}
+            </UiPopover>
 
             <Button type="button" className="hg-btn-ghost" disabled={!hasActiveFilters} onClick={onResetAll}>
               {t.resetView}
@@ -483,29 +437,16 @@ export function BoardView<TData extends RowData>({
       <div className="hg-pager">
         <div className="hg-pager-size">
           <span className="hg-pager-label">{t.rowsPerPage}</span>
-          <Select
+          <UiSelect
             items={PAGE_SIZE_ITEMS}
             value={String(pageSize)}
+            ariaLabel={t.rowsPerPage}
+            triggerClassName="hg-select-trigger hg-size-trigger"
             onValueChange={(val) => {
               const size = Number(val);
               if (Number.isFinite(size) && size > 0) onPageSizeChange(size);
             }}
-          >
-            <SelectTrigger className="hg-select-trigger hg-size-trigger" aria-label={t.rowsPerPage}>
-              <SelectValue />
-              <ChevronDownIcon />
-            </SelectTrigger>
-            <SelectContent className="hg-popup" sideOffset={6}>
-              {PAGE_SIZE_ITEMS.map((item) => (
-                <SelectItem key={item.value} value={item.value} className="hg-popup-item">
-                  <span>{item.label}</span>
-                  <SelectItemIndicator className="hg-item-check">
-                    <CheckIcon />
-                  </SelectItemIndicator>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         </div>
 
         <Pagination

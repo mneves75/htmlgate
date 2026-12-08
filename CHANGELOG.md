@@ -2,6 +2,19 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.3] - 2026-12-08
+
+### Changed
+
+- **Public landing & privacy cleanup (`site/public/`, `site/public/style.css`, `test/site.test.ts`, `test/reviewer-landing.test.ts`):** removed the owner-only `Entrar` / `Sign in` navigation link, footer link, and obsolete FAQ entries across all four public HTML pages while preserving the unlisted `/app` 302 redirect, LGPD instance disclosure, and all 19 synced design tokens; added standing absence guards.
+- **Author UI bundle split, load CLS elimination, and caching (`src/ui/`, `scripts/build-ui.mjs`, `src/pages.ts`, `src/index.ts`, `src/http.ts`):** split Author scripts/styles into `boards` (`/`, `/metrics`, `/tokens`) and `settings` (`/shares/:slug/settings`), aligned SSR shell placeholders and numeric formatting (`tabular-nums`, stable `Reset` control, offscreen-only `content-visibility: auto`) to eliminate load CLS, deduplicated shared `BoardView`/`TagFilterBar`/`board-utils` components, replaced heavy popup bundles with accessible portaled `PopupPrimitives` (`preventScroll`, hidden-input filtering via `getTabbables`, boundary `Tab`/`Shift+Tab` focus restoration), and added RFC 9110 §13.1.2 quote-aware `If-None-Match` (`304`) and `HEAD` asset handling.
+- **Handler simplification & CI/mutation pipeline (`scripts/mutate.mjs`, `.github/workflows/release-validation.yml`, `src/api.ts`, `src/index.ts`, `scripts/{setup,token,cli-install}.mjs`):** replaced round-robin mutation sharding with deterministic LPT bin-packing across 6 shards (capped at `matched.length` for arbitrary shard counts), added `.scratch/ci-tools` workflow caching, `--prefer-offline`, and macOS `-maxdepth 6` browser cache detection, concurrentized `test/reviewer-release-tools.test.ts`, simplified high-complexity request/CLI setup helpers, and pruned four redundant/obsolete tests.
+
+### Fixed
+
+- **Dark-mode live theme-switch contrast flash (`src/pages.ts`, `src/ui/app.css`):** scoped `background-color` transitions to theme-invariant primary buttons and removed `background-color` transition on `.hg-mode-card` so toggling `prefers-color-scheme: dark` passes WCAG 2.2 AA contrast cleanly in `test/ui-app.test.ts`.
+- **28-point security hardening & formal verification (`docs/security/AUDIT_REPORT.md`, `src/state-machines.ts`, `formal/tla/ShareSettingsConcurrency.{tla,cfg}`, `src/index.ts`, `src/store.ts`, `src/ui-api.ts`, `src/share-settings.ts`, `src/access.ts`, `test/security-28point.test.ts`, `scripts/mutate.mjs`):** remediated `A4-01` (`TICKET_FILE` `{40,1536}` cap alignment for multi-byte UTF-8 tickets), `A4-02` (`paginationBounds()` SQLite limit/offset clamping), `A4-03` (`Number.isSafeInteger()` enforcement on `expectedRevision`), and `A4-04` (`Number.isFinite()` checks on `iat`/`signedInAt`); added the 10th formal TLA+ model (`ShareSettingsConcurrency`, 25,912 distinct states, 6/6 bug replays -> 46/46 total), `fast-check` property regressions, and 6 new mutation anchors (323 total).
+
 ## [0.5.2] - 2026-12-05
 
 ### Added

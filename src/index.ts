@@ -153,7 +153,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
         etag: asset.etag,
       };
       const inm = req.headers.get("if-none-match");
-      if (inm && inm.split(",").some((tag) => tag.trim() === asset.etag || tag.trim() === `W/${asset.etag}` || tag.trim() === "*")) {
+      if (inm && matchesIfNoneMatch(inm, asset.etag)) {
         return notModified(headers);
       }
       return text(200, req.method === "HEAD" ? "" : asset.body, asset.contentType, headers);
@@ -539,4 +539,27 @@ async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: stri
     return redirect(`/s/${t.slug}`);
   }
   return (await serveSiteFile(env, cfg, t.slug, t.n, rest, false, reader)) ?? notFound(cfg.language);
+}
+
+/** RFC 9110 §13.1.2 If-None-Match: match unquoted `*` or quote-aware `etag` / `W/etag` list members. */
+function matchesIfNoneMatch(header: string, etag: string): boolean {
+  const trimmed = header.trim();
+  if (trimmed === "*") return true;
+  let i = 0;
+  while (i < trimmed.length) {
+    while (i < trimmed.length && (trimmed[i] === " " || trimmed[i] === "\t" || trimmed[i] === ",")) i++;
+    if (i >= trimmed.length) break;
+    if (trimmed.startsWith("W/", i)) i += 2;
+    if (trimmed[i] !== '"') return false;
+    const start = i;
+    i++;
+    while (i < trimmed.length && trimmed[i] !== '"') i++;
+    if (i >= trimmed.length) return false;
+    const candidate = trimmed.slice(start, i + 1);
+    i++;
+    if (candidate === etag) return true;
+    while (i < trimmed.length && (trimmed[i] === " " || trimmed[i] === "\t")) i++;
+    if (i < trimmed.length && trimmed[i] !== ",") return false;
+  }
+  return false;
 }

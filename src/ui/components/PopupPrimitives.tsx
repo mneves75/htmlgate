@@ -188,7 +188,8 @@ export function UiSelect({
       e.preventDefault();
       selectIndex(activeIndex);
     } else if (e.key === "Tab") {
-      close(false);
+      triggerRef.current?.focus({ preventScroll: true });
+      setOpen(false);
     }
   };
 
@@ -287,16 +288,29 @@ export function UiPopover({
   }, []);
 
   const posStyle = useFloatingDismiss(open, close, triggerRef, popupRef, align, 6, 260);
+  const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
   useEffect(() => {
     if (!open) return;
     const panel = popupRef.current;
     if (!panel) return;
-    const firstFocusable = panel.querySelector<HTMLElement>(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    );
+    const firstFocusable = panel.querySelector<HTMLElement>(focusableSelector);
     (firstFocusable ?? panel).focus({ preventScroll: true });
   }, [open]);
+
+  const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Tab") return;
+    const panel = popupRef.current;
+    if (!panel) return;
+    const focusables = [...panel.querySelectorAll<HTMLElement>(focusableSelector)];
+    const first = focusables[0] ?? panel;
+    const last = focusables[focusables.length - 1] ?? panel;
+    const active = document.activeElement;
+    if ((e.shiftKey && (active === first || active === panel)) || (!e.shiftKey && (active === last || active === panel))) {
+      triggerRef.current?.focus({ preventScroll: true });
+      setOpen(false);
+    }
+  };
 
   return (
     <div className="hg-popover-wrap">
@@ -322,6 +336,7 @@ export function UiPopover({
           aria-describedby={description ? descId : undefined}
           className={contentClassName}
           style={posStyle}
+          onKeyDown={handleDialogKeyDown}
         >
           <h2 id={titleId} className="hg-popup-title">{title}</h2>
           {description ? <p id={descId} className="hg-popup-desc">{description}</p> : null}

@@ -112,6 +112,21 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
     const mintBody = await mintRes.text();
     expect(mintBody).toContain('id="new-token"');
     expect(mintBody).not.toContain("<script");
+
+    // Quoted comma/wildcard in If-None-Match must NOT return 304 (RFC 9110 §13.1.2)
+    const homeHtml = await (await fetch(`${base}/`, await asPerson(AUTHOR))).text();
+    const assetMatch = /href="(\/assets\/app\.[0-9a-f]+\.css)"/.exec(homeHtml);
+    expect(assetMatch).not.toBeNull();
+    const assetUrl = base + assetMatch![1]!;
+    const assetRes = await fetch(assetUrl, await asPerson(AUTHOR));
+    expect(assetRes.status).toBe(200);
+    const assetEtag = assetRes.headers.get("etag")!;
+    expect(assetEtag).toMatch(/^"[0-9a-f]+"$/);
+    expect((await fetch(assetUrl, await asPerson(AUTHOR, { headers: { "if-none-match": '"previous,*,version"' } }))).status).toBe(200);
+    expect((await fetch(assetUrl, await asPerson(AUTHOR, { headers: { "if-none-match": assetEtag } }))).status).toBe(304);
+    expect((await fetch(assetUrl, await asPerson(AUTHOR, { headers: { "if-none-match": `W/${assetEtag}` } }))).status).toBe(304);
+    expect((await fetch(assetUrl, await asPerson(AUTHOR, { headers: { "if-none-match": `"other,x", ${assetEtag}` } }))).status).toBe(304);
+    expect((await fetch(assetUrl, await asPerson(AUTHOR, { headers: { "if-none-match": "*" } }))).status).toBe(304);
   });
 
   test("PATCH /ui/api/shares/:slug/settings enforces sameOrigin CSRF and revocation fence", async () => {
@@ -294,6 +309,26 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 2`);
     await ab("find", "role", "button", "click", "--name", "Previous");
     await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 10`);
+
+    // Portaled Group by listbox preserves WCAG focus order on Tab / Shift+Tab / Escape
+    await ab("focus", 'button[aria-label="Group by"]');
+    await ab("press", "Enter");
+    await ab("wait", "--fn", `document.querySelector('button[aria-label="Group by"]')?.getAttribute('aria-expanded') === 'true'`);
+    await ab("press", "Tab");
+    const afterTab = JSON.parse(await ab("eval", `document.activeElement?.textContent?.trim() ?? ''`)) as string;
+    expect(afterTab).toContain("Columns");
+    await ab("focus", 'button[aria-label="Group by"]');
+    await ab("press", "Enter");
+    await ab("wait", "--fn", `document.querySelector('button[aria-label="Group by"]')?.getAttribute('aria-expanded') === 'true'`);
+    await ab("press", "Shift+Tab");
+    const afterShiftTab = JSON.parse(await ab("eval", `document.activeElement?.getAttribute('aria-label') ?? ''`)) as string;
+    expect(afterShiftTab).toBe("Access");
+    await ab("focus", 'button[aria-label="Group by"]');
+    await ab("press", "Enter");
+    await ab("wait", "--fn", `document.querySelector('button[aria-label="Group by"]')?.getAttribute('aria-expanded') === 'true'`);
+    await ab("press", "Escape");
+    const afterEsc = JSON.parse(await ab("eval", `document.activeElement?.getAttribute('aria-label') ?? ''`)) as string;
+    expect(afterEsc).toBe("Group by");
 
     // Group by Primary tag and collapse/expand group row
     await ab("click", 'button[aria-label="Group by"]');

@@ -78,6 +78,8 @@ export function TagFilterBar({
       toggleValue(filteredOptions[activeIndex].value);
     } else if (e.key === "Backspace" && query === "" && selectedTags.length > 0) {
       onTagsChange(selectedTags.slice(0, -1));
+    } else if (e.key === "Tab") {
+      setOpen(false);
     }
   };
 

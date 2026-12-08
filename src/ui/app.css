@@ -169,9 +169,15 @@
   color: var(--muted);
 }
 
-.hg-btn-ghost:hover {
+.hg-btn-ghost:hover:not(:disabled) {
   color: var(--ink);
   border-color: var(--field);
+}
+
+.hg-btn-ghost:disabled,
+.hg-btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .hg-trigger-prefix {
@@ -358,9 +364,9 @@
 
 .hg-tags-box input.hg-tags-inline-input,
 .hg-tag-filter-chips input.hg-tags-inline-input {
-  flex: 1 1 5rem;
+  flex: 1 1 3rem;
   width: auto;
-  min-width: 4rem;
+  min-width: 3rem;
   min-height: 1.85rem;
   border: 0;
   padding: 0.15rem 0.2rem;
@@ -397,9 +403,46 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  min-block-size: 1.375rem;
   font-size: 0.875rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+.hg-ssr-toolbar {
+  min-block-size: 4.35rem;
+}
+
+.hg-ssr-toolbar.has-tags {
+  min-block-size: 7.625rem;
+}
+
+.hg-ssr-pager {
+  min-block-size: 2.5rem;
+}
+
+.hg-ssr-board .row {
+  padding-block: 0.9rem;
+}
+
+.hg-ssr-metrics .metrics-row {
+  padding-block: 1.12rem;
+}
+
+@media (max-width: 44rem) {
+  .hg-ssr-toolbar {
+    min-block-size: 10.45rem;
+  }
+
+  .hg-ssr-toolbar.has-tags {
+    min-block-size: 14.375rem;
+  }
+}
+
+@media (min-width: 44rem) {
+  #htmlgate-settings-root {
+    min-block-size: 46.75rem;
+  }
 }
 
 .hg-fetching {
@@ -743,10 +786,12 @@
   }
 
   .hg-data-row {
-    padding: 0.85rem 0.95rem;
+    padding: 0.75rem 0.95rem;
     border-top: 1px solid var(--board-rule);
     display: grid !important;
-    gap: 0.4rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.35rem 0.75rem;
   }
 
   .hg-data-row:first-child {
@@ -756,6 +801,13 @@
   .hg-data-row td {
     border: 0;
     padding: 0;
+  }
+
+  .hg-data-row td.hg-col-title,
+  .hg-data-row td.hg-col-name,
+  .hg-data-row td.hg-col-tags,
+  .hg-data-row td.hg-col-actions {
+    grid-column: 1 / -1;
   }
 
   .hg-data-row td[data-label]:not(.hg-col-visibility):not(.hg-col-title):not(.hg-col-name):not(.hg-col-status)::before {
@@ -776,6 +828,21 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem 1rem;
+  min-block-size: 2.5rem;
+}
+
+.hg-table tbody .hg-data-row:nth-child(n+15),
+.board .row:nth-child(n+15) {
+  background: var(--board);
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4.5rem;
+}
+
+.metrics-row:nth-child(n+15),
+.token:nth-child(n+15) {
+  background: var(--ground);
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4.5rem;
 }
 
 .hg-pager-size {

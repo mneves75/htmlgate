@@ -616,11 +616,9 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
               </PopoverContent>
             </Popover>
 
-            {hasActiveFilters ? (
-              <Button type="button" className="hg-btn-secondary" onClick={resetAll}>
-                {t.resetView}
-              </Button>
-            ) : null}
+            <Button type="button" className="hg-btn-secondary" disabled={!hasActiveFilters} onClick={resetAll}>
+              {t.resetView}
+            </Button>
           </div>
         </div>
 
@@ -663,7 +661,7 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
                   }
                 </ComboboxValue>
                 <ComboboxInput
-                  className="hg-tag-filter-input"
+                  className="hg-tags-inline-input"
                   aria-label={t.tagsFilterLabel}
                   placeholder={selectedTags.length === 0 ? t.tagsFilterPlaceholder : ""}
                 />

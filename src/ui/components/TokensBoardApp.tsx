@@ -492,11 +492,9 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
               </PopoverContent>
             </Popover>
 
-            {hasActiveFilters ? (
-              <Button type="button" className="hg-btn-secondary" onClick={resetAll}>
-                {t.resetView}
-              </Button>
-            ) : null}
+            <Button type="button" className="hg-btn-secondary" disabled={!hasActiveFilters} onClick={resetAll}>
+              {t.resetView}
+            </Button>
           </div>
         </div>
 

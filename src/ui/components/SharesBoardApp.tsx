@@ -613,11 +613,9 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
               </PopoverContent>
             </Popover>
 
-            {hasActiveFilters ? (
-              <Button type="button" className="hg-btn-ghost" onClick={resetAll}>
-                {t.resetView}
-              </Button>
-            ) : null}
+            <Button type="button" className="hg-btn-ghost" disabled={!hasActiveFilters} onClick={resetAll}>
+              {t.resetView}
+            </Button>
           </div>
         </div>
 

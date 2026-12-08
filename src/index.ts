@@ -108,9 +108,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext, url: URL): P
   return handlePeople(req, env, ctx, cfg, url);
 }
 
-async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: Config, url: URL): Promise<Response> {
-  const path = url.pathname;
-  const view = VIEW.exec(path);
+async function handlePreAuth(req: Request, env: Env, ctx: ExecutionContext, cfg: Config, url: URL, path: string, view: RegExpExecArray | null): Promise<Response | null> {
   if (view && view[1] === "p") {
     if (req.method !== "GET") return notFound(cfg.language, { signInPath: `/s/${view[2]}` });
     const mode = shareMode(view[3]);
@@ -126,6 +124,87 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   const ticket = TICKET_FILE.exec(path);
   if (ticket) return req.method === "GET" ? await serveTicketFile(req, env, cfg, ticket[1]!, ticket[2]!) : await notFound(cfg.language);
   if (path.startsWith("/f/")) return notFound(cfg.language);
+  return null;
+}
+
+function serveSettingsRoute(req: Request, visitor: Visitor, slug: string, issuedAt: number, url: URL, author: string, store: Store): Promise<Response> {
+  return serveShareSettings(req, visitor, slug, issuedAt, sameOrigin(req, url), {
+    read: () => store.getSettingsWithMeta(author, slug),
+    write: async (form, currentIssuedAt) => {
+      const { revision, ...rest } = form;
+      let fields;
+      try {
+        fields = parseSettings(rest);
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 400) return "invalid";
+        throw error;
+      }
+      const expectedRev = revision !== undefined ? Number(revision) : undefined;
+      const res = await store.updateSettingsAtomic(author, slug, fields, currentIssuedAt, Date.now(), expectedRev, true);
+      if ((res.status === "conflict" || res.status === "stale") && res.current) {
+        return {
+          status: res.status,
+          current: {
+            title: res.title ?? slug,
+            settings: res.current,
+            suggestedTags: res.suggestedTags ?? [],
+            revision: res.revision ?? "",
+          },
+        };
+      }
+      return res.status;
+    },
+  });
+}
+
+async function renderEraseFailure(
+  store: Store,
+  author: string,
+  visitor: Visitor,
+  issuedAt: number,
+  status: number,
+  note: HomeNote,
+  prefetchedRecent?: Awaited<ReturnType<Store["recentSharesWithViews"]>>,
+): Promise<Response> {
+  const sinceDay = dayFrom(Date.now(), -29);
+  if (status === 413 && await store.isSignInStale(issuedAt)) {
+    const recent = await store.recentSharesWithViews(author, HOME_SHARES, sinceDay);
+    return html(403, homePage(visitor, recent, { error: "stale-sign-in" }, recent.views));
+  }
+  const recent = prefetchedRecent ?? await store.recentSharesWithViews(author, HOME_SHARES, sinceDay);
+  return html(status, homePage(visitor, recent, note, recent.views));
+}
+
+async function handleTokenPost(req: Request, url: URL, path: string, cfg: Config, visitor: Visitor, store: Store, issuedAt: number, lost: () => Promise<Response>): Promise<Response> {
+  if (!sameOrigin(req, url)) return html(403, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "refused"));
+  if (path === "/tokens") {
+    const raw = await readCapped(req, MAX_FORM_BYTES);
+    if (raw === null) return html(413, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "too-large"));
+    const name = (new URLSearchParams(raw).get("name") ?? "").trim();
+    if (!name || name.length > 64 || /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u.test(name)) {
+      return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-name"));
+    }
+    const token = newToken();
+    const out: { tokens?: Awaited<ReturnType<Store["listTokens"]>> } = {};
+    if (!(await store.createToken(randomHex(6), cfg.author, name, await sha256Hex(token), Date.now(), issuedAt, out))) {
+      return html(403, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), undefined, "stale-sign-in"));
+    }
+    return html(200, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), { name, token }));
+  }
+  const m = /^\/tokens\/([0-9a-f]{12})\/revoke$/.exec(path);
+  if (!m) return lost();
+  const revoked = await store.revokeTokenFromSignIn(cfg.author, m[1]!, Date.now(), issuedAt);
+  if (revoked === "stale-sign-in") {
+    return html(403, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "stale-sign-in"));
+  }
+  return redirect("/tokens");
+}
+
+async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: Config, url: URL): Promise<Response> {
+  const path = url.pathname;
+  const view = VIEW.exec(path);
+  const preAuth = await handlePreAuth(req, env, ctx, cfg, url, path, view);
+  if (preAuth) return preAuth;
 
   const signedIn = await person(req, cfg);
   if (view && req.method === "GET") {
@@ -159,36 +238,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   }
 
   const settings = SETTINGS.exec(path);
-  if (settings) {
-    const slug = settings[1]!;
-    return serveShareSettings(req, visitor, slug, signedIn.issuedAt, sameOrigin(req, url), {
-      read: () => store.getSettingsWithMeta(cfg.author, slug),
-      write: async (form, issuedAt) => {
-        const { revision, ...rest } = form;
-        let fields;
-        try {
-          fields = parseSettings(rest);
-        } catch (error) {
-          if (error instanceof HttpError && error.status === 400) return "invalid";
-          throw error;
-        }
-        const expectedRev = revision !== undefined ? Number(revision) : undefined;
-        const res = await store.updateSettingsAtomic(cfg.author, slug, fields, issuedAt, Date.now(), expectedRev, true);
-        if ((res.status === "conflict" || res.status === "stale") && res.current) {
-          return {
-            status: res.status,
-            current: {
-              title: res.title ?? slug,
-              settings: res.current,
-              suggestedTags: res.suggestedTags ?? [],
-              revision: res.revision ?? "",
-            },
-          };
-        }
-        return res.status;
-      },
-    });
-  }
+  if (settings) return serveSettingsRoute(req, visitor, settings[1]!, signedIn.issuedAt, url, cfg.author, store);
 
   if (path === "/" && req.method === "GET") {
     const erased = url.searchParams.get("erased");
@@ -201,14 +251,8 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
 
   if (path === "/erase") {
     if (!isAuthor || req.method !== "POST") return lost();
-    const again = async (status: number, note: HomeNote) => {
-      if (status === 413 && await store.isSignInStale(signedIn.issuedAt)) {
-        const recent = await store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29));
-        return html(403, homePage(visitor, recent, { error: "stale-sign-in" }, recent.views));
-      }
-      const recent = prefetchedRecent ?? await store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29));
-      return html(status, homePage(visitor, recent, note, recent.views));
-    };
+    const again = (status: number, note: HomeNote) =>
+      renderEraseFailure(store, cfg.author, visitor, signedIn.issuedAt, status, note, prefetchedRecent);
     let prefetchedRecent: Awaited<ReturnType<Store["recentSharesWithViews"]>> | undefined;
     if (!sameOrigin(req, url)) return again(403, { error: "refused" });
     if (signedIn.issuedAt <= 0) return again(403, { error: "stale-sign-in" });
@@ -220,8 +264,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     if (slug === null) {
       const check = await store.eraseStep1(cfg.author, "", signedIn.issuedAt, HOME_SHARES, sinceDay);
       prefetchedRecent = check.recent;
-      if (check.stale) return again(403, { error: "stale-sign-in" });
-      return again(400, { error: "bad-share" });
+      return again(check.stale ? 403 : 400, { error: check.stale ? "stale-sign-in" : "bad-share" });
     }
     if (fields.get("confirm") !== "1") {
       const check = await store.eraseStep1(cfg.author, slug, signedIn.issuedAt, HOME_SHARES, sinceDay);
@@ -258,29 +301,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     if (!isAuthor) return lost();
     if (req.method === "GET" && path === "/tokens") return html(200, tokensPage(visitor, await store.listTokens(cfg.author), undefined, undefined, true));
     if (req.method !== "POST") return lost();
-    if (!sameOrigin(req, url)) return html(403, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "refused"));
-    if (path === "/tokens") {
-      const raw = await readCapped(req, MAX_FORM_BYTES);
-      if (raw === null) return html(413, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "too-large"));
-      const name = (new URLSearchParams(raw).get("name") ?? "").trim();
-      if (!name || name.length > 64 || /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u.test(name)) {
-        return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-name"));
-      }
-      const token = newToken();
-      const out: { tokens?: Awaited<ReturnType<Store["listTokens"]>> } = {};
-      if (!(await store.createToken(randomHex(6), cfg.author, name, await sha256Hex(token), Date.now(), signedIn.issuedAt, out))) {
-        return html(403, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), undefined, "stale-sign-in"));
-      }
-      return html(200, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), { name, token }));
-    }
-    const m = /^\/tokens\/([0-9a-f]{12})\/revoke$/.exec(path);
-    if (m) {
-      const revoked = await store.revokeTokenFromSignIn(cfg.author, m[1]!, Date.now(), signedIn.issuedAt);
-      if (revoked === "stale-sign-in") {
-        return html(403, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "stale-sign-in"));
-      }
-      return redirect("/tokens");
-    }
+    return handleTokenPost(req, url, path, cfg, visitor, store, signedIn.issuedAt, lost);
   }
 
   return lost();

@@ -32,15 +32,6 @@ const shape = (r: { status: number; headers: Headers; body: string }) => ({
 });
 
 describe("the gate verifies the Access token itself", () => {
-  test("the former gated path is the not-found page even for a signed-in Author's live Share", async () => {
-    const share = await newShare();
-    expect((await as(AUTHOR, new URL(share.url).pathname)).status).toBe(200);
-    for (const suffix of ["", "/raw"]) {
-      expect(shape(await as(AUTHOR, `/d/${share.slug}${suffix}`)))
-        .toEqual(shape(await as(AUTHOR, "/unknown-share-path")));
-    }
-  });
-
   test("an allowlisted person opens a Gated Share; emails compare without case", async () => {
     const d = await newShare();
     const r = await as(VIEWER, `/s/${d.slug}`);

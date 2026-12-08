@@ -42,6 +42,11 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      - id: cache-ci-tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .scratch/ci-tools
+          key: ${{ runner.os }}-ci-tools-12.9.1-${{ hashFiles('.nvmrc') }}
       - id: cache-deps
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -54,10 +59,12 @@ jobs:
             ${{ runner.os }}-pnpm-browser-
       - name: Install exact tools and frozen dependencies
         run: |
-          npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1
+          if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
+            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1
+          fi
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
-          .scratch/ci-tools/node_modules/.bin/pnpm install --frozen-lockfile
-          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 4 -type f -perm +111 2>/dev/null | grep -q .; then
+          .scratch/ci-tools/node_modules/.bin/pnpm install --frozen-lockfile --prefer-offline
+          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep -q .; then
             node_modules/.bin/agent-browser install
           fi
           python3 -I -c 'import pty; print("Python PTY available")'
@@ -145,6 +152,11 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      - id: cache-ci-tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .scratch/ci-tools
+          key: ${{ runner.os }}-ci-tools-12.9.1-${{ hashFiles('.nvmrc') }}
       - id: cache-deps
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -157,10 +169,12 @@ jobs:
             ${{ runner.os }}-pnpm-browser-
       - name: Install exact tools and frozen dependencies
         run: |
-          npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1
+          if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
+            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1
+          fi
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
-          .scratch/ci-tools/node_modules/.bin/pnpm install --frozen-lockfile
-          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 4 -type f -perm +111 2>/dev/null | grep -q .; then
+          .scratch/ci-tools/node_modules/.bin/pnpm install --frozen-lockfile --prefer-offline
+          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep -q .; then
             node_modules/.bin/agent-browser install
           fi
           python3 -I -c 'import pty; print("Python PTY available")'

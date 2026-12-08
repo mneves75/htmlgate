@@ -29,6 +29,10 @@ export function noContent(): Response {
   return new Response(null, { status: 204, headers: BASE });
 }
 
+export function notModified(extra: Record<string, string> = {}): Response {
+  return new Response(null, { status: 304, headers: { ...BASE, ...extra } });
+}
+
 export function text(status: number, body: string, contentType: string, extra: Record<string, string> = {}): Response {
   return new Response(body, { status, headers: { ...BASE, "content-type": contentType, ...extra } });
 }

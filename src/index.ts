@@ -3,7 +3,7 @@
 import { guest, person } from "./access";
 import { handleApi, parseSettings } from "./api";
 import { readConfig, type Config, type Env, type Language } from "./config";
-import { bytes, contentTypeFor, copyResponse, fail, HttpError, readCapped, readStreamText, redirect, stream, text } from "./http";
+import { bytes, contentTypeFor, copyResponse, fail, HttpError, notModified, readCapped, readStreamText, redirect, stream, text } from "./http";
 import { serveShareSettings } from "./share-settings";
 import { POSITIVE, SLUG, newToken, randomHex, sha256Hex } from "./ids";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
@@ -11,7 +11,7 @@ import { SHARE_SANDBOX, HOME_SHARES, homePage, metricsPage, notFoundPage, tokens
 import { CLEANUP_BATCH, Store, type ShareReader } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "./ticket";
 import { handleUiApi } from "./ui-api";
-import { UI_CSS, UI_CSS_PATH, UI_JS, UI_JS_PATH } from "./ui/generated-assets";
+import { UI_ASSETS } from "./ui/generated-assets";
 import { decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
 
 async function html(status: number, page: PageResult | Promise<PageResult>): Promise<Response> {
@@ -144,12 +144,20 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   const store = new Store(env.DB, env.BODIES);
   const lost = () => notFound(cfg.language, { home: isAuthor ? "author" : "viewer" });
 
-  if (isAuthor && req.method === "GET" && (path === UI_JS_PATH || path === UI_CSS_PATH)) {
-    const isJs = path === UI_JS_PATH;
-    return text(200, isJs ? UI_JS : UI_CSS, isJs ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8", {
-      "cache-control": "private, max-age=31536000, immutable",
-      "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
-    });
+  if (isAuthor && (req.method === "GET" || req.method === "HEAD")) {
+    const asset = Object.hasOwn(UI_ASSETS, path) ? UI_ASSETS[path] : undefined;
+    if (asset) {
+      const headers = {
+        "cache-control": "private, max-age=31536000, immutable",
+        "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+        etag: asset.etag,
+      };
+      const inm = req.headers.get("if-none-match");
+      if (inm && matchesIfNoneMatch(inm, asset.etag)) {
+        return notModified(headers);
+      }
+      return text(200, req.method === "HEAD" ? "" : asset.body, asset.contentType, headers);
+    }
   }
 
   if (path.startsWith("/ui/api/")) {
@@ -531,4 +539,27 @@ async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: stri
     return redirect(`/s/${t.slug}`);
   }
   return (await serveSiteFile(env, cfg, t.slug, t.n, rest, false, reader)) ?? notFound(cfg.language);
+}
+
+/** RFC 9110 §13.1.2 If-None-Match: match unquoted `*` or quote-aware `etag` / `W/etag` list members. */
+function matchesIfNoneMatch(header: string, etag: string): boolean {
+  const trimmed = header.trim();
+  if (trimmed === "*") return true;
+  let i = 0;
+  while (i < trimmed.length) {
+    while (i < trimmed.length && (trimmed[i] === " " || trimmed[i] === "\t" || trimmed[i] === ",")) i++;
+    if (i >= trimmed.length) break;
+    if (trimmed.startsWith("W/", i)) i += 2;
+    if (trimmed[i] !== '"') return false;
+    const start = i;
+    i++;
+    while (i < trimmed.length && trimmed[i] !== '"') i++;
+    if (i >= trimmed.length) return false;
+    const candidate = trimmed.slice(start, i + 1);
+    i++;
+    if (candidate === etag) return true;
+    while (i < trimmed.length && (trimmed[i] === " " || trimmed[i] === "\t")) i++;
+    if (i < trimmed.length && trimmed[i] !== ",") return false;
+  }
+  return false;
 }

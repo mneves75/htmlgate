@@ -12,15 +12,12 @@ export interface UiShare {
   slug: string;
   title: string;
   visibility: ShareVisibility;
-  public: boolean;
   tags: Record<string, string>;
-  latest_version: number;
-  created_at: number;
+  latest_version?: number;
   updated_at: number;
-  expires_at?: number | null;
   changed_by_name?: string | null;
   views_recent: number;
-  views_total: number;
+  views_total?: number;
 }
 
 export interface UiSharesResponse {
@@ -71,33 +68,21 @@ export type BootPayload =
   | {
       kind: "home";
       lang: UiLanguage;
-      origin: string;
-      version: string;
-      releaseDate: string;
       initial: UiSharesResponse;
     }
   | {
       kind: "metrics";
       lang: UiLanguage;
-      origin: string;
-      version: string;
-      releaseDate: string;
       initial: UiSharesResponse;
     }
   | {
       kind: "tokens";
       lang: UiLanguage;
-      origin: string;
-      version: string;
-      releaseDate: string;
       initial: UiTokensResponse;
     }
   | {
       kind: "settings";
       lang: UiLanguage;
-      origin: string;
-      version: string;
-      releaseDate: string;
       initial: UiShareSettingsData;
       note?: "saved" | "invalid" | "large" | "stale" | "conflict";
     };

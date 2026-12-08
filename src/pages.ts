@@ -2,7 +2,7 @@ import type { Language } from "./config";
 import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
 import type { TagFacet } from "./store";
-import { UI_CSS_PATH, UI_JS_PATH } from "./ui/generated-assets.ts";
+import { UI_CSS_PATH, UI_JS_PATH, UI_SETTINGS_CSS_PATH, UI_SETTINGS_JS_PATH } from "./ui/generated-assets.ts";
 import { RELEASE_DATE, VERSION } from "./version.ts";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
@@ -79,6 +79,7 @@ const en = {
   viewerLead: "Open a Share with the link its Author sent you. This Instance keeps no list of Shares, so there is nothing to browse here.",
   cardLead: "Published with htmlgate, in its author's own Cloudflare account.",
   cardImageAlt: "The htmlgate mark and the address htmlgate.com.",
+  showingRange: (start: number, end: number, total: number) => `Showing ${start}–${end} of ${total}`,
   metrics: "Metrics",
   metricsTitle: "Metrics",
   metricsLead: "How often each of this Instance's Shares was opened. The count happens on the server, from the request the browser already sends: no cookie, no script, and no visitor, address or identifier, so it says how often, never by whom.",
@@ -193,6 +194,7 @@ const ptBR: typeof en = {
   viewerLead: "Abra um Share pelo link que o autor mandou. Esta Instância não mostra uma lista de Shares, então não há nada para navegar aqui.",
   cardLead: "Publicado com o htmlgate, na conta Cloudflare do próprio autor.",
   cardImageAlt: "A marca htmlgate e o endereço htmlgate.com.",
+  showingRange: (start: number, end: number, total: number) => `Mostrando ${start}–${end} de ${total}`,
   metrics: "Métricas",
   metricsTitle: "Métricas",
   metricsLead: "Quantas vezes cada Share desta Instância foi aberto. A contagem é no servidor, a partir do pedido que o navegador já manda: sem cookie, sem script e sem visitante, endereço ou identificador, então ela diz quantas vezes, nunca por quem.",
@@ -345,7 +347,8 @@ const BUTTON_CSS = `
 .button:hover, button:hover { background: var(--signal-hover); }
 .button svg { width: 1.05rem; height: 1.05rem; flex: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .button, button { transition: background-color .15s ease, translate .1s ease; }
+  .button, button { transition: translate .1s ease; }
+  .button:not(.quiet, .danger) { transition: background-color .15s ease, translate .1s ease; }
   .button:active, button:active { translate: 0 1px; }
 }
 @media (forced-colors: active) { .button, button { border: 1px solid CanvasText; } }
@@ -391,7 +394,7 @@ input[type=text]::placeholder { color: var(--muted); opacity: 1; }
 
 /* State: Gated is quiet with an arch, Public is a filled orange sign with a ring. */
 const STATE_CSS = `
-.state { display: inline-flex; align-items: center; gap: .45rem; padding: .12rem .5rem; border: 1px solid currentColor; border-radius: 3px; font-size: .75rem; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; line-height: 1.45; white-space: nowrap; }
+.state { display: inline-flex; align-items: center; gap: .45rem; padding: .12rem .5rem; border: 1px solid currentColor; border-radius: 3px; font-size: .75rem; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; line-height: 1.45; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .state::before { content: ""; flex: none; width: .5rem; height: .6rem; border: 1.5px solid currentColor; border-bottom: 0; border-radius: .3rem .3rem 0 0; }
 .state-public { background: var(--public); border-color: var(--public); color: var(--signal-ink); }
 .state-public::before { height: .5rem; border-bottom: 1.5px solid currentColor; border-radius: 50%; }
@@ -517,7 +520,7 @@ const TOKENS_CSS = `
 .token.revoked { color: var(--muted); }
 .t-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; unicode-bidi: isolate; }
 .t-name .id { display: block; font-family: var(--mono); font-size: .75rem; font-weight: 400; color: var(--muted); }
-.t-created, .t-used, .t-state { font-size: .9375rem; }
+.t-created, .t-used, .t-state { font-size: .9375rem; font-variant-numeric: tabular-nums; }
 .t-action { justify-self: end; }
 .t-state time { display: block; }
 .on { display: inline-flex; align-items: center; gap: .4rem; font-weight: 650; }
@@ -654,9 +657,11 @@ function cardMeta(c: SocialCard): string {
 <meta name="twitter:image:alt" content="${e(c.imageAlt)}">`;
 }
 
-async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; sandbox?: boolean; card?: SocialCard; app?: boolean } = {}): Promise<PageResult> {
+async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; sandbox?: boolean; card?: SocialCard; app?: boolean | "boards" | "settings" } = {}): Promise<PageResult> {
   const css = opts.css ?? NOT_FOUND_CSS;
   const styleHash = () => hashOf(css);
+  const uiCssPath = opts.app === "settings" ? UI_SETTINGS_CSS_PATH : UI_CSS_PATH;
+  const uiJsPath = opts.app === "settings" ? UI_SETTINGS_JS_PATH : UI_JS_PATH;
   const html = `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -665,11 +670,11 @@ async function layout(lang: Language, title: string, body: string, opts: { css?:
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">${opts.app ? '\n<meta property="csp-nonce">' : ""}
 <title>${escapeHtml(title)}</title>${opts.card ? "\n" + cardMeta(opts.card) : ""}
-<style>${css}</style>${opts.app ? `\n<link rel="stylesheet" href="${UI_CSS_PATH}">` : ""}
+<style>${css}</style>${opts.app ? `\n<link rel="stylesheet" href="${uiCssPath}">` : ""}
 </head>
 <body${opts.bodyClass ? ` class="${opts.bodyClass}"` : ""}>
 ${body}${opts.bodyClass === "viewer" || opts.sandbox ? "" : `
-<footer class="foot">${VER_HTML}</footer>`}${opts.app ? `\n<script type="module" src="${UI_JS_PATH}"></script>` : ""}
+<footer class="foot">${VER_HTML}</footer>`}${opts.app ? `\n<script type="module" src="${uiJsPath}"></script>` : ""}
 </body>
 </html>`;
   const csp = [
@@ -761,25 +766,19 @@ export function metricsPage(
   const useApp = Boolean(meta?.interactive) && v.isAuthor && shares.length > 0;
   const total = meta?.total ?? shares.length;
   const publicTotal = meta?.publicTotal ?? shares.filter((d) => d.public === 1).length;
+  const ssrStatus = t.showingRange(1, Math.min(shares.length, HOME_SHARES, total), total);
+  const ssrTagCls = (meta?.allTags?.length ?? 0) > 0 ? " has-tags" : "";
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
         kind: "metrics",
         lang: v.lang,
-        origin: v.origin,
-        version: VERSION,
-        releaseDate: RELEASE_DATE,
         initial: {
           shares: shares.slice(0, HOME_SHARES).map((d) => ({
             slug: d.slug,
             title: d.title,
             visibility: shareVisibility(d),
-            public: d.public === 1,
             tags: d.tags ?? {},
-            latest_version: d.latest_version,
-            created_at: d.created_at ?? d.updated_at,
             updated_at: d.updated_at,
-            ...(d.expires_at != null ? { expires_at: d.expires_at } : {}),
-            ...(d.changed_by_name !== null ? { changed_by_name: d.changed_by_name } : {}),
             views_recent: views.get(d.slug)?.recent ?? 0,
             views_total: views.get(d.slug)?.total ?? 0,
           })),
@@ -803,13 +802,13 @@ ${header(v, "metrics")}
 <p class="lead">${t.metricsLead}</p>
 </div>
 ${rows
-    ? `<div id="htmlgate-metrics-root">
-<div class="metrics">
+    ? `<div id="htmlgate-metrics-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar${ssrTagCls}" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${ssrStatus}</span></div>` : ""}
+<div class="metrics${useApp ? " hg-ssr-metrics" : ""}">
 <div class="metrics-head" aria-hidden="true"><span>${t.metricsShare}</span><span class="m-views">${t.metricsViews}</span><span class="m-total">${t.metricsTotal}</span><span></span></div>
 <ol class="rows">
 ${rows}
 </ol>
-</div>
+</div>${useApp ? `\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>\n</div>` : ""}
 </div>`
     : `<section class="panel quiet"><div class="empty">
 <h2>${t.metricsEmpty}</h2>
@@ -835,7 +834,7 @@ const SETTINGS = {
   },
 } as const;
 
-const SETTINGS_CSS = minifyCss(`${HOME_AUTHOR_CSS}
+const SETTINGS_CSS = minifyCss(`${BASE_CSS}${CHROME_CSS}${BUTTON_CSS}${DANGER_BUTTON_CSS}${PANEL_CSS}${FORM_CSS}${STATE_CSS}${TIME_CSS}
 .settings { max-width: 48rem; display: grid; gap: 1.25rem; }
 .settings-head { display: grid; gap: .45rem; }
 .settings-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; color: var(--muted); font-size: .9375rem; }
@@ -867,9 +866,6 @@ export function shareSettingsPage(
   const boot = {
     kind: "settings" as const,
     lang: v.lang,
-    origin: v.origin,
-    version: VERSION,
-    releaseDate: RELEASE_DATE,
     initial: {
       slug,
       title: shareTitle,
@@ -911,7 +907,7 @@ ${escapeHtml(JSON.stringify(settings.tags, null, 2))}</textarea>
 </section>
 <script id="htmlgate-boot" type="application/json">${safeJsonScript(boot)}</script>
 </div>
-</main>`, { css: SETTINGS_CSS, app: true });
+</main>`, { css: SETTINGS_CSS, app: "settings" });
 }
 
 export function homePage(v: Visitor, list: HomeList | null, note?: HomeNote, views?: Map<string, ShareViews>, interactive = false): Promise<PageResult> {
@@ -934,38 +930,33 @@ ${header(v, "home")}
 <span class="c-when"><span class="lbl">${t.updated} </span>${boardTime(d.updated_at)}</span>
 <span class="c-by">${d.changed_by_name === null ? "" : `<span class="lbl">${t.by} </span>${escapeHtml(d.changed_by_name)}`}</span>
 </li>`).join("\n");
+  const useApp = interactive && v.isAuthor && list.shares.length > 0;
+  const ssrHomeStatus = t.showingRange(1, Math.min(list.shares.length, HOME_SHARES, list.total), list.total);
+  const ssrHomeTagCls = (list.allTags?.length ?? 0) > 0 ? " has-tags" : "";
   const board = rows
-    ? `<div id="htmlgate-shares-root">
-<div class="board">
+    ? `<div id="htmlgate-shares-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar${ssrHomeTagCls}" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${ssrHomeStatus}</span></div>` : ""}
+<div class="board${useApp ? " hg-ssr-board" : ""}">
 <div class="board-head" aria-hidden="true"><span>${t.status}</span><span>${t.share}</span><span>${t.version}</span><span>${t.metricsViews}</span><span>${t.updated}</span><span>${t.by}</span></div>
 <ol class="rows" aria-label="${t.boardLabel}">
 ${rows}
 </ol>
-</div>${list.total > list.shares.length ? `\n<p class="hint">${t.truncated(list.shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : ""}
+</div>${list.total > list.shares.length ? `\n<p class="hint">${t.truncated(list.shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : ""}${useApp ? `\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>\n</div>` : ""}
 </div>`
     : "";
-  const useApp = interactive && v.isAuthor && list.shares.length > 0;
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
         kind: "home",
         lang: v.lang,
-        origin: v.origin,
-        version: VERSION,
-        releaseDate: RELEASE_DATE,
         initial: {
           shares: list.shares.map((d) => ({
             slug: d.slug,
             title: d.title,
             visibility: shareVisibility(d),
-            public: d.public === 1,
             tags: d.tags ?? {},
             latest_version: d.latest_version,
-            created_at: d.created_at ?? d.updated_at,
             updated_at: d.updated_at,
-            ...(d.expires_at != null ? { expires_at: d.expires_at } : {}),
             ...(d.changed_by_name !== null ? { changed_by_name: d.changed_by_name } : {}),
             views_recent: views?.get(d.slug)?.recent ?? 0,
-            views_total: views?.get(d.slug)?.total ?? 0,
           })),
           total: list.total,
           publicTotal: list.publicTotal,
@@ -1053,9 +1044,6 @@ export function tokensPage(
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
         kind: "tokens",
         lang: v.lang,
-        origin: v.origin,
-        version: VERSION,
-        releaseDate: RELEASE_DATE,
         initial: {
           tokens: tokens.slice(0, HOME_SHARES).map((k) => ({
             id: k.id,
@@ -1121,11 +1109,11 @@ ${created ? `<div class="pass reveal" role="status">
 <section class="list" aria-labelledby="yours">
 <h2 id="yours">${t.yours}</h2>
 ${items
-    ? `<div id="htmlgate-tokens-root">
+    ? `<div id="htmlgate-tokens-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${t.showingRange(1, Math.min(tokens.length, HOME_SHARES), tokens.length)}</span></div>` : ""}
 <div class="list-head" aria-hidden="true"><span>${t.name}</span><span>${t.createdLabel}</span><span>${t.lastUsed}</span><span>${t.state}</span><span></span></div>
 <ul class="tokens">
 ${items}
-</ul>
+</ul>${useApp ? `\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>\n</div>` : ""}
 </div>`
     : `<p class="empty">${t.noTokens}</p>`}
 </section>${bootScript}

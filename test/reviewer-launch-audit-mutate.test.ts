@@ -54,8 +54,11 @@ async function run(signal: NodeJS.Signals, target: "parent" | "group") {
   child.stderr.on("data", (d) => (out += d));
   const exited = new Promise<{ code: number | null; signal: string | null }>((r) => child.on("exit", (code, sig) => r({ code, signal: sig })));
   // Wait until the first violation is planted (the fake vitest logged its start), then interrupt.
-  for (let n = 0; n < 100 && !existsSync(join(dir, "runs.log")); n++) await new Promise((r) => setTimeout(r, 50));
-  expect(readFileSync(join(dir, "runs.log"), "utf8")).toContain("planted=true");
+  const runsLog = join(dir, "runs.log");
+  for (let n = 0; n < 400 && (!existsSync(runsLog) || !readFileSync(runsLog, "utf8").includes("\n")); n++) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  expect(readFileSync(runsLog, "utf8")).toContain("planted=true");
   const started = Date.now();
   process.kill(target === "group" ? -child.pid! : child.pid!, signal);
   const result = await exited;

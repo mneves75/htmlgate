@@ -248,23 +248,64 @@ function listBuckets() {
   throw new Error("cf kept returning R2 buckets past page 1000.");
 }
 
-export function checkOwnership(inst, db, workers, apps, { requireAppAudience = false, guestAudience } = {}) {
-  const named = (items, name, what) => {
-    if (items.some((item) => !item || typeof item.name !== "string" || !item.name || typeof item.id !== "string" || !item.id)
-      || new Set(items.map((item) => item.id)).size !== items.length) throw new Error(`Malformed or ambiguous ${what} list; cannot establish Instance ownership.`);
-    const matches = items.filter((item) => item.name === name);
-    if (matches.length > 1) throw new Error(`Ambiguous ${what} ownership for ${inst.name}.`);
-    return matches[0];
-  };
-  const worker = named(workers, inst.name, "Worker");
-  const app = named(apps, `htmlgate: ${inst.name}`, "Access application");
-  const validDestinations = apps.every((a) => !Object.hasOwn(a, "destinations") || (Array.isArray(a.destinations) && a.destinations.every((d) => {
+function namedOwnedResource(items, name, what, instName) {
+  if (items.some((item) => !item || typeof item.name !== "string" || !item.name || typeof item.id !== "string" || !item.id)
+    || new Set(items.map((item) => item.id)).size !== items.length) {
+    throw new Error(`Malformed or ambiguous ${what} list; cannot establish Instance ownership.`);
+  }
+  const matches = items.filter((item) => item.name === name);
+  if (matches.length > 1) throw new Error(`Ambiguous ${what} ownership for ${instName}.`);
+  return matches[0];
+}
+
+function areValidDestinations(apps) {
+  return apps.every((a) => !Object.hasOwn(a, "destinations") || (Array.isArray(a.destinations) && a.destinations.every((d) => {
     if (!d || typeof d !== "object" || Array.isArray(d)) return false;
     if (d.type === "worker" || d.type === "preview_worker") return typeof d.worker_id === "string" && d.worker_id.trim().length > 0;
     if (Object.hasOwn(d, "worker_id")) return false;
     if (d.type === undefined || d.type === "public") return d.uri === undefined || typeof d.uri === "string";
     return ["private", "via_mcp_server_portal", "all_workers", "all_preview_workers"].includes(d.type);
   })));
+}
+
+function checkVersionBindings(inst, db, app, version, requireAppAudience, guestAudience) {
+  const detail = JSON.parse(sh(WRANGLER, ["versions", "view", version.version_id, "--name", inst.name, "--json"]));
+  const bindings = detail?.resources?.bindings;
+  if (!Array.isArray(bindings) || bindings.some((b) => !b || typeof b.name !== "string" || typeof b.type !== "string")) {
+    throw new Error("Missing or malformed active Worker bindings.");
+  }
+  const one = (name) => {
+    const matches = bindings.filter((b) => b.name === name);
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const database = one("DB");
+  const bodies = one("BODIES");
+  if (database?.type !== "d1" || database.id !== db.uuid || bodies?.type !== "r2_bucket" || bodies.bucket_name !== bodiesBucket(inst) || !isDefaultBucketJurisdiction(bodies.jurisdiction)) {
+    throw new Error("Active Worker bindings do not belong to this Instance.");
+  }
+  if (!app) {
+    const marker = one("HTMLGATE_INSTANCE");
+    if (marker?.type !== "plain_text" || marker.text !== inst.name
+      || bindings.some((b) => ["ACCESS_TEAM_URL", "ACCESS_AUD", "ACCESS_GUEST_AUD", "AUTHOR_EMAIL", "ALLOWLIST"].includes(b.name))) {
+      throw new Error("Worker is not a marked closed htmlgate bootstrap; cannot establish Instance ownership.");
+    }
+  }
+  if (requireAppAudience) {
+    const guest = bindings.filter((b) => b.name === "ACCESS_GUEST_AUD");
+    if (guestAudience ? guest.length !== 1 || guest[0].type !== "plain_text" || guest[0].text !== guestAudience : guest.length !== 0) {
+      throw new Error("Active Worker guest audience does not match its Access application.");
+    }
+    const audience = one("ACCESS_AUD");
+    if (audience?.type !== "plain_text" || audience.text !== app.aud) {
+      throw new Error("Active Worker audience does not match its Access application.");
+    }
+  }
+}
+
+export function checkOwnership(inst, db, workers, apps, { requireAppAudience = false, guestAudience } = {}) {
+  const worker = namedOwnedResource(workers, inst.name, "Worker", inst.name);
+  const app = namedOwnedResource(apps, `htmlgate: ${inst.name}`, "Access application", inst.name);
+  const validDestinations = areValidDestinations(apps);
   if (!validDestinations) throw new Error("Malformed Access destinations; cannot establish Instance ownership.");
   if (!worker) {
     if (app) throw new Error("An Access application exists without its Worker; cannot establish Instance ownership.");
@@ -277,7 +318,9 @@ export function checkOwnership(inst, db, workers, apps, { requireAppAudience = f
   if (app) {
     if (app.type !== "self_hosted" || !Array.isArray(app.destinations) || app.destinations.length !== 1
       || app.destinations[0]?.type !== "worker" || app.destinations[0].worker_id !== worker.id
-      || attached.length !== 1 || attached[0].id !== app.id) throw new Error("Access application does not uniquely belong to this Instance's Worker.");
+      || attached.length !== 1 || attached[0].id !== app.id) {
+      throw new Error("Access application does not uniquely belong to this Instance's Worker.");
+    }
   } else if (attached.length) throw new Error("Another Access application owns this Worker.");
 
   const active = cf("workers", "deployments", "list", "--worker", inst.name, "--page", "1", "--per-page", "1");
@@ -285,31 +328,11 @@ export function checkOwnership(inst, db, workers, apps, { requireAppAudience = f
   if (!Array.isArray(active?.deployments) || active.deployments.length !== 1 || !Array.isArray(versions) || !versions.length
     || versions.some((v) => !v || typeof v.version_id !== "string" || !v.version_id || typeof v.percentage !== "number" || !Number.isFinite(v.percentage) || v.percentage < 0 || v.percentage > 100)
     || new Set(versions.map((v) => v.version_id)).size !== versions.length
-    || Math.abs(versions.reduce((total, v) => total + v.percentage, 0) - 100) > 0.000001) throw new Error("Missing or malformed active deployment; cannot establish Instance ownership.");
+    || Math.abs(versions.reduce((total, v) => total + v.percentage, 0) - 100) > 0.000001) {
+    throw new Error("Missing or malformed active deployment; cannot establish Instance ownership.");
+  }
   for (const version of versions.filter((v) => v.percentage > 0)) {
-    const detail = JSON.parse(sh(WRANGLER, ["versions", "view", version.version_id, "--name", inst.name, "--json"]));
-    const bindings = detail?.resources?.bindings;
-    if (!Array.isArray(bindings) || bindings.some((b) => !b || typeof b.name !== "string" || typeof b.type !== "string")) throw new Error("Missing or malformed active Worker bindings.");
-    const one = (name) => {
-      const matches = bindings.filter((b) => b.name === name);
-      return matches.length === 1 ? matches[0] : undefined;
-    };
-    const database = one("DB");
-    const bodies = one("BODIES");
-    if (database?.type !== "d1" || database.id !== db.uuid || bodies?.type !== "r2_bucket" || bodies.bucket_name !== bodiesBucket(inst) || !isDefaultBucketJurisdiction(bodies.jurisdiction)) throw new Error("Active Worker bindings do not belong to this Instance.");
-    if (!app) {
-      const marker = one("HTMLGATE_INSTANCE");
-      if (marker?.type !== "plain_text" || marker.text !== inst.name
-        || bindings.some((b) => ["ACCESS_TEAM_URL", "ACCESS_AUD", "ACCESS_GUEST_AUD", "AUTHOR_EMAIL", "ALLOWLIST"].includes(b.name))) throw new Error("Worker is not a marked closed htmlgate bootstrap; cannot establish Instance ownership.");
-    }
-    if (requireAppAudience) {
-      const guest = bindings.filter((b) => b.name === "ACCESS_GUEST_AUD");
-      if (guestAudience ? guest.length !== 1 || guest[0].type !== "plain_text" || guest[0].text !== guestAudience : guest.length !== 0) {
-        throw new Error("Active Worker guest audience does not match its Access application.");
-      }
-      const audience = one("ACCESS_AUD");
-      if (audience?.type !== "plain_text" || audience.text !== app.aud) throw new Error("Active Worker audience does not match its Access application.");
-    }
+    checkVersionBindings(inst, db, app, version, requireAppAudience, guestAudience);
   }
   return { worker, app };
 }
@@ -650,16 +673,7 @@ export function verifyAccessApp(app, inst, workerId) {
   }
 }
 
-async function main() {
-  const { config: configArg, rotateTicketKey } = parseSetupArgs(process.argv.slice(2));
-  const inst = readInstance(resolve(ROOT, configArg));
-  const step = (s) => console.log(`- ${s}`);
-
-  step("checking that the source is committed");
-  checkCleanTree();
-  step("checking the Cloudflare logins");
-  const accountId = checkSameAccount(wranglerWho(), cf("auth", "whoami"), process.env);
-
+function resolveZeroTrustOrg() {
   const orgs = cf("zero-trust", "organization", "get");
   const org = Array.isArray(orgs) ? orgs[0] : orgs;
   const authDomain = typeof org?.auth_domain === "string" ? org.auth_domain.trim().toLowerCase() : "";
@@ -667,56 +681,37 @@ async function main() {
   if (!AUTH_DOMAIN_HOST.test(authDomain) || authDomain.length > 253) {
     throw new Error(`Zero Trust organization auth_domain "${authDomain}" is not a valid hostname.`);
   }
-  const teamUrl = `https://${authDomain}`;
+  return { org, teamUrl: `https://${authDomain}` };
+}
 
-  if (inst.domain) {
-    step(`checking that ${inst.domain} is free or already this Instance's`);
-    checkDomain(inst, cf);
+function prepareGuestAccess(inst, org, owned, existingGuest) {
+  if (!inst.guestAccess) return {};
+  if (!owned.app || !owned.worker) {
+    throw new Error("Set up management Access and select its identity providers before enabling Guest Access.");
   }
-
-  step("finding or creating the database");
-  const dbName = databaseName(inst);
-  let db = findDatabase(inst);
-  const freshDb = !db;
-  step("checking existing Instance ownership before any remote write");
-  const applications = listApplications();
-  const owned = checkOwnership(inst, db, listWorkers(cf), applications);
-  const existingGuest = findGuestApp(inst, applications);
-  if (existingGuest && (!owned.worker || !owned.app)) {
-    throw new Error("Guest Access exists without an owned Worker and management application.");
+  const management = cf("zero-trust", "access", "applications", "get", owned.app.id);
+  if (management?.id !== owned.app.id || management.aud !== owned.app.aud) {
+    throw new Error("Cloudflare returned an unexpected management Access application.");
   }
-
-  let management;
-  let guest;
-  let guestBody;
-  if (inst.guestAccess) {
-    if (!owned.app || !owned.worker) {
-      throw new Error("Set up management Access and select its identity providers before enabling Guest Access.");
-    }
-    management = cf("zero-trust", "access", "applications", "get", owned.app.id);
-    if (management?.id !== owned.app.id || management.aud !== owned.app.aud) {
-      throw new Error("Cloudflare returned an unexpected management Access application.");
-    }
-    verifyAccessApp(management, inst, owned.worker.id);
-    const expected = guestAccessApp(inst, management);
-    if (expected.mfa_config?.allowed_authenticators.some((method) => !org.mfa_config?.allowed_authenticators?.includes(method))) {
-      throw new Error("Guest Access requires the management MFA authenticators to be enabled in the organization.");
-    }
-    guestBody = JSON.stringify(expected);
-    if (existingGuest) {
-      guest = cf("zero-trust", "access", "applications", "get", existingGuest.id);
-      if (guest?.id !== existingGuest.id || guest.aud !== existingGuest.aud) {
-        throw new Error("Cloudflare returned an unexpected Guest Access application.");
-      }
-      verifyGuestApp(guest, inst, management);
-    }
+  verifyAccessApp(management, inst, owned.worker.id);
+  const expected = guestAccessApp(inst, management);
+  if (expected.mfa_config?.allowed_authenticators.some((method) => !org.mfa_config?.allowed_authenticators?.includes(method))) {
+    throw new Error("Guest Access requires the management MFA authenticators to be enabled in the organization.");
   }
+  const guestBody = JSON.stringify(expected);
+  if (!existingGuest) return { management, guestBody };
+  const guest = cf("zero-trust", "access", "applications", "get", existingGuest.id);
+  if (guest?.id !== existingGuest.id || guest.aud !== existingGuest.aud) {
+    throw new Error("Cloudflare returned an unexpected Guest Access application.");
+  }
+  verifyGuestApp(guest, inst, management);
+  return { management, guest, guestBody };
+}
 
-  step("finding or creating the R2 bucket");
+function ensureStorage(inst, accountId, db, freshDb, dbName, owned) {
   const bucket = bodiesBucket(inst);
   try {
-    const buckets = listBuckets();
-    const existingBucket = buckets.find((b) => b.name === bucket);
+    const existingBucket = listBuckets().find((b) => b.name === bucket);
     if (existingBucket) checkBucketPrivacy(bucket);
     if (owned.worker && !existingBucket) throw new Error("The Instance's active Worker has no R2 bucket; check its storage before setup.");
 
@@ -725,55 +720,39 @@ async function main() {
     const receiptFile = join(instanceDir, `${inst.name}.bootstrap.json`);
     const receipt = readBootstrapReceipt(receiptFile);
     if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt");
-    if (!owned.worker) {
-      const adoption = inst.bootstrapStorage;
-      if (adoption !== undefined) checkStorageProof(adoption, accountId, db, existingBucket, "adoption");
-      const proof = { accountId, databaseId: adoption?.databaseId ?? receipt?.databaseId, bucket: adoption?.bucket ?? receipt?.bucket };
-      if ((db && !proof.databaseId) || (existingBucket && !proof.bucket)) {
-        throw new Error("Cannot establish bootstrap storage ownership from a name alone. Pick another Instance name or verify and pin the existing resources in bootstrapStorage.");
-      }
-      if (adoption !== undefined) writeBootstrapReceipt(receiptFile, proof);
-      if (freshDb) {
-        db = createStorageResource(dbName, "d1", "create");
-        if (!isDatabaseId(db.uuid)) throw new Error("Cloudflare did not return the created database ID. Verify it and pin it in bootstrapStorage before retrying.");
-        proof.databaseId = db.uuid;
-        writeBootstrapReceipt(receiptFile, proof);
-      }
-      if (!existingBucket) {
-        const created = bucketIdentity(createStorageResource(bucket, "r2", "buckets", "create"));
-        if (!validBucketIdentity(created)) throw new Error("Cloudflare did not return the created R2 bucket identity. Verify it and pin it in bootstrapStorage before retrying.");
-        proof.bucket = created;
-        writeBootstrapReceipt(receiptFile, proof);
-        checkBucketPrivacy(bucket);
-      }
+    if (owned.worker) return db;
+
+    const adoption = inst.bootstrapStorage;
+    if (adoption !== undefined) checkStorageProof(adoption, accountId, db, existingBucket, "adoption");
+    const proof = { accountId, databaseId: adoption?.databaseId ?? receipt?.databaseId, bucket: adoption?.bucket ?? receipt?.bucket };
+    if ((db && !proof.databaseId) || (existingBucket && !proof.bucket)) {
+      throw new Error("Cannot establish bootstrap storage ownership from a name alone. Pick another Instance name or verify and pin the existing resources in bootstrapStorage.");
     }
+    if (adoption !== undefined) writeBootstrapReceipt(receiptFile, proof);
+    if (freshDb) {
+      db = createStorageResource(dbName, "d1", "create");
+      if (!isDatabaseId(db.uuid)) throw new Error("Cloudflare did not return the created database ID. Verify it and pin it in bootstrapStorage before retrying.");
+      proof.databaseId = db.uuid;
+      writeBootstrapReceipt(receiptFile, proof);
+    }
+    if (!existingBucket) {
+      const created = bucketIdentity(createStorageResource(bucket, "r2", "buckets", "create"));
+      if (!validBucketIdentity(created)) throw new Error("Cloudflare did not return the created R2 bucket identity. Verify it and pin it in bootstrapStorage before retrying.");
+      proof.bucket = created;
+      writeBootstrapReceipt(receiptFile, proof);
+      checkBucketPrivacy(bucket);
+    }
+    return db;
   } catch (e) {
     if (!r2NotEnabled(e.message)) throw e;
     throw new Error("R2 is not enabled on this account. In the Cloudflare dashboard open Storage & databases, R2, Overview, and "
       + "complete the checkout to add the R2 subscription (it includes a free monthly allowance), then run setup again.");
   }
+}
 
-  step("applying migrations");
-  const config = generatedConfig(inst);
-  const existingAudience = owned.app?.aud;
-  writeConfig(inst, db, { open: Boolean(existingAudience), vars: existingAudience ? instanceVars(inst, teamUrl, existingAudience, existingGuest?.aud) : {}, accountId });
-  sh(WRANGLER, ["d1", "migrations", "apply", dbName, "--remote", "-c", config]);
-
-  const findWorker = () => listWorkers(cf).find((w) => w.name === inst.name);
-  const existing = owned.app;
-  let worker = owned.worker;
-  if (!existing || !worker) {
-    step("first deploy, with workers.dev off");
-    sh(WRANGLER, ["deploy", "-c", config]);
-    worker = findWorker();
-  }
-  if (!worker?.id) throw new Error(`Could not find the Worker ${inst.name} after deploying it.`);
-
-  step("checking the ticket key");
-  console.log(`  ${ensureTicketKey(config, rotateTicketKey)}`);
-
+function ensureAccessApplications(step, inst, org, worker, existing, existingGuest, management, guest, guestBody) {
   let app = management;
-  if (!management) {
+  if (!app) {
     step(existing ? "updating the Access application" : "creating the Access application");
     const body = JSON.stringify(accessApp(inst, worker.id, org.mfa_config?.allowed_authenticators ?? []));
     app = existing
@@ -798,17 +777,10 @@ async function main() {
     if (guest?.id !== result.id) throw new Error("Cloudflare returned an unexpected Guest Access application ID.");
     verifyGuestApp(guest, inst, app);
   }
+  return { app, guest };
+}
 
-  step(inst.domain ? `deploying with ${inst.domain} on and workers.dev off` : "deploying with workers.dev on");
-  writeConfig(inst, db, {
-    open: true,
-    vars: instanceVars(inst, teamUrl, app.aud, guest?.aud),
-    accountId,
-  });
-  const urls = deploymentUrls(inst, sh(WRANGLER, ["deploy", "-c", config]));
-
-  step("opening robots.txt to crawlers");
-  const host = new URL(urls[0]).host;
+function ensureRobotsBypass(inst, host) {
   const robotsName = `htmlgate: ${inst.name} robots`;
   const robotsWanted = `${host}/robots.txt`;
   const apps = listApplications();
@@ -828,6 +800,71 @@ async function main() {
   cf("zero-trust", "access", "applications", byName.length ? "update" : "create", ...(byName.length ? [byName[0].id] : []),
     "--body", JSON.stringify(robotsApp(inst, host)));
   console.log(`  ${robotsWanted} answers without a session`);
+}
+
+async function main() {
+  const { config: configArg, rotateTicketKey } = parseSetupArgs(process.argv.slice(2));
+  const inst = readInstance(resolve(ROOT, configArg));
+  const step = (s) => console.log(`- ${s}`);
+
+  step("checking that the source is committed");
+  checkCleanTree();
+  step("checking the Cloudflare logins");
+  const accountId = checkSameAccount(wranglerWho(), cf("auth", "whoami"), process.env);
+  const { org, teamUrl } = resolveZeroTrustOrg();
+
+  if (inst.domain) {
+    step(`checking that ${inst.domain} is free or already this Instance's`);
+    checkDomain(inst, cf);
+  }
+
+  step("finding or creating the database");
+  const dbName = databaseName(inst);
+  let db = findDatabase(inst);
+  const freshDb = !db;
+  step("checking existing Instance ownership before any remote write");
+  const applications = listApplications();
+  const owned = checkOwnership(inst, db, listWorkers(cf), applications);
+  const existingGuest = findGuestApp(inst, applications);
+  if (existingGuest && (!owned.worker || !owned.app)) {
+    throw new Error("Guest Access exists without an owned Worker and management application.");
+  }
+
+  const { management, guest: verifiedGuest, guestBody } = prepareGuestAccess(inst, org, owned, existingGuest);
+
+  step("finding or creating the R2 bucket");
+  db = ensureStorage(inst, accountId, db, freshDb, dbName, owned);
+
+  step("applying migrations");
+  const config = generatedConfig(inst);
+  const existingAudience = owned.app?.aud;
+  writeConfig(inst, db, { open: Boolean(existingAudience), vars: existingAudience ? instanceVars(inst, teamUrl, existingAudience, existingGuest?.aud) : {}, accountId });
+  sh(WRANGLER, ["d1", "migrations", "apply", dbName, "--remote", "-c", config]);
+
+  const existing = owned.app;
+  let worker = owned.worker;
+  if (!existing || !worker) {
+    step("first deploy, with workers.dev off");
+    sh(WRANGLER, ["deploy", "-c", config]);
+    worker = listWorkers(cf).find((w) => w.name === inst.name);
+  }
+  if (!worker?.id) throw new Error(`Could not find the Worker ${inst.name} after deploying it.`);
+
+  step("checking the ticket key");
+  console.log(`  ${ensureTicketKey(config, rotateTicketKey)}`);
+
+  const { app, guest } = ensureAccessApplications(step, inst, org, worker, existing, existingGuest, management, verifiedGuest, guestBody);
+
+  step(inst.domain ? `deploying with ${inst.domain} on and workers.dev off` : "deploying with workers.dev on");
+  writeConfig(inst, db, {
+    open: true,
+    vars: instanceVars(inst, teamUrl, app.aud, guest?.aud),
+    accountId,
+  });
+  const urls = deploymentUrls(inst, sh(WRANGLER, ["deploy", "-c", config]));
+
+  step("opening robots.txt to crawlers");
+  ensureRobotsBypass(inst, new URL(urls[0]).host);
 
   step("checking the gate");
   const results = [];

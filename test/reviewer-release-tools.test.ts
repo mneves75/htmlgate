@@ -176,7 +176,7 @@ async function execute(tool: "bench" | "smoke", scenario = "pass", url = "https:
   return { code, out, err, requests };
 }
 
-test.each(["https://instance.example", "http://localhost:8787", "http://127.0.0.1:8787", "http://[::1]:8787"])(
+test.concurrent.each(["https://instance.example", "http://localhost:8787", "http://127.0.0.1:8787", "http://[::1]:8787"])(
   "benchmark accepts %s and deletes its fixture", async (url) => {
     const result = await execute("bench", "pass", url);
     expect(result.code, result.err).toBe(0);
@@ -184,7 +184,7 @@ test.each(["https://instance.example", "http://localhost:8787", "http://127.0.0.
   },
 );
 
-test.each([
+test.concurrent.each([
   "http://remote.example", "http://127.0.0.1.remote.example", "ftp://instance.example", "https://user:password@instance.example",
   "https://instance.example/a-path", "https://instance.example/?query=1", "https://instance.example/#fragment",
 ])(
@@ -195,7 +195,7 @@ test.each([
   },
 );
 
-test.each(["incomplete-load", "missing-load", "nonfinite-load", "unordered-timing", "negative-start", "invalid-warmup-status"])(
+test.concurrent.each(["incomplete-load", "missing-load", "nonfinite-load", "unordered-timing", "negative-start", "invalid-warmup-status"])(
   "benchmark refuses %s navigation data before any speed verdict", async (scenario) => {
     const result = await execute("bench", scenario);
     expect(result.code).toBe(1);
@@ -205,13 +205,13 @@ test.each(["incomplete-load", "missing-load", "nonfinite-load", "unordered-timin
   },
 );
 
-test("benchmark warms each page up past a browser's slow first sandboxed loads", async () => {
+test.concurrent("benchmark warms each page up past a browser's slow first sandboxed loads", async () => {
   const result = await execute("bench", "cold-sandbox");
   expect(result.code, result.out + result.err).toBe(0);
   expect(result.out).toContain("Every page loads under 50 ms");
 });
 
-test("an invalid budget override falls back instead of passing without measuring", async () => {
+test.concurrent("an invalid budget override falls back instead of passing without measuring", async () => {
   // NaN made every `p95 >= NaN` false, so a typo silently disabled the page budget. CI's own fallback is 150 ms, so the
   // control clears CI in the child to pin which budget it measures against.
   for (const budget of ["abc", "0", "-5"]) {
@@ -222,21 +222,21 @@ test("an invalid budget override falls back instead of passing without measuring
   }
 });
 
-test("benchmark still fails a page that is slow on every load", async () => {
+test.concurrent("benchmark still fails a page that is slow on every load", async () => {
   const result = await execute("bench", "slow-page");
   expect(result.code).not.toBe(0);
   expect(result.out).toMatch(/raw \(public\).*OVER/);
   expect(result.out).not.toContain("Every page loads");
 });
 
-test.each(["visibility", "measurement"])("benchmark cleans its created fixture after failed %s", async (failure) => {
+test.concurrent.each(["visibility", "measurement"])("benchmark cleans its created fixture after failed %s", async (failure) => {
   const result = await execute("bench", failure);
   expect(result.code).not.toBe(0);
   expect(result.err).toContain(failure);
   expect(result.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/api/shares/ABCDEFGHIJK1"]);
 });
 
-test.each(["bench", "smoke"] as const)("%s cannot pass when own fixture cleanup fails", async (tool) => {
+test.concurrent.each(["bench", "smoke"] as const)("%s cannot pass when own fixture cleanup fails", async (tool) => {
   const result = await execute(tool, "delete");
   expect(result.code).toBe(1);
   expect(result.out + result.err).toMatch(/cleanup.*503/);
@@ -244,14 +244,14 @@ test.each(["bench", "smoke"] as const)("%s cannot pass when own fixture cleanup 
   expect(result.out).not.toMatch(/Every page loads|All \d+ live checks passed/);
 });
 
-test("smoke's positive control passes and cleans both fixtures", async () => {
+test.concurrent("smoke's positive control passes and cleans both fixtures", async () => {
   const result = await execute("smoke");
   expect(result.code, result.out + result.err).toBe(0);
   expect(result.requests.filter((r) => r.method === "DELETE").map((r) => r.path))
     .toEqual(["/api/shares/ABCDEFGHIJK1", "/api/shares/ABCDEFGHIJK2", "/api/shares/ABCDEFGHIJK3", "/api/shares/ABCDEFGHIJK4"]);
 });
 
-test.each(["gate-path", "gate-query", "gate-suffix", "gate-http", "gate-credentials", "gate-port", "gate-nested", "gate-malformed"])("smoke refuses the spoofed Access redirect %s", async (scenario) => {
+test.concurrent.each(["gate-path", "gate-query", "gate-suffix", "gate-http", "gate-credentials", "gate-port", "gate-nested", "gate-malformed"])("smoke refuses the spoofed Access redirect %s", async (scenario) => {
   const r = await execute("smoke", scenario);
   expect(r.code, r.out + r.err).toBe(1);
   expect(r.out).toContain("FAIL  a signed-out request to a gated route");
@@ -259,7 +259,7 @@ test.each(["gate-path", "gate-query", "gate-suffix", "gate-http", "gate-credenti
   expect(r.out).not.toMatch(/All \d+ live checks passed/);
 });
 
-test.each(["hang-fetch", "hang-body"])("smoke bounds %s and still completes cleanup", async (scenario) => {
+test.concurrent.each(["hang-fetch", "hang-body"])("smoke bounds %s and still completes cleanup", async (scenario) => {
   const start = Date.now();
   const r = await execute("smoke", scenario);
   expect(r.code, "the command must finish itself, before the fixture's process timeout").toBe(1);
@@ -268,7 +268,7 @@ test.each(["hang-fetch", "hang-body"])("smoke bounds %s and still completes clea
   expect(r.requests.filter(v => v.method === "DELETE")).toHaveLength(4);
 });
 
-test("smoke checks plain http and never sends its token there", async () => {
+test.concurrent("smoke checks plain http and never sends its token there", async () => {
   const result = await execute("smoke");
   expect(result.code, result.out + result.err).toBe(0);
   expect(result.out).toContain("PASS  plain http serves nothing");
@@ -276,7 +276,7 @@ test("smoke checks plain http and never sends its token there", async () => {
   expect(result.requests.filter((r) => r.authenticated).every((r) => r.scheme === "https:")).toBe(true);
 });
 
-test("smoke fails on an Instance that answers plain http", async () => {
+test.concurrent("smoke fails on an Instance that answers plain http", async () => {
   const result = await execute("smoke", "cleartext");
   expect(result.code).toBe(1);
   expect(result.out).toMatch(/FAIL  plain http serves nothing.*\/p\/AAAAAAAAAAAA over http answered 404/);
@@ -284,7 +284,7 @@ test("smoke fails on an Instance that answers plain http", async () => {
     .toEqual(["/api/shares/ABCDEFGHIJK1", "/api/shares/ABCDEFGHIJK2", "/api/shares/ABCDEFGHIJK3", "/api/shares/ABCDEFGHIJK4"]);
 });
 
-test("smoke still cleans its fixtures after visibility fails", async () => {
+test.concurrent("smoke still cleans its fixtures after visibility fails", async () => {
   const result = await execute("smoke", "visibility");
   expect(result.code).toBe(1);
   expect(result.out).toContain("visibility on failed");
@@ -292,7 +292,7 @@ test("smoke still cleans its fixtures after visibility fails", async () => {
     .toEqual(["/api/shares/ABCDEFGHIJK1", "/api/shares/ABCDEFGHIJK2", "/api/shares/ABCDEFGHIJK3", "/api/shares/ABCDEFGHIJK4"]);
 });
 
-test.each(["bench", "smoke"] as const)("%s refuses authenticated redirects", async (tool) => {
+test.concurrent.each(["bench", "smoke"] as const)("%s refuses authenticated redirects", async (tool) => {
   const result = await execute(tool, "redirect");
   expect(result.code).not.toBe(0);
   const authenticated = result.requests.filter((r) => r.authenticated);
@@ -301,7 +301,7 @@ test.each(["bench", "smoke"] as const)("%s refuses authenticated redirects", asy
   expect(authenticated.some((r) => r.path === "/redirect-target")).toBe(false);
 });
 
-test.each(["bench", "smoke"] as const)("%s never cleans a malformed created slug", async (tool) => {
+test.concurrent.each(["bench", "smoke"] as const)("%s never cleans a malformed created slug", async (tool) => {
   const result = await execute(tool, "slug");
   expect(result.code).not.toBe(0);
   expect(result.out + result.err).toMatch(/invalid slug/i);
@@ -312,7 +312,7 @@ test.each(["bench", "smoke"] as const)("%s never cleans a malformed created slug
 // requests back to back and bench --live loads each page 30 times in seconds; both would be refused partway.
 const gaps = (times: number[]) => times.slice(1).map((t, i) => t - times[i]!);
 
-test("smoke keeps its requests at least 600 ms apart by default, so 20 per 10 s is never reached", async () => {
+test.concurrent("smoke keeps its requests at least 600 ms apart by default, so 20 per 10 s is never reached", async () => {
   const result = await execute("smoke", "pass", "https://instance.example", true);
   expect(result.code, result.out + result.err).toBe(0);
   const times = result.requests.filter((r) => r.path !== undefined).map((r) => r.at);
@@ -320,7 +320,7 @@ test("smoke keeps its requests at least 600 ms apart by default, so 20 per 10 s 
   expect(Math.min(...gaps(times))).toBeGreaterThanOrEqual(595);
 });
 
-test("bench --live holds every request 600 ms after an API request and 1.2 s after a page load, its two requests", async () => {
+test.concurrent("bench --live holds every request 600 ms after an API request and 1.2 s after a page load, its two requests", async () => {
   const result = await execute("bench", "pass", "https://instance.example", true);
   expect(result.code, result.out + result.err).toBe(0);
   const sent = result.requests.filter((r) => r.path !== undefined || r.open?.startsWith("https://instance.example/"));

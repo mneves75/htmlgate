@@ -119,6 +119,45 @@ function revokeSession(appId) {
   if (!result || typeof result !== "object" || Array.isArray(result) || Object.keys(result).length !== 0) throw new Error("cf did not confirm the session revocation");
 }
 
+function createTokenCmd(inst, flags, arg) {
+  if (!arg || !/^[A-Za-z0-9 ._-]{1,64}$/.test(arg)) throw new Error("Give the token a name: 1 to 64 letters, digits, spaces, '.', '_' or '-'.");
+  const token = newToken();
+  const digest = createHash("sha256").update(token).digest("hex");
+  d1(`INSERT INTO tokens (id, author, name, digest, created_at) VALUES ('${randomBytes(6).toString("hex")}', '${inst.author.replace(/'/g, "''")}', '${arg}', '${digest}', ${Date.now()})`, inst, flags);
+  console.error(`Token "${arg}" created. It is shown once; store it where your Publisher reads it.`);
+  console.log(token);
+}
+
+function listTokensCmd(inst, flags) {
+  const when = (ms) => (ms ? new Date(ms).toISOString().slice(0, 16) : "never");
+  for (const t of d1("SELECT id, name, created_at, last_used_at, revoked_at FROM tokens ORDER BY created_at DESC", inst, flags).results) {
+    const name = t.name.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}]/gu, "");
+    console.log(`${t.id}  ${name.padEnd(24)} created ${when(t.created_at)}  last used ${when(t.last_used_at)}  ${t.revoked_at ? "REVOKED" : "live"}`);
+  }
+}
+
+function revokeSingleTokenCmd(inst, flags, arg) {
+  if (!arg || !/^[0-9a-f]{12}$/.test(arg)) throw new Error("Give the token id (12 hex characters) from `pnpm run token list`.");
+  const changed = d1(`UPDATE tokens SET revoked_at = ${Date.now()} WHERE id = '${arg}' AND revoked_at IS NULL RETURNING id`, inst, flags).results;
+  if (changed[0]?.id === arg) console.log(`Token ${arg} revoked.`);
+  else if (d1(`SELECT id FROM tokens WHERE id = '${arg}' AND revoked_at IS NOT NULL`, inst, flags).results[0]?.id === arg) {
+    console.log(`Token ${arg} was already revoked.`);
+  } else throw new Error(`No token ${arg} exists.`);
+}
+
+function rotateInstanceTicketKey(inst, targetConfig) {
+  const before = new Set(activeDeployment(inst).versions.map((v) => v.version_id));
+  putTicketKey(targetConfig);
+  // A version still in the active deployment, even at 0%, answers a version override and accepts old tickets.
+  // Only the secret upload's own deployment is known to carry the new key: a rollout racing it can put an
+  // older version, inactive before the upload, at 100%.
+  const { versions: after, trigger } = activeDeployment(inst);
+  if (trigger !== "secret" || after.length !== 1 || after[0].percentage !== 100 || before.has(after[0].version_id)) {
+    throw new Error("the new key was uploaded, but the active deployment still holds a version from before it, which accepts the old tickets. Run setup with this Instance's config so one version serves 100%, give the deployment a minute to settle, then run revoke-all again");
+  }
+  return "replaced; open tickets end as the new version propagates, unless another deployment or a rollback brings back an older version";
+}
+
 function main() {
   const { cmd, arg, flags } = parseArgs(process.argv.slice(2));
   const inst = readInstance(resolve(ROOT, flags.config));
@@ -126,27 +165,10 @@ function main() {
     throw new Error(`${generatedConfig(inst)} does not exist. Run \`pnpm run setup --config ${flags.config}\` first.`);
   }
 
-  if (cmd === "create") {
-    if (!arg || !/^[A-Za-z0-9 ._-]{1,64}$/.test(arg)) throw new Error("Give the token a name: 1 to 64 letters, digits, spaces, '.', '_' or '-'.");
-    const token = newToken();
-    const digest = createHash("sha256").update(token).digest("hex");
-    d1(`INSERT INTO tokens (id, author, name, digest, created_at) VALUES ('${randomBytes(6).toString("hex")}', '${inst.author.replace(/'/g, "''")}', '${arg}', '${digest}', ${Date.now()})`, inst, flags);
-    console.error(`Token "${arg}" created. It is shown once; store it where your Publisher reads it.`);
-    console.log(token);
-  } else if (cmd === "list") {
-    for (const t of d1("SELECT id, name, created_at, last_used_at, revoked_at FROM tokens ORDER BY created_at DESC", inst, flags).results) {
-      const when = (ms) => (ms ? new Date(ms).toISOString().slice(0, 16) : "never");
-      const name = t.name.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}]/gu, "");
-      console.log(`${t.id}  ${name.padEnd(24)} created ${when(t.created_at)}  last used ${when(t.last_used_at)}  ${t.revoked_at ? "REVOKED" : "live"}`);
-    }
-  } else if (cmd === "revoke") {
-    if (!arg || !/^[0-9a-f]{12}$/.test(arg)) throw new Error("Give the token id (12 hex characters) from `pnpm run token list`.");
-    const changed = d1(`UPDATE tokens SET revoked_at = ${Date.now()} WHERE id = '${arg}' AND revoked_at IS NULL RETURNING id`, inst, flags).results;
-    if (changed[0]?.id === arg) console.log(`Token ${arg} revoked.`);
-    else if (d1(`SELECT id FROM tokens WHERE id = '${arg}' AND revoked_at IS NOT NULL`, inst, flags).results[0]?.id === arg) {
-      console.log(`Token ${arg} was already revoked.`);
-    } else throw new Error(`No token ${arg} exists.`);
-  } else if (cmd === "revoke-all") {
+  if (cmd === "create") createTokenCmd(inst, flags, arg);
+  else if (cmd === "list") listTokensCmd(inst, flags);
+  else if (cmd === "revoke") revokeSingleTokenCmd(inst, flags, arg);
+  else if (cmd === "revoke-all") {
     let directory, targetConfig, appIds;
     try {
       revokeAll({
@@ -170,18 +192,7 @@ function main() {
           if (!Number.isSafeInteger(count) || count < 0) throw new Error("Wrangler did not confirm the number of revoked tokens.");
           return `${count} revoked`;
         },
-        rotateTicketKey: () => {
-          const before = new Set(activeDeployment(inst).versions.map((v) => v.version_id));
-          putTicketKey(targetConfig);
-          // A version still in the active deployment, even at 0%, answers a version override and accepts old tickets.
-          // Only the secret upload's own deployment is known to carry the new key: a rollout racing it can put an
-          // older version, inactive before the upload, at 100%.
-          const { versions: after, trigger } = activeDeployment(inst);
-          if (trigger !== "secret" || after.length !== 1 || after[0].percentage !== 100 || before.has(after[0].version_id)) {
-            throw new Error("the new key was uploaded, but the active deployment still holds a version from before it, which accepts the old tickets. Run setup with this Instance's config so one version serves 100%, give the deployment a minute to settle, then run revoke-all again");
-          }
-          return "replaced; open tickets end as the new version propagates, unless another deployment or a rollback brings back an older version";
-        },
+        rotateTicketKey: () => rotateInstanceTicketKey(inst, targetConfig),
         revokeSessions: () => {
           for (const id of appIds) revokeSession(id);
           return "revoked; everyone signs in again";

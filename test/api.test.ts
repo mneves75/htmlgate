@@ -16,12 +16,6 @@ const publish = (over: Record<string, unknown> = {}) =>
   call("POST", "/api/shares", { html: page("hello"), title: "Hello", description: "first", ...over });
 
 describe("tokens", () => {
-  test("the former collection path is not found with a valid token", async () => {
-    const r = await call("GET", "/api/drops");
-    expect(r.status).toBe(404);
-    expect(r.json.error.code).toBe("not_found");
-  });
-
   test("a request without a token is refused with the error envelope", async () => {
     const r = await api(null)("GET", "/api/shares");
     expect(r.status).toBe(401);

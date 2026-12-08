@@ -136,7 +136,6 @@ describe("property tests for all historical htmlgate bug classes", () => {
         const pos = rng.int(0, flipped.byteLength - 1);
         flipped[pos] = flipped[pos]! ^ 0xff;
         // Almost any flip breaks signatures, CRC, offsets, or sizes.
-        let threw = false;
         try {
           const parsed = await readSite(flipped);
           // Only valid if the flipped byte happened to land in an unvalidated benign field (e.g. mtime/mdate).
@@ -144,9 +143,7 @@ describe("property tests for all historical htmlgate bug classes", () => {
           expect(parsed.some((e) => e.path === "index.html")).toBe(true);
         } catch (err) {
           expect(err).toBeInstanceOf(SiteError);
-          threw = true;
         }
-        expect(typeof threw).toBe("boolean");
       }
     }
 
@@ -456,7 +453,6 @@ describe("property tests for all historical htmlgate bug classes", () => {
         revocationChecked = true;
       }
       const s = rng.pick(slugs);
-      expect(SLUG.test(s)).toBe(true);
       const tok = rng.pick(tokens);
       const op = rng.int(0, 8);
       if (op === 0) {

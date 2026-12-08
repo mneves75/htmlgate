@@ -30,6 +30,58 @@ type Prefetched = {
   tokens?: Awaited<ReturnType<Store["listTokens"]>>;
 };
 
+async function prefetchForRequest(
+  store: Store,
+  cfg: Config,
+  digest: string,
+  method: string,
+  url: URL,
+  parts: string[],
+  now: number,
+): Promise<{ token: TokenRow | null; prefetched: Prefetched }> {
+  const [a, b, c, d] = parts;
+  const prefetched: Prefetched = {};
+  if (method === "GET" && a === "shares" && b === undefined) {
+    const q = parseListQuery(url);
+    if (q instanceof HttpError) return { token: await store.useToken(digest, now), prefetched };
+    const r = await store.useTokenWithShares(digest, cfg.author, q, now);
+    prefetched.list = { total: r.total, rows: r.rows };
+    return { token: r.token, prefetched };
+  }
+  if (method === "GET" && a === "tokens" && b === undefined) {
+    const r = await store.useTokenWithTokens(digest, cfg.author, now);
+    prefetched.tokens = r.tokens;
+    return { token: r.token, prefetched };
+  }
+  if (a === "shares" && b !== undefined && SLUG.test(b)) {
+    if (method === "GET" && c === "settings" && parts.length === 3) {
+      const r = await store.useTokenWithSettings(digest, cfg.author, b, now);
+      prefetched.settings = r.settings;
+      return { token: r.token, prefetched };
+    }
+    if ((method === "GET" || method === "PUT") && c === undefined) {
+      const r = await store.useTokenWithShare(digest, cfg.author, b, now);
+      prefetched.share = r.share;
+      return { token: r.token, prefetched };
+    }
+    if (method === "GET" && c === "versions" && d === undefined) {
+      const r = await store.useTokenWithVersions(digest, cfg.author, b, now);
+      prefetched.share = r.share;
+      prefetched.versions = r.versions;
+      return { token: r.token, prefetched };
+    }
+    if (
+      method === "GET" && c === "versions" && d !== undefined && POSITIVE.test(d)
+      && (parts.length === 4 || (parts.length === 5 && parts[4] === "zip"))
+    ) {
+      const r = await store.useTokenWithVersionMeta(digest, cfg.author, b, Number(d), now, parts.length === 4);
+      prefetched.version = { shareFound: r.shareFound, version: r.version };
+      return { token: r.token, prefetched };
+    }
+  }
+  return { token: await store.useToken(digest, now), prefetched };
+}
+
 export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, cfg: Config, url: URL): Promise<Response> {
   const parts = url.pathname.split("/").slice(2);
   const method = req.method;
@@ -40,47 +92,7 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
   const digest = await tokenDigest(req);
   if (!digest) return fail(401, "unauthorized", "Send a valid token as 'Authorization: Bearer hg_...'.");
 
-  const now = Date.now();
-  const [a, b, c, d] = parts;
-  let token: TokenRow | null;
-  const prefetched: Prefetched = {};
-
-  if (method === "GET" && a === "shares" && b === undefined) {
-    const q = parseListQuery(url);
-    if (q instanceof HttpError) {
-      token = await store.useToken(digest, now);
-    } else {
-      const r = await store.useTokenWithShares(digest, cfg.author, q, now);
-      token = r.token;
-      prefetched.list = { total: r.total, rows: r.rows };
-    }
-  } else if (method === "GET" && a === "shares" && b !== undefined && SLUG.test(b) && c === "settings" && parts.length === 3) {
-    const r = await store.useTokenWithSettings(digest, cfg.author, b, now);
-    token = r.token;
-    prefetched.settings = r.settings;
-  } else if ((method === "GET" || method === "PUT") && a === "shares" && b !== undefined && SLUG.test(b) && c === undefined) {
-    const r = await store.useTokenWithShare(digest, cfg.author, b, now);
-    token = r.token;
-    prefetched.share = r.share;
-  } else if (method === "GET" && a === "shares" && b !== undefined && SLUG.test(b) && c === "versions" && d === undefined) {
-    const r = await store.useTokenWithVersions(digest, cfg.author, b, now);
-    token = r.token;
-    prefetched.share = r.share;
-    prefetched.versions = r.versions;
-  } else if (
-    method === "GET" && a === "shares" && b !== undefined && SLUG.test(b) && c === "versions"
-    && d !== undefined && POSITIVE.test(d) && (parts.length === 4 || (parts.length === 5 && parts[4] === "zip"))
-  ) {
-    const r = await store.useTokenWithVersionMeta(digest, cfg.author, b, Number(d), now, parts.length === 4);
-    token = r.token;
-    prefetched.version = { shareFound: r.shareFound, version: r.version };
-  } else if (method === "GET" && a === "tokens" && b === undefined) {
-    const r = await store.useTokenWithTokens(digest, cfg.author, now);
-    token = r.token;
-    prefetched.tokens = r.tokens;
-  } else {
-    token = await store.useToken(digest, now);
-  }
+  const { token, prefetched } = await prefetchForRequest(store, cfg, digest, method, url, parts, Date.now());
 
   if (!token) return fail(401, "unauthorized", "Send a valid token as 'Authorization: Bearer hg_...'.");
   if (token.author !== cfg.author) return fail(401, "unauthorized", "This token belongs to no Author on this Instance.");
@@ -121,72 +133,102 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
   throw error;
 }
 
-async function route(req: Request, store: Store, cfg: Config, token: TokenRow, url: URL, parts: string[], prefetched: Prefetched): Promise<Response> {
+async function routeShareMember(
+  req: Request,
+  store: Store,
+  cfg: Config,
+  token: TokenRow,
+  url: URL,
+  slug: string,
+  c: string | undefined,
+  d: string | undefined,
+  partCount: number,
+  prefetched: Prefetched,
+): Promise<Response> {
   const method = req.method;
-  const [a, b, c, d] = parts;
-  if (a === "shares") {
-    if (b === undefined) {
-      if (method === "GET") return await list(store, cfg, url, prefetched.list);
-      if (method === "POST") return await create(req, store, cfg, token, url);
-    } else if (SLUG.test(b) && parts.length === 5 && c === "versions" && d !== undefined && POSITIVE.test(d) && parts[4] === "zip" && method === "GET") {
-      return await zipOf(store, cfg, b, Number(d), prefetched.version);
-    } else if (SLUG.test(b) && parts.length <= 4) {
-      if (c === undefined) {
-        if (method === "GET") {
-          const d = prefetched.share !== undefined ? prefetched.share : await store.share(cfg.author, b);
-          if (!d) throw notFound();
-          return shareJson(d, url);
-        }
-        if (method === "PUT") return await replace(req, store, cfg, token, b, url, prefetched.share);
-        if (method === "PATCH") return await patch(req, store, cfg, token, b, url);
-        if (method === "DELETE") return await remove(store, cfg, token, b);
-      } else if (c === "settings" && parts.length === 3) {
-        if (method === "GET") {
-          if (!prefetched.settings) throw notFound();
-          return json(200, prefetched.settings);
-        }
-        if (method === "PATCH") {
-          const fields = parseSettings(await readBody(req, true));
-          const settings = await store.updateSettings(cfg.author, b, fields, { kind: "token", id: token.id }, Date.now());
-          if (!settings) throw notFound();
-          return json(200, settings);
-        }
-      } else if (c === "versions" && d === undefined && method === "GET") {
-        let rows: Awaited<ReturnType<Store["versions"]>>;
-        if (prefetched.share !== undefined && prefetched.versions !== undefined) {
-          if (!prefetched.share) throw notFound();
-          rows = prefetched.versions;
-        } else {
-          await mustShare(store, cfg, b);
-          rows = await store.versions(cfg.author, b);
-        }
-        return json(200, { data: rows.map((v) => ({ n: v.n, kind: v.kind, size: v.size, created_at: v.created_at, token: { id: v.token_id, name: v.token_name } })) });
-      } else if (c === "versions" && d !== undefined && POSITIVE.test(d) && method === "GET") {
-        const v = await versionMeta(store, cfg, b, Number(d), prefetched.version);
-        if (!v) return fail(404, "version_not_found", "That Version does not exist or is no longer kept.");
-        const common = { n: v.n, kind: v.kind, size: v.size, created_at: v.created_at, token_id: v.token_id };
-        if (v.kind === "site") return json(200, { ...common, files: listIndex(v.files ?? "{}") });
-        const body = await store.body(v.body_key);
-        if (body === null) {
-          console.error("missing body", v.body_key);
-          return fail(404, "version_not_found", "That Version does not exist or is no longer kept.");
-        }
-        return json(200, { ...common, html: body });
-      } else if (c === "visibility" && d === undefined && method === "POST") {
-        return await visibility(req, store, cfg, token, b, url);
-      }
-    } else if (parts.length === 2) {
-      return fail(404, "not_found", "No such Share.");
+  if (c === undefined) {
+    if (method === "GET") {
+      const share = prefetched.share !== undefined ? prefetched.share : await store.share(cfg.author, slug);
+      if (!share) throw notFound();
+      return shareJson(share, url);
     }
-  } else if (a === "tokens") {
-    if (b === undefined && method === "GET") {
-      return json(200, { data: prefetched.tokens ?? await store.listTokens(cfg.author) });
-    }
-    if (b !== undefined && TOKEN_ID.test(b) && c === undefined && method === "DELETE") {
-      if (await store.revokeToken(cfg.author, b, Date.now(), token.id)) return noContent();
-      throw new HttpError(404, "not_found", "No live token has that id.");
-    }
+    if (method === "PUT") return await replace(req, store, cfg, token, slug, url, prefetched.share);
+    if (method === "PATCH") return await patch(req, store, cfg, token, slug, url);
+    if (method === "DELETE") return await remove(store, cfg, token, slug);
+    return fail(404, "not_found", "No such request. See /api/onboard.");
   }
+  if (c === "settings" && partCount === 3) {
+    if (method === "GET") {
+      if (!prefetched.settings) throw notFound();
+      return json(200, prefetched.settings);
+    }
+    if (method === "PATCH") {
+      const fields = parseSettings(await readBody(req, true));
+      const settings = await store.updateSettings(cfg.author, slug, fields, { kind: "token", id: token.id }, Date.now());
+      if (!settings) throw notFound();
+      return json(200, settings);
+    }
+    return fail(404, "not_found", "No such request. See /api/onboard.");
+  }
+  if (c === "versions" && d === undefined && method === "GET") {
+    let rows: Awaited<ReturnType<Store["versions"]>>;
+    if (prefetched.share !== undefined && prefetched.versions !== undefined) {
+      if (!prefetched.share) throw notFound();
+      rows = prefetched.versions;
+    } else {
+      await mustShare(store, cfg, slug);
+      rows = await store.versions(cfg.author, slug);
+    }
+    return json(200, { data: rows.map((v) => ({ n: v.n, kind: v.kind, size: v.size, created_at: v.created_at, token: { id: v.token_id, name: v.token_name } })) });
+  }
+  if (c === "versions" && d !== undefined && POSITIVE.test(d) && method === "GET") {
+    const v = await versionMeta(store, cfg, slug, Number(d), prefetched.version);
+    if (!v) return fail(404, "version_not_found", "That Version does not exist or is no longer kept.");
+    const common = { n: v.n, kind: v.kind, size: v.size, created_at: v.created_at, token_id: v.token_id };
+    if (v.kind === "site") return json(200, { ...common, files: listIndex(v.files ?? "{}") });
+    const body = await store.body(v.body_key);
+    if (body === null) {
+      console.error("missing body", v.body_key);
+      return fail(404, "version_not_found", "That Version does not exist or is no longer kept.");
+    }
+    return json(200, { ...common, html: body });
+  }
+  if (c === "visibility" && d === undefined && method === "POST") {
+    return await visibility(req, store, cfg, token, slug, url);
+  }
+  return fail(404, "not_found", "No such request. See /api/onboard.");
+}
+
+async function routeShares(req: Request, store: Store, cfg: Config, token: TokenRow, url: URL, parts: string[], prefetched: Prefetched): Promise<Response> {
+  const method = req.method;
+  const [, b, c, d] = parts;
+  if (b === undefined) {
+    if (method === "GET") return await list(store, cfg, url, prefetched.list);
+    if (method === "POST") return await create(req, store, cfg, token, url);
+  } else if (SLUG.test(b) && parts.length === 5 && c === "versions" && d !== undefined && POSITIVE.test(d) && parts[4] === "zip" && method === "GET") {
+    return await zipOf(store, cfg, b, Number(d), prefetched.version);
+  } else if (SLUG.test(b) && parts.length <= 4) {
+    return await routeShareMember(req, store, cfg, token, url, b, c, d, parts.length, prefetched);
+  } else if (parts.length === 2) {
+    return fail(404, "not_found", "No such Share.");
+  }
+  return fail(404, "not_found", "No such request. See /api/onboard.");
+}
+
+async function routeTokens(method: string, store: Store, cfg: Config, token: TokenRow, b: string | undefined, c: string | undefined, prefetched: Prefetched): Promise<Response> {
+  if (b === undefined && method === "GET") {
+    return json(200, { data: prefetched.tokens ?? await store.listTokens(cfg.author) });
+  }
+  if (b !== undefined && TOKEN_ID.test(b) && c === undefined && method === "DELETE") {
+    if (await store.revokeToken(cfg.author, b, Date.now(), token.id)) return noContent();
+    throw new HttpError(404, "not_found", "No live token has that id.");
+  }
+  return fail(404, "not_found", "No such request. See /api/onboard.");
+}
+
+async function route(req: Request, store: Store, cfg: Config, token: TokenRow, url: URL, parts: string[], prefetched: Prefetched): Promise<Response> {
+  if (parts[0] === "shares") return await routeShares(req, store, cfg, token, url, parts, prefetched);
+  if (parts[0] === "tokens") return await routeTokens(req.method, store, cfg, token, parts[1], parts[2], prefetched);
   return fail(404, "not_found", "No such request. See /api/onboard.");
 }
 
@@ -392,13 +434,36 @@ function expiryOf(f: Fields, cfg: Config, now: number): Expiry {
 const BAD_TITLE_CHARS = /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u;
 const BAD_DESC_CHARS = /(?![\t\n\r\u200c\u200d])[\p{Cc}\p{Cf}]/u;
 
-function parseFields(body: Record<string, unknown>, allowed: (keyof Fields)[]): Fields & { size?: number } {
+function rejectDisallowedKeys(body: Record<string, unknown>, allowed: (keyof Fields)[]): void {
   for (const key of Object.keys(body)) {
     if (key === "public") throw new HttpError(400, "invalid_arg", "Publishing never changes the gate. Use POST /api/shares/:slug/visibility.");
     if (key === "passcode") throw new HttpError(400, "invalid_arg", "htmlgate has no passcodes. Shares are gated; use POST /api/shares/:slug/visibility to make one public.");
     if (key === "html" && !allowed.includes("html")) throw new HttpError(400, "metadata_only_on_patch", "PATCH changes title, description, metadata and expires_at only. Use PUT for new HTML.");
     if (!(allowed as string[]).includes(key)) throw new HttpError(400, "invalid_arg", `Unknown field '${key}'.`);
   }
+}
+
+function parseMetadataField(m: unknown): Record<string, string> {
+  if (typeof m !== "object" || m === null || Array.isArray(m)) throw new HttpError(400, "invalid_arg", "metadata must be an object of strings.");
+  const entries = Object.entries(m);
+  if (entries.length > MAX_TAGS) throw new HttpError(400, "invalid_arg", `metadata has at most ${MAX_TAGS} keys.`);
+  for (const [k, v] of entries) {
+    if (!TAG_KEY.test(k)) throw new HttpError(400, "invalid_arg", `metadata key '${k}' must be 1 to 64 letters, digits, '_', '.' or '-'.`);
+    if (typeof v !== "string" || v.length > MAX_TAG_VALUE) throw new HttpError(400, "invalid_arg", `metadata value for '${k}' must be a string of at most ${MAX_TAG_VALUE} characters.`);
+  }
+  return m as Record<string, string>;
+}
+
+function parseExpiryField(at: unknown): number | null {
+  const now = Date.now();
+  if (at !== null && (typeof at !== "number" || !Number.isSafeInteger(at) || at < now + MIN_EXPIRY_MS || at > now + MAX_EXPIRY_MS)) {
+    throw new HttpError(400, "invalid_expiry", "expires_at is milliseconds since the epoch, from 1 minute to 3650 days ahead, or null for never.");
+  }
+  return at;
+}
+
+function parseFields(body: Record<string, unknown>, allowed: (keyof Fields)[]): Fields & { size?: number } {
+  rejectDisallowedKeys(body, allowed);
   const out: Fields & { size?: number } = {};
   if (body.html !== undefined) {
     if (typeof body.html !== "string") throw new HttpError(400, "invalid_arg", "html must be a string.");
@@ -413,33 +478,16 @@ function parseFields(body: Record<string, unknown>, allowed: (keyof Fields)[]): 
     if (BAD_TITLE_CHARS.test(body.title)) throw new HttpError(400, "invalid_arg", "title cannot contain control or formatting characters.");
     out.title = body.title;
   }
-  if (body.description !== undefined && body.description !== null) {
+  if (body.description === null) {
+    out.description = null;
+  } else if (body.description !== undefined) {
     if (typeof body.description !== "string") throw new HttpError(400, "invalid_arg", "description must be a string.");
     if (body.description.length > MAX_DESCRIPTION) throw new HttpError(400, "description_too_long", `description is at most ${MAX_DESCRIPTION} characters.`);
     if (BAD_DESC_CHARS.test(body.description)) throw new HttpError(400, "invalid_arg", "description cannot contain control or formatting characters.");
     out.description = body.description;
-  } else if (body.description === null) {
-    out.description = null;
   }
-  if (body.metadata !== undefined) {
-    const m = body.metadata;
-    if (typeof m !== "object" || m === null || Array.isArray(m)) throw new HttpError(400, "invalid_arg", "metadata must be an object of strings.");
-    const entries = Object.entries(m);
-    if (entries.length > MAX_TAGS) throw new HttpError(400, "invalid_arg", `metadata has at most ${MAX_TAGS} keys.`);
-    for (const [k, v] of entries) {
-      if (!TAG_KEY.test(k)) throw new HttpError(400, "invalid_arg", `metadata key '${k}' must be 1 to 64 letters, digits, '_', '.' or '-'.`);
-      if (typeof v !== "string" || v.length > MAX_TAG_VALUE) throw new HttpError(400, "invalid_arg", `metadata value for '${k}' must be a string of at most ${MAX_TAG_VALUE} characters.`);
-    }
-    out.metadata = m as Record<string, string>;
-  }
-  if (body.expires_at !== undefined) {
-    const at = body.expires_at;
-    const now = Date.now();
-    if (at !== null && (typeof at !== "number" || !Number.isSafeInteger(at) || at < now + MIN_EXPIRY_MS || at > now + MAX_EXPIRY_MS)) {
-      throw new HttpError(400, "invalid_expiry", "expires_at is milliseconds since the epoch, from 1 minute to 3650 days ahead, or null for never.");
-    }
-    out.expires_at = at;
-  }
+  if (body.metadata !== undefined) out.metadata = parseMetadataField(body.metadata);
+  if (body.expires_at !== undefined) out.expires_at = parseExpiryField(body.expires_at);
   return out;
 }
 

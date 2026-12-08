@@ -369,11 +369,49 @@ if (shard && "error" in shard) {
   process.exit(1);
 }
 
+const TEST_FILE_SECONDS = {
+  "test/reviewer-cli-fork.test.ts": 43.8,
+  "test/reviewer-release-tools.test.ts": 42.3,
+  "test/browser.test.ts": 25.3,
+  "test/site.test.ts": 25.3,
+  "test/operator.test.ts": 15.7,
+  "test/ui-app.test.ts": 14.6,
+  "test/setup-ownership.test.ts": 7.5,
+  "test/language.test.ts": 6.7,
+  "test/reviewer-cli-redesign.test.ts": 6.6,
+  "test/home.test.ts": 6.4,
+  "test/limits.test.ts": 5.0,
+  "test/storage.test.ts": 4.2,
+  "test/cli.test.ts": 3.9,
+  "test/cli-brew.test.ts": 3.8,
+  "test/formal-verification.test.ts": 3.8,
+  "test/expiry.test.ts": 3.6,
+  "test/cli-safety.test.ts": 3.4,
+};
+
+function shardMutations(matched, total, index) {
+  const bucketCount = Math.min(total, matched.length);
+  if (bucketCount === 0 || index > bucketCount) return [];
+  const ranked = matched
+    .map((m, idx) => ({ m, idx, cost: (TEST_FILE_SECONDS[m[4]] ?? 1.5) + 2 + (m[1].startsWith("packages/cli/") ? 1 : 0) }))
+    .sort((a, b) => b.cost - a.cost || a.idx - b.idx);
+  const buckets = Array.from({ length: bucketCount }, () => ({ load: 0, items: [] }));
+  for (const entry of ranked) {
+    let best = buckets[0];
+    for (let i = 1; i < bucketCount; i++) {
+      if (buckets[i].load < best.load) best = buckets[i];
+    }
+    best.items.push(entry);
+    best.load += entry.cost;
+  }
+  return buckets[index - 1].items.sort((a, b) => a.idx - b.idx).map((e) => e.m);
+}
+
 const onlyAt = process.argv.indexOf("--only");
 const only = onlyAt > 0 ? process.argv[onlyAt + 1] ?? "" : "";
 const matched = MUTATIONS.filter(([name]) => name.includes(only));
 if (matched.length === 0) throw new Error(`No mutation name contains "${only}".`);
-const chosen = shard ? matched.filter((_, idx) => idx % shard.total === shard.index - 1) : matched;
+const chosen = shard ? shardMutations(matched, shard.total, shard.index) : matched;
 if (shard) console.log(`Shard ${shard.index}/${shard.total}: ${chosen.length} of ${matched.length} mutations`);
 if (chosen.length === 0) {
   console.error(`Shard ${shard ? `${shard.index}/${shard.total}` : "selection"} matched 0 mutations.`);
@@ -396,36 +434,26 @@ if (process.argv.includes("--check")) {
 let interrupted = false;
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { interrupted = true; });
 
-async function gate() {
-let failures = 0;
-let completed = 0;
-let d1Template;
-try {
-if (chosen.length > 1 && existsSync("migrations") && existsSync("node_modules/.bin/wrangler")) {
+function prepareD1Template() {
+  if (chosen.length <= 1 || !existsSync("migrations") || !existsSync("node_modules/.bin/wrangler")) return undefined;
   const manifest = readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))
     .sort()
     .map((f) => `${f}\0${readFileSync(join("migrations", f), "utf8")}`)
     .join("\0");
-  d1Template = mkdtempSync(join(tmpdir(), "htmlgate-d1-template-"));
+  const d1Template = mkdtempSync(join(tmpdir(), "htmlgate-d1-template-"));
   execFileSync("node_modules/.bin/wrangler", ["d1", "migrations", "apply", "htmlgate-dev", "--local", "--persist-to", d1Template], {
     stdio: "pipe",
     env: { ...process.env, CI: "1" },
   });
   writeFileSync(join(d1Template, ".migrations-manifest"), manifest);
+  return d1Template;
 }
-for (const [name, file, from, to, testFile] of chosen) {
-  const original = readFileSync(file, "utf8");
-  const count = original.split(from).length - 1;
-  if (count !== 1) {
-    console.log(`BROKEN  ${name}: anchor found ${count} times in ${file}`);
-    failures++;
-    continue;
-  }
+
+function runMutation(file, original, from, to, testFile, d1Template) {
   const directory = mkdtempSync(join(tmpdir(), "htmlgate-mutation-"));
   const reportFile = join(directory, "result.json");
   const teardownFile = join(directory, "teardown.txt");
-  let result;
   try {
     writeFileSync(file, original.replace(from, () => to));
     if (file.startsWith("packages/cli/")) {
@@ -444,35 +472,53 @@ for (const [name, file, from, to, testFile] of chosen) {
     if (run.error) throw run.error;
     let report;
     try { report = JSON.parse(readFileSync(reportFile, "utf8")); } catch {}
-    result = classifyMutation(report, run.status, run.signal, testFile, run.stderr);
+    const result = classifyMutation(report, run.status, run.signal, testFile, run.stderr);
     let teardown;
     try { teardown = readFileSync(teardownFile, "utf8"); } catch {}
-    if (teardown !== "complete") result = { state: "BROKEN", reason: "global teardown did not complete", failed: [] };
+    if (teardown !== "complete") return { state: "BROKEN", reason: "global teardown did not complete", failed: [] };
+    return result;
   } catch (e) {
-    result = { state: "BROKEN", reason: `mutation setup failed: ${e.message}`, failed: [] };
+    return { state: "BROKEN", reason: `mutation setup failed: ${e.message}`, failed: [] };
   } finally {
     writeFileSync(file, original);
     rmSync(directory, { recursive: true, force: true });
   }
-  await new Promise((r) => setImmediate(r));
-  if (interrupted) break;
-  completed++;
-  console.log(`${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason}`);
-  for (const test of result.failed) console.log(`  ${test.name}: ${test.errors.map((e) => `${e.name}: ${e.message}`).join("; ") || "(no error recorded)"}`);
-  if (result.state !== "CAUGHT") failures++;
-  if (result.state === "BROKEN") break;
 }
-} finally {
-  if (d1Template) rmSync(d1Template, { recursive: true, force: true });
-  execFileSync("node_modules/.bin/tsc", ["-p", "packages/cli"], { stdio: "pipe" });
-}
-if (interrupted) {
-  console.log(`Interrupted after ${completed} of ${chosen.length}: the source is restored and the gate did not complete.`);
-  return 130;
-}
-if (completed !== chosen.length) console.log(`Stopped after ${completed} of ${chosen.length}: the full gate did not complete.`);
-console.log(failures === 0 ? `\nAll ${chosen.length} planted violations were caught.` : `\n${failures} of ${chosen.length} not caught.`);
-return failures === 0 ? 0 : 1;
+
+async function gate() {
+  let failures = 0;
+  let completed = 0;
+  let d1Template;
+  try {
+    d1Template = prepareD1Template();
+    for (const [name, file, from, to, testFile] of chosen) {
+      const original = readFileSync(file, "utf8");
+      const count = original.split(from).length - 1;
+      if (count !== 1) {
+        console.log(`BROKEN  ${name}: anchor found ${count} times in ${file}`);
+        failures++;
+        continue;
+      }
+      const result = runMutation(file, original, from, to, testFile, d1Template);
+      await new Promise((r) => setImmediate(r));
+      if (interrupted) break;
+      completed++;
+      console.log(`${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason}`);
+      for (const test of result.failed) console.log(`  ${test.name}: ${test.errors.map((e) => `${e.name}: ${e.message}`).join("; ") || "(no error recorded)"}`);
+      if (result.state !== "CAUGHT") failures++;
+      if (result.state === "BROKEN") break;
+    }
+  } finally {
+    if (d1Template) rmSync(d1Template, { recursive: true, force: true });
+    execFileSync("node_modules/.bin/tsc", ["-p", "packages/cli"], { stdio: "pipe" });
+  }
+  if (interrupted) {
+    console.log(`Interrupted after ${completed} of ${chosen.length}: the source is restored and the gate did not complete.`);
+    return 130;
+  }
+  if (completed !== chosen.length) console.log(`Stopped after ${completed} of ${chosen.length}: the full gate did not complete.`);
+  console.log(failures === 0 ? `\nAll ${chosen.length} planted violations were caught.` : `\n${failures} of ${chosen.length} not caught.`);
+  return failures === 0 ? 0 : 1;
 }
 
 gate().then((code) => process.exit(code), (e) => {

@@ -30,6 +30,40 @@ function rewroteShebang(installed, built, nodePath) {
   return installedFirst.toString("utf8") === `#!${nodePath}` && installedRest.equals(builtRest);
 }
 
+function fileList(directory, prefix = "") {
+  if (lstatSync(directory).isSymbolicLink()) throw new Error(`Unsafe installed artifact: ${prefix || "."}`);
+  return readdirSync(directory).sort().flatMap((name) => {
+    const relative = prefix + name;
+    const stat = lstatSync(join(directory, name));
+    if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory())) throw new Error(`Unsafe installed artifact: ${relative}`);
+    return stat.isDirectory() ? fileList(join(directory, name), relative + "/") : [relative];
+  });
+}
+
+function verifyInstalledBinary({ installedPrefix, nodePrefix, version, options, run, read, command, step, absolutePath }) {
+  step("checking the installed CLI version");
+  const prefix = absolutePath(["--prefix"]);
+  const launcher = `#!/bin/sh\nexec "${join(nodePrefix, "bin/node")}" "${join(installedPrefix, "libexec/dist/bin.js")}" "$@"\n`;
+  const kegLauncher = join(installedPrefix, "bin/htmlgate");
+  if (lstatSync(kegLauncher).isSymbolicLink()) throw new Error("Unsafe installed artifact: bin/htmlgate is a symlink.");
+  if (read(kegLauncher, "utf8") !== launcher) throw new Error("Installed artifact mismatch: htmlgate launcher.");
+  if (realpathSync(join(prefix, "bin/htmlgate")) !== realpathSync(kegLauncher)) {
+    throw new Error("Installed artifact mismatch: bin/htmlgate is not linked to this keg.");
+  }
+  const actual = command(join(prefix, "bin/htmlgate"), ["--version"]);
+  step(`installed ${actual}; expected ${version}`);
+  if (actual !== version) throw new Error(`CLI version mismatch: installed ${actual}; expected ${version}.`);
+  if (!command(join(prefix, "bin/htmlgate"), ["--help"]).includes("htmlgate publish")) throw new Error("Installed CLI help is unavailable.");
+
+  step("checking htmlgate on PATH");
+  const paths = run("which", ["-a", "htmlgate"], options);
+  const first = paths.stdout?.trim().split(/\r?\n/)[0];
+  if (paths.error || paths.status !== 0 || !first) throw new Error(`Homebrew's bin directory ${join(prefix, "bin")} is not on PATH; no htmlgate executable found. Add it to PATH, then run pnpm run cli:install again.`);
+  if (first !== join(prefix, "bin/htmlgate")) {
+    throw new Error(`${first} shadows Homebrew's htmlgate on PATH; expected ${join(prefix, "bin/htmlgate")} first. Put Homebrew's bin first on PATH, or remove a shadowing npm installation with npm uninstall -g @htmlgate/cli, then run pnpm run cli:install again.`);
+  }
+}
+
 export function installCli({ root = ROOT, run = spawnSync, read = readFileSync, log = console.log, error = console.error } = {}) {
   const step = (s) => log(`- ${s}`);
   // Install, upgrade and tap can otherwise trigger Homebrew's global automatic update.
@@ -127,15 +161,6 @@ export function installCli({ root = ROOT, run = spawnSync, read = readFileSync, 
       tar(["-xf", "-", "-C", build], verified.bytes);
       command(process.execPath, [join(ROOT, "node_modules/typescript/bin/tsc"), "-p", build,
         "--typeRoots", join(ROOT, "node_modules/@types")]);
-      const fileList = (directory, prefix = "") => {
-        if (lstatSync(directory).isSymbolicLink()) throw new Error(`Unsafe installed artifact: ${prefix || "."}`);
-        return readdirSync(directory).sort().flatMap((name) => {
-          const relative = prefix + name;
-          const stat = lstatSync(join(directory, name));
-          if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory())) throw new Error(`Unsafe installed artifact: ${relative}`);
-          return stat.isDirectory() ? fileList(join(directory, name), relative + "/") : [relative];
-        });
-      };
       // Formula/htmlgate.rb installs LICENSE and README.md directly into the keg root via prefix.install.
       const libexecFiles = ["package.json", ...fileList(join(build, "dist"), "dist/")].sort();
       const libexec = join(installedPrefix, "libexec");
@@ -144,8 +169,8 @@ export function installCli({ root = ROOT, run = spawnSync, read = readFileSync, 
         throw new Error(`Installed artifact file set mismatch: ${JSON.stringify(actualFiles)}.`);
       }
       for (const name of libexecFiles) {
-        const installed = readFileSync(join(libexec, name));
-        const built = readFileSync(join(build, name));
+        const installed = read(join(libexec, name));
+        const built = read(join(build, name));
         if (installed.equals(built)) continue;
         if (name === "dist/bin.js" && rewroteShebang(installed, built, join(nodePrefix, "bin/node"))) continue;
         throw new Error(`Installed artifact mismatch: ${name}`);
@@ -154,33 +179,13 @@ export function installCli({ root = ROOT, run = spawnSync, read = readFileSync, 
         const target = join(installedPrefix, name);
         const stat = lstatSync(target);
         if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Unsafe installed metafile: ${name}`);
-        if (!readFileSync(target).equals(readFileSync(join(build, name)))) throw new Error(`Installed metafile mismatch: ${name}`);
+        if (!read(target).equals(read(join(build, name)))) throw new Error(`Installed metafile mismatch: ${name}`);
       }
     } finally {
       rmSync(build, { recursive: true, force: true });
     }
 
-    step("checking the installed CLI version");
-    const prefix = absolutePath(["--prefix"]);
-    const launcher = `#!/bin/sh\nexec "${join(nodePrefix, "bin/node")}" "${join(installedPrefix, "libexec/dist/bin.js")}" "$@"\n`;
-    const kegLauncher = join(installedPrefix, "bin/htmlgate");
-    if (lstatSync(kegLauncher).isSymbolicLink()) throw new Error("Unsafe installed artifact: bin/htmlgate is a symlink.");
-    if (readFileSync(kegLauncher, "utf8") !== launcher) throw new Error("Installed artifact mismatch: htmlgate launcher.");
-    if (realpathSync(join(prefix, "bin/htmlgate")) !== realpathSync(kegLauncher)) {
-      throw new Error("Installed artifact mismatch: bin/htmlgate is not linked to this keg.");
-    }
-    const actual = command(join(prefix, "bin/htmlgate"), ["--version"]);
-    step(`installed ${actual}; expected ${version}`);
-    if (actual !== version) throw new Error(`CLI version mismatch: installed ${actual}; expected ${version}.`);
-    if (!command(join(prefix, "bin/htmlgate"), ["--help"]).includes("htmlgate publish")) throw new Error("Installed CLI help is unavailable.");
-
-    step("checking htmlgate on PATH");
-    const paths = run("which", ["-a", "htmlgate"], options);
-    const first = paths.stdout?.trim().split(/\r?\n/)[0];
-    if (paths.error || paths.status !== 0 || !first) throw new Error(`Homebrew's bin directory ${join(prefix, "bin")} is not on PATH; no htmlgate executable found. Add it to PATH, then run pnpm run cli:install again.`);
-    if (first !== join(prefix, "bin/htmlgate")) {
-      throw new Error(`${first} shadows Homebrew's htmlgate on PATH; expected ${join(prefix, "bin/htmlgate")} first. Put Homebrew's bin first on PATH, or remove a shadowing npm installation with npm uninstall -g @htmlgate/cli, then run pnpm run cli:install again.`);
-    }
+    verifyInstalledBinary({ installedPrefix, nodePrefix, version, options, run, read, command, step, absolutePath });
     return 0;
   } catch (e) {
     error(`CLI install failed: ${e instanceof Error ? e.message : String(e)}`);

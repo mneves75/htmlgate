@@ -177,10 +177,19 @@ test.each([
   [["--shard=999/999", "--check"]],
   [["--shard=999/999"]],
   [["--only", "a token can mint tokens", "--shard=2/2", "--check"]],
+  [["--shard=4294967296/4294967296", "--check"]],
 ])("empty mutation shard %j fails closed with exit 1", async (argv) => {
   const r = await mutationRun("assertion", { argv });
   expect(r.exit).toBe(1);
   expect(r.lines).toContain("matched 0 mutations");
+  expect(r.files.size).toBe(0);
+  expect(r.builds).toBe(0);
+});
+
+test("large shard denominator beyond MUTATIONS length assigns 1 anchor to shard 1 without RangeError", async () => {
+  const r = await mutationRun("assertion", { argv: ["--shard=1/4294967296", "--check"] });
+  expect(r.exit).toBe(0);
+  expect(r.lines).toContain("Verified 1 unique mutation anchors without changing source.");
   expect(r.files.size).toBe(0);
   expect(r.builds).toBe(0);
 });

@@ -2,7 +2,7 @@ import type { Language } from "./config";
 import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
 import type { TagFacet } from "./store";
-import { UI_CSS_PATH, UI_JS_PATH } from "./ui/generated-assets.ts";
+import { UI_CSS_PATH, UI_JS_PATH, UI_SETTINGS_CSS_PATH, UI_SETTINGS_JS_PATH } from "./ui/generated-assets.ts";
 import { RELEASE_DATE, VERSION } from "./version.ts";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
@@ -657,9 +657,11 @@ function cardMeta(c: SocialCard): string {
 <meta name="twitter:image:alt" content="${e(c.imageAlt)}">`;
 }
 
-async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; sandbox?: boolean; card?: SocialCard; app?: boolean } = {}): Promise<PageResult> {
+async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; sandbox?: boolean; card?: SocialCard; app?: boolean | "boards" | "settings" } = {}): Promise<PageResult> {
   const css = opts.css ?? NOT_FOUND_CSS;
   const styleHash = () => hashOf(css);
+  const uiCssPath = opts.app === "settings" ? UI_SETTINGS_CSS_PATH : UI_CSS_PATH;
+  const uiJsPath = opts.app === "settings" ? UI_SETTINGS_JS_PATH : UI_JS_PATH;
   const html = `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -668,11 +670,11 @@ async function layout(lang: Language, title: string, body: string, opts: { css?:
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">${opts.app ? '\n<meta property="csp-nonce">' : ""}
 <title>${escapeHtml(title)}</title>${opts.card ? "\n" + cardMeta(opts.card) : ""}
-<style>${css}</style>${opts.app ? `\n<link rel="stylesheet" href="${UI_CSS_PATH}">` : ""}
+<style>${css}</style>${opts.app ? `\n<link rel="stylesheet" href="${uiCssPath}">` : ""}
 </head>
 <body${opts.bodyClass ? ` class="${opts.bodyClass}"` : ""}>
 ${body}${opts.bodyClass === "viewer" || opts.sandbox ? "" : `
-<footer class="foot">${VER_HTML}</footer>`}${opts.app ? `\n<script type="module" src="${UI_JS_PATH}"></script>` : ""}
+<footer class="foot">${VER_HTML}</footer>`}${opts.app ? `\n<script type="module" src="${uiJsPath}"></script>` : ""}
 </body>
 </html>`;
   const csp = [
@@ -905,7 +907,7 @@ ${escapeHtml(JSON.stringify(settings.tags, null, 2))}</textarea>
 </section>
 <script id="htmlgate-boot" type="application/json">${safeJsonScript(boot)}</script>
 </div>
-</main>`, { css: SETTINGS_CSS, app: true });
+</main>`, { css: SETTINGS_CSS, app: "settings" });
 }
 
 export function homePage(v: Visitor, list: HomeList | null, note?: HomeNote, views?: Map<string, ShareViews>, interactive = false): Promise<PageResult> {

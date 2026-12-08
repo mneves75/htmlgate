@@ -22,8 +22,7 @@
 
 #htmlgate-shares-root,
 #htmlgate-metrics-root,
-#htmlgate-tokens-root,
-#htmlgate-settings-root {
+#htmlgate-tokens-root {
   min-width: 0;
   max-width: 100%;
 }
@@ -436,12 +435,6 @@
 
   .hg-ssr-toolbar.has-tags {
     min-block-size: 14.375rem;
-  }
-}
-
-@media (min-width: 44rem) {
-  #htmlgate-settings-root {
-    min-block-size: 46.75rem;
   }
 }
 
@@ -899,50 +892,6 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   }
 }
 
-/* Settings page: Impeccable + ui-sdk + shadcnblocks Tags & Email Input */
-.hg-settings-form {
-  display: grid;
-  gap: 1.5rem;
-}
-
-.hg-notice-ok {
-  border-color: var(--field);
-  background: var(--sunken);
-}
-
-.hg-field {
-  display: grid;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.hg-field-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.hg-field-label {
-  font-weight: 700;
-  font-size: 0.9375rem;
-  color: var(--ink);
-}
-
-.hg-field-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.65rem;
-}
-
-.hg-counter {
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
 .hg-text-btn {
   font: inherit;
   font-size: 0.8125rem;
@@ -961,127 +910,11 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   color: var(--ink);
 }
 
-.hg-field-desc {
-  margin: 0;
-  font-size: 0.875rem;
-  color: var(--muted);
-}
-
 .hg-field-error {
   margin: 0;
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--danger);
-}
-
-/* Radio choice cards */
-.hg-mode-grid {
-  display: grid;
-  gap: 0.65rem;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
-}
-
-.settings label.hg-mode-card,
-.hg-mode-card {
-  display: grid;
-  gap: 0.45rem;
-  align-items: start;
-  align-content: start;
-  padding: 0.9rem 1rem;
-  border: 1.5px solid var(--rule);
-  border-radius: 6px;
-  background: var(--ground);
-  cursor: pointer;
-  transition: border-color 0.12s ease;
-}
-
-.hg-mode-card:hover {
-  border-color: var(--field);
-  background: var(--sunken);
-}
-
-.hg-mode-card:has([data-checked]) {
-  border-color: var(--ink);
-  background: var(--sunken);
-}
-
-.hg-mode-card.is-public:has([data-checked]) {
-  border-color: var(--public);
-}
-
-.hg-mode-top {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-}
-
-.hg-radio {
-  width: 1.125rem;
-  height: 1.125rem;
-  min-height: 1.125rem;
-  padding: 0;
-  border-radius: 50%;
-  border: 1.5px solid var(--field);
-  background: var(--ground);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-
-.hg-radio[data-checked] {
-  border-color: var(--ink);
-}
-
-.hg-radio-dot {
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 50%;
-  background: var(--ink);
-  display: block;
-}
-
-.hg-mode-desc {
-  font-size: 0.8125rem;
-  font-weight: 400;
-  line-height: 1.45;
-  color: var(--muted);
-}
-
-/* Section wrapper */
-.hg-section-block {
-  padding-top: 1.15rem;
-  border-top: 1px solid var(--rule);
-}
-
-.hg-section-block.is-emphasized {
-  padding: 1rem 1.05rem;
-  border: 1px solid var(--field);
-  border-radius: 6px;
-  background: var(--sunken);
-}
-
-/* Email & tag composers */
-.hg-email-row,
-.hg-tag-composer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.55rem;
-  align-items: stretch;
-}
-
-.hg-tag-composer > .hg-tags-box {
-  flex: 1 1 18rem;
-  min-width: 0;
-}
-
-.hg-chip-list {
-  list-style: none;
-  margin: 0.25rem 0 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
 }
 
 .hg-chip {
@@ -1098,28 +931,8 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   font-weight: 600;
 }
 
-.hg-chip-email {
-  font-family: var(--mono);
-  font-weight: 500;
-  background: var(--ground);
-}
-
-.hg-chip-tag,
 .hg-chip-filter {
   font-family: var(--mono);
-}
-
-.hg-tag-k {
-  font-weight: 700;
-}
-
-.hg-tag-sep {
-  color: var(--muted);
-  margin: 0 0.1rem;
-}
-
-.hg-tag-v {
-  font-weight: 450;
 }
 
 .hg-chip-text {
@@ -1145,49 +958,6 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
 .hg-chip-remove:hover {
   background: var(--rule);
   color: var(--ink);
-}
-
-.hg-create-tag-btn {
-  width: 100%;
-  min-height: 2.25rem;
-  padding: 0.35rem 0.55rem;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  border: 0;
-  border-radius: 4px;
-  background: var(--sunken);
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
-}
-
-.hg-create-tag-btn:hover {
-  background: var(--signal);
-  color: var(--signal-ink);
-}
-
-.hg-empty-inline {
-  margin: 0;
-  font-size: 0.8125rem;
-  color: var(--muted);
-}
-
-.hg-settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-  padding-top: 0.5rem;
-}
-
-.hg-dirty-indicator {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--muted);
 }
 
 .hg-query-error {
@@ -1278,7 +1048,6 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   .hg-select-trigger,
   .hg-btn-secondary,
   .hg-chip,
-  .hg-mode-card,
   .hg-popup,
   .hg-page-btn {
     border: 1px solid CanvasText;

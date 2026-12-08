@@ -12,7 +12,7 @@ import {
   ComboboxTrigger,
   ComboboxValue,
 } from "@ui-sdk/react/combobox";
-import type { UiDict } from "../i18n";
+import type { BoardDict } from "../board-i18n";
 import { CheckIcon, ChevronDownIcon, CloseIcon, TagIcon } from "./Icons";
 
 export interface TagFilterOption {
@@ -22,7 +22,7 @@ export interface TagFilterOption {
 }
 
 export interface TagFilterBarProps {
-  t: UiDict;
+  t: BoardDict;
   selectedTags: string[];
   tagOptions: TagFilterOption[];
   tagLabelOf: (param: string) => string;

@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { Input, InputGroup } from "@ui-sdk/react/input";
 import type { ShareVisibility } from "../../share-visibility";
-import type { UiDict } from "../i18n";
+import type { SettingsDict } from "../settings-i18n";
 import { CloseIcon, MailIcon, PlusIcon } from "./Icons";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -21,7 +21,7 @@ function validEmail(email: string): boolean {
 export function parseEmailInputDraft(
   raw: string,
   current: string[],
-  dict: UiDict["settings"],
+  dict: SettingsDict,
 ): { next: string[]; remainingDraft: string; error: string | null } {
   const parts = raw
     .split(/[\s,;]+/)
@@ -64,7 +64,7 @@ interface EmailInputProps {
   error: string | null;
   onErrorChange: (next: string | null) => void;
   visibility: ShareVisibility;
-  dict: UiDict["settings"];
+  dict: SettingsDict;
   disabled?: boolean;
 }
 

@@ -5,7 +5,7 @@ import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import type { ShareVisibility } from "../../share-visibility";
 import { fetchUiShareSettings, saveUiShareSettings, UiApiError, type ShareSettingsPatch } from "../api";
-import { UI_STRINGS } from "../i18n";
+import { SETTINGS_STRINGS } from "../settings-i18n";
 import type { UiLanguage, UiShareSettingsData } from "../types";
 import { EmailInput, parseEmailInputDraft } from "./EmailInput";
 import { cloneTagMap, parseTagInputDraft, TagInput } from "./TagInput";
@@ -29,7 +29,7 @@ interface ShareSettingsAppProps {
 }
 
 export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAppProps) {
-  const dict = UI_STRINGS[lang].settings;
+  const dict = SETTINGS_STRINGS[lang];
   const queryClient = useQueryClient();
 
   const settingsQuery = useQuery({

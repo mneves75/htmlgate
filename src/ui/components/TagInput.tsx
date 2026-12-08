@@ -2,7 +2,7 @@ import { useMemo, type KeyboardEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
-import type { UiDict } from "../i18n";
+import type { SettingsDict } from "../settings-i18n";
 import type { TagFacet } from "../types";
 import { CloseIcon, PlusIcon, TagIcon } from "./Icons";
 
@@ -44,7 +44,7 @@ export function cloneTagMap(src: Record<string, string>): Record<string, string>
 export function parseTagInputDraft(
   raw: string,
   current: Record<string, string>,
-  dict: UiDict["settings"],
+  dict: SettingsDict,
 ): { ok: true; next: Record<string, string> } | { ok: false; error: string } {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true, next: current };
@@ -92,7 +92,7 @@ interface TagInputProps {
   error: string | null;
   onErrorChange: (next: string | null) => void;
   suggestedTags: TagFacet[];
-  dict: UiDict["settings"];
+  dict: SettingsDict;
   disabled?: boolean;
 }
 

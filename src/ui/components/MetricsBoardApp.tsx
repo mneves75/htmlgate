@@ -12,7 +12,7 @@ import {
 import { useCallback, useMemo, useState } from "react";
 import type { ShareVisibility } from "../../share-visibility";
 import { fetchUiShares, type SharesFetchParams } from "../api";
-import { UI_STRINGS } from "../i18n";
+import { BOARD_STRINGS } from "../board-i18n";
 import type { UiLanguage, UiShare, UiSharesResponse } from "../types";
 import {
   boardFeatures,
@@ -50,7 +50,7 @@ interface MetricsBoardAppProps {
 }
 
 export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
-  const t = UI_STRINGS[lang];
+  const t = BOARD_STRINGS[lang];
   const m = t.metrics;
 
   const [searchInput, setSearchInput] = useState("");

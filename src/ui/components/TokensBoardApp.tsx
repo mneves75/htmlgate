@@ -19,7 +19,7 @@ import {
   PopoverTrigger,
 } from "@ui-sdk/react/popover";
 import { fetchUiTokens, type TokensFetchParams } from "../api";
-import { UI_STRINGS } from "../i18n";
+import { BOARD_STRINGS } from "../board-i18n";
 import type { UiLanguage, UiToken, UiTokensResponse } from "../types";
 import { boardFeatures, formatBoardTime } from "./board-utils";
 import { BoardTimeCell, BoardView, useDebouncedSearch } from "./BoardView";
@@ -45,7 +45,7 @@ interface TokensBoardAppProps {
 }
 
 export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
-  const t = UI_STRINGS[lang];
+  const t = BOARD_STRINGS[lang];
   const tk = t.tokens;
 
   const [searchInput, setSearchInput] = useState("");

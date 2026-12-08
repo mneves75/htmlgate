@@ -12,7 +12,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ShareVisibility } from "../../share-visibility";
 import { fetchUiShares, type SharesFetchParams } from "../api";
-import { UI_STRINGS } from "../i18n";
+import { BOARD_STRINGS } from "../board-i18n";
 import type { UiLanguage, UiShare, UiSharesResponse } from "../types";
 import {
   boardFeatures,
@@ -49,7 +49,7 @@ interface SharesBoardAppProps {
 }
 
 export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
-  const t = UI_STRINGS[lang];
+  const t = BOARD_STRINGS[lang];
   const [searchText, setSearchText] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [visibilityFilter, setVisibilityFilter] = useState<"all" | ShareVisibility>("all");

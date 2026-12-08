@@ -28,7 +28,7 @@ import {
   SelectValue,
 } from "@ui-sdk/react/select";
 import type { ShareVisibility } from "../../share-visibility";
-import type { UiDict } from "../i18n";
+import type { BoardDict } from "../board-i18n";
 import { boardFeatures, formatBoardTime, PAGE_SIZE_ITEMS } from "./board-utils";
 import {
   CheckIcon,
@@ -95,7 +95,7 @@ interface BoardTableLike<TData extends RowData> {
 }
 
 export interface BoardViewProps<TData extends RowData> {
-  t: UiDict;
+  t: BoardDict;
   searchId: string;
   searchLabel: string;
   searchPlaceholder: string;

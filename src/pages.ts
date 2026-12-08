@@ -770,21 +770,13 @@ export function metricsPage(
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
         kind: "metrics",
         lang: v.lang,
-        origin: v.origin,
-        version: VERSION,
-        releaseDate: RELEASE_DATE,
         initial: {
           shares: shares.slice(0, HOME_SHARES).map((d) => ({
             slug: d.slug,
             title: d.title,
             visibility: shareVisibility(d),
-            public: d.public === 1,
             tags: d.tags ?? {},
-            latest_version: d.latest_version,
-            created_at: d.created_at ?? d.updated_at,
             updated_at: d.updated_at,
-            ...(d.expires_at != null ? { expires_at: d.expires_at } : {}),
-            ...(d.changed_by_name !== null ? { changed_by_name: d.changed_by_name } : {}),
             views_recent: views.get(d.slug)?.recent ?? 0,
             views_total: views.get(d.slug)?.total ?? 0,
           })),
@@ -840,7 +832,7 @@ const SETTINGS = {
   },
 } as const;
 
-const SETTINGS_CSS = minifyCss(`${HOME_AUTHOR_CSS}
+const SETTINGS_CSS = minifyCss(`${BASE_CSS}${CHROME_CSS}${BUTTON_CSS}${DANGER_BUTTON_CSS}${PANEL_CSS}${FORM_CSS}${STATE_CSS}${TIME_CSS}
 .settings { max-width: 48rem; display: grid; gap: 1.25rem; }
 .settings-head { display: grid; gap: .45rem; }
 .settings-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; color: var(--muted); font-size: .9375rem; }
@@ -872,9 +864,6 @@ export function shareSettingsPage(
   const boot = {
     kind: "settings" as const,
     lang: v.lang,
-    origin: v.origin,
-    version: VERSION,
-    releaseDate: RELEASE_DATE,
     initial: {
       slug,
       title: shareTitle,
@@ -956,23 +945,16 @@ ${rows}
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
         kind: "home",
         lang: v.lang,
-        origin: v.origin,
-        version: VERSION,
-        releaseDate: RELEASE_DATE,
         initial: {
           shares: list.shares.map((d) => ({
             slug: d.slug,
             title: d.title,
             visibility: shareVisibility(d),
-            public: d.public === 1,
             tags: d.tags ?? {},
             latest_version: d.latest_version,
-            created_at: d.created_at ?? d.updated_at,
             updated_at: d.updated_at,
-            ...(d.expires_at != null ? { expires_at: d.expires_at } : {}),
             ...(d.changed_by_name !== null ? { changed_by_name: d.changed_by_name } : {}),
             views_recent: views?.get(d.slug)?.recent ?? 0,
-            views_total: views?.get(d.slug)?.total ?? 0,
           })),
           total: list.total,
           publicTotal: list.publicTotal,
@@ -1060,9 +1042,6 @@ export function tokensPage(
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
         kind: "tokens",
         lang: v.lang,
-        origin: v.origin,
-        version: VERSION,
-        releaseDate: RELEASE_DATE,
         initial: {
           tokens: tokens.slice(0, HOME_SHARES).map((k) => ({
             id: k.id,

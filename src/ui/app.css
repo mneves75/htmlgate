@@ -539,13 +539,13 @@
   color: var(--signal);
 }
 
-.hg-sort-ico .sort-up,
-.hg-sort-ico .sort-down {
+.ui-sort-ico .sort-up,
+.ui-sort-ico .sort-down {
   opacity: 0.35;
 }
 
-.hg-th[aria-sort="ascending"] .hg-sort-ico .sort-up,
-.hg-th[aria-sort="descending"] .hg-sort-ico .sort-down {
+.hg-th[aria-sort="ascending"] .ui-sort-ico .sort-up,
+.hg-th[aria-sort="descending"] .ui-sort-ico .sort-down {
   opacity: 1;
 }
 

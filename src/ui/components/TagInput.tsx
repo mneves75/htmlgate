@@ -1,22 +1,10 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useMemo, type KeyboardEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
-import {
-  Combobox,
-  ComboboxChip,
-  ComboboxChipRemove,
-  ComboboxChips,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxItemIndicator,
-  ComboboxList,
-  ComboboxValue,
-} from "@ui-sdk/react/combobox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
+import { Input } from "@ui-sdk/react/input";
 import type { UiDict } from "../i18n";
 import type { TagFacet } from "../types";
-import { CheckIcon, CloseIcon, PlusIcon, TagIcon } from "./Icons";
+import { CloseIcon, PlusIcon, TagIcon } from "./Icons";
 
 const TAG_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const MAX_TAGS = 10;
@@ -119,71 +107,19 @@ export function TagInput({
   dict,
   disabled = false,
 }: TagInputProps) {
-  const [open, setOpen] = useState(false);
+  const entries = useMemo(() => Object.entries(tags), [tags]);
 
-  const existingByToken = useMemo(() => {
-    const map = new Map<string, { key: string; value: string }>();
-    for (const [k, v] of Object.entries(tags)) map.set(encodeTagToken(k, v), { key: k, value: v });
-    return map;
-  }, [tags]);
-
-  const suggestionByToken = useMemo(() => {
-    const map = new Map<string, { key: string; value: string }>();
-    for (const f of suggestedTags) map.set(encodeTagToken(f.key, f.value), { key: f.key, value: f.value });
-    return map;
-  }, [suggestedTags]);
-
-  const selectedTokens = useMemo(
-    () => Object.entries(tags).map(([k, v]) => encodeTagToken(k, v)),
-    [tags],
-  );
-
-  const suggestionItems = useMemo(() => {
+  const suggestionTokens = useMemo(() => {
     const seen = new Set<string>();
-    const out: { value: string; label: string; count?: number }[] = [];
+    const out: { value: string; label: string }[] = [];
     for (const facet of suggestedTags) {
       const token = encodeTagToken(facet.key, facet.value);
-      if (seen.has(token)) continue;
+      if (seen.has(token) || Object.hasOwn(tags, facet.key) && tags[facet.key] === facet.value) continue;
       seen.add(token);
-      out.push({ value: token, label: facet.value ? `${facet.key}: ${facet.value}` : facet.key, count: facet.count });
+      out.push({ value: token, label: facet.value ? `${facet.key}: ${facet.value}` : facet.key });
     }
     return out;
-  }, [suggestedTags]);
-
-  const matchingSuggestions = useMemo(() => {
-    const q = draft.trim().toLowerCase();
-    if (!q) return suggestionItems;
-    return suggestionItems.filter(
-      (item) => item.label.toLowerCase().includes(q) || item.value.toLowerCase().includes(q),
-    );
-  }, [suggestionItems, draft]);
-
-  const hasSuggestions = matchingSuggestions.length > 0;
-
-  const applyTokens = (tokens: string[]) => {
-    const next = Object.create(null) as Record<string, string>;
-    for (const token of tokens) {
-      // Preserve exact stored or suggested values instead of re-parsing & trimming existing chips.
-      const parsed = existingByToken.get(token) ?? suggestionByToken.get(token) ?? decodeTagToken(token);
-      if (!parsed) continue;
-      if (!TAG_KEY_RE.test(parsed.key)) {
-        onErrorChange(dict.tagInvalidKey(parsed.key));
-        return false;
-      }
-      if (parsed.value.length > MAX_TAG_VALUE) {
-        onErrorChange(dict.tagInvalidValue);
-        return false;
-      }
-      if (!Object.hasOwn(next, parsed.key) && Object.keys(next).length >= MAX_TAGS) {
-        onErrorChange(dict.tagLimit);
-        return false;
-      }
-      next[parsed.key] = parsed.value;
-    }
-    onErrorChange(null);
-    onChange(next);
-    return true;
-  };
+  }, [suggestedTags, tags]);
 
   const commitQuery = (raw: string) => {
     const result = parseTagInputDraft(raw, tags, dict);
@@ -194,21 +130,22 @@ export function TagInput({
     onErrorChange(null);
     onChange(result.next);
     onDraftChange("");
-    setOpen(false);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return;
     if ((e.key === "Enter" || e.key === ",") && draft.trim() !== "") {
-      const exactMatch = suggestionItems.some((item) => item.value.toLowerCase() === draft.trim().toLowerCase());
-      if (!exactMatch || e.key === ",") {
-        e.preventDefault();
-        commitQuery(draft);
-      }
+      e.preventDefault();
+      commitQuery(draft);
+    } else if (e.key === "Backspace" && draft === "" && entries.length > 0) {
+      const next = cloneTagMap(tags);
+      delete next[entries[entries.length - 1]![0]];
+      onChange(next);
+      onErrorChange(null);
     }
   };
 
-  const tagCount = Object.keys(tags).length;
+  const tagCount = entries.length;
 
   return (
     <Field className="hg-field" invalid={error ? true : undefined}>
@@ -235,107 +172,70 @@ export function TagInput({
       <FieldDescription className="hg-field-desc">{dict.tagsHint}</FieldDescription>
 
       <div className="hg-tag-composer">
-        <Combobox
-          multiple
-          disabled={disabled}
-          open={!disabled && hasSuggestions && open}
-          onOpenChange={(nextOpen) => setOpen(hasSuggestions && nextOpen)}
-          value={selectedTokens}
-          query={draft}
-          onQueryChange={(val, details) => {
-            if (details.reason === "outside-press" || details.reason === "focus-out" || details.reason === "window-blur") {
-              details.cancel();
-              return;
-            }
-            onDraftChange(val);
-            if (error) onErrorChange(null);
-          }}
-          onValueChange={(nextValue) => {
-            const list = Array.isArray(nextValue) ? nextValue : nextValue ? [nextValue] : [];
-            applyTokens(list);
-          }}
-          itemToLabel={(val) => {
-            const parsed = decodeTagToken(val);
-            return parsed ? (parsed.value ? `${parsed.key}: ${parsed.value}` : parsed.key) : val;
-          }}
-        >
-          <ComboboxChips className="hg-tags-box">
-            <span className="hg-input-lead" aria-hidden="true">
-              <TagIcon />
-            </span>
-            <ComboboxValue>
-              {(state) =>
-                (state.value as string[]).map((token, index) => {
-                  const label = state.labels[index] ?? token;
-                  const parsed = decodeTagToken(token);
-                  return (
-                    <ComboboxChip key={token} value={token} className="hg-chip hg-chip-tag">
-                      <span className="hg-chip-text">
-                        {parsed && parsed.value ? (
-                          <>
-                            <span className="hg-tag-k">{parsed.key}</span>
-                            <span className="hg-tag-sep">:</span>
-                            <span className="hg-tag-v">{parsed.value}</span>
-                          </>
-                        ) : (
-                          label
-                        )}
-                      </span>
-                      <ComboboxChipRemove
-                        className="hg-chip-remove"
-                        aria-label={dict.removeTag(label)}
-                      >
-                        <CloseIcon />
-                      </ComboboxChipRemove>
-                    </ComboboxChip>
-                  );
-                })
-              }
-            </ComboboxValue>
-            <ComboboxInput
-              id="settings-tags-input"
-              className="hg-tags-inline-input"
-              placeholder={tagCount === 0 ? dict.tagsPlaceholder : ""}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              enterKeyHint="done"
-              onKeyDown={handleKeyDown}
-            />
-          </ComboboxChips>
-          {hasSuggestions ? (
-            <ComboboxContent className="hg-popup hg-tag-popup" sideOffset={6}>
-              <ComboboxEmpty className="hg-popup-empty">
-                {draft.trim() ? (
-                  <button
-                    type="button"
-                    className="hg-create-tag-btn"
-                    onClick={() => commitQuery(draft)}
-                  >
-                    <PlusIcon />
-                    {dict.addTag}: <code>{draft.trim()}</code>
-                  </button>
-                ) : (
-                  dict.tagsEmptySuggestions
-                )}
-              </ComboboxEmpty>
-              <ComboboxList className="hg-popup-list">
-                {matchingSuggestions.map((item) => (
-                  <ComboboxItem key={item.value} value={item.value} label={item.label} className="hg-popup-item">
-                    <span className="hg-popup-item-label">{item.label}</span>
-                    <span className="hg-popup-item-right">
-                      {item.count !== undefined ? <span className="hg-item-count">{item.count}</span> : null}
-                      <ComboboxItemIndicator className="hg-item-check">
-                        <CheckIcon />
-                      </ComboboxItemIndicator>
-                    </span>
-                  </ComboboxItem>
-                ))}
-              </ComboboxList>
-            </ComboboxContent>
+        <div className="hg-tags-box">
+          <span className="hg-input-lead" aria-hidden="true">
+            <TagIcon />
+          </span>
+          {entries.map(([k, v]) => {
+            const label = v ? `${k}: ${v}` : k;
+            return (
+              <span key={k} className="hg-chip hg-chip-tag">
+                <span className="hg-chip-text">
+                  {v ? (
+                    <>
+                      <span className="hg-tag-k">{k}</span>
+                      <span className="hg-tag-sep">:</span>
+                      <span className="hg-tag-v">{v}</span>
+                    </>
+                  ) : (
+                    k
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="hg-chip-remove"
+                  disabled={disabled}
+                  aria-label={dict.removeTag(label)}
+                  onClick={() => {
+                    const next = cloneTagMap(tags);
+                    delete next[k];
+                    onChange(next);
+                    onErrorChange(null);
+                  }}
+                >
+                  <CloseIcon />
+                </button>
+              </span>
+            );
+          })}
+          <Input
+            id="settings-tags-input"
+            className="hg-tags-inline-input"
+            disabled={disabled}
+            value={draft}
+            list={suggestionTokens.length > 0 ? "hg-tag-suggestions" : undefined}
+            placeholder={tagCount === 0 ? dict.tagsPlaceholder : ""}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            enterKeyHint="done"
+            onValueChange={(value) => {
+              onDraftChange(value);
+              if (error) onErrorChange(null);
+            }}
+            onKeyDown={handleKeyDown}
+          />
+          {suggestionTokens.length > 0 ? (
+            <datalist id="hg-tag-suggestions">
+              {suggestionTokens.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </datalist>
           ) : null}
-        </Combobox>
+        </div>
         <Button
           type="button"
           className="hg-btn-secondary"
@@ -352,6 +252,8 @@ export function TagInput({
           {error}
         </FieldError>
       ) : null}
+
+      {tagCount === 0 ? <p className="hg-empty-inline">{dict.tagsEmpty}</p> : null}
     </Field>
   );
 }

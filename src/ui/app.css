@@ -1070,7 +1070,7 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   align-items: stretch;
 }
 
-.hg-tag-composer > [data-slot="combobox"] {
+.hg-tag-composer > .hg-tags-box {
   flex: 1 1 18rem;
   min-width: 0;
 }

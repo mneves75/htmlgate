@@ -16,13 +16,17 @@ import {
   classifyRouteResponse,
   createZipInflateBatch,
   decideEraseShareOutcome,
+  decideShareSettingsOutcome,
   initialApiWriteState,
+  initialShareSettingsState,
   isZipBatchAborted,
   registerZipReader,
   releaseZipReader,
+  resolveExpectedSettingsRevision,
   transitionApiWrite,
   transitionEraseSweep,
   transitionEraseWorkflow,
+  transitionShareSettings,
 } from "../src/state-machines";
 
 describe("formal state-machine verification via everystate TLA+", () => {
@@ -45,6 +49,16 @@ describe("formal state-machine verification via everystate TLA+", () => {
     expect(out.results[5]!.statesExplored).toBeGreaterThan(20);
     expect(out.results[6]!.statesExplored).toBeGreaterThan(10_000);
     expect(out.results[7]!.statesExplored).toBeGreaterThan(20);
+    expect(out.results.find((result) => result.model === "ShareSettingsConcurrency")?.statesExplored ?? 0).toBeGreaterThan(1_000);
+    expect(ALL_BUG_REPLAYS.filter((replay) => replay.model === "ShareSettingsConcurrency")
+      .map((replay) => replay.expectedInvariant)).toEqual([
+      "NoStaleSignInCommit",
+      "NoLostUpdateOnAccess",
+      "AccessRequiresExpectedRevision",
+      "StaleTakesPrecedenceOverConflictAndMissing",
+      "RevisionStrictlyMonotonicOnCommit",
+      "TagsOnlyPreservesAccessMode",
+    ]);
   });
 
   test.each(ALL_BUG_REPLAYS)(
@@ -397,5 +411,30 @@ describe("explicit state machines in src/state-machines.ts", () => {
     wf = transitionEraseWorkflow(wf, { type: "check_confirm", confirmed: true });
     wf = transitionEraseWorkflow(wf, { type: "commit_erase", outcome: "erased" });
     expect(wf).toEqual({ phase: "erased", sweepPhase: "due" });
+  });
+
+  test("ShareSettingsConcurrency enforces expectedRevision, stale-sign-in precedence, and conflict recovery", () => {
+    expect(resolveExpectedSettingsRevision(true, undefined)).toBe(-1);
+    expect(resolveExpectedSettingsRevision(false, undefined)).toBeUndefined();
+    expect(resolveExpectedSettingsRevision(true, 42)).toBe(42);
+    expect(decideShareSettingsOutcome(false, 1, true)).toBe("stale");
+    expect(decideShareSettingsOutcome(false, 1, false)).toBe("stale");
+    expect(decideShareSettingsOutcome(false, 0, true)).toBe("conflict");
+    expect(decideShareSettingsOutcome(false, 0, false)).toBe("missing");
+    expect(decideShareSettingsOutcome(true, 0, true)).toBe("saved");
+
+    let s = transitionShareSettings(initialShareSettingsState(), { type: "load", found: true, revision: 10 });
+    expect(s).toEqual({ phase: "loaded", revision: 10 });
+    s = transitionShareSettings(s, { type: "submit", hasAccessChange: true, expectedRevision: 10 });
+    s = transitionShareSettings(s, { type: "resolve", updated: false, revocationsFound: 0, existingFound: true, nextRevision: 11 });
+    expect(s).toEqual({ phase: "conflicted", revision: 11 });
+    s = transitionShareSettings(s, { type: "load", found: true, revision: 11 });
+    s = transitionShareSettings(s, { type: "submit", hasAccessChange: true, expectedRevision: 11 });
+    s = transitionShareSettings(s, { type: "resolve", updated: true, revocationsFound: 0, existingFound: true, nextRevision: 12 });
+    expect(s).toEqual({ phase: "saved", revision: 12 });
+    s = transitionShareSettings(s, { type: "submit", hasAccessChange: false });
+    s = transitionShareSettings(s, { type: "resolve", updated: false, revocationsFound: 1, existingFound: true });
+    expect(s).toEqual({ phase: "stale" });
+    expect(() => transitionShareSettings(s, { type: "load", found: true, revision: 13 })).toThrow(/Invalid ShareSettingsConcurrency/);
   });
 });

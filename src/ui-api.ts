@@ -177,6 +177,9 @@ export async function handleUiApi(
           return fail(400, "invalid_arg", "Invalid expectedRevision.");
         }
         expectedRevision = Number(revRaw);
+        if (!Number.isSafeInteger(expectedRevision)) {
+          return fail(400, "invalid_arg", "Invalid expectedRevision.");
+        }
       }
       const settingsInput: Record<string, unknown> = Object.create(null);
       for (const [k, v] of Object.entries(record)) {

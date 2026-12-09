@@ -239,9 +239,14 @@ async function tokenDigest(req: Request): Promise<string | null> {
 }
 
 function onboard(url: URL, cfg: Config): Response {
+  const maxDays = cfg.maxExpiryDays;
+  const expiryRule = maxDays !== undefined
+    ? `A Share expires default_days after its latest publish, unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to ${maxDays} days ahead (never is refused on this Instance). A set date stays until changed. `
+    : "A Share expires default_days after its latest publish (never when 0), unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to 3650 days ahead, or null for never. A set date stays until changed. ";
   return json(200, {
     name: "htmlgate",
     api_url: url.origin,
+    default_visibility: cfg.defaultVisibility,
     token_format: "hg_ followed by 40 letters and digits",
     auth: "Authorization: Bearer <token>. Tokens come from the Author's /tokens page or the Operator's `pnpm run token create`.",
     limits: {
@@ -251,14 +256,14 @@ function onboard(url: URL, cfg: Config): Response {
     },
     expiry: {
       default_days: cfg.expiryDays,
-      rule: "A Share expires default_days after its latest publish (never when 0), unless a Publisher sets expires_at: "
-        + "milliseconds since the epoch, 1 minute to 3650 days ahead, or null for never. A set date stays until changed. "
+      ...(maxDays !== undefined ? { max_days: maxDays } : {}),
+      rule: expiryRule
         + "An expired Share answers 404 everywhere immediately. When scheduled cleanup is enabled, it deletes bodies in bounded hourly batches. "
         + "Backlog or failures can delay physical deletion. There is no guaranteed deletion deadline.",
     },
     requests: [
-      "POST /api/shares {html, title, description?, metadata?, expires_at?} -> 201 Share (starts gated)",
-      "POST /api/shares?title=&description=&metadata.<key>=&expires_at=<ms>|never with Content-Type: application/zip -> 201 Share (a site)",
+      `POST /api/shares {html, title, description?, metadata?, expires_at?} -> 201 Share (starts ${cfg.defaultVisibility})`,
+      `POST /api/shares?title=&description=&metadata.<key>=&expires_at=<ms>${maxDays === undefined ? "|never" : ""} with Content-Type: application/zip -> 201 Share (a site)`,
       "GET /api/shares?page&pageSize&sortBy=updated_at|created_at&public=true|false&metadata.<key>=<value>",
       "GET /api/shares/:slug",
       "PUT /api/shares/:slug {html, title?, description?, metadata?, expires_at?} -> new Version",
@@ -393,15 +398,15 @@ export function parseSettings(body: Record<string, unknown>): Partial<ShareSetti
   return settings;
 }
 
-async function readPublish(req: Request, url: URL): Promise<{ f: Fields; body: (Body & { size: number }) | undefined }> {
+async function readPublish(req: Request, url: URL, cfg: Pick<Config, "maxExpiryDays">): Promise<{ f: Fields; body: (Body & { size: number }) | undefined }> {
   const type = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (type !== "application/zip") {
-    const f = parseFields(await readBody(req), ["html", "title", "description", "metadata", "expires_at"]);
+    const f = parseFields(await readBody(req), ["html", "title", "description", "metadata", "expires_at"], cfg);
     return { f, body: f.html === undefined ? undefined : { body: f.html, kind: "page", files: null, size: f.size! } };
   }
   const zip = await readCappedBytes(req, SITE_LIMITS.zipBytes);
   if (zip === null) throw new HttpError(413, "site_too_large", `A site's zip is at most ${SITE_LIMITS.zipBytes} bytes.`);
-  const f = parseFields(queryFields(url), ["title", "description", "metadata", "expires_at"]);
+  const f = parseFields(queryFields(url), ["title", "description", "metadata", "expires_at"], cfg);
   let entries: SiteEntry[];
   try {
     entries = await readSite(zip);
@@ -454,15 +459,25 @@ function parseMetadataField(m: unknown): Record<string, string> {
   return m as Record<string, string>;
 }
 
-function parseExpiryField(at: unknown): number | null {
+function parseExpiryField(at: unknown, cfg?: Pick<Config, "maxExpiryDays">): number | null {
   const now = Date.now();
-  if (at !== null && (typeof at !== "number" || !Number.isSafeInteger(at) || at < now + MIN_EXPIRY_MS || at > now + MAX_EXPIRY_MS)) {
-    throw new HttpError(400, "invalid_expiry", "expires_at is milliseconds since the epoch, from 1 minute to 3650 days ahead, or null for never.");
+  const maxDays = cfg?.maxExpiryDays;
+  const maxMs = maxDays !== undefined ? maxDays * DAY_MS : MAX_EXPIRY_MS;
+  const badNull = at === null && maxDays !== undefined;
+  const badRange = at !== null && (typeof at !== "number" || !Number.isSafeInteger(at) || at < now + MIN_EXPIRY_MS || at > now + maxMs);
+  if (badNull || badRange) {
+    throw new HttpError(
+      400,
+      "invalid_expiry",
+      maxDays !== undefined
+        ? `expires_at is milliseconds since the epoch, from 1 minute to ${maxDays} days ahead; never is not allowed on this Instance.`
+        : "expires_at is milliseconds since the epoch, from 1 minute to 3650 days ahead, or null for never.",
+    );
   }
   return at;
 }
 
-function parseFields(body: Record<string, unknown>, allowed: (keyof Fields)[]): Fields & { size?: number } {
+function parseFields(body: Record<string, unknown>, allowed: (keyof Fields)[], cfg?: Pick<Config, "maxExpiryDays">): Fields & { size?: number } {
   rejectDisallowedKeys(body, allowed);
   const out: Fields & { size?: number } = {};
   if (body.html !== undefined) {
@@ -487,7 +502,7 @@ function parseFields(body: Record<string, unknown>, allowed: (keyof Fields)[]): 
     out.description = body.description;
   }
   if (body.metadata !== undefined) out.metadata = parseMetadataField(body.metadata);
-  if (body.expires_at !== undefined) out.expires_at = parseExpiryField(body.expires_at);
+  if (body.expires_at !== undefined) out.expires_at = parseExpiryField(body.expires_at, cfg);
   return out;
 }
 
@@ -498,21 +513,22 @@ const noRoom = () =>
   new HttpError(507, "quota_exceeded", "This Instance has no room left for Shares. Deleted Shares count until they expire: tell the Operator.");
 
 async function create(req: Request, store: Store, cfg: Config, token: TokenRow, url: URL) {
-  const { f, body } = await readPublish(req, url);
+  const { f, body } = await readPublish(req, url, cfg);
   if (body === undefined) throw new HttpError(400, "html_required", "html is required.");
   if (f.title === undefined) throw new HttpError(400, "title_required", "title is required.");
   const slug = newSlug();
   const now = Date.now();
   const tags = JSON.stringify(f.metadata ?? {});
   const expiry = expiryOf(f, cfg, now);
+  const readScope = cfg.defaultVisibility === "private" ? "private" : null;
   const created = await store.createShare({
     ...body, slug, author: cfg.author, title: f.title, description: f.description ?? null, tags,
-    tokenId: token.id, now, limit: cfg.storageLimit, expiry,
+    tokenId: token.id, now, limit: cfg.storageLimit, expiry, readScope,
   });
   if (created === "full") throw noRoom();
   if (created === "gone") throw new HttpError(503, "busy", "The upload took too long. Try again.");
   return shareJson({
-    slug, author: cfg.author, title: f.title, description: f.description ?? null, tags, public: 0,
+    slug, author: cfg.author, title: f.title, description: f.description ?? null, tags, public: 0, read_scope: readScope,
     latest_version: 1, created_at: now, updated_at: now, changed_by: token.id, changed_by_name: token.name,
     changed_at: now, expires_at: expiry.at,
   }, url, 201);
@@ -524,7 +540,7 @@ async function replace(req: Request, store: Store, cfg: Config, token: TokenRow,
   } else {
     await mustShare(store, cfg, slug);
   }
-  const { f, body } = await readPublish(req, url);
+  const { f, body } = await readPublish(req, url, cfg);
   if (body === undefined) throw new HttpError(400, "html_required", "PUT needs html or a zip. Use PATCH to change only fields.");
   const now = Date.now();
   const out: { share?: ShareRow } = {};
@@ -543,7 +559,7 @@ async function replace(req: Request, store: Store, cfg: Config, token: TokenRow,
 }
 
 async function patch(req: Request, store: Store, cfg: Config, token: TokenRow, slug: string, url: URL) {
-  const f = parseFields(await readBody(req, true), ["title", "description", "metadata", "expires_at"]);
+  const f = parseFields(await readBody(req, true), ["title", "description", "metadata", "expires_at"], cfg);
   if (Object.keys(f).length === 0) throw new HttpError(400, "invalid_arg", "PATCH needs title, description, metadata or expires_at.");
   const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };
   const changed = await store.updateFields(cfg.author, slug, {

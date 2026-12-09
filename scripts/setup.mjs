@@ -46,9 +46,20 @@ export function readInstance(path) {
   }
   const language = raw.language === undefined ? "en" : raw.language;
   if (language !== "en" && language !== "pt-BR") throw new Error('language must be "en" or "pt-BR" (default "en").');
-  const expiryDays = raw.expiryDays === undefined ? 30 : raw.expiryDays;
+  const maxExpiryDays = raw.maxExpiryDays;
+  if (maxExpiryDays !== undefined && (!Number.isSafeInteger(maxExpiryDays) || maxExpiryDays < 1 || maxExpiryDays > 3650)) {
+    throw new Error("maxExpiryDays must be a whole number of days from 1 to 3650.");
+  }
+  const expiryDays = raw.expiryDays === undefined ? (maxExpiryDays !== undefined ? Math.min(30, maxExpiryDays) : 30) : raw.expiryDays;
   if (!Number.isSafeInteger(expiryDays) || expiryDays < 0 || expiryDays > 3650) {
     throw new Error("expiryDays must be a whole number of days from 0 (never) to 3650.");
+  }
+  if (maxExpiryDays !== undefined && (expiryDays === 0 || expiryDays > maxExpiryDays)) {
+    throw new Error("expiryDays must be from 1 to maxExpiryDays when maxExpiryDays is set.");
+  }
+  const defaultVisibility = raw.defaultVisibility;
+  if (defaultVisibility !== undefined && defaultVisibility !== "gated" && defaultVisibility !== "private") {
+    throw new Error('defaultVisibility must be "gated" or "private" (default "gated").');
   }
   const mfa = raw.mfa === undefined ? false : raw.mfa;
   if (typeof mfa !== "boolean") throw new Error("mfa must be true or false (default false).");
@@ -66,12 +77,20 @@ export function readInstance(path) {
   if (raw.guestAccess !== undefined && (typeof raw.guestAccess !== "boolean" || (raw.guestAccess && !domain))) {
     throw new Error("guestAccess must be a boolean and requires a custom domain when enabled.");
   }
-  return { name: raw.name, author, allowlist, domain, language, expiryDays, mfa, staging, ...(raw.guestAccess ? { guestAccess: true } : {}), ...(raw.bootstrapStorage === undefined ? {} : { bootstrapStorage: raw.bootstrapStorage }) };
+  return {
+    name: raw.name, author, allowlist, domain, language, expiryDays, mfa, staging,
+    ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}),
+    ...(defaultVisibility !== undefined ? { defaultVisibility } : {}),
+    ...(raw.guestAccess ? { guestAccess: true } : {}),
+    ...(raw.bootstrapStorage === undefined ? {} : { bootstrapStorage: raw.bootstrapStorage }),
+  };
 }
 
 export const instanceVars = (inst, teamUrl, aud, guestAud) => ({
   ACCESS_TEAM_URL: teamUrl, ACCESS_AUD: aud, AUTHOR_EMAIL: inst.author, ALLOWLIST: inst.allowlist.join(","), LANGUAGE: inst.language,
   EXPIRY_DAYS: String(inst.expiryDays),
+  ...(inst.maxExpiryDays !== undefined ? { MAX_EXPIRY_DAYS: String(inst.maxExpiryDays) } : {}),
+  ...(inst.defaultVisibility !== undefined ? { DEFAULT_VISIBILITY: inst.defaultVisibility } : {}),
   ...(guestAud ? { ACCESS_GUEST_AUD: guestAud } : {}),
 });
 

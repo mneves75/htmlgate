@@ -433,18 +433,18 @@ export class Store {
 
   async createShare(input: Body & {
     slug: string; author: string; title: string; description: string | null; tags: string;
-    size: number; tokenId: string; now: number; limit: number; expiry: Expiry;
+    size: number; tokenId: string; now: number; limit: number; expiry: Expiry; readScope?: "private" | null;
   }): Promise<Written> {
-    const { slug, author, title, description, tags, size, tokenId, now, limit, expiry } = input;
+    const { slug, author, title, description, tags, size, tokenId, now, limit, expiry, readScope = null } = input;
     const cost = costOf(size, input.files);
     const key = await this.putBody(slug, input, cost, limit);
     if (key === null) return "full";
     const written = await this.commit(key, cost, [
       this.db.prepare(`INSERT INTO versions (slug, n, body_key, size, created_at, token_id, kind, files) SELECT ?, 1, ?, ?, ?, ?, ?, ? WHERE ${RESERVED} AND ${LIVE_TOKEN}`)
         .bind(slug, key, size, now, tokenId, input.kind, input.files, key, tokenId),
-      this.db.prepare(`INSERT INTO shares (slug, author, title, description, tags, public, latest_version,
-          created_at, updated_at, changed_by, changed_at, expires_at, expiry_set) SELECT ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ? WHERE ${WROTE}`)
-        .bind(slug, author, title, description, tags, now, now, tokenId, now, expiry.at, expiry.set ? 1 : 0, key),
+      this.db.prepare(`INSERT INTO shares (slug, author, title, description, tags, public, read_scope, latest_version,
+          created_at, updated_at, changed_by, changed_at, expires_at, expiry_set) SELECT ?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?, ?, ?, ? WHERE ${WROTE}`)
+        .bind(slug, author, title, description, tags, readScope, now, now, tokenId, now, expiry.at, expiry.set ? 1 : 0, key),
     ]);
     return written ? "written" : "gone";
   }

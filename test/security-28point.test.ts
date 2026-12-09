@@ -413,6 +413,7 @@ describe("28-point security audit: full checklist verification", () => {
       language: "en",
       ticketKey: TICKET_KEY,
       expiryDays: 30,
+      defaultVisibility: "gated",
     };
     expect(await person(new Request("https://x.test/", { headers: { "cf-access-jwt-assertion": kelvinEmail } }), cfg)).toBeNull();
   });

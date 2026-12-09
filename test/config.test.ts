@@ -37,8 +37,37 @@ describe("the expiry default", () => {
     expect(read({ EXPIRY_DAYS: "0" })!.expiryDays).toBe(0);
     expect(read({ EXPIRY_DAYS: "3650" })!.expiryDays).toBe(3650);
   });
-  test.each(["-1", "1.5", "3651", "abc", "1e3", " 7x"])("%j refuses everything", (days) => {
+  test.each(["-1", "1.5", "3651", "abc", "1e3", " 7x", " ", ""])("%j refuses everything", (days) => {
     expect(read({ EXPIRY_DAYS: days })).toBeNull();
+  });
+});
+
+describe("maximum expiry and default visibility", () => {
+  test("MAX_EXPIRY_DAYS caps the unset expiry default and refuses 0 or higher defaults", () => {
+    expect(read({ MAX_EXPIRY_DAYS: "5" })?.expiryDays).toBe(5);
+    expect(read({ MAX_EXPIRY_DAYS: "5" })?.maxExpiryDays).toBe(5);
+    expect(read({ MAX_EXPIRY_DAYS: "60" })?.expiryDays).toBe(30);
+    expect(read({ MAX_EXPIRY_DAYS: "5", EXPIRY_DAYS: "3" })?.expiryDays).toBe(3);
+    expect(read({ MAX_EXPIRY_DAYS: "5", EXPIRY_DAYS: "5" })?.expiryDays).toBe(5);
+    expect(read({ MAX_EXPIRY_DAYS: "3650", EXPIRY_DAYS: "3650" })?.maxExpiryDays).toBe(3650);
+    expect(read({ MAX_EXPIRY_DAYS: "5", EXPIRY_DAYS: "0" })).toBeNull();
+    expect(read({ MAX_EXPIRY_DAYS: "5", EXPIRY_DAYS: "6" })).toBeNull();
+    for (const bad of ["", "   ", "0", "-1", "3651", "05", "1.5", "5d", "abc"]) {
+      expect(read({ MAX_EXPIRY_DAYS: bad }), bad).toBeNull();
+    }
+  });
+
+  test("DEFAULT_VISIBILITY defaults to gated, accepts gated or private, and fails closed on anything else", () => {
+    expect(read({})?.defaultVisibility).toBe("gated");
+    expect(read({ DEFAULT_VISIBILITY: " gated " })?.defaultVisibility).toBe("gated");
+    expect(read({ DEFAULT_VISIBILITY: "private" })?.defaultVisibility).toBe("private");
+    for (const bad of ["", "   ", "public", "restricted", "open", "1"]) {
+      expect(read({ DEFAULT_VISIBILITY: bad }), bad).toBeNull();
+    }
+    // Cached config invalidates when MAX_EXPIRY_DAYS or DEFAULT_VISIBILITY changes.
+    expect(read({ MAX_EXPIRY_DAYS: "5", DEFAULT_VISIBILITY: "private" })?.defaultVisibility).toBe("private");
+    expect(read({})?.defaultVisibility).toBe("gated");
+    expect(read({})?.maxExpiryDays).toBeUndefined();
   });
 });
 

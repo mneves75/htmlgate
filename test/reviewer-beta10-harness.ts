@@ -37,7 +37,7 @@ export async function stopAccess() {
   jwks = undefined;
 }
 
-export type Vars = Partial<Pick<Env, "ALLOWLIST" | "EXPIRY_DAYS" | "TICKET_KEY" | "ACCESS_AUD" | "STORAGE_LIMIT_BYTES" | "LANGUAGE">>;
+export type Vars = Partial<Pick<Env, "ALLOWLIST" | "EXPIRY_DAYS" | "MAX_EXPIRY_DAYS" | "DEFAULT_VISIBILITY" | "TICKET_KEY" | "ACCESS_AUD" | "STORAGE_LIMIT_BYTES" | "LANGUAGE">>;
 
 export async function startInstance(vars: Vars = {}, opts: Parameters<typeof fakeEnv>[0] = {}) {
   const access = await startAccess();

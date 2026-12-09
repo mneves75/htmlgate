@@ -59,6 +59,27 @@ describe("the instance file", () => {
     for (const bad of [-1, 1.5, 3651, "30", null]) expect(() => at(bad)).toThrow(/expiryDays/);
   });
 
+  test("maxExpiryDays and defaultVisibility validate cleanly and reach instanceVars only when set", () => {
+    const baseCfg = { name: "ok", authorEmail: "a@b.c", allowlist: [] };
+    const inst = readInstance(file("policy.json", { ...baseCfg, maxExpiryDays: 5, defaultVisibility: "private" }));
+    expect(inst.maxExpiryDays).toBe(5);
+    expect(inst.expiryDays).toBe(5);
+    expect(inst.defaultVisibility).toBe("private");
+    expect(instanceVars(inst, "https://team.cloudflareaccess.com", "aud123")).toEqual({
+      ACCESS_TEAM_URL: "https://team.cloudflareaccess.com", ACCESS_AUD: "aud123", AUTHOR_EMAIL: "a@b.c",
+      ALLOWLIST: "a@b.c", LANGUAGE: "en", EXPIRY_DAYS: "5", MAX_EXPIRY_DAYS: "5", DEFAULT_VISIBILITY: "private",
+    });
+
+    for (const bad of [0, -1, 1.5, 3651, "5", null]) {
+      expect(() => readInstance(file("badmax.json", { ...baseCfg, maxExpiryDays: bad }))).toThrow(/maxExpiryDays/);
+    }
+    expect(() => readInstance(file("gtmax.json", { ...baseCfg, maxExpiryDays: 5, expiryDays: 6 }))).toThrow(/maxExpiryDays/);
+    expect(() => readInstance(file("zeromax.json", { ...baseCfg, maxExpiryDays: 5, expiryDays: 0 }))).toThrow(/maxExpiryDays/);
+    for (const badVis of ["public", "restricted", 1, null]) {
+      expect(() => readInstance(file("badvis.json", { ...baseCfg, defaultVisibility: badVis }))).toThrow(/defaultVisibility/);
+    }
+  });
+
   test.each([
     [{ name: "My Bin", authorEmail: "a@b.c", allowlist: [] }, /name/],
     [{ name: "ok", authorEmail: "nope", allowlist: [] }, /authorEmail/],

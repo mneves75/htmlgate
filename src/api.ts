@@ -241,7 +241,7 @@ async function tokenDigest(req: Request): Promise<string | null> {
 function onboard(url: URL, cfg: Config): Response {
   const maxDays = cfg.maxExpiryDays;
   const expiryRule = maxDays !== undefined
-    ? `A Share expires default_days after its latest publish, unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to ${maxDays} days ahead (never is refused on this Instance). A set date stays until changed, except writes without expires_at shorten any existing expiry beyond ${maxDays} days (or never) to the ceiling. `
+    ? `A Share expires default_days after its latest publish, unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to ${maxDays} days ahead (never is refused on this Instance). A set date stays until changed, except PUT or PATCH to /api/shares/:slug without expires_at shortens any existing expiry beyond ${maxDays} days (or never) to the ceiling. `
     : "A Share expires default_days after its latest publish (never when 0), unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to 3650 days ahead, or null for never. A set date stays until changed. ";
   return json(200, {
     name: "htmlgate",

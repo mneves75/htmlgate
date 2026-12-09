@@ -49,6 +49,7 @@ export type Kind = "page" | "site";
 export interface Expiry {
   at: number | null;
   set: boolean;
+  maxAt?: number;
 }
 
 export type Body = { body: string; kind: "page"; files: null } | { body: Uint8Array; kind: "site"; files: string };
@@ -152,9 +153,9 @@ const AUTH_DIGEST = "EXISTS (SELECT 1 FROM tokens WHERE digest = ? AND author = 
 // revoke-all records its time on D1's clock before it revokes the tokens; a sign-in issued at or before it mints nothing.
 const NOT_REVOKED_SINCE = "NOT EXISTS (SELECT 1 FROM revocations WHERE at >= ?)";
 const FIELDS = "title = COALESCE(?, title), description = CASE WHEN ? = 1 THEN ? ELSE description END, tags = COALESCE(?, tags)";
-const EXPIRY = "expires_at = CASE WHEN ? = 1 THEN ? WHEN expiry_set = 0 THEN ? ELSE expires_at END, expiry_set = MAX(expiry_set, ?)";
-const expiryArgs = (e: Expiry) => [e.set ? 1 : 0, e.at, e.at, e.set ? 1 : 0];
-type ShareFields = { title?: string; description?: string | null; tags?: string; expiresAt?: number | null };
+const EXPIRY = "expires_at = CASE WHEN ? = 1 THEN ? WHEN expiry_set = 0 THEN ? WHEN ? IS NOT NULL AND (expires_at IS NULL OR expires_at > ?) THEN ? ELSE expires_at END, expiry_set = MAX(expiry_set, ?)";
+const expiryArgs = (e: Expiry) => [e.set ? 1 : 0, e.at, e.at, e.maxAt ?? null, e.maxAt ?? null, e.maxAt ?? null, e.set ? 1 : 0];
+type ShareFields = { title?: string; description?: string | null; tags?: string; expiresAt?: number | null; maxExpiryAt?: number };
 const live = (a = "") => `${a}deleted_at IS NULL AND (${a}expires_at IS NULL OR ${a}expires_at > ${CLOCK})`;
 const MAX_PAGE = 1_000_000_000;
 function paginationBounds(page: number, pageSize: number, maxPageSize: number): { limit: number; offset: number } {
@@ -482,13 +483,14 @@ export class Store {
   }
 
   async updateFields(author: string, slug: string, fields: ShareFields, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }): Promise<boolean> {
-    const { title, description, tags, expiresAt } = fields;
+    const { title, description, tags, expiresAt, maxExpiryAt } = fields;
     const set = expiresAt !== undefined ? 1 : 0;
+    const cap = maxExpiryAt ?? null;
     const r = await this.db
-      .prepare(`UPDATE shares SET ${FIELDS}, expires_at = CASE WHEN ? = 1 THEN ? ELSE expires_at END, expiry_set = MAX(expiry_set, ?),
+      .prepare(`UPDATE shares SET ${FIELDS}, expires_at = CASE WHEN ? = 1 THEN ? WHEN ? IS NOT NULL AND (expires_at IS NULL OR expires_at > ?) THEN ? ELSE expires_at END, expiry_set = MAX(expiry_set, ?),
         updated_at = ?, changed_by = ?, changed_at = MAX(?, changed_at + 1) WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
       .bind(title ?? null, description !== undefined ? 1 : 0, description ?? null, tags ?? null,
-        set, expiresAt ?? null, set, now, tokenId, now, slug, author, tokenId)
+        set, expiresAt ?? null, cap, cap, cap, set, now, tokenId, now, slug, author, tokenId)
       .run<Omit<ShareRow, "changed_by_name">>();
     const row = r.results[0];
     if (!row) return false;

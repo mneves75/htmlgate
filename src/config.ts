@@ -96,9 +96,9 @@ function parseConfig(env: Env): Config | null {
   if (language !== "en" && language !== "pt-BR") return null;
   const ticketKey = env.TICKET_KEY?.trim() ?? "";
   if (!isTicketKey(ticketKey)) return null;
-  const rawMaxDays = env.MAX_EXPIRY_DAYS?.trim();
   let maxExpiryDays: number | undefined;
-  if (rawMaxDays !== undefined && rawMaxDays !== "") {
+  if (env.MAX_EXPIRY_DAYS !== undefined) {
+    const rawMaxDays = env.MAX_EXPIRY_DAYS.trim();
     if (!/^[1-9][0-9]*$/.test(rawMaxDays)) return null;
     maxExpiryDays = Number(rawMaxDays);
     if (!Number.isSafeInteger(maxExpiryDays) || maxExpiryDays > MAX_EXPIRY_DAYS) return null;
@@ -108,14 +108,12 @@ function parseConfig(env: Env): Config | null {
   const expiryDays = rawDays ? Number(rawDays) : defaultExpiryDays;
   if (!/^[0-9]+$/.test(rawDays ?? "0") || !Number.isSafeInteger(expiryDays) || expiryDays < 0 || expiryDays > MAX_EXPIRY_DAYS) return null;
   if (maxExpiryDays !== undefined && (expiryDays === 0 || expiryDays > maxExpiryDays)) return null;
-  const rawDefaultVis = env.DEFAULT_VISIBILITY?.trim();
-  const defaultVisibility: DefaultVisibility | null =
-    rawDefaultVis === undefined || rawDefaultVis === ""
-      ? "gated"
-      : rawDefaultVis === "gated" || rawDefaultVis === "private"
-        ? rawDefaultVis
-        : null;
-  if (defaultVisibility === null) return null;
+  let defaultVisibility: DefaultVisibility = "gated";
+  if (env.DEFAULT_VISIBILITY !== undefined) {
+    const rawDefaultVis = env.DEFAULT_VISIBILITY.trim();
+    if (rawDefaultVis !== "gated" && rawDefaultVis !== "private") return null;
+    defaultVisibility = rawDefaultVis;
+  }
   const guestAud = env.ACCESS_GUEST_AUD?.trim();
   if (guestAud === aud) return null;
   return {

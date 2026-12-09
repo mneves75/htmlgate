@@ -432,8 +432,9 @@ function queryFields(url: URL): Record<string, unknown> {
 }
 
 function expiryOf(f: Fields, cfg: Config, now: number): Expiry {
-  if (f.expires_at !== undefined) return { at: f.expires_at, set: true };
-  return { at: cfg.expiryDays > 0 ? now + cfg.expiryDays * DAY_MS : null, set: false };
+  const maxAt = cfg.maxExpiryDays !== undefined ? now + cfg.maxExpiryDays * DAY_MS : undefined;
+  if (f.expires_at !== undefined) return { at: f.expires_at, set: true, ...(maxAt !== undefined ? { maxAt } : {}) };
+  return { at: cfg.expiryDays > 0 ? now + cfg.expiryDays * DAY_MS : null, set: false, ...(maxAt !== undefined ? { maxAt } : {}) };
 }
 
 const BAD_TITLE_CHARS = /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u;
@@ -562,11 +563,14 @@ async function patch(req: Request, store: Store, cfg: Config, token: TokenRow, s
   const f = parseFields(await readBody(req, true), ["title", "description", "metadata", "expires_at"], cfg);
   if (Object.keys(f).length === 0) throw new HttpError(400, "invalid_arg", "PATCH needs title, description, metadata or expires_at.");
   const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };
+  const now = Date.now();
+  const maxExpiryAt = cfg.maxExpiryDays !== undefined ? now + cfg.maxExpiryDays * DAY_MS : undefined;
   const changed = await store.updateFields(cfg.author, slug, {
     title: f.title, description: f.description,
     tags: f.metadata !== undefined ? JSON.stringify(f.metadata) : undefined,
     expiresAt: f.expires_at,
-  }, token.id, Date.now(), out);
+    ...(maxExpiryAt !== undefined ? { maxExpiryAt } : {}),
+  }, token.id, now, out);
   if (!changed) throw notFound();
   return shareJson(out.share ?? await mustShare(store, cfg, slug), url);
 }

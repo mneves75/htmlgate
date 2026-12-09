@@ -339,7 +339,11 @@ const MUTATIONS = [
   ["defaultVisibility private creates a gated Share instead", "src/api.ts", 'const readScope = cfg.defaultVisibility === "private" ? "private" : null;', "const readScope = null;", "test/instance-policy.test.ts"],
   ["store ignores default readScope on Share creation", "src/store.ts", ".bind(slug, author, title, description, tags, readScope, now, now, tokenId, now, expiry.at, expiry.set ? 1 : 0, key)", ".bind(slug, author, title, description, tags, null, now, now, tokenId, now, expiry.at, expiry.set ? 1 : 0, key)", "test/instance-policy.test.ts"],
   ["EXPIRY_DAYS above MAX_EXPIRY_DAYS is accepted", "src/config.ts", "if (maxExpiryDays !== undefined && (expiryDays === 0 || expiryDays > maxExpiryDays)) return null;", "if (false) return null;", "test/config.test.ts"],
-  ["invalid DEFAULT_VISIBILITY is accepted", "src/config.ts", '      : rawDefaultVis === "gated" || rawDefaultVis === "private"\n        ? rawDefaultVis\n        : null;', '      : "gated";', "test/config.test.ts"],
+  ["invalid DEFAULT_VISIBILITY is accepted", "src/config.ts", 'if (rawDefaultVis !== "gated" && rawDefaultVis !== "private") return null;', "if (false) return null;", "test/config.test.ts"],
+  ["empty MAX_EXPIRY_DAYS silently disables ceiling", "src/config.ts", "if (env.MAX_EXPIRY_DAYS !== undefined) {", 'if (env.MAX_EXPIRY_DAYS !== undefined && env.MAX_EXPIRY_DAYS.trim() !== "") {', "test/config.test.ts"],
+  ["empty DEFAULT_VISIBILITY silently falls back to gated", "src/config.ts", "if (env.DEFAULT_VISIBILITY !== undefined) {", 'if (env.DEFAULT_VISIBILITY !== undefined && env.DEFAULT_VISIBILITY.trim() !== "") {', "test/config.test.ts"],
+  ["PUT without expires_at keeps legacy expiry above maxExpiryDays", "src/store.ts", "const expiryArgs = (e: Expiry) => [e.set ? 1 : 0, e.at, e.at, e.maxAt ?? null, e.maxAt ?? null, e.maxAt ?? null, e.set ? 1 : 0];", "const expiryArgs = (e: Expiry) => [e.set ? 1 : 0, e.at, e.at, null, null, null, e.set ? 1 : 0];", "test/instance-policy.test.ts"],
+  ["PATCH without expires_at keeps legacy expiry above maxExpiryDays", "src/store.ts", "const cap = maxExpiryAt ?? null;", "const cap = null;", "test/instance-policy.test.ts"],
 ];
 
 function parseShard(argv) {

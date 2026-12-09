@@ -76,7 +76,74 @@ describe("instance policy: defaultVisibility=private and maxExpiryDays=5", () =>
   test("invalid MAX_EXPIRY_DAYS or DEFAULT_VISIBILITY fails closed with 503", async () => {
     const badMax = await startInstance({ MAX_EXPIRY_DAYS: "5", EXPIRY_DAYS: "6" });
     expect((await badMax.call("/api/onboard")).status).toBe(503);
+    const emptyMax = await startInstance({ MAX_EXPIRY_DAYS: "" });
+    expect((await emptyMax.call("/api/onboard")).status).toBe(503);
     const badVis = await startInstance({ DEFAULT_VISIBILITY: "public" });
     expect((await badVis.call("/api/onboard")).status).toBe(503);
+    const emptyVis = await startInstance({ DEFAULT_VISIBILITY: "   " });
+    expect((await emptyVis.call("/api/onboard")).status).toBe(503);
+  });
+
+  test("PUT and PATCH without expires_at clamp legacy NULL (never) and >maxExpiryDays expiries while preserving shorter ones", async () => {
+    const inst = await startInstance({
+      EXPIRY_DAYS: "5",
+      MAX_EXPIRY_DAYS: "5",
+      DEFAULT_VISIBILITY: "private",
+    });
+    const seedLegacy = async (title: string, expiresAt: number | null) => {
+      const created = await inst.api("POST", "/api/shares", { html: PAGE, title });
+      expect(created.status).toBe(201);
+      inst.fake.sqlite.prepare("UPDATE shares SET expires_at = ?, expiry_set = 1 WHERE slug = ?").run(expiresAt, created.json.slug);
+      return created.json.slug as string;
+    };
+
+    const farFuture = Date.now() + 30 * DAY;
+    const shortKeep = Date.now() + 2 * DAY;
+
+    // 1. PUT (HTML + ZIP) without expires_at clamps NULL and >5d to <=5d, while preserving 2d.
+    const slugNeverPut = await seedLegacy("legacy-never-put", null);
+    const slugFarPut = await seedLegacy("legacy-far-put", farFuture);
+    const slugShortPut = await seedLegacy("legacy-short-put", shortKeep);
+
+    const beforePut = Date.now();
+    const putNever = await inst.api("PUT", `/api/shares/${slugNeverPut}`, { html: PAGE + "v2" });
+    expect(putNever.status).toBe(200);
+    expect(typeof putNever.json.expires_at).toBe("number");
+    expect(putNever.json.expires_at).toBeGreaterThanOrEqual(beforePut + 5 * DAY);
+    expect(putNever.json.expires_at).toBeLessThanOrEqual(Date.now() + 5 * DAY);
+
+    const beforeZipPut = Date.now();
+    const putFarZip = await inst.api("PUT", `/api/shares/${slugFarPut}?title=UpdatedZip`, siteZip(), inst.zipHeaders);
+    expect(putFarZip.status).toBe(200);
+    expect(typeof putFarZip.json.expires_at).toBe("number");
+    expect(putFarZip.json.expires_at).toBeGreaterThanOrEqual(beforeZipPut + 5 * DAY);
+    expect(putFarZip.json.expires_at).toBeLessThanOrEqual(Date.now() + 5 * DAY);
+
+    const putShort = await inst.api("PUT", `/api/shares/${slugShortPut}`, { html: PAGE + "v2" });
+    expect(putShort.status).toBe(200);
+    expect(putShort.json.expires_at).toBe(shortKeep);
+
+    // 2. PATCH (title / metadata-only without expires_at) clamps NULL and >5d to <=5d, while preserving 2d.
+    const slugNeverPatch = await seedLegacy("legacy-never-patch", null);
+    const slugFarPatch = await seedLegacy("legacy-far-patch", farFuture);
+    const slugShortPatch = await seedLegacy("legacy-short-patch", shortKeep);
+
+    const beforePatchNever = Date.now();
+    const patchNever = await inst.api("PATCH", `/api/shares/${slugNeverPatch}`, { metadata: { policy: "checked" } });
+    expect(patchNever.status).toBe(200);
+    expect(typeof patchNever.json.expires_at).toBe("number");
+    expect(patchNever.json.expires_at).toBeGreaterThanOrEqual(beforePatchNever + 5 * DAY);
+    expect(patchNever.json.expires_at).toBeLessThanOrEqual(Date.now() + 5 * DAY);
+
+    const beforePatchFar = Date.now();
+    const patchFar = await inst.api("PATCH", `/api/shares/${slugFarPatch}`, { title: "clamped" });
+    expect(patchFar.status).toBe(200);
+    expect(typeof patchFar.json.expires_at).toBe("number");
+    expect(patchFar.json.expires_at).toBeGreaterThanOrEqual(beforePatchFar + 5 * DAY);
+    expect(patchFar.json.expires_at).toBeLessThanOrEqual(Date.now() + 5 * DAY);
+
+    const patchShort = await inst.api("PATCH", `/api/shares/${slugShortPatch}`, { title: "kept-short" });
+    expect(patchShort.status).toBe(200);
+    expect(patchShort.json.expires_at).toBe(shortKeep);
   });
 });

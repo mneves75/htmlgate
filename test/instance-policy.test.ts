@@ -22,6 +22,8 @@ describe("instance policy: defaultVisibility=private and maxExpiryDays=5", () =>
     expect(onboard.json.default_visibility).toBe("private");
     expect(onboard.json.expiry.default_days).toBe(5);
     expect(onboard.json.expiry.max_days).toBe(5);
+    expect(onboard.json.expiry.rule).toContain("5 days");
+    expect(onboard.json.expiry.rule).toContain("shorten any existing expiry beyond 5 days (or never) to the ceiling");
 
     const before = Date.now();
     const createdHtml = await inst.api("POST", "/api/shares", { html: PAGE, title: "Private doc" });

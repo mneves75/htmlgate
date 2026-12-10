@@ -61,7 +61,7 @@ describe("publishing with the CLI", () => {
   test("a folder: becomes a site, leaves dotfiles at home, and is served by the Instance", async () => {
     const dir = folder("site1", { ...SITE, ".env": "SECRET=1", ".git/config": "x", "sub/.hidden": "x" });
     const r = await cli(["publish", dir, "--title", "Folder site"]);
-    expect([r.code, r.out?.kind]).toEqual([0, "site"]);
+    expect([r.code, r.out?.kind]).toEqual([0, "site_cas"]);
     expect(r.out.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/s\/[A-Za-z0-9]{12}$/);
     const v = await i.api("GET", `/api/shares/${r.out.slug}/versions/1`);
     expect(v.json.files.map((f: { path: string }) => f.path).sort()).toEqual(["a.css", "img/x.txt", "index.html"]);
@@ -173,7 +173,7 @@ describe("publishing with the CLI", () => {
     expect(text.stdout).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/s\/[A-Za-z0-9]{12}\n$/);
     const slug = (await cli(["publish", folder("site-ver", SITE), "--title", "v"])).out.slug;
     const versions = await cli(["versions", slug]);
-    expect(versions.out[0].kind).toBe("site");
+    expect(versions.out[0].kind).toBe("site_cas");
   });
   test("the Author can read what the CLI published through the Instance's own routes", async () => {
     const r = await cli(["publish", folder("site-read", SITE), "--title", "read"]);

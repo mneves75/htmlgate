@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 // @ts-expect-error plain JavaScript module
-import { accessApp, checkDomain, checkSameAccount, deploymentUrls, gated, generatedConfig, instanceVars, isGateRedirect, listWorkers, parseSetupArgs, r2NotEnabled, readInstance, guestAccessApp, findGuestApp, verifyGuestApp, robotsApp, verifyAccessApp, workerConfig, wranglerWho } from "../scripts/setup.mjs";
+import { accessApp, checkDomain, checkSameAccount, deploymentUrls, gated, generatedConfig, instanceVars, isGateRedirect, listWorkers, parseSetupArgs, r2NotEnabled, readInstance, guestAccessApp, findGuestApp, verifyGuestApp, reconcileManagementAccessApp, robotsApp, verifyAccessApp, workerConfig, wranglerWho } from "../scripts/setup.mjs";
 // @ts-expect-error plain JavaScript module
 import { parseArgs as parseTokenArgs } from "../scripts/token.mjs";
 // @ts-expect-error plain JavaScript module
@@ -845,5 +845,78 @@ describe("strict operator CLI flag and response validation", () => {
     }
     expect(() => parseEdgeArgs(["--base", "https://htmlgate.com", "--paths", "/", "--gap", "abc"])).toThrow(/non-negative/);
     expect(() => parseEdgeArgs(["--base", "https://htmlgate.com", "--paths", "/", "--gap", "-1"])).toThrow(/non-negative/);
+  });
+
+  test("contentDomain reconciles /c/* Access overrides while preserving IdPs/policies and probes contentUrl gate", async () => {
+    const inst = { name: "my-bin", author: "a@example.com", allowlist: ["a@example.com"], domain: "app.example.com", contentDomain: "content.example.com", mfa: false };
+    const staleMgmt = {
+      id: "mgmt-1",
+      name: "htmlgate: my-bin",
+      type: "self_hosted",
+      aud: "a1",
+      same_site_cookie_attribute: "lax",
+      http_only_cookie_attribute: true,
+      session_duration: "12h",
+      allowed_idps: ["idp-1"],
+      mfa_config: { mfa_disabled: false, allowed_authenticators: ["totp"], session_duration: "12h" },
+      destinations: [{ type: "worker", worker_id: "w1", overrides: [{ behavior: "public", path_pattern: "/api/*" }, { behavior: "public", path_pattern: "/p/*" }, { behavior: "public", path_pattern: "/f/*" }] }],
+      policies: [{ name: "allowlist", decision: "allow", include: [{ email: { email: "a@example.com" } }] }],
+    };
+    expect(() => verifyAccessApp(staleMgmt, inst, "w1")).toThrow(/\/c\/\*/);
+    const reconciled = reconcileManagementAccessApp(staleMgmt, inst, "w1");
+    expect(reconciled.allowed_idps).toEqual(["idp-1"]);
+    expect(reconciled.session_duration).toBe("12h");
+    expect(reconciled.mfa_config).toEqual(staleMgmt.mfa_config);
+    expect(reconciled.policies).toEqual(staleMgmt.policies);
+    expect(reconciled.destinations[0].overrides.map((o: { path_pattern: string }) => o.path_pattern)).toEqual(["/api/*", "/p/*", "/f/*", "/c/*"]);
+    expect(() => verifyAccessApp({ ...reconciled, aud: "a1" }, inst, "w1")).not.toThrow();
+
+    // Default allowlist policy tracks inst.allowlist updates and inst.mfa: true replaces disabled mfa_config
+    const defaultPolicyMgmt = {
+      ...staleMgmt,
+      mfa_config: { mfa_disabled: true },
+      policies: [{ id: "pol-1", name: "htmlgate: my-bin allowlist", decision: "allow", include: [{ email: { email: "a@example.com" } }] }],
+    };
+    const mfaUpgraded = reconcileManagementAccessApp(
+      defaultPolicyMgmt,
+      { ...inst, allowlist: ["a@example.com", "b@example.com"], mfa: true },
+      "w1",
+      ["totp"],
+    );
+    expect(mfaUpgraded.policies).toEqual([{
+      id: "pol-1",
+      name: "htmlgate: my-bin allowlist",
+      decision: "allow",
+      include: [{ email: { email: "a@example.com" } }, { email: { email: "b@example.com" } }],
+    }]);
+    expect(mfaUpgraded.mfa_config).toEqual({ mfa_disabled: false, allowed_authenticators: ["totp"], session_duration: "24h" });
+
+    // gated() fails if contentUrl /c/<64>/raw redirects to Access instead of answering 404
+    const team = "https://team.cloudflareaccess.com";
+    let cStatus = 302;
+    const bounded = async <T>(check: Promise<T>) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([check, new Promise<"hung">((r) => { timer = setTimeout(() => r("hung"), 2500); })]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const server = createServer((req, res) => {
+      if (req.url === "/") { res.writeHead(302, { location: `${team}/cdn-cgi/access/login/${req.headers.host}?kid=aud1` }).end(); return; }
+      if (req.url === "/api/shares") { res.writeHead(401).end(); return; }
+      if (req.url!.startsWith("/c/")) { res.writeHead(cStatus).end(); return; }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      expect(await bounded(gated(origin, { teamUrl: team, aud: "aud1", contentUrl: origin }, { budgetMs: 250, pauseMs: 40 }))).toBe(false);
+      cStatus = 404;
+      expect(await bounded(gated(origin, { teamUrl: team, aud: "aud1", contentUrl: origin }, { budgetMs: 1000, pauseMs: 40 }))).toBe(true);
+    } finally {
+      server.closeAllConnections?.();
+      server.close();
+    }
   });
 });

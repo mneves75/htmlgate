@@ -144,6 +144,7 @@ describe("scoped publisher and slug_writer tokens", () => {
 
   test("expires_at refuses reads and writes with 401 and max_expiry_days clamps default and explicit expiries", async () => {
     const expired = await mintScopedToken({ name: "expired-tok", role: "full", expiresAt: Date.now() - 10_000 });
+    expect(await inst.store.useToken(await sha256Hex(expired.token), Date.now())).toBeNull();
     expect((await inst.call("/api/shares", { headers: { authorization: `Bearer ${expired.token}` } })).status).toBe(401);
     expect((await inst.call("/api/shares/Missing00001", {
       method: "PATCH",
@@ -151,9 +152,10 @@ describe("scoped publisher and slug_writer tokens", () => {
       headers: { authorization: `Bearer ${expired.token}`, "content-type": "application/json" },
     })).status).toBe(401);
 
-    // Token expiring mid-request answers 401 even on failing write
+    // Token expiring mid-request answers 401 and cannot commit against an existing Share
+    const targetSlug = (await inst.api("POST", "/api/shares", { html: PAGE, title: "stay-unchanged" })).json.slug as string;
     const shortLived = await mintScopedToken({ name: "short-tok", role: "full", expiresAt: Date.now() + 60_000 });
-    const body = new TextEncoder().encode(JSON.stringify({ title: "x" }));
+    const body = new TextEncoder().encode(JSON.stringify({ title: "mutated-after-expiry" }));
     let started!: () => void;
     const reading = new Promise<void>((r) => (started = r));
     let release!: () => void;
@@ -166,7 +168,7 @@ describe("scoped publisher and slug_writer tokens", () => {
         c.close();
       },
     }, { highWaterMark: 0 });
-    const race = inst.call("/api/shares/Missing00002", {
+    const race = inst.call(`/api/shares/${targetSlug}`, {
       method: "PATCH",
       body: stream,
       duplex: "half",
@@ -176,6 +178,7 @@ describe("scoped publisher and slug_writer tokens", () => {
     inst.fake.sqlite.prepare("UPDATE tokens SET expires_at = ? WHERE id = ?").run(Date.now() - 1, shortLived.id);
     release();
     expect((await race).status).toBe(401);
+    expect((await inst.api("GET", `/api/shares/${targetSlug}`)).json.title).toBe("stay-unchanged");
 
     // Token max_expiry_days = 5 clamps shares even when Instance default is 0 (never)
     const bounded = await mintScopedToken({ name: "max-5d", role: "publisher", maxExpiryDays: 5 });

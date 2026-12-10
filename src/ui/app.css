@@ -1272,19 +1272,19 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
 
   .hg-combo-trigger,
   .hg-input-clear,
-  .hg-page-btn {
+  .hg-page-btn,
+  .hg-chip-remove {
     min-width: 2.75rem;
   }
 
-  .hg-chip-remove,
+  .hg-chip-remove {
+    min-height: 2.75rem;
+  }
+
   .hg-row-tag,
   .hg-share-title,
   .hg-settings-link {
     min-height: 2.25rem;
-  }
-
-  .hg-chip-remove {
-    min-width: 2.25rem;
   }
 }
 

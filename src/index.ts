@@ -3,7 +3,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { guest, person } from "./access";
 import { handleApi, parseSettings } from "./api";
-import { purgeShareCache } from "./cache";
+import { MAX_CACHE_PURGE_TAGS, purgeShareCache } from "./cache";
 import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs, type TokenRole } from "./capability";
 import { readConfig, type Config, type Env, type Language } from "./config";
 import { bytes, contentTypeFor, copyResponse, fail, HttpError, notModified, readCapped, readStreamText, redirect, stream, text } from "./http";
@@ -43,9 +43,38 @@ const TICKET_REDIRECT_GRACE_MS = 24 * 60 * 60 * 1000;
 const PRINT_TICKET_TTL_MS = 2 * 60 * 1000;
 const CTX_BY_URL = new WeakMap<URL, ExecutionContext>();
 const CTX_BY_READER = new WeakMap<ShareReader, ExecutionContext>();
-type ExportsWithCache = { BodyCache?: { fetch(req: Request): Promise<Response> } };
+type ExportsWithCache = {
+  BodyCache?: {
+    fetch(req: Request): Promise<Response>;
+    purgeShare?(slugs: string[]): Promise<{ ok: boolean; errors?: string[] }>;
+  };
+};
 
 export class BodyCache extends WorkerEntrypoint<Env> {
+  async purgeShare(slugs: string[]): Promise<{ ok: boolean; errors?: string[] }> {
+    const purgeFn = this.ctx?.cache?.purge;
+    if (!purgeFn) return { ok: true };
+    const clean = [...new Set(slugs)].filter((s) => typeof s === "string" && SLUG.test(s));
+    if (clean.length === 0) return { ok: true };
+    const errors: string[] = [];
+    for (let i = 0; i < clean.length; i += MAX_CACHE_PURGE_TAGS) {
+      const tags = clean.slice(i, i + MAX_CACHE_PURGE_TAGS).map((s) => `share-${s}`);
+      try {
+        const res = (await purgeFn.call(this.ctx.cache, { tags })) as { ok?: boolean; success?: boolean; errors?: unknown[] } | undefined;
+        if (res && typeof res === "object" && (res.ok === false || res.success === false)) {
+          errors.push(`chunk@${i}: ${JSON.stringify(res.errors ?? res)}`);
+        }
+      } catch (e) {
+        errors.push(e instanceof Error ? e.message : String(e));
+      }
+    }
+    if (errors.length > 0) {
+      console.error("cache purge", errors);
+      return { ok: false, errors };
+    }
+    return { ok: true };
+  }
+
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (req.method !== "GET" || url.pathname !== "/v1/body") {
@@ -129,7 +158,7 @@ export default {
         failures.push(e);
       }
     }
-    if (expiredSlugs.size > 0) purgeShareCache(ctx, expiredSlugs);
+    if (expiredSlugs.size > 0) purgeShareCache(ctx, expiredSlugs, trackCache);
     if (failures.length) throw failures[0];
   },
 } satisfies ExportedHandler<Env>;
@@ -209,7 +238,7 @@ async function handlePreAuth(req: Request, env: Env, ctx: ExecutionContext, cfg:
   return null;
 }
 
-function serveSettingsRoute(req: Request, visitor: Visitor, slug: string, issuedAt: number, url: URL, author: string, store: Store, ctx?: ExecutionContext): Promise<Response> {
+function serveSettingsRoute(req: Request, visitor: Visitor, slug: string, issuedAt: number, url: URL, author: string, store: Store, ctx?: ExecutionContext, bodyCacheEnabled = false): Promise<Response> {
   return serveShareSettings(req, visitor, slug, issuedAt, sameOrigin(req, url), {
     read: () => store.getSettingsWithMeta(author, slug),
     write: async (form, currentIssuedAt) => {
@@ -223,7 +252,7 @@ function serveSettingsRoute(req: Request, visitor: Visitor, slug: string, issued
       }
       const expectedRev = revision !== undefined ? Number(revision) : undefined;
       const res = await store.updateSettingsAtomic(author, slug, fields, currentIssuedAt, Date.now(), expectedRev, true);
-      if (res.status === "saved") purgeShareCache(ctx, slug);
+      if (res.status === "saved") purgeShareCache(ctx, slug, bodyCacheEnabled);
       if ((res.status === "conflict" || res.status === "stale") && res.current) {
         return {
           status: res.status,
@@ -375,12 +404,12 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
 
   if (path.startsWith("/ui/api/")) {
     if (!isAuthor) return lost();
-    const uiRes = await handleUiApi(req, url, cfg.author, signedIn.issuedAt, sameOrigin(req, url), store, ctx);
+    const uiRes = await handleUiApi(req, url, cfg.author, signedIn.issuedAt, sameOrigin(req, url), store, ctx, cfg.bodyCacheEnabled === true);
     return uiRes ?? lost();
   }
 
   const settings = SETTINGS.exec(path);
-  if (settings) return serveSettingsRoute(req, visitor, settings[1]!, signedIn.issuedAt, url, cfg.author, store, ctx);
+  if (settings) return serveSettingsRoute(req, visitor, settings[1]!, signedIn.issuedAt, url, cfg.author, store, ctx, cfg.bodyCacheEnabled === true);
 
   if (path === "/" && req.method === "GET") {
     const erased = url.searchParams.get("erased");
@@ -423,7 +452,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     const erased = await store.eraseShare(cfg.author, slug, signedIn.issuedAt);
     if (erased === "stale-sign-in") return again(403, { error: "stale-sign-in" });
     if (erased !== "erased") return again(404, { error: "no-share" });
-    purgeShareCache(ctx, slug);
+    purgeShareCache(ctx, slug, cfg.bodyCacheEnabled === true);
     ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error("erase cleanup", e)));
     return redirect(`/?erased=${slug}`);
   }

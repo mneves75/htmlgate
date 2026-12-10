@@ -99,7 +99,7 @@ export async function readCappedBytes(req: Request, max: number): Promise<Uint8A
   return concatChunks(chunks, size);
 }
 
-export async function readStreamText(body: ReadableStream<Uint8Array>, max: number): Promise<string | null> {
+export async function readStreamBytes(body: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array | null> {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -117,7 +117,12 @@ export async function readStreamText(body: ReadableStream<Uint8Array>, max: numb
   } finally {
     reader.releaseLock();
   }
-  return chunks.length === 0 ? "" : DEC.decode(concatChunks(chunks, size));
+  return concatChunks(chunks, size);
+}
+
+export async function readStreamText(body: ReadableStream<Uint8Array>, max: number): Promise<string | null> {
+  const bytes = await readStreamBytes(body, max);
+  return bytes === null ? null : bytes.byteLength === 0 ? "" : DEC.decode(bytes);
 }
 
 export class HttpError extends Error {

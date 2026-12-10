@@ -90,6 +90,7 @@ export async function handleUiApi(
   sameOrigin: boolean,
   store: Store,
   ctx?: ExecutionContext,
+  bodyCacheEnabled = false,
 ): Promise<Response | null> {
   const path = url.pathname;
   if (path === "/ui/api/shares" && req.method === "GET") {
@@ -200,7 +201,7 @@ export async function handleUiApi(
       }
       const result = await store.updateSettingsAtomic(author, slug, fields, issuedAt, Date.now(), expectedRevision);
       if (result.status === "saved") {
-        purgeShareCache(ctx, slug);
+        purgeShareCache(ctx, slug, bodyCacheEnabled);
         return json(200, { ...result.settings, revision: result.revision });
       }
       if (result.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");

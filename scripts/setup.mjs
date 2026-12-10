@@ -532,8 +532,9 @@ export function isGateRedirect(status, location, { teamUrl, aud, host }) {
 // so one hostname never takes longer than its budget plus one pause.
 export async function gated(url, gate, { budgetMs = 180_000, pauseMs = 2000 } = {}) {
   const until = Date.now() + budgetMs;
-  let home, api, files, share, ok = false;
-  const done = () => ok && api.status === 401 && files.status === 404;
+  let home, api, files, share, cRaw, cFiles, ok = false;
+  const done = () => ok && api.status === 401 && files.status === 404
+    && (!gate.contentUrl || (cRaw?.status === 404 && cFiles?.status === 404));
   for (let i = 0; !done(); i++) {
     if (i) await new Promise((r) => setTimeout(r, pauseMs));
     const left = until - Date.now();
@@ -544,6 +545,10 @@ export async function gated(url, gate, { budgetMs = 180_000, pauseMs = 2000 } = 
       api = await fetch(url + "/api/shares", { redirect: "manual", signal });
       files = await fetch(url + "/f/" + "A".repeat(64) + "/", { redirect: "manual", signal });
       if (gate.guestAud) share = await fetch(url + "/s/guest-access-check/pdf", { redirect: "manual", signal });
+      if (gate.contentUrl) {
+        cRaw = await fetch(gate.contentUrl + "/c/" + "A".repeat(64) + "/raw", { redirect: "manual", signal });
+        cFiles = await fetch(gate.contentUrl + "/f/" + "A".repeat(64) + "/", { redirect: "manual", signal });
+      }
     } catch {
       ok = false;
       continue;
@@ -552,8 +557,50 @@ export async function gated(url, gate, { budgetMs = 180_000, pauseMs = 2000 } = 
     ok = isGateRedirect(home.status, home.headers.get("location"), { ...gate, host })
       && (!gate.guestAud || isGateRedirect(share.status, share.headers.get("location"), { teamUrl: gate.teamUrl, aud: gate.guestAud, host }));
   }
-  console.log(`  ${url}: ${done() ? "ok" : "NOT GATED"}: / answers ${home?.status ?? "nothing"}; /api/shares answers ${api?.status ?? "nothing"} (401 expected); /f/ answers ${files?.status ?? "nothing"} (404 expected)`);
+  const contentNote = gate.contentUrl ? `; ${gate.contentUrl} /c/=${cRaw?.status ?? "nothing"} /f/=${cFiles?.status ?? "nothing"} (404 expected)` : "";
+  console.log(`  ${url}: ${done() ? "ok" : "NOT GATED"}: / answers ${home?.status ?? "nothing"}; /api/shares answers ${api?.status ?? "nothing"} (401 expected); /f/ answers ${files?.status ?? "nothing"} (404 expected)${contentNote}`);
   return done();
+}
+
+export const expectedPublicPaths = (inst) => (inst.contentDomain ? [...PUBLIC_PATHS, "/c/*"] : PUBLIC_PATHS);
+
+export function hasRequiredPublicOverrides(app, inst) {
+  const overrides = app?.destinations?.[0]?.overrides;
+  if (!Array.isArray(overrides)) return false;
+  return expectedPublicPaths(inst).every((p) => overrides.some((o) => o?.behavior === "public" && o?.path_pattern === p));
+}
+
+export function reconcileManagementAccessApp(management, inst, workerId, orgMfa = []) {
+  const existingOverrides = Array.isArray(management?.destinations?.[0]?.overrides) ? management.destinations[0].overrides : [];
+  const mergedOverrides = [...existingOverrides];
+  for (const p of expectedPublicPaths(inst)) {
+    if (!mergedOverrides.some((o) => o?.behavior === "public" && o?.path_pattern === p)) {
+      mergedOverrides.push({ behavior: "public", path_pattern: p });
+    }
+  }
+  const dest = { ...(management?.destinations?.[0] ?? {}), type: "worker", worker_id: workerId, overrides: mergedOverrides };
+  const { destinations: _ignored, ...base } = accessApp(inst, workerId, orgMfa);
+  void _ignored;
+  const allowlistName = `htmlgate: ${inst.name} allowlist`;
+  const existingPolicies = management?.policies;
+  const policies = Array.isArray(existingPolicies) && existingPolicies.length > 0
+    ? (existingPolicies.length === 1 && existingPolicies[0]?.name === allowlistName
+      ? [{ ...existingPolicies[0], ...base.policies[0] }]
+      : existingPolicies)
+    : base.policies;
+  const mfaConfig = management?.mfa_config?.mfa_disabled === false ? management.mfa_config : base.mfa_config;
+  return {
+    ...base,
+    name: management.name ?? base.name,
+    session_duration: management.session_duration ?? base.session_duration,
+    app_launcher_visible: management.app_launcher_visible ?? base.app_launcher_visible,
+    ...(management.allow_authenticate_via_warp !== undefined ? { allow_authenticate_via_warp: management.allow_authenticate_via_warp } : {}),
+    ...(management.auto_redirect_to_identity !== undefined ? { auto_redirect_to_identity: management.auto_redirect_to_identity } : {}),
+    ...(Array.isArray(management.allowed_idps) ? { allowed_idps: management.allowed_idps } : {}),
+    ...(mfaConfig ? { mfa_config: mfaConfig } : {}),
+    destinations: [dest],
+    policies,
+  };
 }
 
 // Second factors Access can ask for in a browser; piv_key and ssh_fido2_key apply only to SSH applications.
@@ -733,13 +780,16 @@ export function parseSetupArgs(argv) {
 
 const AUTH_DOMAIN_HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 
-export function verifyAccessApp(app, inst, workerId) {
+export function verifyAccessApp(app, inst, workerId, { requireContentOverrides = Boolean(inst.contentDomain) } = {}) {
   if (typeof app?.aud !== "string" || !app.aud.trim()) throw new Error("The Access application has no audience tag.");
   if (app.same_site_cookie_attribute !== "lax" || app.http_only_cookie_attribute !== true) {
     throw new Error("Cloudflare returned an Access application without SameSite=Lax and HttpOnly cookies.");
   }
   if (!Array.isArray(app.destinations) || app.destinations.length !== 1 || app.destinations[0]?.type !== "worker" || app.destinations[0].worker_id !== workerId) {
     throw new Error("Cloudflare returned an Access application whose Worker destination does not match this Instance.");
+  }
+  if (requireContentOverrides && inst.contentDomain && !hasRequiredPublicOverrides(app, inst)) {
+    throw new Error("The Access application is missing the required public override(s) (including /c/*) for contentDomain.");
   }
   if (inst.mfa && app.mfa_config?.mfa_disabled !== false) {
     throw new Error("mfa is enabled in the Instance config, but Cloudflare did not enable MFA on the Access application.");
@@ -766,19 +816,20 @@ function prepareGuestAccess(inst, org, owned, existingGuest) {
   if (management?.id !== owned.app.id || management.aud !== owned.app.aud) {
     throw new Error("Cloudflare returned an unexpected management Access application.");
   }
-  verifyAccessApp(management, inst, owned.worker.id);
+  verifyAccessApp(management, inst, owned.worker.id, { requireContentOverrides: false });
+  const managementNeedsUpdate = Boolean(inst.contentDomain && !hasRequiredPublicOverrides(management, inst));
   const expected = guestAccessApp(inst, management);
   if (expected.mfa_config?.allowed_authenticators.some((method) => !org.mfa_config?.allowed_authenticators?.includes(method))) {
     throw new Error("Guest Access requires the management MFA authenticators to be enabled in the organization.");
   }
   const guestBody = JSON.stringify(expected);
-  if (!existingGuest) return { management, guestBody };
+  if (!existingGuest) return { management, guestBody, managementNeedsUpdate };
   const guest = cf("zero-trust", "access", "applications", "get", existingGuest.id);
   if (guest?.id !== existingGuest.id || guest.aud !== existingGuest.aud) {
     throw new Error("Cloudflare returned an unexpected Guest Access application.");
   }
   verifyGuestApp(guest, inst, management);
-  return { management, guest, guestBody };
+  return { management, guest, guestBody, managementNeedsUpdate };
 }
 
 function ensureStorage(inst, accountId, db, freshDb, dbName, owned) {
@@ -834,13 +885,22 @@ function ensureStorage(inst, accountId, db, freshDb, dbName, owned) {
   }
 }
 
-function ensureAccessApplications(step, inst, org, worker, existing, existingGuest, management, guest, guestBody) {
+function ensureAccessApplications(step, inst, org, worker, existing, existingGuest, management, guest, guestBody, managementNeedsUpdate = false) {
   let app = management;
-  if (!app) {
-    step(existing ? "updating the Access application" : "creating the Access application");
-    const body = JSON.stringify(accessApp(inst, worker.id, org.mfa_config?.allowed_authenticators ?? []));
-    app = existing
-      ? cf("zero-trust", "access", "applications", "update", existing.id, "--body", body)
+  if (!app || managementNeedsUpdate) {
+    step(!app ? (existing ? "updating the Access application" : "creating the Access application") : "updating the Access application for contentDomain overrides");
+    const orgMfa = org.mfa_config?.allowed_authenticators ?? [];
+    let existingApp = app;
+    if (!existingApp && existing) {
+      const fetched = cf("zero-trust", "access", "applications", "get", existing.id);
+      existingApp = fetched && (!fetched.aud || fetched.aud === existing.aud) ? { ...existing, ...fetched } : existing;
+    }
+    const body = JSON.stringify(existingApp
+      ? reconcileManagementAccessApp(existingApp, inst, worker.id, orgMfa)
+      : accessApp(inst, worker.id, orgMfa));
+    const targetId = app?.id ?? existing?.id;
+    app = targetId
+      ? cf("zero-trust", "access", "applications", "update", targetId, "--body", body)
       : cf("zero-trust", "access", "applications", "create", "--body", body);
     if (app?.id && (typeof app.aud !== "string" || !app.aud.trim() || !Object.hasOwn(app, "same_site_cookie_attribute") || !Object.hasOwn(app, "http_only_cookie_attribute") || !Object.hasOwn(app, "destinations") || (inst.mfa && !Object.hasOwn(app, "mfa_config")))) {
       app = cf("zero-trust", "access", "applications", "get", app.id);
@@ -914,7 +974,7 @@ async function main() {
     throw new Error("Guest Access exists without an owned Worker and management application.");
   }
 
-  const { management, guest: verifiedGuest, guestBody } = prepareGuestAccess(inst, org, owned, existingGuest);
+  const { management, guest: verifiedGuest, guestBody, managementNeedsUpdate } = prepareGuestAccess(inst, org, owned, existingGuest);
 
   step("finding or creating the R2 bucket");
   db = ensureStorage(inst, accountId, db, freshDb, dbName, owned);
@@ -937,7 +997,7 @@ async function main() {
   step("checking the ticket key");
   console.log(`  ${ensureTicketKey(config, rotateTicketKey)}`);
 
-  const { app, guest } = ensureAccessApplications(step, inst, org, worker, existing, existingGuest, management, verifiedGuest, guestBody);
+  const { app, guest } = ensureAccessApplications(step, inst, org, worker, existing, existingGuest, management, verifiedGuest, guestBody, managementNeedsUpdate);
 
   step(inst.domain ? `deploying with ${inst.domain} on and workers.dev off` : "deploying with workers.dev on");
   writeConfig(inst, db, {
@@ -951,8 +1011,9 @@ async function main() {
   ensureRobotsBypass(inst, new URL(urls[0]).host);
 
   step("checking the gate");
+  const contentUrl = inst.contentDomain ? `https://${inst.contentDomain}` : undefined;
   const results = [];
-  for (const u of urls) results.push(await gated(u, { teamUrl, aud: app.aud, guestAud: guest?.aud }));
+  for (const u of urls) results.push(await gated(u, { teamUrl, aud: app.aud, guestAud: guest?.aud, contentUrl }));
   if (results.includes(false)) {
     throw new Error("The Instance is not behind its gate yet. Access, DNS and certificates can take a while; run setup again. It refuses gated requests on its own meanwhile.");
   }

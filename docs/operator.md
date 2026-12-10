@@ -165,6 +165,7 @@ The Worker limits changes, 60 a minute per token, and view counts: a Share's pag
 - `access`: the team's certs endpoint did not answer, or not with keys, so no sign-in could be verified. While it lasts, every gated page answers not-found, the Author's included. The line holds an error code and message, never the token. A token that fails its own checks is not logged, whoever sent it.
 - `trash`, `erase cleanup` or `erase sweep`: deleting bodies from the bucket failed after a change, an erase, or a scheduled erase prefix sweep. The answer already went out; the hourly cleanup retries (a failing erase sweep backs off 5 minutes per slug).
 - `missing body`: a Version's row points at a body the bucket does not have. The reader got a 404.
+- `cache purge`: purging `share-<slug>` tags on `BodyCache` failed after a Share write, erase, or scheduled expiry when `bodyCache` is enabled.
 - `view count`: counting a view of a Share's page failed. The reader got the page anyway; the next view tries again.
 
 **Uptime.** Point an external monitor at these, which need no sign-in:

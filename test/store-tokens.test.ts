@@ -55,6 +55,7 @@ describe("useToken", () => {
       max_expiry_days: null,
       allow_public_write: 1,
       public_key: null,
+      last_used_at: null,
     });
     expect(lastUsed("aaaaaaaaaaaa")).toBe(5_000_000);
   });

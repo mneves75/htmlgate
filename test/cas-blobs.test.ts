@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, test } from "vitest";
+import { attenuateCapability, mintCapabilityRoot, sealCapabilityPop } from "../src/capability";
 import { sha256Hex, sha256HexBytes } from "../src/ids";
 import { readSite } from "../src/zip";
 import { AUTHOR, startInstance, stopAccess } from "./reviewer-beta10-harness";
@@ -186,4 +188,253 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     const shaHuge = await sha256HexBytes(huge);
     expect((await inst.api("PUT", `/api/shares/blobs/${shaHuge}`, huge, { "content-type": "application/octet-stream" })).status).toBe(507);
   });
+
+  test("blob_grants isolate restricted mounts, delegated expiry gates putBlob, 1000-hash check + CLI batching/429 retry + MIME diff work", async () => {
+    const inst = await startInstance();
+    const secretBytes = new TextEncoder().encode("<!doctype html><h1>Full Token Private CAS</h1>");
+    const secretSha = await sha256HexBytes(secretBytes);
+    expect((await inst.api("PUT", `/api/shares/blobs/${secretSha}`, secretBytes, { "content-type": "application/octet-stream" })).status).toBe(201);
+    const fullShare = await inst.api("POST", "/api/shares", {
+      kind: "site_cas",
+      title: "Full CAS",
+      files: [{ path: "index.html", sha256: secretSha, size: secretBytes.byteLength }],
+    });
+    expect(fullShare.status).toBe(201);
+
+    // Restricted publisher token cannot mount full-token blob by guessing digest+size
+    const pubTok = "hg_" + "G".repeat(40);
+    const pubId = (await sha256Hex(pubTok)).slice(0, 12);
+    await inst.store.createToken(pubId, AUTHOR, "pub-mount", await sha256Hex(pubTok), Date.now(), Date.now(), undefined, { role: "publisher" });
+    const pubMountDenied = await inst.call("/api/shares", {
+      method: "POST",
+      headers: { authorization: `Bearer ${pubTok}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        kind: "site_cas",
+        title: "Stolen Blob",
+        files: [{ path: "index.html", sha256: secretSha, size: secretBytes.byteLength }],
+      }),
+    });
+    expect(pubMountDenied.status).toBe(400);
+    expect(((await pubMountDenied.json()) as { error: { code: string } }).error.code).toBe("blob_missing");
+
+    // Commit-time fence casLiveBlobCheck also refuses ungranted blob even when pre-resolved by author
+    const resolvedByAuthor = await inst.store.resolveCasBlobs(AUTHOR, [{ path: "index.html", sha256: secretSha, size: secretBytes.byteLength, contentType: "text/html; charset=utf-8" }]);
+    expect(resolvedByAuthor.ok).toBe(true);
+    if (!resolvedByAuthor.ok) throw new Error("unreachable");
+    const directFence = await inst.store.createCasShare({
+      slug: "Fence0000001",
+      author: AUTHOR,
+      title: "Bypass",
+      description: null,
+      tags: "{}",
+      tokenId: pubId,
+      now: Date.now(),
+      limit: 100_000_000,
+      expiry: { set: false, at: null },
+      role: "publisher",
+      cas: resolvedByAuthor,
+    });
+    expect(directFence).toBe("gone");
+
+    // Once publisher proves possession by uploading exact bytes, grant allows checkBlobs + mount
+    const pubUpload = await inst.call(`/api/shares/blobs/${secretSha}`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${pubTok}`, "content-type": "application/octet-stream" },
+      body: secretBytes,
+    });
+    expect(pubUpload.status).toBe(200);
+    const grantedCheck = await inst.call("/api/shares/blobs/check", {
+      method: "POST",
+      headers: { authorization: `Bearer ${pubTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ hashes: [secretSha] }),
+    });
+    expect(((await grantedCheck.json()) as { missing: string[] }).missing).toEqual([]);
+    const pubMountOk = await inst.call("/api/shares", {
+      method: "POST",
+      headers: { authorization: `Bearer ${pubTok}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        kind: "site_cas",
+        title: "Proven Ownership",
+        files: [{ path: "index.html", sha256: secretSha, size: secretBytes.byteLength }],
+      }),
+    });
+    expect(pubMountOk.status).toBe(201);
+    const pubSlug = ((await pubMountOk.json()) as { slug: string }).slug;
+
+    // Update v2 with same bytes + verify diffVersions counts MIME change as modified
+    const cssA = new TextEncoder().encode("/* v1 */");
+    const cssSha = await sha256HexBytes(cssA);
+    expect((await inst.api("PUT", `/api/shares/blobs/${cssSha}`, cssA, { "content-type": "application/octet-stream" })).status).toBe(201);
+    const diffBase = await inst.api("POST", "/api/shares", {
+      kind: "site_cas",
+      title: "MIME Diff",
+      files: [
+        { path: "index.html", sha256: secretSha, size: secretBytes.byteLength },
+        { path: "assets/style.css", sha256: cssSha, size: cssA.byteLength },
+      ],
+    });
+    expect(diffBase.status).toBe(201);
+    expect((await inst.api("PUT", `/api/shares/${diffBase.json.slug}`, {
+      kind: "site_cas",
+      files: [
+        { path: "index.html", sha256: secretSha, size: secretBytes.byteLength },
+        { path: "assets/style.css", sha256: cssSha, size: cssA.byteLength },
+      ],
+    })).status).toBe(200);
+    inst.fake.sqlite.prepare("UPDATE version_blobs SET content_type = 'text/plain; charset=utf-8' WHERE slug = ? AND n = 2 AND path = 'assets/style.css'").run(diffBase.json.slug);
+    const mimeDiff = await inst.api("GET", `/api/shares/${diffBase.json.slug}/diff?from=1&to=2`);
+    expect(mimeDiff.status).toBe(200);
+    expect(mimeDiff.json.modified.map((m: { path: string }) => m.path)).toEqual(["assets/style.css"]);
+    expect(mimeDiff.json.unchangedCount).toBe(1);
+
+    // Delegated capability expiry during streaming PUT /api/shares/blobs/:sha256 answers 401 and grants nothing
+    const rootCap = await mintCapabilityRoot("dead0000cafe");
+    await inst.store.createToken("dead0000cafe", AUTHOR, "cap-exp-blob", rootCap.digest, Date.now(), Date.now(), undefined, {
+      role: "full",
+      publicKey: rootCap.publicKey,
+    });
+    const expCap = await attenuateCapability(rootCap.token, { exp: Date.now() + 250, role: "slug_writer", slug: pubSlug });
+    const streamBlob = new TextEncoder().encode("ephemeral stream blob");
+    const streamSha = await sha256HexBytes(streamBlob);
+    let sentFirst!: () => void;
+    const firstChunkSent = new Promise<void>((r) => (sentFirst = r));
+    const popAuth = await sealCapabilityPop(expCap, "PUT", `/api/shares/blobs/${streamSha}`);
+    const reqStream = new ReadableStream<Uint8Array>({
+      async start(c) {
+        c.enqueue(streamBlob.slice(0, 5));
+        sentFirst();
+        await new Promise((r) => setTimeout(r, 320));
+        c.enqueue(streamBlob.slice(5));
+        c.close();
+      },
+    });
+    const streamPutPromise = inst.call(`/api/shares/blobs/${streamSha}`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${popAuth}`, "content-type": "application/octet-stream" },
+      body: reqStream,
+      duplex: "half",
+    } as RequestInit);
+    await firstChunkSent;
+    expect((await streamPutPromise).status).toBe(401);
+    expect(inst.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM blobs WHERE sha256 = ?", streamSha).n).toBe(0);
+
+    // Full capability attenuated to --slug on a different Share cannot see or mount out-of-scope secretSha, create shares, or manage tokens
+    const otherShare = await inst.api("POST", "/api/shares", { title: "Other Slug Scope", html: "<p>other</p>" });
+    expect(otherShare.status).toBe(201);
+    const otherSlug = otherShare.json.slug as string;
+    const slugFullCap = await attenuateCapability(rootCap.token, { slug: otherSlug, bearer: true });
+    const slugFullCheck = await inst.call("/api/shares/blobs/check", {
+      method: "POST",
+      headers: { authorization: `Bearer ${slugFullCap}`, "content-type": "application/json" },
+      body: JSON.stringify({ hashes: [secretSha] }),
+    });
+    expect(slugFullCheck.status).toBe(200);
+    expect(((await slugFullCheck.json()) as { missing: string[] }).missing).toEqual([secretSha]);
+    const slugFullMount = await inst.call(`/api/shares/${otherSlug}`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${slugFullCap}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        kind: "site_cas",
+        files: [{ path: "index.html", sha256: secretSha, size: secretBytes.byteLength }],
+      }),
+    });
+    expect(slugFullMount.status).toBe(400);
+    expect(((await slugFullMount.json()) as { error: { code: string } }).error.code).toBe("blob_missing");
+    expect((await inst.call("/api/shares", {
+      method: "POST",
+      headers: { authorization: `Bearer ${slugFullCap}`, "content-type": "application/json" },
+      body: JSON.stringify({ title: "Blocked", html: "<p>x</p>" }),
+    })).status).toBe(403);
+    expect((await inst.call("/api/tokens", {
+      method: "GET",
+      headers: { authorization: `Bearer ${slugFullCap}` },
+    })).status).toBe(403);
+
+    // Server /api/shares/blobs/check accepts 1000 distinct digests
+    const thousand = Array.from({ length: 1000 }, (_, i) => i.toString(16).padStart(64, "0"));
+    const thousandCheck = await inst.call("/api/shares/blobs/check", {
+      method: "POST",
+      headers: { authorization: `Bearer ${inst.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ hashes: thousand }),
+    });
+    expect(thousandCheck.status).toBe(200);
+    expect(((await thousandCheck.json()) as { missing: string[] }).missing).toHaveLength(1000);
+
+    // InstanceApi batches >250 hashes in /blobs/check and retries 429 Retry-After on blob PUT + manifest POST
+    const checkCalls: number[] = [];
+    let blobPutCalls = 0;
+    let commitCalls = 0;
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const pathname = new URL(req.url!, "http://127.0.0.1").pathname;
+        if (req.method === "POST" && pathname === "/api/shares/blobs/check") {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { hashes: string[] };
+          checkCalls.push(parsed.hashes.length);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ missing: parsed.hashes.slice(0, 1) }));
+          return;
+        }
+        if (req.method === "PUT" && pathname.startsWith("/api/shares/blobs/")) {
+          blobPutCalls++;
+          if (blobPutCalls === 1) {
+            res.writeHead(429, { "retry-after": "0", "content-type": "application/json" });
+            res.end(JSON.stringify({ error: { code: "rate_limited", message: "slow down" } }));
+            return;
+          }
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({ sha256: pathname.split("/").pop(), size: 1, status: "created" }));
+          return;
+        }
+        if (req.method === "POST" && pathname === "/api/shares") {
+          commitCalls++;
+          if (commitCalls === 1) {
+            res.writeHead(429, { "retry-after": "0", "content-type": "application/json" });
+            res.end(JSON.stringify({ error: { code: "rate_limited", message: "slow down" } }));
+            return;
+          }
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            slug: "Batch1234567",
+            title: "Batched",
+            description: null,
+            url: `http://${req.headers.host}/s/Batch1234567`,
+            public: false,
+            visibility: "gated",
+            latest_version: 1,
+            metadata: {},
+            created_at: 1000,
+            updated_at: 1000,
+            expires_at: null,
+          }));
+          return;
+        }
+        res.writeHead(404).end();
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const port = (server.address() as { port: number }).port;
+      const { InstanceApi } = (await import(join(process.cwd(), "packages/cli/dist/api.js"))) as {
+        InstanceApi: new (origin: string, token: string) => {
+          publish(content: unknown, fields: { title: string }): Promise<{ slug: string }>;
+        };
+      };
+      const api = new InstanceApi(`http://127.0.0.1:${port}`, rootCap.token);
+      const casFiles = await Promise.all(
+        Array.from({ length: 300 }, async (_, idx) => {
+          const data = new TextEncoder().encode(`file-${idx}`);
+          return { path: `f-${idx}.txt`, data, sha256: await sha256HexBytes(data), size: data.byteLength };
+        }),
+      );
+      const published = await api.publish({ kind: "site_cas", files: casFiles }, { title: "Batched" });
+      expect(published.slug).toBe("Batch1234567");
+      expect(checkCalls).toEqual([250, 50]);
+      expect(blobPutCalls).toBe(3); // 2 missing blobs, 1 retried 429
+      expect(commitCalls).toBe(2); // 1 retried 429 + 1 success
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  }, 30_000);
 });

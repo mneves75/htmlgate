@@ -34,7 +34,7 @@ describe("raw Content-Type: text/html publishing, provenance, and read-only orph
     const createdJson = (await created.json()) as { slug: string; latest_version: number; public: boolean; metadata: Record<string, string> };
     expect(createdJson.public).toBe(false);
     expect(createdJson.metadata).toEqual({ format: "raw" });
-    expect(created.headers.get("etag")).toBe('"v1"');
+    expect(created.headers.get("etag")).toBe(`"${createdJson.slug}-v1"`);
 
     const v1 = await inst.api("GET", `/api/shares/${createdJson.slug}/versions/1`);
     expect(v1.status).toBe(200);

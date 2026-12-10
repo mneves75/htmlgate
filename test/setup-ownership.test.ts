@@ -28,6 +28,7 @@ type Scenario = {
   bootstrapStorage?: unknown; receipt?: unknown; failBucketCreate?: boolean; staging?: boolean;
   createdDb?: unknown; createdBucket?: unknown;
   instance?: Record<string, unknown>;
+  appGet?: Record<string, unknown>;
   token?: boolean; rotatedDeployment?: unknown; generated?: Record<string, unknown>; d1Result?: unknown; d1FailAt?: number; accessResult?: string; ticketResult?: string; accessAccount?: string;
 };
 
@@ -90,6 +91,7 @@ const page = pageAt < 0 ? 1 : Number(args[pageAt + 1]);
   if (args[0] === 'workers' && args[1] === 'deployments') return json(rotated && s.token ? (s.rotatedDeployment ?? { deployments: [{ annotations: { 'workers/triggered_by': 'secret' }, versions: [{ version_id: 'rotated', percentage: 100 }] }] }) : s.deployment);
   if (args[2] === 'applications') {
     if (args[3] === 'revoke-tokens') return s.accessResult;
+    if (args[3] === 'get' && s.appGet) return json(s.appGet);
     if (args[3] === 'list') return json(s.lateApp
       ? (page === 1 ? [{ id: 'unrelated', name: 'unrelated', destinations: [] }] : page === 2 ? s.apps : [])
       : (s.endlessApps || page === 1 ? s.apps : []));
@@ -467,6 +469,17 @@ test("revoke-all uses the verified Access application and reports returned resul
   expect(r.stdout).toMatch(/Access sign-ins:.*revoked.*\nTokens: 1 revoked\.\nTicket key:.*replaced/);
 });
 
+test("revoke-all accepts configured EU R2 bucket jurisdiction", async () => {
+  const r = await setup({
+    token: true,
+    instance: { r2Jurisdiction: "eu" },
+    buckets: { buckets: [{ ...bucket, jurisdiction: "eu" }] },
+    generated: { r2_buckets: [{ binding: "BODIES", bucket_name: bucket.name, jurisdiction: "eu" }] },
+    versions: { serving: { resources: { bindings: [{ name: "DB", type: "d1", id: DB }, { name: "BODIES", type: "r2_bucket", bucket_name: bucket.name, jurisdiction: "eu" }, audience] } } },
+  });
+  expect(r.code, r.stdout + r.stderr).toBe(0);
+});
+
 test("revoke-all fences both guest and management Access sessions against the serving audiences", async () => {
   const domain = "guest.example.com";
   const guest = { id: "guest-app", name: `htmlgate: ${NAME} guests`, type: "self_hosted", domain: domain + "/s/*", aud: "guest-aud" };
@@ -509,4 +522,31 @@ test.each([
   expect(r.writes.map(c => c.args?.[0])).toEqual(commands);
   expect(r.stderr).toMatch(/Access sign-ins|Tokens|Ticket key/);
   expect(r.stdout).not.toContain("Ticket key:");
+});
+
+test("setup on existing non-guest Instance fetches Access app and preserves allowed_idps and custom policies on update", async () => {
+  const customPolicies = [{ name: "okta-group", decision: "allow", include: [{ group: { id: "grp-1" } }] }];
+  const appGet = {
+    id: app.id,
+    name: app.name,
+    type: "self_hosted",
+    aud: app.aud,
+    same_site_cookie_attribute: "lax",
+    http_only_cookie_attribute: true,
+    session_duration: "8h",
+    allowed_idps: ["idp-preserved"],
+    policies: customPolicies,
+    destinations: [{ type: "worker", worker_id: worker.id }],
+  };
+  const r = await setup({ appGet });
+  expect(r.code, r.stdout + r.stderr).toBe(0);
+  expect(r.calls.some((c) => c.args?.[2] === "applications" && c.args?.[3] === "get")).toBe(true);
+  const updateCall = r.writes.find((c) => c.args?.[2] === "applications" && c.args?.[3] === "update");
+  expect(updateCall).toBeTruthy();
+  const bodyIdx = updateCall!.args!.indexOf("--body");
+  expect(bodyIdx).toBeGreaterThan(-1);
+  const sent = JSON.parse(updateCall!.args![bodyIdx + 1]!);
+  expect(sent.allowed_idps).toEqual(["idp-preserved"]);
+  expect(sent.session_duration).toBe("8h");
+  expect(sent.policies).toEqual(customPolicies);
 });

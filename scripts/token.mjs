@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bodiesBucket, cf, checkOwnership, checkSameAccount, findDatabase, findGuestApp, generatedConfig, isDefaultBucketJurisdiction, listApplications, listWorkers, putTicketKey, readInstance, wranglerWho } from "./setup.mjs";
+import { bodiesBucket, cf, checkOwnership, checkSameAccount, findDatabase, findGuestApp, generatedConfig, listApplications, listWorkers, matchesBucketJurisdiction, putTicketKey, readInstance, wranglerWho } from "./setup.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
@@ -138,7 +138,7 @@ function revocationTarget(inst, accountId) {
   const buckets = generated?.r2_buckets;
   if (generated?.name !== worker.name || (Object.hasOwn(generated, "account_id") && generated.account_id !== accountId)
     || !Array.isArray(database) || database.length !== 1 || database[0]?.binding !== "DB" || database[0].database_id !== db.uuid || database[0].database_name !== db.name
-    || !Array.isArray(buckets) || buckets.length !== 1 || buckets[0]?.binding !== "BODIES" || buckets[0].bucket_name !== bodiesBucket(inst) || !isDefaultBucketJurisdiction(buckets[0].jurisdiction)
+    || !Array.isArray(buckets) || buckets.length !== 1 || buckets[0]?.binding !== "BODIES" || buckets[0].bucket_name !== bodiesBucket(inst) || !matchesBucketJurisdiction(buckets[0].jurisdiction, inst.r2Jurisdiction)
     || generated.vars?.ACCESS_GUEST_AUD !== guest?.aud
     || generated.vars?.ACCESS_AUD !== app.aud || (Object.hasOwn(generated.vars, "HTMLGATE_INSTANCE") && generated.vars.HTMLGATE_INSTANCE !== inst.name)) {
     throw new Error("The generated configuration does not match the verified Instance target. Check the config and run setup before retrying.");

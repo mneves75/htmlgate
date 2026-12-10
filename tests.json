@@ -50,7 +50,13 @@
         "id": "V060-07",
         "phase": 5,
         "title": "cccc audit, mneves-prune-tests, improve & cross-model code-review, full check + bench + mutate",
-        "passes": false
+        "passes": true,
+        "verifiedAt": "2026-12-10",
+        "evidence": {
+          "check": "85/85 files, 1583 passed | 2 skipped (tag-only) in test/cli-release-tags.test.ts; 3/3 oracle suites (223 passed); 12/12 TLA+ models + 56/56 bug replays; 0 lint/typecheck errors",
+          "mutate": "354/354 CAUGHT (0 missed, 0 broken)",
+          "benchLocal": "peak load 5.9, TTFB p50 0.7-3.7 ms, landing p95 5.0/6.0 ms; site(public) 14.0 ms p50 / 52.9 ms p95 OVER and not-found 10.4 ms p50 / 50.8 ms p95 OVER 50 ms budget (exit 1)"
+        }
       },
       {
         "id": "V060-08",

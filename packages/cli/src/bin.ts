@@ -204,14 +204,20 @@ async function login(p: Paths, args: string[], values: Values) {
   emit({ api_url: origin, saved: p.store }, () => `Signed in to ${origin}. The token is in ${p.store}.\n`);
 }
 
-function parseIfMatchFlag(raw: string | undefined): string | undefined {
+function parseIfMatchFlag(raw: string | undefined, targetSlug?: string): string | undefined {
   if (raw === undefined) return undefined;
   const s = raw.trim();
   if (!s) throw new CliError("invalid_arg", "--if-match cannot be blank.");
-  if (s === "*" || /^(?:W\/)?"v[1-9][0-9]*"$/.test(s)) return s;
-  const m = /^v?([1-9][0-9]*)$/.exec(s);
-  if (m) return `"v${m[1]}"`;
-  throw new CliError("invalid_arg", `Invalid --if-match "${raw}". Pass a version number (e.g. 3) or ETag (e.g. "v3").`);
+  if (s === "*") return s;
+  const quotedScoped = /^"([A-Za-z0-9]{12})-v([1-9][0-9]*)"$/.exec(s);
+  if (quotedScoped) return s;
+  const bareScoped = /^([A-Za-z0-9]{12})-v([1-9][0-9]*)$/.exec(s);
+  if (bareScoped) return `"${bareScoped[1]}-v${bareScoped[2]}"`;
+  if (targetSlug !== undefined) {
+    const m = /^"?v?([1-9][0-9]*)"?$/.exec(s);
+    if (m) return `"${targetSlug}-v${m[1]}"`;
+  }
+  throw new CliError("invalid_arg", `Invalid --if-match "${raw}". Pass "<slug>-v<n>" (e.g. "AbCdEfGhIjKl-v1") or "*".`);
 }
 
 function parseProvenanceFlag(raw: string | undefined): Record<string, unknown> | undefined {
@@ -243,7 +249,8 @@ async function publish(p: Paths, args: string[], v: Values) {
     throw new CliError("invalid_arg", "--slug, --upsert, and --key are mutually exclusive.");
   }
   if (v.upsert && !hasMeta) throw new CliError("invalid_arg", "--upsert needs at least one --metadata key=value to match on.");
-  const ifMatch = parseIfMatchFlag(str(v["if-match"]));
+  const rawIfMatch = str(v["if-match"]);
+  const upfrontIfMatch = rawIfMatch !== undefined && slug === undefined && !v.upsert ? parseIfMatchFlag(rawIfMatch) : undefined;
   const provenance = parseProvenanceFlag(str(v.provenance));
   const given = str(v.title)?.trim();
   const description = str(v.description);
@@ -261,9 +268,9 @@ async function publish(p: Paths, args: string[], v: Values) {
       ...fields,
       title: given || defaultTitle(filePath),
       ...(hasMeta ? { metadata } : {}),
-    }, ifMatch);
+    }, upfrontIfMatch);
     emit(
-      { url: res.share.url, slug: res.share.slug, key: publishKey, created: res.created, latest_version: res.share.latest_version, kind: content.kind, expires_at: res.share.expires_at },
+      { url: res.share.url, slug: res.share.slug, key: publishKey, created: res.created, latest_version: res.share.latest_version, etag: `"${res.share.slug}-v${res.share.latest_version}"`, kind: content.kind, expires_at: res.share.expires_at },
       () => cell(res.share.url) + "\n" + (process.stdout.isTTY ? `${res.created ? "created" : "updated"} v${res.share.latest_version}\n` : ""),
     );
     return;
@@ -281,6 +288,10 @@ async function publish(p: Paths, args: string[], v: Values) {
     target = found.data[0]?.slug;
     matched = target !== undefined;
   }
+  const ifMatch = parseIfMatchFlag(rawIfMatch, target);
+  if (ifMatch !== undefined && !target) {
+    throw new CliError("invalid_arg", "--if-match requires --slug, --key, or an existing Share matched by --upsert.");
+  }
   const d = target
     ? await api.replace(target, content, matched ? fields : { ...fields, ...(hasMeta ? { metadata } : {}) }, ifMatch)
     : await api.publish(content, { ...fields, title: given || defaultTitle(filePath), ...(hasMeta ? { metadata } : {}) });
@@ -295,7 +306,7 @@ async function update(p: Paths, args: string[], v: Values) {
   const title = str(v.title);
   const description = str(v.description);
   const provenance = parseProvenanceFlag(str(v.provenance));
-  const ifMatch = parseIfMatchFlag(str(v["if-match"]));
+  const ifMatch = parseIfMatchFlag(str(v["if-match"]), slug);
   const fields: Fields = {
     ...(title !== undefined ? { title } : {}),
     ...(description !== undefined ? { description } : {}),

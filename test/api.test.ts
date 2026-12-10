@@ -320,6 +320,13 @@ describe("API input hardening", () => {
     });
     expect(r3.status).toBe(400);
     expect(((await r3.json()) as any).error.code).toBe("invalid_json");
+    const r4 = await fetch(`${base}/api/shares/AnySlug00001/clone`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${hardenToken}`, "content-type": "application/json" },
+      body: deep,
+    });
+    expect(r4.status).toBe(400);
+    expect(((await r4.json()) as any).error.code).toBe("invalid_json");
   });
 
   test("bidi and control characters are refused in Share title and description, while newlines stay valid in description", async () => {

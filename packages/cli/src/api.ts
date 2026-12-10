@@ -225,26 +225,31 @@ export class InstanceApi {
       if (!uniqueByHash.has(f.sha256)) uniqueByHash.set(f.sha256, f.data);
     }
     const hashes = [...uniqueByHash.keys()];
-    let missing: string[];
+    const CHECK_BATCH = 250;
+    const missingSet = new Set<string>();
     try {
-      const checkRes = await this.call("POST", "/api/shares/blobs/check", { hashes });
-      if (!isObj(checkRes) || !Array.isArray(checkRes.missing) || !checkRes.missing.every((h) => typeof h === "string")) {
-        throw badShape("blob check response");
+      for (let i = 0; i < hashes.length; i += CHECK_BATCH) {
+        const chunk = hashes.slice(i, i + CHECK_BATCH);
+        const checkRes = await this.call("POST", "/api/shares/blobs/check", { hashes: chunk }, false, {}, true);
+        if (!isObj(checkRes) || !Array.isArray(checkRes.missing) || !checkRes.missing.every((h) => typeof h === "string")) {
+          throw badShape("blob check response");
+        }
+        for (const h of checkRes.missing) missingSet.add(h);
       }
-      missing = checkRes.missing;
     } catch (e) {
       if (e instanceof CliError && e.code === "not_found") {
         return writeZip(content.files.map((f) => ({ path: f.path, data: f.data })));
       }
       throw e;
     }
+    const missing = [...missingSet];
     const CONCURRENCY = 4;
     for (let i = 0; i < missing.length; i += CONCURRENCY) {
       await Promise.all(
         missing.slice(i, i + CONCURRENCY).map(async (hash) => {
           const data = uniqueByHash.get(hash);
           if (!data) throw new CliError("unknown", `Server requested unknown hash ${hash}.`);
-          await this.call("PUT", `/api/shares/blobs/${hash}`, data, false, { "content-type": "application/octet-stream" });
+          await this.call("PUT", `/api/shares/blobs/${hash}`, data, false, { "content-type": "application/octet-stream" }, true);
         }),
       );
     }
@@ -285,7 +290,7 @@ export class InstanceApi {
       if (prepared instanceof Uint8Array) {
         return this.sendWithStatus(method, path, { kind: "site", zip: prepared }, fields, ifMatch);
       }
-      const r = await this.callWithStatus(method, path, prepared, false, matchHeader);
+      const r = await this.callWithStatus(method, path, prepared, false, matchHeader, true);
       return { share: asShare(r.body, this.origin), created: r.status === 201 };
     }
     const qs = new URLSearchParams();
@@ -352,55 +357,66 @@ export class InstanceApi {
     await this.call("DELETE", `/api/tokens/${encodeURIComponent(id)}`);
   }
 
-  private async call(method: Method, path: string, body?: unknown, omitServerError = false, extraHeaders: Record<string, string> = {}): Promise<unknown> {
-    return (await this.callWithStatus(method, path, body, omitServerError, extraHeaders)).body;
+  private async call(method: Method, path: string, body?: unknown, omitServerError = false, extraHeaders: Record<string, string> = {}, retryRateLimit = false): Promise<unknown> {
+    return (await this.callWithStatus(method, path, body, omitServerError, extraHeaders, retryRateLimit)).body;
   }
 
-  private async callWithStatus(method: Method, path: string, body?: unknown, omitServerError = false, extraHeaders: Record<string, string> = {}): Promise<{ status: number; body: unknown }> {
+  private async callWithStatus(method: Method, path: string, body?: unknown, omitServerError = false, extraHeaders: Record<string, string> = {}, retryRateLimit = false): Promise<{ status: number; body: unknown }> {
     const rawBytes = body instanceof Uint8Array ? body : undefined;
     const rawString = typeof body === "string" ? body : undefined;
     const reqUrl = new URL(path, this.origin);
-    const bearer = this.token.startsWith("hgcap1d.")
-      ? await sealCapabilityPop(this.token, method, reqUrl.pathname)
-      : this.token;
     const defaultContentType = rawBytes ? "application/zip" : "application/json";
-    let res: Response;
-    try {
-      res = await fetch(reqUrl.href, {
-        method,
-        ...(body !== undefined ? { body: rawBytes ?? rawString ?? JSON.stringify(body) } : {}),
-        redirect: "manual",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: {
-          "user-agent": userAgent(),
-          authorization: `Bearer ${bearer}`,
-          ...(body !== undefined ? { "content-type": defaultContentType } : {}),
-          ...extraHeaders,
-        },
-      });
-    } catch (e) {
-      throw new CliError("network_error", `Could not reach ${this.origin}.`, { cause: e });
-    }
-    if (res.status >= 300 && res.status < 400) {
-      throw new CliError("redirected", `${this.origin} answered with a redirect (HTTP ${res.status}). The CLI does not follow redirects.`, {
-        hint: "Use the Instance's own address. A redirect to a sign-in page means the URL is not the Instance's API.",
-      });
-    }
-    if (res.status === 204) return { status: 204, body: undefined };
-    const text = await readBounded(res, this.origin);
-    let parsed: unknown;
-    try {
-      parsed = (res.headers.get("content-type") ?? "").includes("application/json") ? JSON.parse(text) : undefined;
-    } catch {
-      parsed = undefined;
-    }
-    if (res.status >= 400) {
-      if (omitServerError && (res.status === 400 || res.status === 422)) {
-        throw new CliError("invalid_arg", `The Instance rejected the Share settings (HTTP ${res.status}).`);
+    const MAX_RATE_LIMIT_RETRIES = 4;
+    for (let attempt = 0; ; attempt++) {
+      const bearer = this.token.startsWith("hgcap1d.")
+        ? await sealCapabilityPop(this.token, method, reqUrl.pathname)
+        : this.token;
+      let res: Response;
+      try {
+        res = await fetch(reqUrl.href, {
+          method,
+          ...(body !== undefined ? { body: rawBytes ?? rawString ?? JSON.stringify(body) } : {}),
+          redirect: "manual",
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+          headers: {
+            "user-agent": userAgent(),
+            authorization: `Bearer ${bearer}`,
+            ...(body !== undefined ? { "content-type": defaultContentType } : {}),
+            ...extraHeaders,
+          },
+        });
+      } catch (e) {
+        throw new CliError("network_error", `Could not reach ${this.origin}.`, { cause: e });
       }
-      throw httpError(res.status, omitServerError ? undefined : parsed);
+      if (res.status === 429 && retryRateLimit && attempt < MAX_RATE_LIMIT_RETRIES) {
+        await res.body?.cancel().catch(() => {});
+        const raRaw = res.headers.get("retry-after")?.trim() ?? "";
+        const raSec = /^[0-9]+$/.test(raRaw) ? Number(raRaw) : 60;
+        const delayMs = raSec === 0 ? 0 : Math.min(120, Math.max(1, raSec)) * 1000;
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      if (res.status >= 300 && res.status < 400) {
+        throw new CliError("redirected", `${this.origin} answered with a redirect (HTTP ${res.status}). The CLI does not follow redirects.`, {
+          hint: "Use the Instance's own address. A redirect to a sign-in page means the URL is not the Instance's API.",
+        });
+      }
+      if (res.status === 204) return { status: 204, body: undefined };
+      const text = await readBounded(res, this.origin);
+      let parsed: unknown;
+      try {
+        parsed = (res.headers.get("content-type") ?? "").includes("application/json") ? JSON.parse(text) : undefined;
+      } catch {
+        parsed = undefined;
+      }
+      if (res.status >= 400) {
+        if (omitServerError && (res.status === 400 || res.status === 422)) {
+          throw new CliError("invalid_arg", `The Instance rejected the Share settings (HTTP ${res.status}).`);
+        }
+        throw httpError(res.status, omitServerError ? undefined : parsed);
+      }
+      if (parsed === undefined) throw badShape("JSON");
+      return { status: res.status, body: parsed };
     }
-    if (parsed === undefined) throw badShape("JSON");
-    return { status: res.status, body: parsed };
   }
 }

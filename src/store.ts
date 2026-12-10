@@ -32,6 +32,7 @@ export interface TokenRow {
   max_expiry_days: number | null;
   allow_public_write: number;
   public_key: string | null;
+  last_used_at: number | null;
 }
 
 export interface EffectiveToken {
@@ -43,11 +44,12 @@ export interface EffectiveToken {
   shareSlug: string | null;
   maxExpiryDays: number | null;
   allowPublicWrite: boolean;
+  ownerTokenOnly?: boolean;
 }
 
 export type TokenLookup =
-  | { kind: "digest"; digest: string; claimedRole?: TokenRole | null; claimedSlug?: string | null }
-  | { kind: "id"; id: string; claimedRole?: TokenRole | null; claimedSlug?: string | null };
+  | { kind: "digest"; digest: string; claimedRole?: TokenRole | null; claimedSlug?: string | null; claimedOwnerOnly?: boolean }
+  | { kind: "id"; id: string; claimedRole?: TokenRole | null; claimedSlug?: string | null; claimedOwnerOnly?: boolean };
 
 export interface CreateTokenScope {
   role?: TokenRole;
@@ -258,17 +260,19 @@ function normalizeTokenRow(row: Partial<TokenRow> & { id: string; author: string
     max_expiry_days: row.max_expiry_days ?? null,
     allow_public_write: row.allow_public_write ?? (row.role === "full" || row.role === undefined ? 1 : 0),
     public_key: row.public_key ?? null,
+    last_used_at: row.last_used_at ?? null,
   };
 }
-function scopedShareAuth(lookup: TokenLookup, author: string, alias = "d."): { sql: string; args: (string | null)[] } {
+function scopedShareAuth(lookup: TokenLookup, author: string, alias = "d."): { sql: string; args: (string | number | null)[] } {
   const col = lookup.kind === "digest" ? "digest" : "id";
   const val = lookup.kind === "digest" ? lookup.digest : lookup.id;
   const claimedRole = lookup.claimedRole ?? null;
   const claimedSlug = lookup.claimedSlug ?? null;
+  const claimedOwnerOnly = lookup.claimedOwnerOnly ? 1 : 0;
   const keyFence = lookup.kind === "id" ? " AND tk.public_key IS NOT NULL" : "";
   return {
-    sql: `EXISTS (SELECT 1 FROM tokens tk WHERE tk.${col} = ? AND tk.author = ? AND tk.revoked_at IS NULL AND (tk.expires_at IS NULL OR tk.expires_at > ${CLOCK})${keyFence} AND (tk.role = 'full' OR (tk.role = 'publisher' AND ${alias}created_by_token_id = tk.id) OR (tk.role = 'slug_writer' AND ${alias}slug = tk.share_slug)) AND (? IS NULL OR ? = 'full' OR (? = 'publisher' AND ${alias}created_by_token_id = tk.id) OR (? = 'slug_writer' AND ${alias}slug = ?)) AND (? IS NULL OR ${alias}slug = ?))`,
-    args: [val, author, claimedRole, claimedRole, claimedRole, claimedRole, claimedSlug, claimedSlug, claimedSlug],
+    sql: `EXISTS (SELECT 1 FROM tokens tk WHERE tk.${col} = ? AND tk.author = ? AND tk.revoked_at IS NULL AND (tk.expires_at IS NULL OR tk.expires_at > ${CLOCK})${keyFence} AND (tk.role = 'full' OR (tk.role = 'publisher' AND ${alias}created_by_token_id = tk.id) OR (tk.role = 'slug_writer' AND ${alias}slug = tk.share_slug)) AND (? IS NULL OR ? = 'full' OR (? = 'publisher' AND ${alias}created_by_token_id = tk.id) OR (? = 'slug_writer' AND ${alias}slug = ?)) AND (? = 0 OR ${alias}created_by_token_id = tk.id) AND (? IS NULL OR ${alias}slug = ?))`,
+    args: [val, author, claimedRole, claimedRole, claimedRole, claimedRole, claimedSlug, claimedOwnerOnly, claimedSlug, claimedSlug],
   };
 }
 function fullOnlyAuth(lookup: TokenLookup, author: string): { sql: string; args: (string | null)[] } {
@@ -281,12 +285,22 @@ function fullOnlyAuth(lookup: TokenLookup, author: string): { sql: string; args:
     args: [val, author, claimedRole, claimedRole],
   };
 }
-function effectiveScopePredicate(token?: Pick<EffectiveToken, "id" | "role" | "shareSlug">, alias = ""): { sql: string; args: (string | null)[] } {
+function effectiveScopePredicate(
+  token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">,
+  alias = "",
+): { sql: string; args: (string | number | null)[] } {
   if (!token) return { sql: "1 = 1", args: [] };
+  const ownerOnly = token.ownerTokenOnly === true || token.role === "publisher" ? 1 : 0;
   return {
-    sql: `((? = 'full') OR (? = 'publisher' AND ${alias}created_by_token_id = ?) OR (? = 'slug_writer' AND ${alias}slug = ?)) AND (? IS NULL OR ${alias}slug = ?)`,
-    args: [token.role, token.role, token.id, token.role, token.shareSlug, token.shareSlug, token.shareSlug],
+    sql: `((? = 'full') OR (? = 'publisher' AND ${alias}created_by_token_id = ?) OR (? = 'slug_writer' AND ${alias}slug = ? AND (? = 0 OR ${alias}created_by_token_id = ?))) AND (? IS NULL OR ${alias}slug = ?)`,
+    args: [token.role, token.role, token.id, token.role, token.shareSlug, ownerOnly, token.id, token.shareSlug, token.shareSlug],
   };
+}
+function blobScopeKey(token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">): string | null {
+  if (!token) return null;
+  if (token.role === "full" && token.shareSlug === null && !token.ownerTokenOnly) return null;
+  const owner = token.ownerTokenOnly || token.role === "publisher" ? "own" : "any";
+  return `${token.id}:${token.role}:${owner}:${token.shareSlug ?? "*"}`;
 }
 function paginationBounds(page: number, pageSize: number, maxPageSize: number): { limit: number; offset: number } {
   const safePage = Number.isFinite(page) ? Math.min(MAX_PAGE, Math.max(1, Math.trunc(page))) : 1;
@@ -335,10 +349,12 @@ export class Store {
       .bind(...rows.flatMap((r) => [r.body_key, `${r.due_at}:${r.nonce}`])).run();
     const blobKeys = rows.filter((r) => r.body_key.startsWith("blobs/")).map((r) => r.body_key);
     if (blobKeys.length > 0) {
-      await this.db
-        .prepare(`DELETE FROM blobs WHERE ref_count = 0 AND r2_key IN (${blobKeys.map(() => "?").join(", ")})`)
-        .bind(...blobKeys)
-        .run();
+      await this.db.batch([
+        this.db
+          .prepare(`DELETE FROM blobs WHERE ref_count = 0 AND r2_key IN (${blobKeys.map(() => "?").join(", ")})`)
+          .bind(...blobKeys),
+        this.db.prepare("DELETE FROM blob_grants WHERE NOT EXISTS (SELECT 1 FROM blobs b WHERE b.author = blob_grants.author AND b.sha256 = blob_grants.sha256)"),
+      ]);
     }
     return rows.length;
   }
@@ -419,7 +435,7 @@ export class Store {
 
   private async useTokenBatch(digestOrLookup: string | TokenLookup, now: number, extra: D1PreparedStatement[]): Promise<{ token: TokenRow | null; extra: D1Result[] }> {
     const lookup = asLookup(digestOrLookup);
-    const cols = "id, author, name, role, expires_at, share_slug, max_expiry_days, allow_public_write, public_key";
+    const cols = "id, author, name, role, expires_at, share_slug, max_expiry_days, allow_public_write, public_key, last_used_at";
     if (lookup.kind === "id") {
       const find = this.db.prepare(`SELECT ${cols} FROM tokens WHERE id = ? AND public_key IS NOT NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK})`).bind(lookup.id);
       try {
@@ -649,7 +665,7 @@ export class Store {
       .run();
   }
 
-  async share(author: string, slug: string, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug">): Promise<ShareRow | null> {
+  async share(author: string, slug: string, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">): Promise<ShareRow | null> {
     const scope = effectiveScopePredicate(token, "d.");
     return this.db
       .prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
@@ -729,13 +745,13 @@ export class Store {
   async createShare(input: Body & {
     slug: string; author: string; title: string; description: string | null; tags: string;
     size: number; tokenId: string; now: number; limit: number; expiry: Expiry; readScope?: "private" | null;
-    tokenExpiresAt?: number | null; role?: TokenRole; provenance?: string | null; publishKey?: string;
+    tokenExpiresAt?: number | null; role?: TokenRole; shareSlug?: string | null; provenance?: string | null; publishKey?: string;
   }): Promise<Written> {
     const {
       slug, author, title, description, tags, size, tokenId, now, limit, expiry,
-      readScope = null, tokenExpiresAt = null, role = "full", provenance = null, publishKey,
+      readScope = null, tokenExpiresAt = null, role = "full", shareSlug = null, provenance = null, publishKey,
     } = input;
-    if (role === "slug_writer") return "gone";
+    if (role === "slug_writer" || shareSlug != null) return "gone";
     const cost = costOf(size, input.files);
     const key = await this.putBody(slug, input, cost, limit);
     if (key === null) return "full";
@@ -770,14 +786,14 @@ export class Store {
   async addVersion(input: Body & {
     author: string; slug: string; title?: string; description?: string | null; tags?: string;
     size: number; tokenId: string; now: number; limit: number; expiry: Expiry; out?: { share?: ShareRow };
-    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt">;
+    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt" | "ownerTokenOnly">;
     provenance?: string | null; expectedVersion?: number; publishKey?: string;
   }): Promise<Written> {
     const {
       author, slug, title, description, tags, size, tokenId, now, limit, expiry, out, token,
       provenance = null, expectedVersion, publishKey,
     } = input;
-    const eff: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt"> = token ?? {
+    const eff: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt" | "ownerTokenOnly"> = token ?? {
       id: tokenId, role: "full", shareSlug: null, allowPublicWrite: true, expiresAt: null,
     };
     const scope = effectiveScopePredicate(eff);
@@ -811,7 +827,7 @@ export class Store {
     return written ? "written" : "gone";
   }
 
-  async updateFields(author: string, slug: string, fields: ShareFields, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "expiresAt">): Promise<boolean> {
+  async updateFields(author: string, slug: string, fields: ShareFields, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "expiresAt" | "ownerTokenOnly">): Promise<boolean> {
     const { title, description, tags, expiresAt, maxExpiryAt } = fields;
     const set = expiresAt !== undefined ? 1 : 0;
     const cap = maxExpiryAt ?? null;
@@ -877,7 +893,7 @@ export class Store {
     authority: SettingsAuthority,
     now: number,
     expectedRevision?: number,
-    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "expiresAt">,
+    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "expiresAt" | "ownerTokenOnly">,
   ) {
     const fence = authority.kind === "token" ? LIVE_TOKEN : NOT_REVOKED_SINCE;
     // Token IDs are hex. The Author's marker cannot match one in the display-name join.
@@ -913,7 +929,7 @@ export class Store {
       .bind(...args);
   }
 
-  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, authority: { kind: "token"; id: string; token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "expiresAt"> }, now: number): Promise<ShareSettings | null> {
+  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, authority: { kind: "token"; id: string; token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "expiresAt" | "ownerTokenOnly"> }, now: number): Promise<ShareSettings | null> {
     const result = await this.updateSettingsStatement(author, slug, settings, authority, now, undefined, authority.token).first<SettingsRevRow>();
     return result ? settingsFromRow(result) : null;
   }
@@ -1125,7 +1141,7 @@ export class Store {
   async listShares(
     author: string,
     q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number },
-    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug">,
+    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">,
   ) {
     const { w, args } = this.listWhere(author, q);
     const scope = effectiveScopePredicate(token, "d.");
@@ -1365,7 +1381,7 @@ export class Store {
     };
   }
 
-  async versions(author: string, slug: string, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug">) {
+  async versions(author: string, slug: string, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">) {
     const scope = effectiveScopePredicate(token, "d.");
     const r = await this.db
       .prepare(`SELECT v.n, v.kind, v.size, v.created_at, v.token_id, t.name AS token_name FROM versions v
@@ -1376,7 +1392,7 @@ export class Store {
     return r.results;
   }
 
-  async versionMeta(author: string, slug: string, n: number, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug">): Promise<VersionMetaRow | null> {
+  async versionMeta(author: string, slug: string, n: number, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">): Promise<VersionMetaRow | null> {
     const scope = effectiveScopePredicate(token, "d.");
     return this.db
       .prepare(`SELECT v.n, v.kind, v.body_key, v.files, v.size, v.created_at, v.token_id, v.provenance FROM versions v
@@ -1468,7 +1484,7 @@ export class Store {
   async checkBlobs(
     author: string,
     hashes: string[],
-    token: Pick<EffectiveToken, "id" | "role" | "shareSlug">,
+    token: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">,
   ): Promise<string[]> {
     const unique = [...new Set(hashes)];
     if (unique.length === 0) return [];
@@ -1476,18 +1492,14 @@ export class Store {
     const CHUNK = 85;
     const chunks: string[][] = [];
     for (let i = 0; i < unique.length; i += CHUNK) chunks.push(unique.slice(i, i + CHUNK));
-    const queries = chunks.map((chunk) => {
+    const scopeKey = blobScopeKey(token);
+    const scope = effectiveScopePredicate(token, "d.");
+    const queries: Promise<D1Result<{ sha256: string }>>[] = chunks.map((chunk) => {
       const placeholders = chunk.map(() => "?").join(", ");
-      if (token.role === "publisher") {
+      if (scopeKey !== null) {
         return this.db
-          .prepare(`SELECT DISTINCT vb.sha256 FROM version_blobs vb JOIN shares d ON d.slug = vb.slug AND d.author = ? AND d.created_by_token_id = ? AND ${live("d.")} WHERE vb.sha256 IN (${placeholders})`)
-          .bind(author, token.id, ...chunk)
-          .all<{ sha256: string }>();
-      }
-      if (token.role === "slug_writer") {
-        return this.db
-          .prepare(`SELECT DISTINCT vb.sha256 FROM version_blobs vb JOIN shares d ON d.slug = vb.slug AND d.author = ? AND d.slug = ? AND ${live("d.")} WHERE vb.sha256 IN (${placeholders})`)
-          .bind(author, token.shareSlug ?? "", ...chunk)
+          .prepare(`SELECT DISTINCT vb.sha256 FROM version_blobs vb JOIN shares d ON d.slug = vb.slug AND d.author = ? AND ${scope.sql} AND ${live("d.")} WHERE vb.sha256 IN (${placeholders})`)
+          .bind(author, ...scope.args, ...chunk)
           .all<{ sha256: string }>();
       }
       return this.db
@@ -1495,6 +1507,19 @@ export class Store {
         .bind(author, ...chunk)
         .all<{ sha256: string }>();
     });
+    if (scopeKey !== null) {
+      for (const chunk of chunks) {
+        const placeholders = chunk.map(() => "?").join(", ");
+        queries.push(
+          this.db
+            .prepare(`SELECT g.sha256 FROM blob_grants g JOIN blobs b ON b.author = g.author AND b.sha256 = g.sha256
+              WHERE g.author = ? AND g.scope_key = ? AND g.sha256 IN (${placeholders})
+                AND (b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND ${BLOB_LEASE}))`)
+            .bind(author, scopeKey, ...chunk)
+            .all<{ sha256: string }>(),
+        );
+      }
+    }
     const results = await Promise.all(queries);
     for (const r of results) for (const row of r.results) present.add(row.sha256);
     return unique.filter((h) => !present.has(h));
@@ -1505,25 +1530,46 @@ export class Store {
     sha256: string,
     bytes: Uint8Array,
     limit: number,
-    tokenId: string,
+    tokenOrId: string | Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly" | "expiresAt">,
   ): Promise<"created" | "exists" | "full" | "gone"> {
+    const tokenObj: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly" | "expiresAt"> = typeof tokenOrId === "string"
+      ? { id: tokenOrId, role: "full", shareSlug: null, ownerTokenOnly: false, expiresAt: null }
+      : tokenOrId;
+    const tokenId = tokenObj.id;
+    const effExpiresAt = tokenObj.expiresAt;
+    const scopeKey = blobScopeKey(tokenObj);
+
     const existing = await this.db
       .prepare(`SELECT r2_key, size FROM blobs b WHERE b.author = ? AND b.sha256 = ?
         AND (b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND NOT (t.due_at <= ${CLOCK} + 300000)))
-        AND ${LIVE_TOKEN}`)
-      .bind(author, sha256, tokenId)
+        AND ${LIVE_TOKEN} AND (? IS NULL OR ? > ${CLOCK})`)
+      .bind(author, sha256, tokenId, effExpiresAt, effExpiresAt)
       .first<{ r2_key: string; size: number }>();
-    if (existing && existing.size === bytes.byteLength) return "exists";
+    if (existing && existing.size === bytes.byteLength) {
+      if (scopeKey !== null) {
+        const grantNow = Date.now();
+        const grantBatch = await this.db.batch([
+          this.db.prepare(`INSERT OR IGNORE INTO blob_grants (author, scope_key, sha256, created_at)
+            SELECT ?, ?, ?, ? WHERE ${LIVE_TOKEN} AND (? IS NULL OR ? > ${CLOCK})`)
+            .bind(author, scopeKey, sha256, grantNow, tokenId, effExpiresAt, effExpiresAt),
+          this.db.prepare(`SELECT 1 AS live WHERE ${LIVE_TOKEN} AND (? IS NULL OR ? > ${CLOCK})`)
+            .bind(tokenId, effExpiresAt, effExpiresAt),
+        ]);
+        if ((grantBatch[1]?.results?.length ?? 0) === 0) return "gone";
+      }
+      return "exists";
+    }
 
     const authorHash = (await sha256Hex(author)).slice(0, 16);
     const key = `blobs/${authorHash}/${sha256}/${randomHex(8)}`;
     const size = bytes.byteLength;
     const reserved = await this.db
-      .prepare(`INSERT INTO trash (body_key, size, due_at, nonce) SELECT ?, ?, ${CLOCK} + ?, ${TRASH_NONCE} WHERE ${ROOM} AND ${LIVE_TOKEN}`)
-      .bind(key, size, RESERVATION_TTL_MS, size, limit, tokenId)
+      .prepare(`INSERT INTO trash (body_key, size, due_at, nonce) SELECT ?, ?, ${CLOCK} + ?, ${TRASH_NONCE} WHERE ${ROOM} AND ${LIVE_TOKEN} AND (? IS NULL OR ? > ${CLOCK})`)
+      .bind(key, size, RESERVATION_TTL_MS, size, limit, tokenId, effExpiresAt, effExpiresAt)
       .run();
     if (!reserved.meta.changes) {
-      return (await this.tokenLive(tokenId)) ? "full" : "gone";
+      const notExpired = effExpiresAt === null || effExpiresAt > Date.now();
+      return notExpired && await this.tokenLive(tokenId, effExpiresAt) ? "full" : "gone";
     }
     try {
       await this.bodies.put(key, bytes, { httpMetadata: { contentType: "application/octet-stream" } });
@@ -1532,18 +1578,27 @@ export class Store {
       throw e;
     }
     const now = Date.now();
-    const batch = await this.db.batch([
+    const stmts: D1PreparedStatement[] = [
       this.db.prepare(`INSERT INTO blobs (author, sha256, r2_key, size, ref_count, created_at)
-        SELECT ?, ?, ?, ?, 0, ? WHERE ${RESERVED} AND ${LIVE_TOKEN}
+        SELECT ?, ?, ?, ?, 0, ? WHERE ${RESERVED} AND ${LIVE_TOKEN} AND (? IS NULL OR ? > ${CLOCK})
         ON CONFLICT (author, sha256) DO UPDATE SET r2_key = excluded.r2_key, size = excluded.size, created_at = excluded.created_at
-        WHERE blobs.ref_count = 0 AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.body_key = blobs.r2_key AND ${BLOB_LEASE}) AND ${LIVE_TOKEN}`)
-        .bind(author, sha256, key, size, now, key, tokenId, tokenId),
+        WHERE blobs.ref_count = 0 AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.body_key = blobs.r2_key AND ${BLOB_LEASE}) AND ${LIVE_TOKEN} AND (? IS NULL OR ? > ${CLOCK})`)
+        .bind(author, sha256, key, size, now, key, tokenId, effExpiresAt, effExpiresAt, tokenId, effExpiresAt, effExpiresAt),
+      ...(scopeKey !== null
+        ? [this.db.prepare(`INSERT OR IGNORE INTO blob_grants (author, scope_key, sha256, created_at)
+            SELECT ?, ?, ?, ? WHERE ${LIVE_TOKEN} AND (? IS NULL OR ? > ${CLOCK}) AND EXISTS (SELECT 1 FROM blobs WHERE author = ? AND sha256 = ?)`)
+            .bind(author, scopeKey, sha256, now, tokenId, effExpiresAt, effExpiresAt, author, sha256)]
+        : []),
       this.db.prepare("SELECT r2_key FROM blobs WHERE author = ? AND sha256 = ?").bind(author, sha256),
-    ]);
-    const winner = (batch[1]?.results[0] as { r2_key: string } | undefined)?.r2_key;
-    if (winner !== key) {
+      this.db.prepare(`SELECT 1 AS live WHERE ${LIVE_TOKEN} AND (? IS NULL OR ? > ${CLOCK})`).bind(tokenId, effExpiresAt, effExpiresAt),
+    ];
+    const batch = await this.db.batch(stmts);
+    const winner = (batch[stmts.length - 2]?.results[0] as { r2_key: string } | undefined)?.r2_key;
+    const stillLive = (batch[stmts.length - 1]?.results?.length ?? 0) > 0;
+    if (!stillLive || winner !== key) {
       await this.dueNow(key, size);
-      return winner ? "exists" : "gone";
+      if (!stillLive || !winner) return "gone";
+      return "exists";
     }
     return "created";
   }
@@ -1551,13 +1606,21 @@ export class Store {
   async resolveCasBlobs(
     author: string,
     entries: CasFileEntry[],
+    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">,
   ): Promise<{ ok: true; resolved: ResolvedCasEntry[]; uniqueJson: string; uniqueCount: number; manifestJson: string; filesJson: string } | { ok: false; missing: string[] }> {
     const hashes = [...new Set(entries.map((e) => e.sha256))];
+    const scopeKey = blobScopeKey(token);
+    const scope = effectiveScopePredicate(token, "d.");
+    const scopeFilter = scopeKey !== null
+      ? ` AND (EXISTS (SELECT 1 FROM blob_grants g WHERE g.author = b.author AND g.scope_key = ? AND g.sha256 = b.sha256)
+          OR EXISTS (SELECT 1 FROM version_blobs vb JOIN shares d ON d.slug = vb.slug AND d.author = b.author AND ${scope.sql} AND ${live("d.")} WHERE vb.sha256 = b.sha256))`
+      : "";
+    const scopeArgs = scopeKey !== null ? [scopeKey, ...scope.args] : [];
     const rows = (await this.db
       .prepare(`SELECT b.sha256, b.r2_key, b.size FROM blobs b
         WHERE b.author = ? AND b.sha256 IN (SELECT DISTINCT value FROM json_each(?))
-          AND (b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND ${BLOB_LEASE}))`)
-      .bind(author, JSON.stringify(hashes))
+          AND (b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND ${BLOB_LEASE}))${scopeFilter}`)
+      .bind(author, JSON.stringify(hashes), ...scopeArgs)
       .all<{ sha256: string; r2_key: string; size: number }>()).results;
     const byHash = new Map(rows.map((r) => [r.sha256, r]));
     const missing: string[] = [];
@@ -1579,25 +1642,59 @@ export class Store {
     return { ok: true, resolved, uniqueJson, uniqueCount: uniquePairs.size, manifestJson, filesJson };
   }
 
-  private casLiveBlobCheck(uniqueJson: string, author: string, uniqueCount: number): [string, (string | number)[]] {
-    const sql = `(SELECT COUNT(*) FROM blobs b JOIN json_each(?) j ON b.author = ? AND b.sha256 = json_extract(j.value, '$.s') AND b.r2_key = json_extract(j.value, '$.k') WHERE (b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND ${BLOB_LEASE}))) = ?`;
-    return [sql, [uniqueJson, author, uniqueCount]];
+  private casLiveBlobCheck(
+    uniqueJson: string,
+    author: string,
+    uniqueCount: number,
+    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">,
+  ): [string, (string | number | null)[]] {
+    const scopeKey = blobScopeKey(token);
+    const scope = effectiveScopePredicate(token, "d.");
+    const scopeFilter = scopeKey !== null
+      ? ` AND (EXISTS (SELECT 1 FROM blob_grants g WHERE g.author = b.author AND g.scope_key = ? AND g.sha256 = b.sha256)
+          OR EXISTS (SELECT 1 FROM version_blobs vb JOIN shares d ON d.slug = vb.slug AND d.author = b.author AND ${scope.sql} AND ${live("d.")} WHERE vb.sha256 = b.sha256))`
+      : "";
+    const scopeArgs = scopeKey !== null ? [scopeKey, ...scope.args] : [];
+    const sql = `(SELECT COUNT(*) FROM blobs b JOIN json_each(?) j ON b.author = ? AND b.sha256 = json_extract(j.value, '$.s') AND b.r2_key = json_extract(j.value, '$.k') WHERE (b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND ${BLOB_LEASE}))${scopeFilter}) = ?`;
+    return [sql, [uniqueJson, author, ...scopeArgs, uniqueCount]];
+  }
+
+  private casLedgerStatements(author: string, key: string, manifestJson: string): D1PreparedStatement[] {
+    return [
+      this.db.prepare(`INSERT INTO version_blobs (slug, n, path, sha256, size, content_type)
+        SELECT v.slug, v.n, json_extract(j.value, '$.p'), json_extract(j.value, '$.s'), json_extract(j.value, '$.z'), json_extract(j.value, '$.c')
+        FROM versions v JOIN json_each(?) j WHERE v.body_key = ?`).bind(manifestJson, key),
+      this.db.prepare(`UPDATE blobs SET ref_count = ref_count + (
+          SELECT COUNT(*) FROM json_each(?) j WHERE json_extract(j.value, '$.s') = blobs.sha256
+        ) WHERE author = ? AND ${WROTE} AND sha256 IN (SELECT DISTINCT json_extract(j.value, '$.s') FROM json_each(?) j)`)
+        .bind(manifestJson, author, key, manifestJson),
+      this.db.prepare(`DELETE FROM trash WHERE ${WROTE} AND body_key IN (
+          SELECT b.r2_key FROM blobs b WHERE b.author = ? AND b.sha256 IN (SELECT DISTINCT json_extract(j.value, '$.s') FROM json_each(?) j)
+        )`).bind(key, author, manifestJson),
+    ];
+  }
+
+  private async roomOrGone(cost: number, limit: number): Promise<"full" | "gone"> {
+    const roomOk = await this.db.prepare(`SELECT 1 AS ok WHERE ${ROOM}`).bind(cost, limit).first();
+    return roomOk === null ? "full" : "gone";
   }
 
   async createCasShare(input: {
     slug: string; author: string; title: string; description: string | null; tags: string;
     tokenId: string; now: number; limit: number; expiry: Expiry; readScope?: "private" | null;
-    tokenExpiresAt?: number | null; role?: TokenRole; provenance?: string | null; publishKey?: string;
+    tokenExpiresAt?: number | null; role?: TokenRole; token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">;
+    provenance?: string | null; publishKey?: string;
     cas: { uniqueJson: string; uniqueCount: number; manifestJson: string; filesJson: string };
   }): Promise<Written> {
     const {
       slug, author, title, description, tags, tokenId, now, limit, expiry,
-      readScope = null, tokenExpiresAt = null, role = "full", provenance = null, publishKey, cas,
+      readScope = null, tokenExpiresAt = null, role = "full", token, provenance = null, publishKey, cas,
     } = input;
-    if (role === "slug_writer") return "gone";
+    if (role === "slug_writer" || token?.shareSlug != null) return "gone";
+    const effToken = token ?? { id: tokenId, role, shareSlug: null, ownerTokenOnly: role === "publisher" };
     const key = `cas/${slug}/${randomHex(16)}`;
     const cost = costOf(0, cas.filesJson);
-    const [blobCheckSql, blobCheckArgs] = this.casLiveBlobCheck(cas.uniqueJson, author, cas.uniqueCount);
+    const [blobCheckSql, blobCheckArgs] = this.casLiveBlobCheck(cas.uniqueJson, author, cas.uniqueCount, effToken);
     const pk = this.publishKeyReserveStatements(author, publishKey, slug, now, tokenExpiresAt, tokenId);
     const results = await this.db.batch([
       ...pk.pre,
@@ -1606,28 +1703,18 @@ export class Store {
         WHERE (? IS NULL OR ? > ${CLOCK}) AND ${ROOM} AND ${LIVE_TOKEN} AND ${blobCheckSql}${pk.fence}`)
         .bind(slug, key, now, tokenId, cas.filesJson, provenance, tokenExpiresAt, tokenExpiresAt, cost, limit, tokenId, ...blobCheckArgs, ...pk.args),
       this.insertShareStatement(tokenId, slug, author, title, description, tags, readScope, now, expiry, key),
-      this.db.prepare(`INSERT INTO version_blobs (slug, n, path, sha256, size, content_type)
-        SELECT ?, 1, json_extract(j.value, '$.p'), json_extract(j.value, '$.s'), json_extract(j.value, '$.z'), json_extract(j.value, '$.c')
-        FROM json_each(?) j WHERE ${WROTE}`).bind(slug, cas.manifestJson, key),
-      this.db.prepare(`UPDATE blobs SET ref_count = ref_count + (
-          SELECT COUNT(*) FROM json_each(?) j WHERE json_extract(j.value, '$.s') = blobs.sha256
-        ) WHERE author = ? AND ${WROTE} AND sha256 IN (SELECT DISTINCT json_extract(j.value, '$.s') FROM json_each(?) j)`)
-        .bind(cas.manifestJson, author, key, cas.manifestJson),
-      this.db.prepare(`DELETE FROM trash WHERE ${WROTE} AND body_key IN (
-          SELECT b.r2_key FROM blobs b WHERE b.author = ? AND b.sha256 IN (SELECT DISTINCT json_extract(j.value, '$.s') FROM json_each(?) j)
-        )`).bind(key, author, cas.manifestJson),
+      ...this.casLedgerStatements(author, key, cas.manifestJson),
       ...pk.cleanup(key),
     ]);
     const inserted = results[pk.pre.length]?.meta.changes ?? 0;
     if (inserted > 0) return "written";
-    const roomOk = await this.db.prepare(`SELECT 1 AS ok WHERE ${ROOM}`).bind(cost, limit).first();
-    return roomOk === null ? "full" : "gone";
+    return this.roomOrGone(cost, limit);
   }
 
   async addCasVersion(input: {
     author: string; slug: string; title?: string; description?: string | null; tags?: string;
     tokenId: string; now: number; limit: number; expiry: Expiry; out?: { share?: ShareRow };
-    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt">;
+    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt" | "ownerTokenOnly">;
     provenance?: string | null; expectedVersion?: number; publishKey?: string;
     cas: { uniqueJson: string; uniqueCount: number; manifestJson: string; filesJson: string };
   }): Promise<Written> {
@@ -1635,7 +1722,7 @@ export class Store {
       author, slug, title, description, tags, tokenId, now, limit, expiry, out, token,
       provenance = null, expectedVersion, publishKey, cas,
     } = input;
-    const eff: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt"> = token ?? {
+    const eff: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt" | "ownerTokenOnly"> = token ?? {
       id: tokenId, role: "full", shareSlug: null, allowPublicWrite: true, expiresAt: null,
     };
     const scope = effectiveScopePredicate(eff);
@@ -1643,22 +1730,13 @@ export class Store {
     const key = `cas/${slug}/${randomHex(16)}`;
     const cost = costOf(0, cas.filesJson);
     const expVer = expectedVersion ?? null;
-    const [blobCheckSql, blobCheckArgs] = this.casLiveBlobCheck(cas.uniqueJson, author, cas.uniqueCount);
+    const [blobCheckSql, blobCheckArgs] = this.casLiveBlobCheck(cas.uniqueJson, author, cas.uniqueCount, eff);
     const stmts: D1PreparedStatement[] = [
       this.db.prepare(`INSERT INTO versions (slug, n, body_key, size, created_at, token_id, kind, files, provenance)
           SELECT slug, latest_version + 1, ?, 0, ?, ?, 'site_cas', ?, ? FROM shares
           ${this.versionTargetGuard(scope.sql)} AND ${live()} AND ${ROOM} AND ${LIVE_TOKEN} AND ${blobCheckSql}`)
         .bind(key, now, tokenId, cas.filesJson, provenance, slug, author, expVer, expVer, ...scope.args, eff.allowPublicWrite ? 1 : 0, eff.expiresAt, eff.expiresAt, cost, limit, tokenId, ...blobCheckArgs),
-      this.db.prepare(`INSERT INTO version_blobs (slug, n, path, sha256, size, content_type)
-          SELECT v.slug, v.n, json_extract(j.value, '$.p'), json_extract(j.value, '$.s'), json_extract(j.value, '$.z'), json_extract(j.value, '$.c')
-          FROM versions v JOIN json_each(?) j WHERE v.body_key = ?`).bind(cas.manifestJson, key),
-      this.db.prepare(`UPDATE blobs SET ref_count = ref_count + (
-          SELECT COUNT(*) FROM json_each(?) j WHERE json_extract(j.value, '$.s') = blobs.sha256
-        ) WHERE author = ? AND ${WROTE} AND sha256 IN (SELECT DISTINCT json_extract(j.value, '$.s') FROM json_each(?) j)`)
-        .bind(cas.manifestJson, author, key, cas.manifestJson),
-      this.db.prepare(`DELETE FROM trash WHERE ${WROTE} AND body_key IN (
-          SELECT b.r2_key FROM blobs b WHERE b.author = ? AND b.sha256 IN (SELECT DISTINCT json_extract(j.value, '$.s') FROM json_each(?) j)
-        )`).bind(key, author, cas.manifestJson),
+      ...this.casLedgerStatements(author, key, cas.manifestJson),
       this.updateShareOnVersionStatement(author, slug, title, description, tags, expiry, now, tokenId, key),
       ...this.casPruneVersionStatements(author, slug, key, now, pruned),
       ...(publishKey !== undefined
@@ -1677,14 +1755,13 @@ export class Store {
       if (out) out.share = results[stmts.length - 1]?.results[0] as ShareRow | undefined;
       return "written";
     }
-    const roomOk = await this.db.prepare(`SELECT 1 AS ok WHERE ${ROOM}`).bind(cost, limit).first();
-    return roomOk === null ? "full" : "gone";
+    return this.roomOrGone(cost, limit);
   }
 
   async shareByKey(
     author: string,
     publishKey: string,
-    token: Pick<EffectiveToken, "id" | "role" | "shareSlug">,
+    token: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">,
   ): Promise<{ state: "none" } | { state: "forbidden" } | { state: "live"; share: ShareRow }> {
     const row = await this.db
       .prepare(`SELECT ${SHARE_COLUMNS}, d.created_by_token_id FROM share_keys sk
@@ -1694,8 +1771,9 @@ export class Store {
       .bind(author, publishKey)
       .first<ShareRow & { created_by_token_id: string | null }>();
     if (!row) return { state: "none" };
+    if (token.shareSlug !== null && row.slug !== token.shareSlug) return { state: "forbidden" };
+    if ((token.role === "publisher" || token.ownerTokenOnly) && row.created_by_token_id !== token.id) return { state: "forbidden" };
     if (token.role === "slug_writer" && row.slug !== token.shareSlug) return { state: "forbidden" };
-    if (token.role === "publisher" && row.created_by_token_id !== token.id) return { state: "forbidden" };
     const { created_by_token_id: _ignored, ...share } = row;
     void _ignored;
     return { state: "live", share };
@@ -1708,7 +1786,7 @@ export class Store {
     readScope?: "private" | null; provenance?: string | null;
   }): Promise<{ status: "not-found" } | { status: "forbidden" } | { status: "full" } | { status: "gone" } | { status: "cloned"; share: ShareRow }> {
     const { author, srcSlug, srcVersion, titleOverride, descriptionOverride, tagsOverride, token, now, limit, expiry, readScope = null, provenance = null } = input;
-    if (token.role === "slug_writer") return { status: "forbidden" };
+    if (token.role === "slug_writer" || token.shareSlug !== null) return { status: "forbidden" };
     const srcShare = await this.share(author, srcSlug, token);
     if (!srcShare) return { status: "not-found" };
     const n = srcVersion ?? srcShare.latest_version;
@@ -1725,11 +1803,11 @@ export class Store {
         .bind(srcSlug, n)
         .all<CasFileEntry>()).results;
       if (manifestEntries.length === 0) return { status: "not-found" };
-      const resolved = await this.resolveCasBlobs(author, manifestEntries);
+      const resolved = await this.resolveCasBlobs(author, manifestEntries, token);
       if (!resolved.ok) return { status: "not-found" };
       outcome = await this.createCasShare({
         slug, author, title, description, tags, tokenId: token.id, now, limit, expiry,
-        readScope, tokenExpiresAt: token.expiresAt, role: token.role, provenance: provenance ?? ver.provenance, cas: resolved,
+        readScope, tokenExpiresAt: token.expiresAt, role: token.role, token, provenance: provenance ?? ver.provenance, cas: resolved,
       });
     } else {
       const obj = await this.bodies.get(ver.body_key);
@@ -1740,7 +1818,7 @@ export class Store {
         : { kind: "page", body: new TextDecoder().decode(bodyBytes), files: null };
       outcome = await this.createShare({
         ...bodyPayload, slug, author, title, description, tags, size: ver.size,
-        tokenId: token.id, now, limit, expiry, readScope, tokenExpiresAt: token.expiresAt, role: token.role,
+        tokenId: token.id, now, limit, expiry, readScope, tokenExpiresAt: token.expiresAt, role: token.role, shareSlug: token.shareSlug,
         provenance: provenance ?? ver.provenance,
       });
     }
@@ -1756,7 +1834,7 @@ export class Store {
     slug: string,
     fromN: number,
     toN: number,
-    token: Pick<EffectiveToken, "id" | "role" | "shareSlug">,
+    token: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">,
   ): Promise<{ status: "not-found" } | { status: "not-cas" } | { status: "ok"; diff: CasDiffResult }> {
     const scope = effectiveScopePredicate(token, "d.");
     const results = await this.db.batch([
@@ -1772,10 +1850,10 @@ export class Store {
         UNION ALL
         SELECT 'modified' AS kind, b.path AS path, b.sha256 AS sha256, b.size AS size, b.content_type AS content_type, a.sha256 AS old_sha256, a.size AS old_size
           FROM version_blobs a JOIN version_blobs b ON b.slug = ?1 AND b.n = ?3 AND b.path = a.path
-          WHERE a.slug = ?1 AND a.n = ?2 AND a.sha256 != b.sha256
+          WHERE a.slug = ?1 AND a.n = ?2 AND (a.sha256 != b.sha256 OR a.content_type != b.content_type)
         ORDER BY 2`).bind(slug, fromN, toN),
       this.db.prepare(`SELECT COUNT(*) AS unchanged_count
-          FROM version_blobs a JOIN version_blobs b ON a.slug = b.slug AND a.path = b.path AND a.sha256 = b.sha256
+          FROM version_blobs a JOIN version_blobs b ON a.slug = b.slug AND a.path = b.path AND a.sha256 = b.sha256 AND a.content_type = b.content_type
           WHERE a.slug = ?1 AND a.n = ?2 AND b.n = ?3`).bind(slug, fromN, toN),
     ]);
     if (!results[0]?.results?.length) return { status: "not-found" };

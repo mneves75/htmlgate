@@ -1,7 +1,7 @@
-import { createHmac } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, test, vi } from "vitest";
 import worker, { BodyCache } from "../src/index";
 import { readConfig, type Env } from "../src/config";
+import { importTicketKey, sealTicket } from "../src/ticket";
 import { writeStoreZip } from "../src/zip";
 import { fakeEnv, windowLimit } from "./fake-env";
 import { AUTHOR, AUD, VIEWER, settings, startInstance, type Instance } from "./global-setup";
@@ -33,9 +33,23 @@ function makeEnv(teamUrl: string, over: Partial<Env> = {}) {
   return { ...f, env };
 }
 
-function makeCtx(env: Env, opts: { enableBodyCache?: boolean; trackPurges?: string[][] } = {}) {
+function makeCtx(env: Env, opts: {
+  enableBodyCache?: boolean;
+  trackPurges?: string[][];
+  trackGatewayPurges?: string[][];
+  purgeResponse?: { ok?: boolean; success?: boolean; errors?: unknown[] };
+} = {}) {
   const waits: Promise<unknown>[] = [];
-  const bodyCache = new BodyCache({ waitUntil: () => {} } as unknown as ExecutionContext, env);
+  const bcCtx = {
+    waitUntil() {},
+    cache: {
+      async purge(arg: { tags?: string[] }) {
+        opts.trackPurges?.push(arg.tags ?? []);
+        return opts.purgeResponse ?? { success: true, errors: [] };
+      },
+    },
+  } as unknown as ExecutionContext;
+  const bodyCache = new BodyCache(bcCtx, env);
   const exportsCalls: Request[] = [];
   const ctx: ExecutionContext = {
     waitUntil(p: Promise<unknown>) {
@@ -50,12 +64,15 @@ function makeCtx(env: Env, opts: { enableBodyCache?: boolean; trackPurges?: stri
               exportsCalls.push(req);
               return bodyCache.fetch(req);
             },
+            async purgeShare(slugs: string[]) {
+              return bodyCache.purgeShare(slugs);
+            },
           },
         } as unknown as Cloudflare.Exports)
       : ({} as Cloudflare.Exports),
     cache: {
       async purge(arg: { tags?: string[] }) {
-        opts.trackPurges?.push(arg.tags ?? []);
+        opts.trackGatewayPurges?.push(arg.tags ?? []);
         return { success: true, errors: [] };
       },
     },
@@ -64,6 +81,7 @@ function makeCtx(env: Env, opts: { enableBodyCache?: boolean; trackPurges?: stri
   };
   return {
     ctx,
+    bodyCache,
     exportsCalls,
     async settle() {
       await Promise.allSettled(waits);
@@ -119,7 +137,8 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     const { env, sqlite } = makeEnv(teamUrl());
     const { raw: bearer } = await seedApiToken(sqlite);
     const purges: string[][] = [];
-    const { ctx, exportsCalls, settle } = makeCtx(env, { enableBodyCache: true, trackPurges: purges });
+    const gatewayPurges: string[][] = [];
+    const { ctx, exportsCalls, settle } = makeCtx(env, { enableBodyCache: true, trackPurges: purges, trackGatewayPurges: gatewayPurges });
 
     const authorHeaders = async () => ({
       "cf-access-jwt-assertion": await accessJwt(AUTHOR),
@@ -226,12 +245,25 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     expect(pubRaw.status).toBe(200);
     expect(await pubRaw.text()).toContain("Cached Page");
 
-    // Disabled BODY_CACHE_ENABLED never calls ctx.exports.BodyCache
+    // Disabled BODY_CACHE_ENABLED never calls ctx.exports.BodyCache fetch or purgeShare
     exportsCalls.length = 0;
+    purges.length = 0;
     const offEnv: Env = { ...env, BODY_CACHE_ENABLED: "0" };
     const directRes = await worker.fetch(new Request(`https://content.example.com/p/${pageMeta.slug}/raw`), offEnv, ctx);
     expect(directRes.status).toBe(200);
     expect(exportsCalls).toHaveLength(0);
+    const offUpd = await worker.fetch(
+      new Request(`https://app.example.com/api/shares/${pageMeta.slug}`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        body: JSON.stringify({ html: "<!doctype html><h1>Off Page</h1>" }),
+      }),
+      offEnv,
+      ctx,
+    );
+    expect(offUpd.status).toBe(200);
+    await settle();
+    expect(purges).toHaveLength(0);
 
     // PUT update + /erase trigger cache purge
     purges.length = 0;
@@ -266,19 +298,46 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     await settle();
     expect(purges).toContainEqual([`share-${pageMeta.slug}`]);
 
-    // Scheduled expiry also purges cache for expired Shares
+    // Scheduled expiry also purges cache for expired Shares, and zero gateway cache.purge calls occurred
     purges.length = 0;
     sqlite.prepare("UPDATE shares SET expires_at = 100 WHERE slug = ?").run(siteMeta.slug);
     await worker.scheduled!({} as ScheduledController, env, ctx);
     await settle();
     expect(purges).toContainEqual([`share-${siteMeta.slug}`]);
+    expect(gatewayPurges).toEqual([]);
 
-    // Expired ticket on /c/<ticket>/raw fails closed 404
-    const key = await crypto.subtle.importKey("raw", Buffer.from(ticketSecret(), "base64url"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const payload = Buffer.from(JSON.stringify({ slug: siteMeta.slug, n: 1, email: AUTHOR, exp: Date.now() - 1000 })).toString("base64url");
-    const sig = Buffer.from(createHmac("sha256", Buffer.from(ticketSecret(), "base64url")).update(`${AUD}\0${payload}`).digest()).toString("base64url");
-    void key;
-    const expiredRaw = await worker.fetch(new Request(`https://content.example.com/c/${payload}.${sig}/raw`), env, ctx);
+    // BodyCache.purgeShare logs and returns { ok: false } if cache.purge resolves { ok: false }
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failBc = makeCtx(env, { purgeResponse: { ok: false, errors: ["purge failed"] } }).bodyCache;
+      const purgeOutcome = await failBc.purgeShare(["AbCdEfGhIjKl"]);
+      expect(purgeOutcome.ok).toBe(false);
+      expect(errSpy).toHaveBeenCalled();
+    } finally {
+      errSpy.mockRestore();
+    }
+
+    // Real AES-GCM sealed tickets via sealTicket(): live ticket -> 200 control, expired ticket -> 404 fail closed
+    const liveTicketShareRes = await worker.fetch(
+      new Request("https://app.example.com/api/shares", {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        body: JSON.stringify({ title: "Ticket Share", html: "<!doctype html><h1>Ticket Body</h1>" }),
+      }),
+      env,
+      ctx,
+    );
+    expect(liveTicketShareRes.status).toBe(201);
+    const liveTicketSlug = ((await liveTicketShareRes.json()) as { slug: string }).slug;
+    const tkKey = await importTicketKey(ticketSecret());
+    expect(tkKey).not.toBeNull();
+    const validTicket = await sealTicket(tkKey!, AUD, { slug: liveTicketSlug, n: 1, email: AUTHOR, exp: Date.now() + 60_000 });
+    const validRaw = await worker.fetch(new Request(`https://content.example.com/c/${validTicket}/raw`), env, ctx);
+    expect(validRaw.status).toBe(200);
+    expect(await validRaw.text()).toContain("Ticket Body");
+
+    const expiredTicket = await sealTicket(tkKey!, AUD, { slug: liveTicketSlug, n: 1, email: AUTHOR, exp: Date.now() - 1000 });
+    const expiredRaw = await worker.fetch(new Request(`https://content.example.com/c/${expiredTicket}/raw`), env, ctx);
     expect(expiredRaw.status).toBe(404);
   });
 

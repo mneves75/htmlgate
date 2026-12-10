@@ -1,18 +1,27 @@
 const MAX_CACHE_PURGE_TAGS = 100;
 
-export function purgeShareCache(ctx: ExecutionContext | undefined, slugs: string | Iterable<string>): void {
-  const purgeFn = ctx?.cache?.purge;
-  if (!purgeFn || !ctx?.waitUntil) return;
-  const list = typeof slugs === "string" ? [slugs] : [...new Set(slugs)].filter(Boolean);
+type BodyCacheRpc = {
+  fetch(req: Request): Promise<Response>;
+  purgeShare?(slugs: string[]): Promise<{ ok?: boolean; success?: boolean; errors?: unknown[] } | void>;
+};
+type ExportsWithBodyCache = { BodyCache?: BodyCacheRpc };
+
+export function purgeShareCache(ctx: ExecutionContext | undefined, slugs: string | Iterable<string>, enabled = false): void {
+  if (!enabled) return;
+  const bodyCache = (ctx?.exports as ExportsWithBodyCache | undefined)?.BodyCache;
+  if (!bodyCache?.purgeShare || !ctx?.waitUntil) return;
+  const list = [...new Set(typeof slugs === "string" ? [slugs] : slugs)].filter(Boolean);
   if (list.length === 0) return;
-  const tasks: Promise<unknown>[] = [];
-  for (let i = 0; i < list.length; i += MAX_CACHE_PURGE_TAGS) {
-    const tags = list.slice(i, i + MAX_CACHE_PURGE_TAGS).map((s) => `share-${s}`);
-    tasks.push(
-      Promise.resolve()
-        .then(() => purgeFn.call(ctx.cache, { tags }))
-        .catch((e) => console.error("cache purge", e)),
-    );
-  }
-  ctx.waitUntil(Promise.all(tasks));
+  ctx.waitUntil(
+    Promise.resolve()
+      .then(() => bodyCache.purgeShare!(list))
+      .then((res) => {
+        if (res && typeof res === "object" && (res.ok === false || res.success === false)) {
+          console.error("cache purge", res);
+        }
+      })
+      .catch((e) => console.error("cache purge", e)),
+  );
 }
+
+export { MAX_CACHE_PURGE_TAGS };

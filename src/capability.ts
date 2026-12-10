@@ -8,6 +8,7 @@ export interface TokenScope {
   shareSlug: string | null;
   maxExpiryDays: number | null;
   allowPublicWrite: boolean;
+  ownerTokenOnly: boolean;
 }
 
 export interface CapabilityLink {
@@ -24,6 +25,7 @@ export interface ParsedCapabilityHeader {
   sigBytes: Uint8Array<ArrayBuffer>;
   minClaimedRole: TokenRole | null;
   minClaimedSlug: string | null;
+  claimedOwnerOnly: boolean;
 }
 
 export interface DelegatableCredential {
@@ -188,7 +190,9 @@ function narrowScope(parent: TokenScope, link: CaveatLinkBody, now: number): Tok
     maxExpiryDays = maxExpiryDays === null ? link.maxExpiryDays : Math.min(maxExpiryDays, link.maxExpiryDays);
   }
 
-  return { role, expiresAt, shareSlug, maxExpiryDays, allowPublicWrite };
+  const ownerTokenOnly = parent.ownerTokenOnly || role === "publisher";
+
+  return { role, expiresAt, shareSlug, maxExpiryDays, allowPublicWrite, ownerTokenOnly };
 }
 
 function decodeChain(chainB64: string): { chain: CapabilityLink[]; bodies: CaveatLinkBody[] } | null {
@@ -221,58 +225,47 @@ export function parseCapabilityHeader(
   if (rawToken.startsWith("hgcap1d.")) return { ok: false, delegatableRefused: true };
   if (rawToken.length > MAX_CAP_TOKEN_LEN) return { ok: false };
   const parts = rawToken.split(".");
-  if (parts[0] === "hgcap1b") {
-    if (parts.length !== 4) return { ok: false };
-    const [, id, chainB64, sigB64] = parts;
-    if (!id || !TOKEN_ID.test(id) || !chainB64 || !sigB64) return { ok: false };
-    const sigBytes = fromB64Url(sigB64);
-    const decoded = decodeChain(chainB64);
-    if (!sigBytes || sigBytes.length !== 64 || !decoded) return { ok: false };
-    const minClaimedRole = decoded.bodies.reduce<TokenRole | null>(
-      (acc, b) => (b.role === undefined ? acc : acc === null || ROLE_RANK[b.role] < ROLE_RANK[acc] ? b.role : acc),
-      null,
-    );
-    return {
-      ok: true,
-      value: {
-        kind: "bearer",
-        id,
-        chainB64,
-        chain: decoded.chain,
-        sigBytes,
-        minClaimedRole,
-        minClaimedSlug: decoded.bodies.find((b) => b.slug !== undefined)?.slug ?? null,
-      },
-    };
-  }
-  if (parts[0] === "hgcap1p") {
-    if (parts.length !== 5) return { ok: false };
-    const [, id, chainB64, tsRaw, sigB64] = parts;
-    if (!id || !TOKEN_ID.test(id) || !chainB64 || !tsRaw || !sigB64 || !/^[0-9]{10,16}$/.test(tsRaw)) return { ok: false };
-    const ts = Number(tsRaw);
+  const kind = parts[0] === "hgcap1b" ? "bearer" : parts[0] === "hgcap1p" ? "pop" : null;
+  if (!kind || parts.length !== (kind === "bearer" ? 4 : 5)) return { ok: false };
+
+  const id = parts[1];
+  const chainB64 = parts[2];
+  const tsRaw = kind === "pop" ? parts[3] : undefined;
+  const sigB64 = kind === "bearer" ? parts[3] : parts[4];
+  if (!id || !TOKEN_ID.test(id) || !chainB64 || !sigB64) return { ok: false };
+
+  let ts: number | undefined;
+  if (kind === "pop") {
+    if (!tsRaw || !/^[0-9]{10,16}$/.test(tsRaw)) return { ok: false };
+    ts = Number(tsRaw);
     if (!Number.isSafeInteger(ts) || Math.abs(now - ts) > POP_SKEW_MS) return { ok: false };
-    const sigBytes = fromB64Url(sigB64);
-    const decoded = decodeChain(chainB64);
-    if (!sigBytes || sigBytes.length !== 64 || !decoded) return { ok: false };
-    const minClaimedRole = decoded.bodies.reduce<TokenRole | null>(
-      (acc, b) => (b.role === undefined ? acc : acc === null || ROLE_RANK[b.role] < ROLE_RANK[acc] ? b.role : acc),
-      null,
-    );
-    return {
-      ok: true,
-      value: {
-        kind: "pop",
-        id,
-        chainB64,
-        chain: decoded.chain,
-        ts,
-        sigBytes,
-        minClaimedRole,
-        minClaimedSlug: decoded.bodies.find((b) => b.slug !== undefined)?.slug ?? null,
-      },
-    };
   }
-  return { ok: false };
+
+  const sigBytes = fromB64Url(sigB64);
+  const decoded = decodeChain(chainB64);
+  if (!sigBytes || sigBytes.length !== 64 || !decoded) return { ok: false };
+
+  const minClaimedRole = decoded.bodies.reduce<TokenRole | null>(
+    (acc, b) => (b.role === undefined ? acc : acc === null || ROLE_RANK[b.role] < ROLE_RANK[acc] ? b.role : acc),
+    null,
+  );
+  const minClaimedSlug = decoded.bodies.find((b) => b.slug !== undefined)?.slug ?? null;
+  const claimedOwnerOnly = decoded.bodies.some((b) => b.role === "publisher");
+
+  return {
+    ok: true,
+    value: {
+      kind,
+      id,
+      chainB64,
+      chain: decoded.chain,
+      ...(ts !== undefined ? { ts } : {}),
+      sigBytes,
+      minClaimedRole,
+      minClaimedSlug,
+      claimedOwnerOnly,
+    },
+  };
 }
 
 export async function verifyCapabilityChain(

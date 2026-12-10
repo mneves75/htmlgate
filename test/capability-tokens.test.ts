@@ -59,9 +59,11 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
   test("raw hgcap1d is refused over HTTP, while hgcap1p PoP and attenuated hgcap1b/hgcap1d chains work end-to-end", async () => {
     const { token: rootCap, id: rootId } = await mintAttenuatableViaPage();
 
-    // 1. Raw delegatable key must be rejected directly
+    // 1. Raw delegatable key must be rejected directly with explicit refusal message
     const rawWire = await fetch(`${base}/api/shares`, { headers: { authorization: `Bearer ${rootCap}` } });
     expect(rawWire.status).toBe(401);
+    const rawBody = (await rawWire.json()) as { error?: { message?: string } };
+    expect(rawBody.error?.message).toContain("Refusing raw delegatable capability key");
 
     // 2. Bad PoP signature must fail 401 and MUST NOT bump last_used_at
     const validPop = await sealCapabilityPop(rootCap, "GET", "/api/shares");
@@ -116,8 +118,9 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
     expect(listed.map((d) => [d.slug, d.title])).toEqual([[s1, "Attenuated CLI title"]]);
 
     // CLI redacts capability credentials on error/output
-    const badCli = await runCli(["tokens", "revoke", "bad"], { ...env, HTMLGATE_TOKEN: hop2.token });
+    const badCli = await runCli(["tokens", "revoke", hop2.token], { ...env, HTMLGATE_TOKEN: hop2.token });
     expect(badCli.stdout + badCli.stderr).not.toContain(hop2.token);
+    expect(badCli.stdout + badCli.stderr).toContain("hgcap1…");
 
     // 5. Security invariants against forged/truncated/widened chains on real workerd:
     const parsed = parseCapabilityHeader(hop2.token, Date.now());
@@ -137,6 +140,18 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
     const widenedPub = await attenuateCapability(hop1.token, { allowPublicWrite: true, bearer: true });
     expect((await fetch(`${base}/api/shares/${s1}`, { headers: { authorization: `Bearer ${widenedPub}` } })).status).toBe(401);
 
+    // Chain with forged Ed25519 link signature signed at the leaf by an attacker's own keypair -> 401
+    const attackerKp = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const attackerJwk = (await crypto.subtle.exportKey("jwk", attackerKp.privateKey)) as JsonWebKey;
+    const forgedLinkD = Buffer.from(JSON.stringify({ pk: attackerJwk.x, role: "slug_writer", slug: s1 }), "utf8").toString("base64url");
+    const forgedLinkS = Buffer.alloc(64, 7).toString("base64url");
+    const forgedChainB64 = Buffer.from(JSON.stringify([{ d: forgedLinkD, s: forgedLinkS }]), "utf8").toString("base64url");
+    const forgedLeafSig = Buffer.from(
+      await crypto.subtle.sign({ name: "Ed25519" }, attackerKp.privateKey, new TextEncoder().encode(`htmlgate-bearer-v1\n${rootId}\n${forgedChainB64}`)),
+    ).toString("base64url");
+    const forgedChain = `hgcap1b.${rootId}.${forgedChainB64}.${forgedLeafSig}`;
+    expect((await fetch(`${base}/api/shares/${s1}`, { headers: { authorization: `Bearer ${forgedChain}` } })).status).toBe(401);
+
     // 5c. Out-of-scope write attempt with sealed hop2 slug_writer: POST /api/shares -> 403; DELETE s1 -> 403
     expect((await fetch(`${base}/api/shares`, {
       method: "POST",
@@ -147,6 +162,30 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
       method: "DELETE",
       headers: { authorization: `Bearer ${hop2.token}` },
     })).status).toBe(403);
+
+    // 5d. Monotonic ownerTokenOnly: publisher -> slug_writer cannot target another token's Share (404)
+    const otherRoot = await mintAttenuatableViaPage();
+    const otherRes = await fetch(`${base}/api/shares`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${await sealCapabilityPop(otherRoot.token, "POST", "/api/shares")}`, "content-type": "application/json" },
+      body: JSON.stringify({ html: page("other owner"), title: "Other" }),
+    });
+    expect(otherRes.status).toBe(201);
+    const sOther = ((await otherRes.json()) as { slug: string }).slug;
+    const pubToOtherSw = await attenuateCapability(hop1.token, { role: "slug_writer", slug: sOther, bearer: true });
+    expect((await fetch(`${base}/api/shares/${sOther}`, { headers: { authorization: `Bearer ${pubToOtherSw}` } })).status).toBe(404);
+    expect((await fetch(`${base}/api/shares/${sOther}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${pubToOtherSw}`, "content-type": "application/json" },
+      body: JSON.stringify({ title: "hijacked via pub->sw" }),
+    })).status).toBe(404);
+    const pubRoot = await mintAttenuatableViaPage({ role: "publisher" });
+    const pubToSwRoot = await attenuateCapability(pubRoot.token, { role: "slug_writer", slug: s1, bearer: true });
+    expect((await fetch(`${base}/api/shares/${s1}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${pubToSwRoot}`, "content-type": "application/json" },
+      body: JSON.stringify({ title: "hijacked via root-pub->sw" }),
+    })).status).toBe(404);
 
     // 6. Instant D1 root revocation kills ALL attenuated descendants immediately
     const revRes = await fetch(`${base}/tokens/${rootId}/revoke`, await asPerson(AUTHOR, {

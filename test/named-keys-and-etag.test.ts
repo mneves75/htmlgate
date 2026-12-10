@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, test } from "vitest";
+import { attenuateCapability, mintCapabilityRoot } from "../src/capability";
 import { sha256Hex } from "../src/ids";
 import { AUTHOR, PAGE, startInstance, stopAccess } from "./reviewer-beta10-harness";
 import { AUTHOR as LIVE_AUTHOR } from "./global-setup";
@@ -41,40 +42,56 @@ describe("named-key idempotent upserts and ETag / If-Match optimistic concurrenc
     const liveSlug = r1.json.slug as string;
     expect(inst.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM shares WHERE deleted_at IS NULL").n).toBe(1);
 
-    // 2. ETag reflects latest_version; stale If-Match returns 412 with current_version and cleans up trash reservation
+    // 2. ETag reflects slug + latest_version; weak / bare / stale If-Match returns 412 with current_slug + current_version and cleans up trash
     const curRes = await inst.call(`/api/shares/${liveSlug}`, { headers: { authorization: `Bearer ${inst.token}` } });
     const etag = curRes.headers.get("etag");
-    expect(etag).toBe('"v2"');
+    expect(etag).toBe(`"${liveSlug}-v2"`);
 
     const objectsBefore = inst.fake.objects.size;
     const stalePut = await inst.api(
       "PUT",
       `/api/shares/${liveSlug}`,
       { html: "<p>stale collision</p>" },
-      { "if-match": '"v1"' },
+      { "if-match": `"${liveSlug}-v1"` },
     );
     expect(stalePut.status).toBe(412);
     expect(stalePut.json.error.code).toBe("precondition_failed");
+    expect(stalePut.json.error.current_slug).toBe(liveSlug);
     expect(stalePut.json.error.current_version).toBe(2);
     await inst.store.emptyTrash();
     expect(inst.fake.objects.size).toBe(objectsBefore);
 
-    // Matching ETag (weak or strong) succeeds and advances version
+    // Weak ETag and bare "v2" on by-key are refused with 412
+    const weakPut = await inst.api("PUT", `/api/shares/by-key/nightly-report`, { html: "<p>weak</p>" }, { "if-match": `W/"${liveSlug}-v2"` });
+    expect(weakPut.status).toBe(412);
+    const bareKeyPut = await inst.api("PUT", `/api/shares/by-key/nightly-report`, { html: "<p>bare</p>" }, { "if-match": '"v2"' });
+    expect(bareKeyPut.status).toBe(412);
+
+    // Strong slug-bound ETag succeeds and advances version
     const goodPut = await inst.api(
       "PUT",
       `/api/shares/by-key/nightly-report`,
       { html: "<p>v3</p>" },
-      { "if-match": 'W/"v2"' },
+      { "if-match": `"${liveSlug}-v2"` },
     );
     expect(goodPut.status).toBe(200);
     expect(goodPut.json.latest_version).toBe(3);
 
-    // 3. After soft delete, by-key allocates a FRESH 12-char slug
+    // 3. After soft delete, by-key allocates a FRESH 12-char slug; old generation's ETag cannot overwrite it
     expect((await inst.api("DELETE", `/api/shares/${liveSlug}`)).status).toBe(204);
     const afterDelete = await inst.api("PUT", "/api/shares/by-key/nightly-report", { html: "<p>reborn</p>", title: "Reborn" });
     expect(afterDelete.status).toBe(201);
     const rebornSlug = afterDelete.json.slug as string;
     expect(rebornSlug).not.toBe(liveSlug);
+    const crossGenCollision = await inst.api(
+      "PUT",
+      "/api/shares/by-key/nightly-report",
+      { html: "<p>overwrite reborn</p>" },
+      { "if-match": `"${liveSlug}-v1"` },
+    );
+    expect(crossGenCollision.status).toBe(412);
+    expect(crossGenCollision.json.error.current_slug).toBe(rebornSlug);
+    expect(crossGenCollision.json.error.current_version).toBe(1);
 
     // 4. After expiry, by-key also allocates a fresh slug
     inst.fake.sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ?").run(rebornSlug);
@@ -95,6 +112,28 @@ describe("named-key idempotent upserts and ETag / If-Match optimistic concurrenc
     // 6. If-Match on inactive key returns 412 without creating
     const ifMatchMissing = await inst.api("PUT", "/api/shares/by-key/never-created", { html: PAGE, title: "X" }, { "if-match": "*" });
     expect(ifMatchMissing.status).toBe(412);
+
+    // 7. Slug-pinned full capability gets 403 (not 412 leaking current_slug) on another key and cannot create on unmapped key
+    const rootCap = await mintCapabilityRoot("beef0000cafe");
+    await inst.store.createToken("beef0000cafe", AUTHOR, "cap-slug-pin", rootCap.digest, Date.now(), Date.now(), undefined, {
+      role: "full",
+      publicKey: rootCap.publicKey,
+    });
+    const pinnedCap = await attenuateCapability(rootCap.token, { slug: "OtherSlug001", bearer: true });
+    for (const badIfMatch of ["\"AbCdEfGhIjKl-v99\"", "\"bogus-v99\""]) {
+      const crossKeyStale = await inst.call("/api/shares/by-key/nightly-report", {
+        method: "PUT",
+        headers: { authorization: `Bearer ${pinnedCap}`, "content-type": "application/json", "if-match": badIfMatch },
+        body: JSON.stringify({ html: "<p>probe</p>", title: "Probe" }),
+      });
+      expect(crossKeyStale.status).toBe(403);
+    }
+    const unmappedCreate = await inst.call("/api/shares/by-key/fresh-key-blocked", {
+      method: "PUT",
+      headers: { authorization: `Bearer ${pinnedCap}`, "content-type": "application/json" },
+      body: JSON.stringify({ html: "<p>create</p>", title: "Create" }),
+    });
+    expect(unmappedCreate.status).toBe(403);
   });
 
   test("CLI --key and --if-match work end-to-end against real workerd", async () => {
@@ -115,12 +154,13 @@ describe("named-key idempotent upserts and ETag / If-Match optimistic concurrenc
 
     const c1 = await runCli(["publish", htmlFile, "--key", "daily.build", "--title", "Daily"], env);
     expect(c1.code, c1.stderr).toBe(0);
-    const out1 = JSON.parse(c1.stdout) as { slug: string; created: boolean; latest_version: number };
+    const out1 = JSON.parse(c1.stdout) as { slug: string; created: boolean; latest_version: number; etag: string };
     expect(out1.created).toBe(true);
     expect(out1.latest_version).toBe(1);
+    expect(out1.etag).toBe(`"${out1.slug}-v1"`);
 
     writeFileSync(htmlFile, "<h1>V2</h1>");
-    const c2 = await runCli(["publish", htmlFile, "--key", "daily.build", "--if-match", "1"], env);
+    const c2 = await runCli(["publish", htmlFile, "--key", "daily.build", "--if-match", out1.etag], env);
     expect(c2.code, c2.stderr).toBe(0);
     const out2 = JSON.parse(c2.stdout) as { slug: string; created: boolean; latest_version: number };
     expect(out2.slug).toBe(out1.slug);
@@ -130,5 +170,9 @@ describe("named-key idempotent upserts and ETag / If-Match optimistic concurrenc
     const stale = await runCli(["update", out1.slug, "--file", htmlFile, "--if-match", "1"], env);
     expect(stale.code).not.toBe(0);
     expect(JSON.parse(stale.stderr).error.code).toBe("precondition_failed");
+
+    const noTarget = await runCli(["publish", htmlFile, "--if-match", out1.etag], env);
+    expect(noTarget.code).not.toBe(0);
+    expect(JSON.parse(noTarget.stderr).error.code).toBe("invalid_arg");
   });
 });

@@ -907,13 +907,22 @@ export function detectCodeDeviationsFromSource(
   }
 
   const checkBlobsBlock = extractBody(store, "src/store.ts", "method", "checkBlobs");
-  if (!checkBlobsBlock.includes("d.created_by_token_id = ?") || !checkBlobsBlock.includes("d.slug = ?")) {
+  const effectiveScopeBlock = extractBody(store, "src/store.ts", "function", "effectiveScopePredicate");
+  const blobScopeBlock = extractBody(store, "src/store.ts", "function", "blobScopeKey");
+  const checkBlobsScoped = checkBlobsBlock.includes("if (scopeKey !== null)")
+    && checkBlobsBlock.includes("effectiveScopePredicate(token")
+    && checkBlobsBlock.includes("${scope.sql}")
+    && checkBlobsBlock.includes("g.scope_key = ?")
+    && effectiveScopeBlock.includes("created_by_token_id = ?")
+    && effectiveScopeBlock.includes("slug = ?")
+    && blobScopeBlock.includes('token.role === "full" && token.shareSlug === null && !token.ownerTokenOnly');
+  if (!checkBlobsScoped) {
     findings.push({
       codeFile: "src/store.ts",
       symbol: "Store.checkBlobs",
       model: "CasBlobLifecycle",
       detectedVariant: "cross-scope-blob-oracle",
-      detail: "Store.checkBlobs() must scope publisher and slug_writer tokens strictly to their own live version_blobs.",
+      detail: "Store.checkBlobs() must scope publisher, slug_writer, and slug-narrowed tokens strictly to their own live version_blobs and matching blob_grants.",
     });
   }
   const casLiveBlock = extractBody(store, "src/store.ts", "method", "casLiveBlobCheck");

@@ -23,6 +23,12 @@ const EMPTY_ROWS: UiToken[] = [];
 
 type TokenGroupMode = "none" | "status";
 
+function tokenStatusOf(item: Pick<UiToken, "revoked_at" | "expires_at">, now = Date.now()): "revoked" | "expired" | "active" {
+  if (item.revoked_at !== null) return "revoked";
+  if (item.expires_at != null && item.expires_at <= now) return "expired";
+  return "active";
+}
+
 function mapSortColumn(sorting: SortingState): { sortBy: string; sortDir: "asc" | "desc" } {
   const first = sorting[0];
   if (!first) return { sortBy: "created_at", sortDir: "desc" };
@@ -132,8 +138,7 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
           enableHiding: false,
           cell: (info) => {
             const item = info.row.original;
-            const expired = item.revoked_at === null && item.expires_at != null && item.expires_at <= Date.now();
-            const inactive = item.revoked_at !== null || expired;
+            const inactive = tokenStatusOf(item) !== "active";
             const roleText = item.role === "publisher" ? tk.rolePublisher : item.role === "slug_writer" ? tk.roleSlugWriter : tk.roleFull;
             return (
               <div className="hg-cell-share">
@@ -148,11 +153,7 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
             );
           },
         }),
-        columnHelper.accessor((row) => {
-          if (row.revoked_at !== null) return "revoked";
-          if (row.expires_at != null && row.expires_at <= Date.now()) return "expired";
-          return "active";
-        }, {
+        columnHelper.accessor((row) => tokenStatusOf(row), {
           id: "status",
           header: tk.colStatus,
           size: 170,
@@ -160,22 +161,13 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
           maxSize: 260,
           cell: (info) => {
             const item = info.row.original;
-            if (item.revoked_at !== null) {
-              const formatted = formatBoardTime(item.revoked_at);
+            const status = tokenStatusOf(item);
+            if (status !== "active") {
+              const ms = status === "revoked" ? item.revoked_at! : item.expires_at!;
+              const formatted = formatBoardTime(ms);
               return (
                 <span className="hg-token-revoked-meta">
-                  <span className="hg-token-revoked-badge">{tk.statusRevoked}</span>
-                  <time className="hg-time-date" dateTime={formatted.iso}>
-                    {formatted.date}
-                  </time>
-                </span>
-              );
-            }
-            if (item.expires_at != null && item.expires_at <= Date.now()) {
-              const formatted = formatBoardTime(item.expires_at);
-              return (
-                <span className="hg-token-revoked-meta">
-                  <span className="hg-token-revoked-badge">{tk.statusExpired}</span>
+                  <span className="hg-token-revoked-badge">{status === "revoked" ? tk.statusRevoked : tk.statusExpired}</span>
                   <time className="hg-time-date" dateTime={formatted.iso}>
                     {formatted.date}
                   </time>
@@ -354,7 +346,7 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
       table={table}
       labelForGroupValue={renderGroupHeading}
       groupCountText={tk.groupCount}
-      rowClassName={(row) => (row.revoked_at !== null || (row.expires_at != null && row.expires_at <= Date.now()) ? "is-revoked" : "")}
+      rowClassName={(row) => (tokenStatusOf(row) !== "active" ? "is-revoked" : "")}
       pageSize={pagination.pageSize}
       pageIndex={pagination.pageIndex}
       filteredTotal={data.filteredTotal}

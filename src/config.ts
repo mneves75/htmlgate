@@ -17,6 +17,9 @@ export interface Env {
   EXPIRY_DAYS?: string;
   MAX_EXPIRY_DAYS?: string;
   DEFAULT_VISIBILITY?: string;
+  BODY_CACHE_ENABLED?: string;
+  CONTENT_DOMAIN?: string;
+  PRIMARY_DOMAIN?: string;
 }
 
 export type Language = "en" | "pt-BR";
@@ -34,12 +37,16 @@ export interface Config {
   expiryDays: number;
   maxExpiryDays?: number;
   defaultVisibility: DefaultVisibility;
+  bodyCacheEnabled?: boolean;
+  contentDomain?: string;
+  primaryDomain?: string;
 }
 
 const DEFAULT_STORAGE_LIMIT = 5 * 1000 * 1000 * 1000;
 const DEFAULT_EXPIRY_DAYS = 30;
 const MAX_EXPIRY_DAYS = 3650;
 const TEAM_URL = /^(https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+|http:\/\/(127\.0\.0\.1|localhost)(:[0-9]{1,5})?)$/i;
+const HOSTNAME = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 // The fold src/access.ts applies to a sign-in's email, ASCII letters only, so both sides spell an address alike.
 const fold = (email: string) => email.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -47,6 +54,7 @@ const fold = (email: string) => email.trim().replace(/[A-Z]/g, (c) => c.toLowerC
 let cachedEnv: readonly [
   string | undefined, string | undefined, string | undefined, string | undefined,
   string | undefined, string | undefined, string | undefined, string | undefined,
+  string | undefined, string | undefined, string | undefined,
   string | undefined, string | undefined, string | undefined,
 ] | undefined;
 let cachedConfig: Config | null = null;
@@ -65,6 +73,9 @@ export function readConfig(env: Env): Config | null {
     && env.ACCESS_GUEST_AUD === cachedEnv[8]
     && env.MAX_EXPIRY_DAYS === cachedEnv[9]
     && env.DEFAULT_VISIBILITY === cachedEnv[10]
+    && env.BODY_CACHE_ENABLED === cachedEnv[11]
+    && env.CONTENT_DOMAIN === cachedEnv[12]
+    && env.PRIMARY_DOMAIN === cachedEnv[13]
   ) {
     return cachedConfig;
   }
@@ -73,9 +84,17 @@ export function readConfig(env: Env): Config | null {
     env.ACCESS_TEAM_URL, env.ACCESS_AUD, env.AUTHOR_EMAIL, env.ALLOWLIST,
     env.STORAGE_LIMIT_BYTES, env.LANGUAGE, env.TICKET_KEY, env.EXPIRY_DAYS, env.ACCESS_GUEST_AUD,
     env.MAX_EXPIRY_DAYS, env.DEFAULT_VISIBILITY,
+    env.BODY_CACHE_ENABLED, env.CONTENT_DOMAIN, env.PRIMARY_DOMAIN,
   ];
   cachedConfig = parsed;
   return parsed;
+}
+
+function validHost(raw: string | undefined): string | null | undefined {
+  if (raw === undefined) return undefined;
+  const h = raw.trim().toLowerCase();
+  if (!h || h.length > 253 || !HOSTNAME.test(h)) return null;
+  return h;
 }
 
 function parseConfig(env: Env): Config | null {
@@ -114,10 +133,19 @@ function parseConfig(env: Env): Config | null {
     if (rawDefaultVis !== "gated" && rawDefaultVis !== "private") return null;
     defaultVisibility = rawDefaultVis;
   }
+  const rawBodyCache = env.BODY_CACHE_ENABLED?.trim();
+  if (rawBodyCache !== undefined && rawBodyCache !== "0" && rawBodyCache !== "1") return null;
+  const bodyCacheEnabled = rawBodyCache === "1";
+  const contentDomain = validHost(env.CONTENT_DOMAIN);
+  const primaryDomain = validHost(env.PRIMARY_DOMAIN);
+  if (contentDomain === null || primaryDomain === null) return null;
+  if (contentDomain !== undefined && (primaryDomain === undefined || contentDomain === primaryDomain)) return null;
   const guestAud = env.ACCESS_GUEST_AUD?.trim();
   if (guestAud === aud) return null;
   return {
     teamUrl, aud, guestAud: guestAud || undefined, author, allowlist, storageLimit: limit, language, ticketKey, expiryDays,
-    ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}), defaultVisibility,
+    ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}), defaultVisibility, bodyCacheEnabled,
+    ...(contentDomain !== undefined ? { contentDomain } : {}),
+    ...(primaryDomain !== undefined ? { primaryDomain } : {}),
   };
 }

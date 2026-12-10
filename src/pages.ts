@@ -696,7 +696,7 @@ function cardMeta(c: SocialCard): string {
 <meta name="twitter:image:alt" content="${e(c.imageAlt)}">`;
 }
 
-async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; sandbox?: boolean; card?: SocialCard; app?: boolean | "boards" | "settings" } = {}): Promise<PageResult> {
+async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; frameOrigin?: string; sandbox?: boolean; card?: SocialCard; app?: boolean | "boards" | "settings" } = {}): Promise<PageResult> {
   const css = opts.css ?? NOT_FOUND_CSS;
   const styleHash = () => hashOf(css);
   const uiCssPath = opts.app === "settings" ? UI_SETTINGS_CSS_PATH : UI_CSS_PATH;
@@ -722,7 +722,7 @@ ${body}${opts.bodyClass === "viewer" || opts.sandbox ? "" : `
     opts.app ? "script-src 'self'" : "",
     `style-src 'sha256-${await styleHash()}'${opts.app ? " 'self'" : ""}`,
     opts.app ? "connect-src 'self'" : "",
-    opts.frames ? "frame-src 'self'" : "",
+    opts.frames ? `frame-src 'self'${opts.frameOrigin ? ` ${opts.frameOrigin}` : ""}` : "",
     "form-action 'self'",
     "base-uri 'none'",
     "frame-ancestors 'none'",
@@ -1206,7 +1206,7 @@ ${items}
 }
 
 export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; updated_at: number; expires_at: number | null } & ShareScope, prefix: "s" | "p", shown: number,
-  versions: number[], latest: number, frame?: string, erase = false, origin = "", authorSettings = false): Promise<PageResult> {
+  versions: number[], latest: number, frame?: string, erase = false, origin = "", authorSettings = false, contentOrigin?: string): Promise<PageResult> {
   const t = STRINGS[lang];
   const written = d.description?.trim();
   const card: SocialCard | undefined = prefix === "p" && d.public === 1 && origin !== "" ? {
@@ -1252,5 +1252,5 @@ ${erase ? `<details class="confirm">
 </details>
 ` : ""}</div>
 </header>
-${shown === latest ? "" : `<p class="older" role="status">${t.older(shown, latest)} <a href="${latestHref}">${t.showLatest}</a></p>\n`}<iframe class="share" sandbox="${SHARE_SANDBOX}" src="${escapeHtml(frame ?? raw)}" referrerpolicy="no-referrer" id="share" title="${escapeHtml(d.title)}"></iframe>`, { css: erase ? VIEWER_ERASE_CSS : VIEWER_PAGE_CSS, bodyClass: "viewer", frames: true, ...(card ? { card } : {}) });
+${shown === latest ? "" : `<p class="older" role="status">${t.older(shown, latest)} <a href="${latestHref}">${t.showLatest}</a></p>\n`}<iframe class="share" sandbox="${SHARE_SANDBOX}" src="${escapeHtml(frame ?? raw)}" referrerpolicy="no-referrer" id="share" title="${escapeHtml(d.title)}"></iframe>`, { css: erase ? VIEWER_ERASE_CSS : VIEWER_PAGE_CSS, bodyClass: "viewer", frames: true, ...(contentOrigin ? { frameOrigin: contentOrigin } : {}), ...(card ? { card } : {}) });
 }

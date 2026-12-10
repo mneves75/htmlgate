@@ -44,6 +44,62 @@ describe("the instance file", () => {
     }
   });
 
+  test("supports optional d1Location, r2Location, r2Jurisdiction, bodyCache, and contentDomain and explicitly rejects sam", () => {
+    const baseCfg = { name: "ok", authorEmail: "a@b.c", allowlist: [] };
+    const full = readInstance(file("phase3.json", {
+      ...baseCfg,
+      domain: "app.example.com",
+      d1Location: "enam",
+      r2Location: "wnam",
+      r2Jurisdiction: "eu",
+      bodyCache: true,
+      contentDomain: "Content.Example.COM",
+    }));
+    expect(full.d1Location).toBe("enam");
+    expect(full.r2Location).toBe("wnam");
+    expect(full.r2Jurisdiction).toBe("eu");
+    expect(full.bodyCache).toBe(true);
+    expect(full.contentDomain).toBe("content.example.com");
+
+    expect(instanceVars(full, "https://team.cloudflareaccess.com", "aud123")).toEqual({
+      ACCESS_TEAM_URL: "https://team.cloudflareaccess.com",
+      ACCESS_AUD: "aud123",
+      AUTHOR_EMAIL: "a@b.c",
+      ALLOWLIST: "a@b.c",
+      LANGUAGE: "en",
+      EXPIRY_DAYS: "30",
+      BODY_CACHE_ENABLED: "1",
+      CONTENT_DOMAIN: "content.example.com",
+      PRIMARY_DOMAIN: "app.example.com",
+    });
+
+    const wc = workerConfig(full, { name: "ok-db", uuid: "u1" }, { open: true, vars: {} });
+    expect(wc.routes).toEqual([
+      { pattern: "app.example.com", custom_domain: true },
+      { pattern: "content.example.com", custom_domain: true },
+    ]);
+    expect(wc.r2_buckets).toEqual([{ binding: "BODIES", bucket_name: "ok-bodies", jurisdiction: "eu" }]);
+    expect(wc.exports).toEqual({
+      default: { type: "worker", cache: { enabled: false } },
+      BodyCache: { type: "worker", cache: { enabled: true } },
+    });
+
+    const offWc = workerConfig({ name: "ok", author: "a@b.c", allowlist: ["a@b.c"] }, { name: "ok-db", uuid: "u1" }, { open: true, vars: {} });
+    expect("exports" in offWc).toBe(false);
+
+    const app = accessApp(full, "w123");
+    expect(app.destinations[0].overrides.map((o: { path_pattern: string }) => o.path_pattern)).toEqual(["/api/*", "/p/*", "/f/*", "/c/*"]);
+
+    expect(() => readInstance(file("sam-d1.json", { ...baseCfg, d1Location: "sam" }))).toThrow(/enam/);
+    expect(() => readInstance(file("sam-r2.json", { ...baseCfg, r2Location: "sam" }))).toThrow(/enam/);
+    expect(() => readInstance(file("bad-d1.json", { ...baseCfg, d1Location: "mars" }))).toThrow(/d1Location/);
+    expect(() => readInstance(file("bad-j.json", { ...baseCfg, r2Jurisdiction: "us" }))).toThrow(/r2Jurisdiction/);
+    expect(() => readInstance(file("bad-bc.json", { ...baseCfg, bodyCache: "true" }))).toThrow(/bodyCache/);
+    expect(() => readInstance(file("cd-no-domain.json", { ...baseCfg, contentDomain: "content.example.com" }))).toThrow(/requires domain/);
+    expect(() => readInstance(file("cd-same.json", { ...baseCfg, domain: "app.example.com", contentDomain: "app.example.com" }))).toThrow(/different hostname/);
+    expect(() => readInstance(file("cd-bad.json", { ...baseCfg, domain: "app.example.com", contentDomain: "https://content.example.com" }))).toThrow(/contentDomain/);
+  });
+
   test("the deployed Worker gets every setting, the language included", () => {
     const inst = readInstance(file("vars.json", { name: "ok", authorEmail: "Me@Example.com", allowlist: ["a@b.c"], language: "pt-BR" }));
     expect(instanceVars(inst, "https://team.cloudflareaccess.com", "aud123")).toEqual({
@@ -161,6 +217,15 @@ describe("the domain check setup runs before it writes anything", () => {
     const { cf, calls } = fakeCf();
     checkDomain({ ...inst, domain: undefined }, cf);
     expect(calls).toEqual([]);
+  });
+
+  test("with a contentDomain, checkDomain verifies both domain and contentDomain", () => {
+    const { cf, calls } = fakeCf({
+      workers: [worker("foreign-w", ["d9", "content.example.com"])],
+    });
+    expect(() => checkDomain({ ...inst, contentDomain: "content.example.com" }, cf)).toThrow(/content\.example\.com.*foreign-w/);
+    expect(calls.some((args) => args.includes("html.example.com"))).toBe(true);
+    expect(calls.some((args) => args.includes("content.example.com"))).toBe(true);
   });
 
   test("an unused hostname in an active zone passes, and the check only reads", () => {

@@ -1,6 +1,13 @@
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      "cloudflare:workers": resolve(dirname(fileURLToPath(import.meta.url)), "test/cloudflare-workers-shim.ts"),
+    },
+  },
   test: {
     globalSetup: ["test/global-setup.ts"],
     include: ["test/**/*.test.ts"],

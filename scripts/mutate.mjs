@@ -358,6 +358,10 @@ const MUTATIONS = [
   ["addVersion ignores If-Match expectedVersion fence", "src/store.ts", "    return `WHERE slug = ? AND author = ? AND (? IS NULL OR latest_version = ?) AND ${scopeSql} AND (public = 0 OR ?) AND (? IS NULL OR ? > ${CLOCK})`;", "    return `WHERE slug = ? AND author = ? AND (? IS NULL OR 1 = ?) AND ${scopeSql} AND (public = 0 OR ?) AND (? IS NULL OR ? > ${CLOCK})`;", "test/named-keys-and-etag.test.ts"],
   ["by-key skips live check on share_keys resolution", "src/store.ts", "WHERE sk.author = ? AND sk.publish_key = ? AND ${live(\"d.\")}`)", "WHERE sk.author = ? AND sk.publish_key = ?`)", "test/named-keys-and-etag.test.ts"],
   ["X-Htmlgate-Meta smuggling bypasses public field check", "src/api.ts", "const f = parseFields(metaObj, [\"title\", \"description\", \"metadata\", \"expires_at\", \"provenance\"], cfg);", "const f = metaObj as Fields;", "test/raw-html-and-inventory.test.ts"],
+  ["contentDomain allows management routes", "src/index.ts", "  if (cfg.contentDomain && url.hostname.toLowerCase() === cfg.contentDomain) {\n    return handleContentDomain(req, env, ctx, cfg, url);\n  }", "", "test/content-domain-and-cache.test.ts"],
+  ["contentDomain frame-ancestors drop primaryDomain", "src/index.ts", "  cfg.contentDomain && cfg.primaryDomain\n    ? { ...base, \"content-security-policy\": `${base[\"content-security-policy\"]} https://${cfg.primaryDomain}` }\n    : base;", "  base;", "test/content-domain-and-cache.test.ts"],
+  ["BodyCache ignores BODY_CACHE_ENABLED flag", "src/index.ts", "const bodyCache = cfg.bodyCacheEnabled === true ? (ctx?.exports as ExportsWithCache | undefined)?.BodyCache : undefined;", "const bodyCache = (ctx?.exports as ExportsWithCache | undefined)?.BodyCache;", "test/content-domain-and-cache.test.ts"],
+  ["eraseShare skips cache tag purge", "src/index.ts", "    purgeShareCache(ctx, slug);\n    ctx.waitUntil(store.eraseBodies(slug, target.keys)", "    ctx.waitUntil(store.eraseBodies(slug, target.keys)", "test/content-domain-and-cache.test.ts"],
 ];
 
 function parseShard(argv) {

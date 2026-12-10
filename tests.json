@@ -38,7 +38,7 @@
         "id": "V060-05",
         "phase": 3,
         "title": "Opt-in BodyCache WorkerEntrypoint, creation-time D1/R2 placement hints, and optional contentDomain",
-        "passes": false
+        "passes": true
       },
       {
         "id": "V060-06",

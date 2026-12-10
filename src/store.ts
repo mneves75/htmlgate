@@ -374,9 +374,11 @@ export class Store {
     return (await this.bodies.get(key))?.body ?? null;
   }
 
-  async expire(now: number): Promise<number> {
+  async expire(now: number, expiredSlugs?: Set<string>): Promise<number> {
     const due = "SELECT slug FROM shares WHERE expires_at <= ? AND slug IN (SELECT slug FROM versions) ORDER BY expires_at, slug LIMIT ?";
+    const off = expiredSlugs ? 1 : 0;
     const results = await this.db.batch([
+      ...(expiredSlugs ? [this.db.prepare(due).bind(now, CLEANUP_BATCH)] : []),
       this.db.prepare(`UPDATE blobs SET ref_count = ref_count - (
           SELECT COUNT(*) FROM version_blobs vb JOIN shares d2 ON d2.slug = vb.slug
           WHERE vb.sha256 = blobs.sha256 AND d2.author = blobs.author AND vb.slug IN (${due})
@@ -405,7 +407,10 @@ export class Store {
       this.db.prepare(`DELETE FROM versions WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),
       this.db.prepare("UPDATE shares SET deleted_at = COALESCE(deleted_at, expires_at), expires_at = NULL, title = '', description = NULL, tags = '{}', recipient_emails = '[]', read_scope = NULL WHERE slug IN (SELECT slug FROM shares WHERE expires_at <= ? AND slug NOT IN (SELECT slug FROM versions) ORDER BY expires_at, slug LIMIT ?)").bind(now, CLEANUP_BATCH),
     ]);
-    return Math.max(results[6]?.meta.changes ?? 0, results[9]?.meta.changes ?? 0);
+    if (expiredSlugs) {
+      for (const row of (results[0]?.results ?? []) as { slug: string }[]) expiredSlugs.add(row.slug);
+    }
+    return Math.max(results[6 + off]?.meta.changes ?? 0, results[9 + off]?.meta.changes ?? 0);
   }
 
   async useToken(digestOrLookup: string | TokenLookup, now: number): Promise<TokenRow | null> {

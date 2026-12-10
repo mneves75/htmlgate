@@ -18,6 +18,19 @@ const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
 const CF = join(ROOT, "node_modules/.bin/cf");
 const PUBLIC_PATHS = ["/api/*", "/p/*", "/f/*"];
 const CRONS = ["17 * * * *"];
+const LOCATION_HINTS = ["wnam", "enam", "weur", "eeur", "apac", "oc"];
+const R2_JURISDICTIONS = ["eu", "fedramp"];
+
+function parseLocationHint(raw, field) {
+  if (raw === undefined) return undefined;
+  if (raw === "sam") {
+    throw new Error(`${field} "sam" is not supported by Cloudflare D1/R2. Omit ${field} or use "enam" (nearest North America East hint for South America).`);
+  }
+  if (typeof raw !== "string" || !LOCATION_HINTS.includes(raw)) {
+    throw new Error(`${field} must be one of ${LOCATION_HINTS.join(", ")}.`);
+  }
+  return raw;
+}
 
 export const generatedConfig = (inst) => join(ROOT, ".instance", `${inst.name}.wrangler.jsonc`);
 
@@ -77,11 +90,32 @@ export function readInstance(path) {
   if (raw.guestAccess !== undefined && (typeof raw.guestAccess !== "boolean" || (raw.guestAccess && !domain))) {
     throw new Error("guestAccess must be a boolean and requires a custom domain when enabled.");
   }
+  const d1Location = parseLocationHint(raw.d1Location, "d1Location");
+  const r2Location = parseLocationHint(raw.r2Location, "r2Location");
+  const r2Jurisdiction = raw.r2Jurisdiction;
+  if (r2Jurisdiction !== undefined && (typeof r2Jurisdiction !== "string" || !R2_JURISDICTIONS.includes(r2Jurisdiction))) {
+    throw new Error('r2Jurisdiction must be "eu" or "fedramp".');
+  }
+  const bodyCache = raw.bodyCache === undefined ? false : raw.bodyCache;
+  if (typeof bodyCache !== "boolean") throw new Error("bodyCache must be true or false (default false).");
+  const contentDomain = typeof raw.contentDomain === "string" ? raw.contentDomain.trim().toLowerCase() : raw.contentDomain;
+  if (contentDomain !== undefined) {
+    if (typeof contentDomain !== "string" || !hostname.test(contentDomain) || contentDomain.length > 253) {
+      throw new Error("contentDomain must be a hostname such as content.example.com, without https:// or a path.");
+    }
+    if (!domain) throw new Error("contentDomain requires domain to be set.");
+    if (contentDomain === domain) throw new Error("contentDomain must be a different hostname from domain.");
+  }
   return {
     name: raw.name, author, allowlist, domain, language, expiryDays, mfa, staging,
     ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}),
     ...(defaultVisibility !== undefined ? { defaultVisibility } : {}),
     ...(raw.guestAccess ? { guestAccess: true } : {}),
+    ...(d1Location !== undefined ? { d1Location } : {}),
+    ...(r2Location !== undefined ? { r2Location } : {}),
+    ...(r2Jurisdiction !== undefined ? { r2Jurisdiction } : {}),
+    ...(bodyCache ? { bodyCache: true } : {}),
+    ...(contentDomain !== undefined ? { contentDomain } : {}),
     ...(raw.bootstrapStorage === undefined ? {} : { bootstrapStorage: raw.bootstrapStorage }),
   };
 }
@@ -91,6 +125,8 @@ export const instanceVars = (inst, teamUrl, aud, guestAud) => ({
   EXPIRY_DAYS: String(inst.expiryDays),
   ...(inst.maxExpiryDays !== undefined ? { MAX_EXPIRY_DAYS: String(inst.maxExpiryDays) } : {}),
   ...(inst.defaultVisibility !== undefined ? { DEFAULT_VISIBILITY: inst.defaultVisibility } : {}),
+  ...(inst.bodyCache ? { BODY_CACHE_ENABLED: "1" } : {}),
+  ...(inst.contentDomain ? { CONTENT_DOMAIN: inst.contentDomain, PRIMARY_DOMAIN: inst.domain } : {}),
   ...(guestAud ? { ACCESS_GUEST_AUD: guestAud } : {}),
 });
 
@@ -169,10 +205,21 @@ export function workerConfig(inst, db, { open, vars, accountId }) {
     main: "../src/index.ts",
     compatibility_date: "2026-09-29",
     workers_dev: open && !inst.domain,
-    ...(open && inst.domain ? { routes: [{ pattern: inst.domain, custom_domain: true }] } : {}),
+    ...(open && inst.domain ? {
+      routes: [
+        { pattern: inst.domain, custom_domain: true },
+        ...(inst.contentDomain ? [{ pattern: inst.contentDomain, custom_domain: true }] : []),
+      ],
+    } : {}),
     preview_urls: false,
     d1_databases: [{ binding: "DB", database_name: db.name, database_id: db.uuid, migrations_dir: "../migrations" }],
-    r2_buckets: [{ binding: "BODIES", bucket_name: bodiesBucket(inst) }],
+    r2_buckets: [{ binding: "BODIES", bucket_name: bodiesBucket(inst), ...(inst.r2Jurisdiction ? { jurisdiction: inst.r2Jurisdiction } : {}) }],
+    ...(inst.bodyCache ? {
+      exports: {
+        default: { type: "worker", cache: { enabled: false } },
+        BodyCache: { type: "worker", cache: { enabled: true } },
+      },
+    } : {}),
     ratelimits: [
       { name: "WRITE_LIMIT", namespace_id: "1001", simple: { limit: 60, period: 60 } },
       { name: "VIEW_LIMIT", namespace_id: "1002", simple: { limit: 1, period: 60 } },
@@ -251,11 +298,11 @@ export function listApplications(cfImpl = cf) {
 }
 
 // cf omits the cursor, so advance by name and require an empty terminal page.
-function listBuckets() {
+function listBuckets(jurisdiction) {
   const all = [];
   let after = "";
   for (let page = 1; page <= 1000; page++) {
-    const buckets = cf("r2", "buckets", "list", "--per-page", "1000", "--order", "name", "--direction", "asc", ...(after ? ["--start-after", after] : []))?.buckets;
+    const buckets = cf("r2", "buckets", "list", "--per-page", "1000", "--order", "name", "--direction", "asc", ...(jurisdiction ? ["--cf-r2-jurisdiction", jurisdiction] : []), ...(after ? ["--start-after", after] : []))?.buckets;
     if (!Array.isArray(buckets) || buckets.some((b) => !b || typeof b.name !== "string")) throw new Error("Malformed R2 bucket list.");
     if (!buckets.length) return all;
     for (const bucket of buckets) {
@@ -299,7 +346,7 @@ function checkVersionBindings(inst, db, app, version, requireAppAudience, guestA
   };
   const database = one("DB");
   const bodies = one("BODIES");
-  if (database?.type !== "d1" || database.id !== db.uuid || bodies?.type !== "r2_bucket" || bodies.bucket_name !== bodiesBucket(inst) || !isDefaultBucketJurisdiction(bodies.jurisdiction)) {
+  if (database?.type !== "d1" || database.id !== db.uuid || bodies?.type !== "r2_bucket" || bodies.bucket_name !== bodiesBucket(inst) || !matchesBucketJurisdiction(bodies.jurisdiction, inst.r2Jurisdiction)) {
     throw new Error("Active Worker bindings do not belong to this Instance.");
   }
   if (!app) {
@@ -368,25 +415,27 @@ export function findDatabase(inst) {
 }
 
 export const isDefaultBucketJurisdiction = (jurisdiction) => jurisdiction === undefined || jurisdiction === "default";
+export const matchesBucketJurisdiction = (actual, expected) => expected ? actual === expected : isDefaultBucketJurisdiction(actual);
 const bucketIdentity = (bucket) => ({ createdAt: bucket?.creation_date, jurisdiction: bucket?.jurisdiction === undefined ? "default" : bucket.jurisdiction });
-const validBucketIdentity = (bucket) => typeof bucket?.createdAt === "string" && Number.isFinite(Date.parse(bucket.createdAt))
-  && bucket.jurisdiction === "default";
+const validBucketIdentity = (bucket, expectedJurisdiction) => typeof bucket?.createdAt === "string" && Number.isFinite(Date.parse(bucket.createdAt))
+  && matchesBucketJurisdiction(bucket.jurisdiction, expectedJurisdiction);
 const sameBucket = (a, b) => a.createdAt === b.createdAt && a.jurisdiction === b.jurisdiction;
 
-function checkBucketPrivacy(bucket) {
-  const managed = cf("r2", "buckets", "domains", "managed", "get", bucket);
-  const custom = cf("r2", "buckets", "domains", "custom", "list", "--bucket-name", bucket);
+function checkBucketPrivacy(bucket, jurisdiction) {
+  const jArgs = jurisdiction ? ["--cf-r2-jurisdiction", jurisdiction] : [];
+  const managed = cf("r2", "buckets", "domains", "managed", "get", bucket, ...jArgs);
+  const custom = cf("r2", "buckets", "domains", "custom", "list", "--bucket-name", bucket, ...jArgs);
   if (managed?.enabled !== false || !Array.isArray(custom?.domains) || custom.domains.some((d) => !d || d.enabled !== false)) throw new Error("The reused R2 bucket is public or its privacy is unknown. Disable every public domain before setup.");
 }
 
-function checkStorageProof(proof, accountId, db, bucket, source) {
+function checkStorageProof(proof, accountId, db, bucket, source, expectedJurisdiction) {
   if (!proof || proof.accountId !== accountId || !(Object.hasOwn(proof, "databaseId") || Object.hasOwn(proof, "bucket"))) {
     throw new Error(`Invalid bootstrap storage ${source} for this account.`);
   }
   if (Object.hasOwn(proof, "databaseId") && (!isDatabaseId(proof.databaseId) || proof.databaseId !== db?.uuid)) {
     throw new Error(`The database does not match the bootstrap storage ${source}.`);
   }
-  if (Object.hasOwn(proof, "bucket") && (!validBucketIdentity(proof.bucket) || !sameBucket(proof.bucket, bucketIdentity(bucket)))) {
+  if (Object.hasOwn(proof, "bucket") && (!validBucketIdentity(proof.bucket, expectedJurisdiction) || !sameBucket(proof.bucket, bucketIdentity(bucket)))) {
     throw new Error(`The R2 bucket does not match the bootstrap storage ${source}.`);
   }
 }
@@ -430,8 +479,7 @@ function createStorageResource(name, ...args) {
 // hostname can be replaced by it or stand in its way; mail records (MX, TXT, such as Email Routing's) stay beside it.
 const ADDRESS_TYPES = new Set(["A", "AAAA", "CNAME"]);
 
-export function checkDomain(inst, cf) {
-  const { domain } = inst;
+function checkSingleDomain(inst, domain, cf) {
   if (!domain) return;
   const list = (what, ...args) => {
     const out = cf(...args);
@@ -463,6 +511,11 @@ export function checkDomain(inst, cf) {
   }
   const foreign = records.find((r) => ADDRESS_TYPES.has(r.type) && !ourDomainIds.has(r.meta?.origin_worker_id));
   if (foreign) throw new Error(`domain ${domain} has a ${foreign.type} record that setup would replace. Remove it or pick another hostname.`);
+}
+
+export function checkDomain(inst, cf) {
+  checkSingleDomain(inst, inst.domain, cf);
+  if (inst.contentDomain) checkSingleDomain(inst, inst.contentDomain, cf);
 }
 
 export function isGateRedirect(status, location, { teamUrl, aud, host }) {
@@ -511,6 +564,7 @@ export function accessApp(inst, workerId, orgMfa = []) {
   if (inst.mfa && !methods.length) {
     throw new Error("mfa is on, but the Zero Trust organization allows no second factor for web sign-in. In the dashboard: Zero Trust, Access controls, Access settings, Allow multi-factor authentication: choose Biometrics, Security key or Authenticator application, save, enrol yours at https://<team>.cloudflareaccess.com/AddMfaDevice, then run setup again.");
   }
+  const publicPaths = inst.contentDomain ? [...PUBLIC_PATHS, "/c/*"] : PUBLIC_PATHS;
   return {
     type: "self_hosted",
     name: `htmlgate: ${inst.name}`,
@@ -520,7 +574,7 @@ export function accessApp(inst, workerId, orgMfa = []) {
     same_site_cookie_attribute: "lax",
     http_only_cookie_attribute: true,
     app_launcher_visible: false,
-    destinations: [{ type: "worker", worker_id: workerId, overrides: PUBLIC_PATHS.map((p) => ({ behavior: "public", path_pattern: p })) }],
+    destinations: [{ type: "worker", worker_id: workerId, overrides: publicPaths.map((p) => ({ behavior: "public", path_pattern: p })) }],
     policies: [{ name: `htmlgate: ${inst.name} allowlist`, decision: "allow", include: inst.allowlist.map((email) => ({ email: { email } })) }],
     ...(inst.mfa ? { mfa_config: { mfa_disabled: false, allowed_authenticators: methods, session_duration: "24h" } } : {}),
   };
@@ -730,36 +784,47 @@ function prepareGuestAccess(inst, org, owned, existingGuest) {
 function ensureStorage(inst, accountId, db, freshDb, dbName, owned) {
   const bucket = bodiesBucket(inst);
   try {
-    const existingBucket = listBuckets().find((b) => b.name === bucket);
-    if (existingBucket) checkBucketPrivacy(bucket);
+    const existingBucket = listBuckets(inst.r2Jurisdiction).find((b) => b.name === bucket);
+    if (existingBucket) checkBucketPrivacy(bucket, inst.r2Jurisdiction);
     if (owned.worker && !existingBucket) throw new Error("The Instance's active Worker has no R2 bucket; check its storage before setup.");
 
     const instanceDir = dirname(generatedConfig(inst));
     ensureInstanceDir(instanceDir);
     const receiptFile = join(instanceDir, `${inst.name}.bootstrap.json`);
     const receipt = readBootstrapReceipt(receiptFile);
-    if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt");
+    if (inst.r2Jurisdiction) {
+      if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt", inst.r2Jurisdiction);
+    } else {
+      if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt");
+    }
     if (owned.worker) return db;
 
     const adoption = inst.bootstrapStorage;
-    if (adoption !== undefined) checkStorageProof(adoption, accountId, db, existingBucket, "adoption");
+    if (adoption !== undefined) checkStorageProof(adoption, accountId, db, existingBucket, "adoption", inst.r2Jurisdiction);
     const proof = { accountId, databaseId: adoption?.databaseId ?? receipt?.databaseId, bucket: adoption?.bucket ?? receipt?.bucket };
     if ((db && !proof.databaseId) || (existingBucket && !proof.bucket)) {
       throw new Error("Cannot establish bootstrap storage ownership from a name alone. Pick another Instance name or verify and pin the existing resources in bootstrapStorage.");
     }
     if (adoption !== undefined) writeBootstrapReceipt(receiptFile, proof);
     if (freshDb) {
-      db = createStorageResource(dbName, "d1", "create");
+      db = createStorageResource(dbName, "d1", "create", ...(inst.d1Location ? ["--primary-location-hint", inst.d1Location] : []));
       if (!isDatabaseId(db.uuid)) throw new Error("Cloudflare did not return the created database ID. Verify it and pin it in bootstrapStorage before retrying.");
       proof.databaseId = db.uuid;
       writeBootstrapReceipt(receiptFile, proof);
     }
     if (!existingBucket) {
-      const created = bucketIdentity(createStorageResource(bucket, "r2", "buckets", "create"));
-      if (!validBucketIdentity(created)) throw new Error("Cloudflare did not return the created R2 bucket identity. Verify it and pin it in bootstrapStorage before retrying.");
+      const created = bucketIdentity(createStorageResource(
+        bucket,
+        "r2",
+        "buckets",
+        "create",
+        ...(inst.r2Location ? ["--location-hint", inst.r2Location] : []),
+        ...(inst.r2Jurisdiction ? ["--cf-r2-jurisdiction", inst.r2Jurisdiction] : []),
+      ));
+      if (!validBucketIdentity(created, inst.r2Jurisdiction)) throw new Error("Cloudflare did not return the created R2 bucket identity. Verify it and pin it in bootstrapStorage before retrying.");
       proof.bucket = created;
       writeBootstrapReceipt(receiptFile, proof);
-      checkBucketPrivacy(bucket);
+      checkBucketPrivacy(bucket, inst.r2Jurisdiction);
     }
     return db;
   } catch (e) {

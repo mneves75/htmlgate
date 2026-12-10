@@ -1,3 +1,4 @@
+import { purgeShareCache } from "./cache";
 import { parseCapabilityHeader, verifyCapabilityChain, type TokenScope } from "./capability";
 import type { Config, Env } from "./config";
 import { bytes, contentTypeFor, fail, HttpError, json, noContent, readCapped, readCappedBytes, stream } from "./http";
@@ -162,7 +163,7 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
 
   if (method === "GET") {
     try {
-      return await route(req, store, cfg, effectiveToken, url, parts, prefetched);
+      return await route(req, store, cfg, effectiveToken, url, parts, prefetched, ctx);
     } catch (e) {
       if (e instanceof HttpError) return fail(e.status, e.code, e.message);
       throw e;
@@ -176,7 +177,7 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
     else if (!(await env.WRITE_LIMIT.limit({ key: token.id })).success) answer = fail(429, "rate_limited", "Too many changes from this token. Wait a minute.", { "retry-after": "60" });
     else {
       try {
-        answer = await route(req, store, cfg, effectiveToken, url, parts, prefetched);
+        answer = await route(req, store, cfg, effectiveToken, url, parts, prefetched, ctx);
       } finally {
         ctx.waitUntil(store.emptyTrash().catch((e) => console.error("trash", e)));
       }
@@ -208,6 +209,7 @@ async function routeShareMember(
   d: string | undefined,
   partCount: number,
   prefetched: Prefetched,
+  ctx?: ExecutionContext,
 ): Promise<Response> {
   if (token.role === "slug_writer" && slug !== token.shareSlug) throw notFound();
   const method = req.method;
@@ -217,11 +219,11 @@ async function routeShareMember(
       if (!share) throw notFound();
       return shareJson(share, url);
     }
-    if (method === "PUT") return await replace(req, store, cfg, token, slug, url, prefetched.share);
-    if (method === "PATCH") return await patch(req, store, cfg, token, slug, url);
+    if (method === "PUT") return await replace(req, store, cfg, token, slug, url, prefetched.share, ctx);
+    if (method === "PATCH") return await patch(req, store, cfg, token, slug, url, ctx);
     if (method === "DELETE") {
       if (token.role !== "full") throw new HttpError(403, "forbidden", "Only full-role tokens can delete a Share.");
-      return await remove(store, cfg, token, slug);
+      return await remove(store, cfg, token, slug, ctx);
     }
     return fail(404, "not_found", "No such request. See /api/onboard.");
   }
@@ -237,6 +239,7 @@ async function routeShareMember(
       }
       const settings = await store.updateSettings(cfg.author, slug, fields, { kind: "token", id: token.id, token }, Date.now());
       if (!settings) throw notFound();
+      purgeShareCache(ctx, slug);
       return json(200, token.role === "full" ? settings : { ...settings, emails: [] });
     }
     return fail(404, "not_found", "No such request. See /api/onboard.");
@@ -274,7 +277,7 @@ async function routeShareMember(
   }
   if (c === "visibility" && d === undefined && method === "POST") {
     if (token.role !== "full") throw new HttpError(403, "forbidden", "Only full-role tokens can change Share visibility.");
-    return await visibility(req, store, cfg, token, slug, url);
+    return await visibility(req, store, cfg, token, slug, url, ctx);
   }
   if (c === "clone" && d === undefined && partCount === 3 && method === "POST") {
     return await cloneRoute(req, store, cfg, token, slug, url);
@@ -285,7 +288,7 @@ async function routeShareMember(
   return fail(404, "not_found", "No such request. See /api/onboard.");
 }
 
-async function routeShares(req: Request, store: Store, cfg: Config, token: EffectiveToken, url: URL, parts: string[], prefetched: Prefetched): Promise<Response> {
+async function routeShares(req: Request, store: Store, cfg: Config, token: EffectiveToken, url: URL, parts: string[], prefetched: Prefetched, ctx?: ExecutionContext): Promise<Response> {
   const method = req.method;
   const [, b, c, d] = parts;
   if (b === undefined) {
@@ -302,11 +305,11 @@ async function routeShares(req: Request, store: Store, cfg: Config, token: Effec
       return await putBlobRoute(req, store, cfg, token, c);
     }
   } else if (b === "by-key" && parts.length === 3 && c !== undefined && method === "PUT") {
-    return await upsertByKeyRoute(req, store, cfg, token, c, url);
+    return await upsertByKeyRoute(req, store, cfg, token, c, url, ctx);
   } else if (SLUG.test(b) && parts.length === 5 && c === "versions" && d !== undefined && POSITIVE.test(d) && parts[4] === "zip" && method === "GET") {
     return await zipOf(store, cfg, b, Number(d), prefetched.version, token);
   } else if (SLUG.test(b) && parts.length <= 4) {
-    return await routeShareMember(req, store, cfg, token, url, b, c, d, parts.length, prefetched);
+    return await routeShareMember(req, store, cfg, token, url, b, c, d, parts.length, prefetched, ctx);
   } else if (parts.length === 2) {
     return fail(404, "not_found", "No such Share.");
   }
@@ -325,8 +328,8 @@ async function routeTokens(method: string, store: Store, cfg: Config, token: Eff
   return fail(404, "not_found", "No such request. See /api/onboard.");
 }
 
-async function route(req: Request, store: Store, cfg: Config, token: EffectiveToken, url: URL, parts: string[], prefetched: Prefetched): Promise<Response> {
-  if (parts[0] === "shares") return await routeShares(req, store, cfg, token, url, parts, prefetched);
+async function route(req: Request, store: Store, cfg: Config, token: EffectiveToken, url: URL, parts: string[], prefetched: Prefetched, ctx?: ExecutionContext): Promise<Response> {
+  if (parts[0] === "shares") return await routeShares(req, store, cfg, token, url, parts, prefetched, ctx);
   if (parts[0] === "tokens") return await routeTokens(req.method, store, cfg, token, parts[1], parts[2], prefetched);
   return fail(404, "not_found", "No such request. See /api/onboard.");
 }
@@ -835,7 +838,7 @@ function failPrecondition(currentVersion: number | null): Response {
   );
 }
 
-async function replace(req: Request, store: Store, cfg: Config, token: EffectiveToken, slug: string, url: URL, existing?: ShareRow | null) {
+async function replace(req: Request, store: Store, cfg: Config, token: EffectiveToken, slug: string, url: URL, existing?: ShareRow | null, ctx?: ExecutionContext) {
   const im = parseIfMatch(req.headers.get("if-match"));
   const current = existing !== undefined ? existing : await store.share(cfg.author, slug, token);
   if (!current) throw notFound();
@@ -849,7 +852,7 @@ async function replace(req: Request, store: Store, cfg: Config, token: Effective
   const policy = effectiveExpiryPolicy(cfg, token);
   const { f, body, casFiles } = await readPublish(req, url, policy);
   if (body === undefined && casFiles === undefined) throw new HttpError(400, "html_required", "PUT needs html or a zip. Use PATCH to change only fields.");
-  return await commitVersionUpdate(store, cfg, token, current.slug, url, f, body, casFiles, expectedVersion);
+  return await commitVersionUpdate(store, cfg, token, current.slug, url, f, body, casFiles, expectedVersion, undefined, ctx);
 }
 
 async function commitVersionUpdate(
@@ -863,6 +866,7 @@ async function commitVersionUpdate(
   casFiles: CasFileEntry[] | undefined,
   expectedVersion?: number,
   publishKey?: string,
+  ctx?: ExecutionContext,
 ): Promise<Response> {
   const policy = effectiveExpiryPolicy(cfg, token);
   const now = Date.now();
@@ -901,10 +905,11 @@ async function commitVersionUpdate(
     }
     throw new HttpError(503, "busy", "The upload took too long. Try again.");
   }
+  purgeShareCache(ctx, slug);
   return shareJson(out.share ?? await mustShare(store, cfg, slug, token), url);
 }
 
-async function patch(req: Request, store: Store, cfg: Config, token: EffectiveToken, slug: string, url: URL) {
+async function patch(req: Request, store: Store, cfg: Config, token: EffectiveToken, slug: string, url: URL, ctx?: ExecutionContext) {
   const policy = effectiveExpiryPolicy(cfg, token);
   const f = parseFields(await readBody(req, true), ["title", "description", "metadata", "expires_at"], policy);
   if (Object.keys(f).length === 0) throw new HttpError(400, "invalid_arg", "PATCH needs title, description, metadata or expires_at.");
@@ -918,6 +923,7 @@ async function patch(req: Request, store: Store, cfg: Config, token: EffectiveTo
     ...(maxExpiryAt !== undefined ? { maxExpiryAt } : {}),
   }, token.id, now, out, token);
   if (!changed) throw notFound();
+  purgeShareCache(ctx, slug);
   return shareJson(out.share ?? await mustShare(store, cfg, slug, token), url);
 }
 
@@ -1037,7 +1043,7 @@ async function putBlobRoute(req: Request, store: Store, cfg: Config, token: Effe
   return json(res === "created" ? 201 : 200, { sha256, size: bytes.byteLength, status: res });
 }
 
-async function upsertByKeyRoute(req: Request, store: Store, cfg: Config, token: EffectiveToken, publishKey: string, url: URL): Promise<Response> {
+async function upsertByKeyRoute(req: Request, store: Store, cfg: Config, token: EffectiveToken, publishKey: string, url: URL, ctx?: ExecutionContext): Promise<Response> {
   if (!PUBLISH_KEY.test(publishKey)) {
     throw new HttpError(400, "invalid_arg", "Publish key must be 1 to 128 URL-safe characters.");
   }
@@ -1060,7 +1066,7 @@ async function upsertByKeyRoute(req: Request, store: Store, cfg: Config, token: 
     if (body === undefined && casFiles === undefined) {
       throw new HttpError(400, "html_required", "PUT needs html, a zip, or a site_cas manifest.");
     }
-    return await commitVersionUpdate(store, cfg, token, existing.share.slug, url, f, body, casFiles, expectedVersion, publishKey);
+    return await commitVersionUpdate(store, cfg, token, existing.share.slug, url, f, body, casFiles, expectedVersion, publishKey, ctx);
   }
   if (im) return failPrecondition(null);
   if (token.role === "slug_writer") {
@@ -1079,7 +1085,7 @@ async function upsertByKeyRoute(req: Request, store: Store, cfg: Config, token: 
     if (raced.share.public === 1 && !token.allowPublicWrite) {
       throw new HttpError(403, "forbidden", "This token cannot publish new versions to a Public Share.");
     }
-    return await commitVersionUpdate(store, cfg, token, raced.share.slug, url, f, body, casFiles, undefined, publishKey);
+    return await commitVersionUpdate(store, cfg, token, raced.share.slug, url, f, body, casFiles, undefined, publishKey, ctx);
   }
   throw new HttpError(503, "busy", "The upload took too long. Try again.");
 }
@@ -1146,18 +1152,20 @@ async function diffRoute(url: URL, store: Store, cfg: Config, token: EffectiveTo
   return json(200, res.diff);
 }
 
-async function remove(store: Store, cfg: Config, token: EffectiveToken, slug: string) {
+async function remove(store: Store, cfg: Config, token: EffectiveToken, slug: string, ctx?: ExecutionContext) {
   if (!(await store.deleteShare(cfg.author, slug, token.id, Date.now(), token.expiresAt))) throw notFound();
+  purgeShareCache(ctx, slug);
   return noContent();
 }
 
-async function visibility(req: Request, store: Store, cfg: Config, token: EffectiveToken, slug: string, url: URL) {
+async function visibility(req: Request, store: Store, cfg: Config, token: EffectiveToken, slug: string, url: URL, ctx?: ExecutionContext) {
   const body = await readBody(req, true);
   if (Object.keys(body).length !== 1 || typeof body.public !== "boolean") {
     throw new HttpError(400, "invalid_arg", "Send exactly {\"public\": true} or {\"public\": false}.");
   }
   const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };
   if (!(await store.setPublic(cfg.author, slug, body.public, token.id, Date.now(), out, token.expiresAt))) throw notFound();
+  purgeShareCache(ctx, slug);
   return shareJson(out.share ?? await mustShare(store, cfg, slug, token), url);
 }
 

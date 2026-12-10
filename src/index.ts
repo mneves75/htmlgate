@@ -1,7 +1,9 @@
 // Entry point. Routes are matched exactly: Access matches its public paths loosely (issue #18),
 // so anything that is not one of these exact shapes gets the same not-found answer.
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { guest, person } from "./access";
 import { handleApi, parseSettings } from "./api";
+import { purgeShareCache } from "./cache";
 import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs, type TokenRole } from "./capability";
 import { readConfig, type Config, type Env, type Language } from "./config";
 import { bytes, contentTypeFor, copyResponse, fail, HttpError, notModified, readCapped, readStreamText, redirect, stream, text } from "./http";
@@ -23,6 +25,7 @@ async function html(status: number, page: PageResult | Promise<PageResult>): Pro
 const notFound = (lang: Language, opts: { signInPath?: string; home?: "author" | "viewer" } = {}) => html(404, notFoundPage(lang, opts));
 
 const ROBOTS = "User-agent: *\nAllow: /p/\nDisallow: /\n";
+const CONTENT_ROBOTS = "User-agent: *\nDisallow: /\n";
 
 const CARD_IMAGE = /^\/p\/([A-Za-z0-9]{12})\/card\.jpg$/;
 const OG_IMAGE_TYPE = "image/jpeg";
@@ -34,13 +37,63 @@ const METRICS_SHARES = 500;
 const dayFrom = (ms: number, offsetDays: number) => new Date(ms + offsetDays * 86_400_000).toISOString().slice(0, 10);
 const PUBLIC_FILE = /^\/p\/([A-Za-z0-9]{12})\/([1-9][0-9]{0,8})\/(.*)$/;
 const TICKET_FILE = /^\/f\/([A-Za-z0-9_-]{40,1536})\/(.*)$/;
+const TICKET_RAW = /^\/c\/([A-Za-z0-9_-]{40,1536})\/raw$/;
 const MAX_FORM_BYTES = 4 * 1024;
 const TICKET_REDIRECT_GRACE_MS = 24 * 60 * 60 * 1000;
 const PRINT_TICKET_TTL_MS = 2 * 60 * 1000;
+const CTX_BY_URL = new WeakMap<URL, ExecutionContext>();
+const CTX_BY_READER = new WeakMap<ShareReader, ExecutionContext>();
+type ExportsWithCache = { BodyCache?: { fetch(req: Request): Promise<Response> } };
+
+export class BodyCache extends WorkerEntrypoint<Env> {
+  async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (req.method !== "GET" || url.pathname !== "/v1/body") {
+      return fail(404, "not_found", "Unknown BodyCache endpoint.");
+    }
+    const slug = url.searchParams.get("slug") ?? "";
+    const key = url.searchParams.get("key") ?? "";
+    const ct = url.searchParams.get("ct") || "application/octet-stream";
+    const offsetParam = url.searchParams.get("offset");
+    const lengthParam = url.searchParams.get("length");
+    const usizeParam = url.searchParams.get("usize");
+    const methodParam = url.searchParams.get("method");
+    if (!SLUG.test(slug) || (!key.startsWith(`bodies/${slug}/`) && !key.startsWith("blobs/"))) {
+      return fail(400, "invalid_arg", "Invalid BodyCache key.");
+    }
+    const store = new Store(this.env.DB, this.env.BODIES);
+    let body: ReadableStream<Uint8Array> | null;
+    if (offsetParam !== null && lengthParam !== null && usizeParam !== null && methodParam !== null) {
+      const offset = Number(offsetParam);
+      const csize = Number(lengthParam);
+      const size = Number(usizeParam);
+      const method = Number(methodParam);
+      if (
+        !Number.isSafeInteger(offset) || offset < 0
+        || !Number.isSafeInteger(csize) || csize < 0
+        || !Number.isSafeInteger(size) || size < 0
+        || (method !== 0 && method !== 8)
+      ) {
+        return fail(400, "invalid_arg", "Invalid site entry slice.");
+      }
+      body = await store.siteBytes({ key, entry: { path: "index.html", offset, csize, size, method } });
+    } else {
+      const sizeParam = url.searchParams.get("size");
+      const size = sizeParam !== null ? Number(sizeParam) : undefined;
+      body = await store.siteBytes({ key, ...(size !== undefined && Number.isSafeInteger(size) && size >= 0 ? { size } : {}) });
+    }
+    if (!body) return fail(404, "not_found", "Missing object.");
+    return stream(body, ct, {
+      "cache-control": "public, max-age=31536000, immutable",
+      "cache-tag": `share-${slug}`,
+    });
+  }
+}
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    CTX_BY_URL.set(url, ctx);
     let res: Response;
     try {
       res = await route(req, env, ctx, url);
@@ -48,21 +101,24 @@ export default {
       console.error("unhandled", e);
       res = fail(500, "internal_error", "Something went wrong on this Instance.");
     }
-    return url.pathname.startsWith("/f/") ? noReferrer(res) : res;
+    return url.pathname.startsWith("/f/") || url.pathname.startsWith("/c/") ? noReferrer(res) : res;
   },
 
   /**
    * Hourly (wrangler.jsonc triggers): purge expired Shares, drain pending erase sweeps, then delete due bodies.
-   * Each run handles three expiry batches, one pass of up to ten erase sweeps and eight trash
-   * batches. R2 pagination and the number of keys in each sweep affect the total binding calls.
+   * Each run handles two expiry batches, one pass of up to ten erase sweeps and six trash
+   * batches so normal runs stay within the 50-subrequest Workers Free ceiling. R2 pagination and the
+   * number of keys in each sweep affect the total binding calls.
    * A failed step is logged and the other steps still run. Pending work is retried next hour.
    */
-  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+  async scheduled(_controller: ScheduledController, env: Env, ctx?: ExecutionContext): Promise<void> {
     const store = new Store(env.DB, env.BODIES);
+    const trackCache = env.BODY_CACHE_ENABLED?.trim() === "1";
+    const expiredSlugs = new Set<string>();
     const steps: [string, () => Promise<void>][] = [
-      ["expire", () => drain(() => store.expire(Date.now()), 3)],
+      ["expire", () => drain(() => store.expire(Date.now(), trackCache ? expiredSlugs : undefined), 2)],
       ["erase-sweeps", async () => { await store.drainEraseSweeps(); }],
-      ["trash", () => drain(() => store.emptyTrash(), 8)],
+      ["trash", () => drain(() => store.emptyTrash(), 6)],
     ];
     const failures: unknown[] = [];
     for (const [name, step] of steps) {
@@ -73,6 +129,7 @@ export default {
         failures.push(e);
       }
     }
+    if (expiredSlugs.size > 0) purgeShareCache(ctx, expiredSlugs);
     if (failures.length) throw failures[0];
   },
 } satisfies ExportedHandler<Env>;
@@ -90,11 +147,16 @@ async function route(req: Request, env: Env, ctx: ExecutionContext, url: URL): P
   if (insecure) return insecure;
 
   if (path === "/robots.txt" && (req.method === "GET" || req.method === "HEAD")) {
-    return text(200, req.method === "HEAD" ? "" : ROBOTS, "text/plain; charset=utf-8");
+    const isContentHost = Boolean(env.CONTENT_DOMAIN && url.hostname.toLowerCase() === env.CONTENT_DOMAIN.trim().toLowerCase());
+    return text(200, req.method === "HEAD" ? "" : isContentHost ? CONTENT_ROBOTS : ROBOTS, "text/plain; charset=utf-8");
   }
 
   const cfg = readConfig(env);
   if (!cfg) return fail(503, "server_misconfigured", "This Instance is missing its settings. The Operator must run setup.");
+
+  if (cfg.contentDomain && url.hostname.toLowerCase() === cfg.contentDomain) {
+    return handleContentDomain(req, env, ctx, cfg, url);
+  }
 
   const card = CARD_IMAGE.exec(path);
   if (card && (req.method === "GET" || req.method === "HEAD")) {
@@ -109,6 +171,25 @@ async function route(req: Request, env: Env, ctx: ExecutionContext, url: URL): P
   return handlePeople(req, env, ctx, cfg, url);
 }
 
+async function handleContentDomain(req: Request, env: Env, ctx: ExecutionContext, cfg: Config, url: URL): Promise<Response> {
+  const path = url.pathname;
+  if (path === "/robots.txt" && (req.method === "GET" || req.method === "HEAD")) {
+    return text(200, req.method === "HEAD" ? "" : CONTENT_ROBOTS, "text/plain; charset=utf-8");
+  }
+  if (req.method !== "GET") return notFound(cfg.language);
+  const ticket = TICKET_FILE.exec(path);
+  if (ticket) return await serveTicketFile(req, env, cfg, ticket[1]!, ticket[2]!, ctx);
+  const ticketRaw = TICKET_RAW.exec(path);
+  if (ticketRaw) return await serveTicketRaw(env, cfg, ticketRaw[1]!, ctx);
+  const pub = PUBLIC_FILE.exec(path);
+  if (pub) return (await serveSiteFile(env, cfg, pub[1]!, Number(pub[2]), pub[3]!, true, undefined, ctx)) ?? notFound(cfg.language);
+  const view = VIEW.exec(path);
+  if (view && view[1] === "p" && view[3] === "/raw") {
+    return (await serveShare(env, cfg, url, "p", view[2]!, "raw", null)) ?? notFound(cfg.language);
+  }
+  return notFound(cfg.language);
+}
+
 async function handlePreAuth(req: Request, env: Env, ctx: ExecutionContext, cfg: Config, url: URL, path: string, view: RegExpExecArray | null): Promise<Response | null> {
   if (view && view[1] === "p") {
     if (req.method !== "GET") return notFound(cfg.language, { signInPath: `/s/${view[2]}` });
@@ -119,16 +200,16 @@ async function handlePreAuth(req: Request, env: Env, ctx: ExecutionContext, cfg:
   const pub = PUBLIC_FILE.exec(path);
   if (pub) {
     if (req.method !== "GET") return notFound(cfg.language, { signInPath: `/s/${pub[1]}` });
-    return (await serveSiteFile(env, cfg, pub[1]!, Number(pub[2]), pub[3]!, true)) ?? notFound(cfg.language, { signInPath: `/s/${pub[1]}` });
+    return (await serveSiteFile(env, cfg, pub[1]!, Number(pub[2]), pub[3]!, true, undefined, ctx)) ?? notFound(cfg.language, { signInPath: `/s/${pub[1]}` });
   }
   if (path === "/p" || path.startsWith("/p/") || path === "/robots.txt") return notFound(cfg.language);
   const ticket = TICKET_FILE.exec(path);
-  if (ticket) return req.method === "GET" ? await serveTicketFile(req, env, cfg, ticket[1]!, ticket[2]!) : await notFound(cfg.language);
+  if (ticket) return req.method === "GET" ? await serveTicketFile(req, env, cfg, ticket[1]!, ticket[2]!, ctx) : await notFound(cfg.language);
   if (path.startsWith("/f/")) return notFound(cfg.language);
   return null;
 }
 
-function serveSettingsRoute(req: Request, visitor: Visitor, slug: string, issuedAt: number, url: URL, author: string, store: Store): Promise<Response> {
+function serveSettingsRoute(req: Request, visitor: Visitor, slug: string, issuedAt: number, url: URL, author: string, store: Store, ctx?: ExecutionContext): Promise<Response> {
   return serveShareSettings(req, visitor, slug, issuedAt, sameOrigin(req, url), {
     read: () => store.getSettingsWithMeta(author, slug),
     write: async (form, currentIssuedAt) => {
@@ -142,6 +223,7 @@ function serveSettingsRoute(req: Request, visitor: Visitor, slug: string, issued
       }
       const expectedRev = revision !== undefined ? Number(revision) : undefined;
       const res = await store.updateSettingsAtomic(author, slug, fields, currentIssuedAt, Date.now(), expectedRev, true);
+      if (res.status === "saved") purgeShareCache(ctx, slug);
       if ((res.status === "conflict" || res.status === "stale") && res.current) {
         return {
           status: res.status,
@@ -293,12 +375,12 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
 
   if (path.startsWith("/ui/api/")) {
     if (!isAuthor) return lost();
-    const uiRes = await handleUiApi(req, url, cfg.author, signedIn.issuedAt, sameOrigin(req, url), store);
+    const uiRes = await handleUiApi(req, url, cfg.author, signedIn.issuedAt, sameOrigin(req, url), store, ctx);
     return uiRes ?? lost();
   }
 
   const settings = SETTINGS.exec(path);
-  if (settings) return serveSettingsRoute(req, visitor, settings[1]!, signedIn.issuedAt, url, cfg.author, store);
+  if (settings) return serveSettingsRoute(req, visitor, settings[1]!, signedIn.issuedAt, url, cfg.author, store, ctx);
 
   if (path === "/" && req.method === "GET") {
     const erased = url.searchParams.get("erased");
@@ -341,6 +423,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     const erased = await store.eraseShare(cfg.author, slug, signedIn.issuedAt);
     if (erased === "stale-sign-in") return again(403, { error: "stale-sign-in" });
     if (erased !== "erased") return again(404, { error: "no-share" });
+    purgeShareCache(ctx, slug);
     ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error("erase cleanup", e)));
     return redirect(`/?erased=${slug}`);
   }
@@ -491,13 +574,64 @@ function noReferrer(res: Response): Response {
 }
 
 const guestTicketAudience = (cfg: Config) => cfg.guestAud ? `${cfg.aud} guest ${cfg.guestAud}` : null;
+const frameHeaders = (base: Record<string, string>, cfg: Config): Record<string, string> =>
+  cfg.contentDomain && cfg.primaryDomain
+    ? { ...base, "content-security-policy": `${base["content-security-policy"]} https://${cfg.primaryDomain}` }
+    : base;
 
-async function siteUrl(cfg: Config, slug: string, n: number, reader: ShareReader | null, instanceSignIn: boolean, ttlMs = TICKET_TTL_MS): Promise<string | null> {
-  if (reader === null) return `/p/${slug}/${n}/`;
+async function readCachedBody(
+  ctx: ExecutionContext | undefined,
+  cfg: Config,
+  store: Store,
+  slug: string,
+  spec: { key: string; contentType: string; size?: number; entry?: { offset: number; csize: number; size: number; method: 0 | 8 } },
+): Promise<ReadableStream<Uint8Array> | null> {
+  const bodyCache = cfg.bodyCacheEnabled === true ? (ctx?.exports as ExportsWithCache | undefined)?.BodyCache : undefined;
+  if (bodyCache) {
+    const u = new URL("https://body-cache.internal/v1/body");
+    u.searchParams.set("slug", slug);
+    u.searchParams.set("key", spec.key);
+    u.searchParams.set("ct", spec.contentType);
+    if (spec.entry) {
+      u.searchParams.set("offset", String(spec.entry.offset));
+      u.searchParams.set("length", String(spec.entry.csize));
+      u.searchParams.set("usize", String(spec.entry.size));
+      u.searchParams.set("method", String(spec.entry.method));
+    } else if (spec.size !== undefined) {
+      u.searchParams.set("size", String(spec.size));
+    }
+    const cachedRes = await bodyCache.fetch(new Request(u.href));
+    if (cachedRes.status === 200 && cachedRes.body) return cachedRes.body;
+    if (cachedRes.status === 404) return null;
+  }
+  return spec.entry
+    ? store.siteBytes({ key: spec.key, entry: { path: "index.html", ...spec.entry } })
+    : store.siteBytes({ key: spec.key, ...(spec.size !== undefined ? { size: spec.size } : {}) });
+}
+
+async function sealShareTicket(cfg: Config, slug: string, n: number, reader: ShareReader, instanceSignIn: boolean, ttlMs = TICKET_TTL_MS): Promise<string | null> {
   const key = await importTicketKey(cfg.ticketKey);
   const audience = instanceSignIn ? cfg.aud : guestTicketAudience(cfg);
   if (!key || !audience) return null;
-  return `/f/${await sealTicket(key, audience, { slug, n, email: reader.email, exp: Date.now() + ttlMs })}/`;
+  return sealTicket(key, audience, { slug, n, email: reader.email, exp: Date.now() + ttlMs });
+}
+
+async function siteUrl(cfg: Config, slug: string, n: number, reader: ShareReader | null, instanceSignIn: boolean, ttlMs = TICKET_TTL_MS): Promise<string | null> {
+  const base = reader === null
+    ? `/p/${slug}/${n}/`
+    : await (async () => {
+        const sealed = await sealShareTicket(cfg, slug, n, reader, instanceSignIn, ttlMs);
+        return sealed === null ? null : `/f/${sealed}/`;
+      })();
+  if (base === null) return null;
+  return cfg.contentDomain ? `https://${cfg.contentDomain}${base}` : base;
+}
+
+async function rawFrameUrl(cfg: Config, slug: string, n: number, reader: ShareReader | null, instanceSignIn: boolean): Promise<string | null | undefined> {
+  if (!cfg.contentDomain) return undefined;
+  if (reader === null) return `https://${cfg.contentDomain}/p/${slug}/raw?v=${n}`;
+  const sealed = await sealShareTicket(cfg, slug, n, reader, instanceSignIn);
+  return sealed === null ? null : `https://${cfg.contentDomain}/c/${sealed}/raw`;
 }
 
 async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", slug: string, mode: ShareMode, reader: ShareReader | null, instanceSignIn = false): Promise<Response | null> {
@@ -505,6 +639,7 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
   const v = url.searchParams.get("v");
   if (v !== null && !POSITIVE.test(v)) return null;
   const store = new Store(env.DB, env.BODIES);
+  const ctx = CTX_BY_URL.get(url);
   const publicOnly = prefix === "p";
   if (mode !== "viewer") {
     const version = await store.viewableVersion(cfg.author, slug, publicOnly, v === null ? null : Number(v), reader ?? undefined);
@@ -534,19 +669,22 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
       if (body === null) console.error("missing body", version.body_key);
       return body === null ? null : text(200, withPrintHelper(body), "text/html; charset=utf-8", PRINT_HEADERS);
     }
-    const body = await store.bodyStream(version.body_key);
+    const body = await readCachedBody(ctx, cfg, store, slug, { key: version.body_key, contentType: "text/html; charset=utf-8" });
     if (body === null) console.error("missing body", version.body_key);
-    return body === null ? null : stream(body, "text/html; charset=utf-8", RAW_HEADERS);
+    return body === null ? null : stream(body, "text/html; charset=utf-8", frameHeaders(RAW_HEADERS, cfg));
   }
   const found = await store.viewableWithVersions(cfg.author, slug, publicOnly, reader ?? undefined);
   if (!found) return null;
   const n = v === null ? found.share.latest_version : Number(v);
   if (!found.kept.includes(n)) return null;
   const frameKind = found.kinds.get(n);
-  const frame = frameKind === "site" || frameKind === "site_cas" ? await siteUrl(cfg, slug, n, reader, instanceSignIn) : undefined;
+  const frame = frameKind === "site" || frameKind === "site_cas"
+    ? await siteUrl(cfg, slug, n, reader, instanceSignIn)
+    : await rawFrameUrl(cfg, slug, n, reader, instanceSignIn);
   if (frame === null) return null;
   const erase = instanceSignIn && reader?.email === cfg.author;
-  return html(200, viewerPage(cfg.language, found.share, prefix, n, found.kept, found.share.latest_version, frame, erase, url.origin, reader?.email === cfg.author));
+  const contentOrigin = cfg.contentDomain ? `https://${cfg.contentDomain}` : undefined;
+  return html(200, viewerPage(cfg.language, found.share, prefix, n, found.kept, found.share.latest_version, frame, erase, url.origin, reader?.email === cfg.author, contentOrigin));
 }
 
 function counted(req: Request, env: Env, ctx: ExecutionContext, slug: string, raw: boolean, res: Response): Response {
@@ -590,34 +728,67 @@ function network(address: string): string {
   return nums.slice(0, 4).map((n) => n.toString(16)).join(":") + "::/64";
 }
 
-async function serveSiteFile(env: Env, cfg: Config, slug: string, n: number, rest: string, publicOnly: boolean, reader?: ShareReader): Promise<Response | null> {
+async function serveSiteFile(env: Env, cfg: Config, slug: string, n: number, rest: string, publicOnly: boolean, reader?: ShareReader, ctx?: ExecutionContext): Promise<Response | null> {
   const path = siteRequestPath(rest);
   if (path === null) return null;
   const store = new Store(env.DB, env.BODIES);
   const file = await store.siteFile(cfg.author, slug, publicOnly, n, path, reader);
   if (!file) return null;
-  const bytes = await store.siteBytes(file);
-  return bytes === null ? null : stream(bytes, file.kind === "site_cas" ? file.contentType : contentTypeFor(path), SITE_HEADERS);
+  const ct = file.kind === "site_cas" ? file.contentType : contentTypeFor(path);
+  const activeCtx = ctx ?? (reader ? CTX_BY_READER.get(reader) : undefined);
+  const body = await readCachedBody(activeCtx, cfg, store, slug, file.kind === "site_cas"
+    ? { key: file.key, contentType: ct, size: file.size }
+    : { key: file.key, contentType: ct, entry: file.entry });
+  return body === null ? null : stream(body, ct, frameHeaders(SITE_HEADERS, cfg));
 }
 
-async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: string, rest: string): Promise<Response> {
+async function resolveTicket(
+  env: Env,
+  cfg: Config,
+  sealed: string,
+): Promise<{ ok: false; error: Response } | { ok: true; instanceTicket: Awaited<ReturnType<typeof openTicket>>; t: Awaited<ReturnType<typeof openTicket>> }> {
   const key = await importTicketKey(cfg.ticketKey);
-  if (!key) return fail(503, "server_misconfigured", "This Instance's ticket key is malformed. The Operator must run setup.");
+  if (!key) return { ok: false, error: fail(503, "server_misconfigured", "This Instance's ticket key is malformed. The Operator must run setup.") };
   const instanceTicket = await openTicket(key, cfg.aud, sealed);
-  if (instanceTicket && !cfg.allowlist.has(instanceTicket.email)) return notFound(cfg.language);
   const guestAudience = guestTicketAudience(cfg);
   const t = instanceTicket ?? (guestAudience ? await openTicket(key, guestAudience, sealed) : null);
+  return { ok: true, instanceTicket, t };
+}
+
+async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: string, rest: string, ctx?: ExecutionContext): Promise<Response> {
+  const opened = await resolveTicket(env, cfg, sealed);
+  if (!opened.ok) return opened.error;
+  const { instanceTicket, t } = opened;
+  if (instanceTicket && !cfg.allowlist.has(instanceTicket.email)) return notFound(cfg.language);
   if (!t) return notFound(cfg.language);
   const reader = { email: t.email, member: cfg.allowlist.has(t.email) };
+  if (ctx) CTX_BY_READER.set(reader, ctx);
   const now = Date.now();
   if (t.exp <= now) {
     const navigating = req.headers.get("sec-fetch-mode") === "navigate" && req.headers.get("sec-fetch-dest") === "document";
     const recent = now - t.exp <= TICKET_REDIRECT_GRACE_MS && siteRequestPath(rest) !== null;
     const live = navigating && recent ? await new Store(env.DB, env.BODIES).viewableVersion(cfg.author, t.slug, false, null, reader) : null;
     if (!live) return notFound(cfg.language);
+    if (cfg.primaryDomain && new URL(req.url).hostname.toLowerCase() === cfg.contentDomain) {
+      return redirect(`https://${cfg.primaryDomain}/s/${t.slug}`);
+    }
     return redirect(`/s/${t.slug}`);
   }
   return (await serveSiteFile(env, cfg, t.slug, t.n, rest, false, reader)) ?? notFound(cfg.language);
+}
+
+async function serveTicketRaw(env: Env, cfg: Config, sealed: string, ctx?: ExecutionContext): Promise<Response> {
+  const opened = await resolveTicket(env, cfg, sealed);
+  if (!opened.ok) return opened.error;
+  const { instanceTicket, t } = opened;
+  if (!t || (instanceTicket && !cfg.allowlist.has(instanceTicket.email))) return notFound(cfg.language);
+  if (t.exp <= Date.now()) return notFound(cfg.language);
+  const reader = { email: t.email, member: cfg.allowlist.has(t.email) };
+  const store = new Store(env.DB, env.BODIES);
+  const version = await store.viewableVersion(cfg.author, t.slug, false, t.n, reader);
+  if (!version || version.kind !== "page") return notFound(cfg.language);
+  const body = await readCachedBody(ctx, cfg, store, t.slug, { key: version.body_key, contentType: "text/html; charset=utf-8" });
+  return body === null ? notFound(cfg.language) : stream(body, "text/html; charset=utf-8", frameHeaders(RAW_HEADERS, cfg));
 }
 
 /** RFC 9110 §13.1.2 If-None-Match: match unquoted `*` or quote-aware `etag` / `W/etag` list members. */

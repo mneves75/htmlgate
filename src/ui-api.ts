@@ -1,4 +1,5 @@
 import { checkJsonShape, MAX_TAGS, parseSettings, TAG_KEY } from "./api";
+import { purgeShareCache } from "./cache";
 import { fail, HttpError, json, readCapped } from "./http";
 import { POSITIVE, SLUG } from "./ids";
 import { shareVisibility } from "./share-visibility";
@@ -88,6 +89,7 @@ export async function handleUiApi(
   issuedAt: number,
   sameOrigin: boolean,
   store: Store,
+  ctx?: ExecutionContext,
 ): Promise<Response | null> {
   const path = url.pathname;
   if (path === "/ui/api/shares" && req.method === "GET") {
@@ -197,7 +199,10 @@ export async function handleUiApi(
         return fail(400, "invalid_arg", "expectedRevision is required for access changes.");
       }
       const result = await store.updateSettingsAtomic(author, slug, fields, issuedAt, Date.now(), expectedRevision);
-      if (result.status === "saved") return json(200, { ...result.settings, revision: result.revision });
+      if (result.status === "saved") {
+        purgeShareCache(ctx, slug);
+        return json(200, { ...result.settings, revision: result.revision });
+      }
       if (result.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");
       if (result.status === "conflict") {
         return json(409, {

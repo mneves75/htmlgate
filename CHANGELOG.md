@@ -24,10 +24,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 - **Instance expiry ceiling and private default (`src/config.ts`, `src/api.ts`, `src/store.ts`, `scripts/setup.mjs`, `test/instance-policy.test.ts`):** `maxExpiryDays` caps every Share's expiry (legacy expiries clamp on the next write; blank policy variables fail closed) and `defaultVisibility: "private"` makes new Shares Author-only. Deployed 2026-12-09 ahead of this tag.
 
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
-
 ### Fixed
 
 - **The viewer passes the reader's colour scheme to the Share (`src/pages.ts`, `test/browser.test.ts`):** the frame no longer forces `color-scheme: light`, which made every framed Share's `prefers-color-scheme` report light under a dark system. The frame inherits the viewer's `light dark` and paints `Canvas` behind the Share, so a Share renders as it does when opened on its own.
@@ -39,10 +35,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 - **Public landing & privacy cleanup (`site/public/`, `site/public/style.css`, `test/site.test.ts`, `test/reviewer-landing.test.ts`):** removed the owner-only `Entrar` / `Sign in` navigation link, footer link, and obsolete FAQ entries across all four public HTML pages while preserving the unlisted `/app` 302 redirect, LGPD instance disclosure, and all 19 synced design tokens; added standing absence guards.
 - **Author UI bundle split, load CLS elimination, and caching (`src/ui/`, `scripts/build-ui.mjs`, `src/pages.ts`, `src/index.ts`, `src/http.ts`):** split Author scripts/styles into `boards` (`/`, `/metrics`, `/tokens`) and `settings` (`/shares/:slug/settings`), aligned SSR shell placeholders and numeric formatting (`tabular-nums`, stable `Reset` control, offscreen-only `content-visibility: auto`) to eliminate load CLS, deduplicated shared `BoardView`/`TagFilterBar`/`board-utils` components, replaced heavy popup bundles with accessible portaled `PopupPrimitives` (`preventScroll`, hidden-input filtering via `getTabbables`, boundary `Tab`/`Shift+Tab` focus restoration), and added RFC 9110 §13.1.2 quote-aware `If-None-Match` (`304`) and `HEAD` asset handling.
 - **Handler simplification & CI/mutation pipeline (`scripts/mutate.mjs`, `.github/workflows/release-validation.yml`, `src/api.ts`, `src/index.ts`, `scripts/{setup,token,cli-install}.mjs`):** replaced round-robin mutation sharding with deterministic LPT bin-packing across 6 shards (capped at `matched.length` for arbitrary shard counts), added `.scratch/ci-tools` workflow caching, `--prefer-offline`, and macOS `-maxdepth 6` browser cache detection, concurrentized `test/reviewer-release-tools.test.ts`, simplified high-complexity request/CLI setup helpers, and pruned four redundant/obsolete tests.
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -78,10 +70,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 - **Deterministic UI bundle build (`scripts/build-ui.mjs`, `tsconfig.ui.json`):** added `pnpm run build:ui` (and `--check` in `pnpm run check` and `release-validation.yml`) generating content-hashed immutable `/assets/app.<hash>.{js,css}` bundles served strictly to authenticated Authors. Viewer (`/s/*`, `/p/*`), Not-Found, Tokens, Metrics, Viewer Home, and the landing remain 100% zero-script.
 
 - **Oracle test suite (`@tanstack/oracles`, `vitest.oracle.config.ts`, `test/*.oracle.ts`):** added 3 executable oracle suites covering signed site tickets & HTTP boundaries (`test/ticket-http.oracle.ts`), site ZIP validation & path resolution (`test/zip-site.oracle.ts`), and Share settings, audience lifecycle, & board queries (`test/store-settings.oracle.ts`), plus `pnpm run test:oracles`.
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -150,10 +138,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 ## [0.1.26] - 2026-11-28
 
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
-
 ### Fixed
 
 - **Setup runs the project's own `cf`:** `cf` 1.0.0-beta.28 is now a pinned dev dependency, and setup, token and site-deploy call `node_modules/.bin/cf` the way they already call Wrangler. A global `cf` of another version (0.15.0 lacks renamed commands such as `zero-trust organization get`) no longer breaks setup.
@@ -212,10 +196,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
   - Hardened `scripts/setup.mjs` with `.instance` symlink checks, atomic `0600` config writes (`0700` directory), expanded clean-tree `DEPLOYED` guards (`package.json`, `pnpm-lock.yaml`, `tsconfig.json`), strict flag parsing, `org.auth_domain` host validation, bounded DNS pagination, and fail-closed `verifyAccessApp()` (re-reading partial Access API responses).
   - Hardened `scripts/cli-install.mjs` (stdin tar bytes without TOCTOU re-read, `refs/tags/` qualification, non-symlink metafile checks), `scripts/site-deploy.mjs` (strict HTTPS Access host check and Worker destination check), `scripts/token.mjs` (strict flag parsing), `scripts/bench.ts` (stripped tokens from browser env, 10-minute expiry on `--live` fixtures, `--site` origin validation), and `scripts/perf/edge.mjs` (`--url` operands, `--base` and `--gap` validation).
 
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
-
 ### Fixed
 
 - Combined Author home and `/metrics` Share listing with 30-day/all-time view counts into a single atomic CTE query (`Store.recentShares`), preventing concurrent-update zeroed view counts and replacing full `share_views` scans with primary-key lookups while staying within 1 D1 wave.
@@ -231,10 +211,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 ## [0.1.22] - 2026-11-22
 
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
-
 ### Fixed
 
 - `pnpm run setup` now calls `cf zero-trust organization get` and `cf r2 buckets domains managed get <bucket>` to match Cloudflare's `cf` v1 CLI subcommand names.
@@ -242,10 +218,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 0.1.21 was tagged before deployment caught the `cf` CLI subcommand rename on the owner's machine.
 
 ## [0.1.21] - 2026-11-22
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -266,10 +238,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 - Pruned historical pre-0.1.0 rename fixtures and duplicate mocked/source-regex tests after folding unique DB and asset-server assertions into surviving suites while preserving all 250 mutation anchors and every security, privacy, accessibility, license, and performance check.
 
 ## [0.1.20] - 2026-11-21
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -341,10 +309,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 ## [0.1.16] - 2026-10-20
 
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
-
 ### Fixed
 
 - `pnpm run setup` now finds the robots application by the path it answers as well as by its name, and refuses with a
@@ -356,10 +320,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 ## [0.1.15] - 2026-10-20
 
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
-
 ### Fixed
 
 - The four tests that do dozens of round trips or multi-megabyte bodies in `test/limits.test.ts` now carry a 60-second
@@ -370,10 +330,6 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 0.1.14 was tagged but never deployed: its only open question was this gate run.
 
 ## [0.1.14] - 2026-10-20
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -391,10 +347,6 @@ seen, such as the same link with `?v=2`.
 
 ## [0.1.13] - 2026-10-20
 
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
-
 ### Fixed
 
 - The card image moved from `/og.jpg` to `/p/<slug>/card.jpg`. The gateway override for a new top-level path was
@@ -406,10 +358,6 @@ seen, such as the same link with `?v=2`.
 0.1.11 and 0.1.12 were tagged but never deployed.
 
 ## [0.1.12] - 2026-10-19
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -433,10 +381,6 @@ seen, such as the same link with `?v=2`.
   already leaves public, so the gate configuration needs no special case; a Gated Share's image answers not-found, like
   its page. `pnpm run smoke` checks both, and `docs/operator.md` says how to share a link that previews.
 
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
-
 ### Fixed
 
 - A **Gated** Share deliberately gains no card: its page is behind the gate, and no title, description or image may
@@ -446,10 +390,6 @@ seen, such as the same link with `?v=2`.
   page; it is selected now and feeds both the card and the page.
 
 ## [0.1.10] - 2026-10-19
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -465,10 +405,6 @@ seen, such as the same link with `?v=2`.
 0.1.9 was tagged but never deployed.
 
 ## [0.1.9] - 2026-10-19
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -493,10 +429,6 @@ seen, such as the same link with `?v=2`.
 0.1.7 was tagged but never deployed (its checks were the same tree plus these).
 
 ## [0.1.7] - 2026-10-19
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -536,10 +468,6 @@ seen, such as the same link with `?v=2`.
 
 ## [0.1.4] - 2026-10-19
 
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
-
 ### Fixed
 
 - The invalid-budget-override control no longer depends on the host: CI falls back to 150 ms, so the
@@ -552,10 +480,6 @@ seen, such as the same link with `?v=2`.
 
 ## [0.1.3] - 2026-10-19
 
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
-
 ### Fixed
 
 - The installer's new symlink refusal rejected a correct keg: Homebrew links `bin/htmlgate` onto PATH with a
@@ -567,10 +491,6 @@ seen, such as the same link with `?v=2`.
 0.1.1 and 0.1.2 stay tagged as checkpoints; their installer refused a correct install.
 
 ## [0.1.2] - 2026-10-19
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -595,10 +515,6 @@ seen, such as the same link with `?v=2`.
   its status, the country and the referring site's hostname. No cookie, no script, no IP address or
   browser details, so it needs no cookie banner; both privacy notices say what is counted and that
   Cloudflare keeps it 3 months. README shows the `cf` query for views per page. Instances are unchanged.
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 
@@ -634,10 +550,6 @@ Operator's Allowlist after they sign in, unless that one Share is made public.
 - Regression tests and mutation controls for release-readiness protections.
 - Deterministic, checksum-verified CLI source archives for single-commit releases, with
   Homebrew rebuild-receipt and installed-artifact verification.
-
-### Changed
-
-- **Author UI & landing modernization (`src/pages.ts`, `src/ui/`, `site/public/`):** modernized v0.6.0 public landing copy with symmetric EN/PT parity and `<1 KB` CSS/HTML byte growth, added `viewport-fit=cover` + `env(safe-area-inset-*)` + `scroll-padding-top`, gated hover styles to `@media (hover: hover) and (pointer: fine)` with `>= 44px` coarse-pointer targets and `>= 16px` mobile inputs, fixed flex/grid tag-chip overflow and table-column truncation, matched SSR/hydrated table geometry for `CLS=0`, and unified reduced-motion `cubic-bezier(0.23, 1, 0.32, 1)` (`<= 200ms`) motion with origin-aware popovers and tactile `:active` scale feedback.
 
 ### Fixed
 

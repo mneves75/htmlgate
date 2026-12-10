@@ -1,3 +1,4 @@
+import type { TokenRole } from "./capability";
 import type { Language } from "./config";
 import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
@@ -33,7 +34,7 @@ export const OG_IMAGE_HEIGHT = 900;
 
 export const HOME_SHARES = 50;
 
-export type TokenError = "refused" | "too-large" | "bad-name" | "stale-sign-in";
+export type TokenError = "refused" | "too-large" | "bad-name" | "bad-scope" | "stale-sign-in";
 export type EraseError = "refused" | "too-large" | "bad-share" | "no-share" | "stale-sign-in";
 export type HomeNote = { erased: string } | { error: EraseError } | { confirm: { slug: string; title: string } };
 
@@ -95,6 +96,7 @@ const en = {
     refused: "Refused: this change did not come from this Instance's own page.",
     "too-large": "That form is too large. Give the token a name of 1 to 64 characters.",
     "bad-name": "Give the token a name of 1 to 64 characters, without control characters.",
+    "bad-scope": "Invalid token scope or expiry: choose a valid role, 12-character Share slug when pinned, expiry duration, or max Share days.",
     "stale-sign-in": "Refused: every token was revoked after you signed in. Sign in again to create a token.",
   } satisfies Record<TokenError, string>,
   created: (name: SafeHtml) => `New token: ${name}`,
@@ -104,6 +106,19 @@ const en = {
   name: "Name",
   namePlaceholder: "laptop",
   nameHint: "Name it after the Publisher that will use it.",
+  scopeSummary: "Scope, expiry, and delegation (optional)",
+  roleLabel: "Role",
+  roleFull: "Full access",
+  rolePublisher: "Publisher (own Shares only)",
+  roleSlugWriter: "Single Share (pinned)",
+  slugLabel: "Share pin (required when pinned)",
+  slugPlaceholder: "12-char slug",
+  expiresLabel: "Token expires in",
+  expiresPlaceholder: "never (or 7d, 12h, 30m)",
+  maxExpiryLabel: "Max Share days",
+  maxExpiryPlaceholder: "Instance default",
+  allowPublicWriteLabel: "Allow updating Public Shares",
+  attenuatableLabel: "Attenuatable Ed25519 key (for offline narrowing)",
   create: "Create token",
   yours: "Your tokens",
   noTokens: "No tokens yet. Create one for each Publisher.",
@@ -111,6 +126,7 @@ const en = {
   lastUsed: "Last used",
   state: "State",
   active: "Active",
+  expired: "Expired",
   revoked: "Revoked",
   never: "never",
   revoke: "Revoke",
@@ -210,6 +226,7 @@ const ptBR: typeof en = {
     refused: "Recusado: este pedido não veio da página desta Instância.",
     "too-large": "Formulário grande demais. Dê ao token um nome de 1 a 64 caracteres.",
     "bad-name": "Dê ao token um nome de 1 a 64 caracteres, sem caracteres de controle.",
+    "bad-scope": "Escopo ou validade inválidos: escolha um papel válido, slug de 12 caracteres quando fixado, prazo ou limite de dias.",
     "stale-sign-in": "Recusado: todos os tokens foram revogados depois que você entrou. Entre de novo para criar um token.",
   } satisfies Record<TokenError, string>,
   created: (name: SafeHtml) => `Novo token: ${name}`,
@@ -219,6 +236,19 @@ const ptBR: typeof en = {
   name: "Nome",
   namePlaceholder: "notebook",
   nameHint: "Use o nome do publicador que vai usar o token.",
+  scopeSummary: "Escopo, validade e delegação (opcional)",
+  roleLabel: "Papel",
+  roleFull: "Acesso total",
+  rolePublisher: "Publicador (só Shares próprios)",
+  roleSlugWriter: "Share único (fixo)",
+  slugLabel: "Slug fixado (obrigatório quando fixo)",
+  slugPlaceholder: "slug de 12 caracteres",
+  expiresLabel: "Validade do token",
+  expiresPlaceholder: "nunca (ou 7d, 12h, 30m)",
+  maxExpiryLabel: "Dias máximos do Share",
+  maxExpiryPlaceholder: "Padrão da Instância",
+  allowPublicWriteLabel: "Permitir atualizar Shares públicos",
+  attenuatableLabel: "Chave Ed25519 atenuável (para restrição offline)",
   create: "Criar token",
   yours: "Seus tokens",
   noTokens: "Nenhum token ainda. Crie um para cada publicador.",
@@ -226,6 +256,7 @@ const ptBR: typeof en = {
   lastUsed: "Último uso",
   state: "Situação",
   active: "Ativo",
+  expired: "Expirado",
   revoked: "Revogado",
   never: "nunca",
   revoke: "Revogar",
@@ -532,6 +563,14 @@ const TOKENS_CSS = `
   .token .lbl { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--muted); }
 }
 p.empty { color: var(--muted); }
+details.token-scope { margin-top: .75rem; border: 1px solid var(--rule); border-radius: var(--radius); padding: .35rem .85rem; }
+details.token-scope summary { display: flex; align-items: center; min-height: 2.25rem; cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--muted); }
+.scope-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .7rem .9rem; margin-top: .7rem; }
+.scope-field { display: grid; gap: .25rem; }
+.scope-checks { display: grid; gap: .45rem; margin-top: .7rem; }
+.scope-check { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.25rem; font-size: .9rem; cursor: pointer; }
+.scope-check input[type="checkbox"] { width: 1.5rem; height: 1.5rem; min-width: 24px; min-height: 24px; margin: 0; accent-color: var(--signal); flex: 0 0 auto; }
+.t-meta { display: block; font-size: .75rem; color: var(--muted); font-family: var(--mono); margin-top: .15rem; }
 @media (forced-colors: active) { .pass, #new-token { border: 1px solid CanvasText; } }
 `;
 
@@ -1028,46 +1067,72 @@ ${steps}
 </main>`, { css: HOME_AUTHOR_CSS, app: useApp });
 }
 
+export type TokensPageItem = {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+  role?: TokenRole;
+  expires_at?: number | null;
+  share_slug?: string | null;
+  max_expiry_days?: number | null;
+  allow_public_write?: number;
+  attenuatable?: boolean;
+};
+
 export function tokensPage(
   v: Visitor,
-  tokens: { id: string; name: string; created_at: number; last_used_at: number | null; revoked_at: number | null }[],
+  tokens: TokensPageItem[],
   created?: { name: string; token: string },
   error?: TokenError,
   interactive = false,
 ): Promise<PageResult> {
   const t = STRINGS[v.lang];
+  const now = Date.now();
   // Never load scripts on responses that display a newly minted plaintext token or a security error.
   const useApp = interactive && v.isAuthor && tokens.length > 0 && !created && !error;
-  const activeTotal = tokens.filter((k) => k.revoked_at === null).length;
-  const revokedTotal = tokens.length - activeTotal;
+  const normalized = tokens.map((k) => ({
+    id: k.id,
+    name: k.name,
+    role: k.role ?? ("full" as TokenRole),
+    expires_at: k.expires_at ?? null,
+    share_slug: k.share_slug ?? null,
+    max_expiry_days: k.max_expiry_days ?? null,
+    allow_public_write: k.allow_public_write ?? ((k.role ?? "full") === "full" ? 1 : 0),
+    attenuatable: Boolean(k.attenuatable),
+    created_at: k.created_at,
+    last_used_at: k.last_used_at,
+    revoked_at: k.revoked_at,
+  }));
+  const revokedTotal = normalized.filter((k) => k.revoked_at !== null).length;
+  const expiredTotal = normalized.filter((k) => k.revoked_at === null && k.expires_at !== null && k.expires_at <= now).length;
+  const activeTotal = normalized.length - revokedTotal - expiredTotal;
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
         kind: "tokens",
         lang: v.lang,
         initial: {
-          tokens: tokens.slice(0, HOME_SHARES).map((k) => ({
-            id: k.id,
-            name: k.name,
-            created_at: k.created_at,
-            last_used_at: k.last_used_at,
-            revoked_at: k.revoked_at,
-          })),
-          total: tokens.length,
+          tokens: normalized.slice(0, HOME_SHARES),
+          total: normalized.length,
           activeTotal,
           revokedTotal,
-          filteredTotal: tokens.length,
+          expiredTotal,
+          filteredTotal: normalized.length,
           pagination: {
             page: 1,
             pageSize: HOME_SHARES,
-            totalPages: Math.max(1, Math.ceil(tokens.length / HOME_SHARES)),
+            totalPages: Math.max(1, Math.ceil(normalized.length / HOME_SHARES)),
           },
         },
       })}</script>`
     : "";
-  const items = tokens.map((k) => {
+  const items = normalized.map((k) => {
     const name = escapeHtml(k.name);
-    const live = k.revoked_at === null;
-    const action = live
+    const isRevoked = k.revoked_at !== null;
+    const isExpired = !isRevoked && k.expires_at !== null && k.expires_at <= now;
+    const live = !isRevoked && !isExpired;
+    const action = !isRevoked
       ? `<details class="confirm" data-token-name="${name}">
 <summary>${t.revoke}</summary>
 <div class="ask">
@@ -1076,11 +1141,18 @@ export function tokensPage(
 </div>
 </details>`
       : "";
+    const roleLabel = k.role === "publisher" ? t.rolePublisher : k.role === "slug_writer" ? t.roleSlugWriter : t.roleFull;
+    const metaParts = [roleLabel, ...(k.share_slug ? [escapeHtml(k.share_slug)] : []), ...(k.attenuatable ? ["Ed25519"] : [])];
+    const stateHtml = isRevoked
+      ? `${t.revoked} ${timeTag(k.revoked_at!)}`
+      : isExpired
+        ? `${t.expired} ${timeTag(k.expires_at!)}`
+        : `<span class="on">${t.active}</span>`;
     return `<li class="token${live ? "" : " revoked"}">
-<span class="t-name">${name}<span class="id">${k.id}</span></span>
+<span class="t-name">${name}<span class="id">${k.id}</span><span class="t-meta">${metaParts.join(" · ")}</span></span>
 <span class="t-created"><span class="lbl">${t.createdLabel} </span>${timeTag(k.created_at)}</span>
 <span class="t-used"><span class="lbl">${t.lastUsed} </span>${k.last_used_at === null ? t.never : timeTag(k.last_used_at)}</span>
-<span class="t-state">${live ? `<span class="on">${t.active}</span>` : `${t.revoked} ${timeTag(k.revoked_at!)}`}</span>
+<span class="t-state">${stateHtml}</span>
 <span class="t-action">${action}</span>
 </li>`;
   }).join("\n");
@@ -1104,6 +1176,19 @@ ${created ? `<div class="pass reveal" role="status">
 <label for="name">${t.name}</label>
 <div class="row-input"><input id="name" name="name" type="text" required maxlength="64" placeholder="${t.namePlaceholder}" aria-describedby="name-hint"><button type="submit">${t.create}</button></div>
 <span id="name-hint" class="hint">${t.nameHint}</span>
+<details class="token-scope">
+<summary>${t.scopeSummary}</summary>
+<div class="scope-grid">
+<div class="scope-field"><label for="role">${t.roleLabel}</label><select id="role" name="role"><option value="full">${t.roleFull}</option><option value="publisher">${t.rolePublisher}</option><option value="slug_writer">${t.roleSlugWriter}</option></select></div>
+<div class="scope-field"><label for="share_slug">${t.slugLabel}</label><input id="share_slug" name="share_slug" type="text" maxlength="12" pattern="[A-Za-z0-9]{12}" placeholder="${t.slugPlaceholder}"></div>
+<div class="scope-field"><label for="expires_in">${t.expiresLabel}</label><input id="expires_in" name="expires_in" type="text" maxlength="16" placeholder="${t.expiresPlaceholder}"></div>
+<div class="scope-field"><label for="max_expiry_days">${t.maxExpiryLabel}</label><input id="max_expiry_days" name="max_expiry_days" type="number" min="1" max="3650" placeholder="${t.maxExpiryPlaceholder}"></div>
+</div>
+<div class="scope-checks">
+<label class="scope-check"><input type="checkbox" name="allow_public_write" value="1"> <span>${t.allowPublicWriteLabel}</span></label>
+<label class="scope-check"><input type="checkbox" name="attenuatable" value="1"> <span>${t.attenuatableLabel}</span></label>
+</div>
+</details>
 </form>
 </section>
 <section class="list" aria-labelledby="yours">

@@ -4,6 +4,7 @@
 // window is queued in `trash` by that same batch and deleted from R2 afterwards, with retries.
 // A Version is a page (one HTML body) or a site (one zip, its file index in `versions.files`, plan 009).
 // A Share past its `expires_at` is missing to every read and write, and `expire` purges it (plan 008).
+import { isTokenRole, type TokenRole } from "./capability";
 import { randomHex } from "./ids";
 import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope } from "./share-visibility";
@@ -17,6 +18,50 @@ export interface TokenRow {
   id: string;
   author: string;
   name: string;
+  role: TokenRole;
+  expires_at: number | null;
+  share_slug: string | null;
+  max_expiry_days: number | null;
+  allow_public_write: number;
+  public_key: string | null;
+}
+
+export interface EffectiveToken {
+  id: string;
+  author: string;
+  name: string;
+  role: TokenRole;
+  expiresAt: number | null;
+  shareSlug: string | null;
+  maxExpiryDays: number | null;
+  allowPublicWrite: boolean;
+}
+
+export type TokenLookup =
+  | { kind: "digest"; digest: string; claimedRole?: TokenRole | null; claimedSlug?: string | null }
+  | { kind: "id"; id: string; claimedRole?: TokenRole | null; claimedSlug?: string | null };
+
+export interface CreateTokenScope {
+  role?: TokenRole;
+  expiresAt?: number | null;
+  shareSlug?: string | null;
+  maxExpiryDays?: number | null;
+  allowPublicWrite?: boolean;
+  publicKey?: string | null;
+}
+
+export interface TokenListItem {
+  id: string;
+  name: string;
+  role: TokenRole;
+  expires_at: number | null;
+  share_slug: string | null;
+  max_expiry_days: number | null;
+  allow_public_write: number;
+  attenuatable: boolean;
+  created_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
 }
 
 export interface ShareRow extends ShareScope {
@@ -91,6 +136,12 @@ export interface UiSharesQuery {
 export interface UiTokenItem {
   id: string;
   name: string;
+  role: TokenRole;
+  expires_at: number | null;
+  share_slug: string | null;
+  max_expiry_days: number | null;
+  allow_public_write: number;
+  attenuatable: boolean;
   created_at: number;
   last_used_at: number | null;
   revoked_at: number | null;
@@ -102,7 +153,7 @@ export interface UiTokensQuery {
   page: number;
   pageSize: number;
   q: string;
-  status: "all" | "active" | "revoked";
+  status: "all" | "active" | "revoked" | "expired";
   sortBy: UiTokenSortBy;
   sortDir: "asc" | "desc";
 }
@@ -147,9 +198,9 @@ const TRASH_NONCE = "lower(hex(randomblob(8)))";
 const WROTE = "EXISTS (SELECT 1 FROM versions WHERE body_key = ?)";
 const RESERVED = `EXISTS (SELECT 1 FROM trash WHERE body_key = ? AND due_at > ${CLOCK})`;
 // A token is checked before its request's body is read, so every write it authorizes re-checks at commit that the
-// token is still live: revocation also stops a write still in flight.
-const LIVE_TOKEN = "EXISTS (SELECT 1 FROM tokens WHERE id = ? AND revoked_at IS NULL)";
-const AUTH_DIGEST = "EXISTS (SELECT 1 FROM tokens WHERE digest = ? AND author = ? AND revoked_at IS NULL)";
+// token is still live and unexpired: revocation or expiry also stops a write still in flight.
+const TOKEN_ACTIVE = `revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK})`;
+const LIVE_TOKEN = `EXISTS (SELECT 1 FROM tokens WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK}))`;
 // revoke-all records its time on D1's clock before it revokes the tokens; a sign-in issued at or before it mints nothing.
 const NOT_REVOKED_SINCE = "NOT EXISTS (SELECT 1 FROM revocations WHERE at >= ?)";
 const FIELDS = "title = COALESCE(?, title), description = CASE WHEN ? = 1 THEN ? ELSE description END, tags = COALESCE(?, tags)";
@@ -158,6 +209,50 @@ const expiryArgs = (e: Expiry) => [e.set ? 1 : 0, e.at, e.at, e.maxAt ?? null, e
 type ShareFields = { title?: string; description?: string | null; tags?: string; expiresAt?: number | null; maxExpiryAt?: number };
 const live = (a = "") => `${a}deleted_at IS NULL AND (${a}expires_at IS NULL OR ${a}expires_at > ${CLOCK})`;
 const MAX_PAGE = 1_000_000_000;
+function asLookup(digestOrLookup: string | TokenLookup): TokenLookup {
+  return typeof digestOrLookup === "string" ? { kind: "digest", digest: digestOrLookup } : digestOrLookup;
+}
+function normalizeTokenRow(row: Partial<TokenRow> & { id: string; author: string; name: string }): TokenRow {
+  return {
+    id: row.id,
+    author: row.author,
+    name: row.name,
+    role: isTokenRole(row.role) ? row.role : "full",
+    expires_at: row.expires_at ?? null,
+    share_slug: row.share_slug ?? null,
+    max_expiry_days: row.max_expiry_days ?? null,
+    allow_public_write: row.allow_public_write ?? (row.role === "full" || row.role === undefined ? 1 : 0),
+    public_key: row.public_key ?? null,
+  };
+}
+function scopedShareAuth(lookup: TokenLookup, author: string, alias = "d."): { sql: string; args: (string | null)[] } {
+  const col = lookup.kind === "digest" ? "digest" : "id";
+  const val = lookup.kind === "digest" ? lookup.digest : lookup.id;
+  const claimedRole = lookup.claimedRole ?? null;
+  const claimedSlug = lookup.claimedSlug ?? null;
+  const keyFence = lookup.kind === "id" ? " AND tk.public_key IS NOT NULL" : "";
+  return {
+    sql: `EXISTS (SELECT 1 FROM tokens tk WHERE tk.${col} = ? AND tk.author = ? AND tk.revoked_at IS NULL AND (tk.expires_at IS NULL OR tk.expires_at > ${CLOCK})${keyFence} AND (tk.role = 'full' OR (tk.role = 'publisher' AND ${alias}created_by_token_id = tk.id) OR (tk.role = 'slug_writer' AND ${alias}slug = tk.share_slug)) AND (? IS NULL OR ? = 'full' OR (? = 'publisher' AND ${alias}created_by_token_id = tk.id) OR (? = 'slug_writer' AND ${alias}slug = ?)) AND (? IS NULL OR ${alias}slug = ?))`,
+    args: [val, author, claimedRole, claimedRole, claimedRole, claimedRole, claimedSlug, claimedSlug, claimedSlug],
+  };
+}
+function fullOnlyAuth(lookup: TokenLookup, author: string): { sql: string; args: (string | null)[] } {
+  const col = lookup.kind === "digest" ? "digest" : "id";
+  const val = lookup.kind === "digest" ? lookup.digest : lookup.id;
+  const claimedRole = lookup.claimedRole ?? null;
+  const keyFence = lookup.kind === "id" ? " AND tk.public_key IS NOT NULL" : "";
+  return {
+    sql: `EXISTS (SELECT 1 FROM tokens tk WHERE tk.${col} = ? AND tk.author = ? AND tk.revoked_at IS NULL AND (tk.expires_at IS NULL OR tk.expires_at > ${CLOCK})${keyFence} AND tk.role = 'full' AND (? IS NULL OR ? = 'full'))`,
+    args: [val, author, claimedRole, claimedRole],
+  };
+}
+function effectiveScopePredicate(token?: Pick<EffectiveToken, "id" | "role" | "shareSlug">, alias = ""): { sql: string; args: (string | null)[] } {
+  if (!token) return { sql: "1 = 1", args: [] };
+  return {
+    sql: `((? = 'full') OR (? = 'publisher' AND ${alias}created_by_token_id = ?) OR (? = 'slug_writer' AND ${alias}slug = ?)) AND (? IS NULL OR ${alias}slug = ?)`,
+    args: [token.role, token.role, token.id, token.role, token.shareSlug, token.shareSlug, token.shareSlug],
+  };
+}
 function paginationBounds(page: number, pageSize: number, maxPageSize: number): { limit: number; offset: number } {
   const safePage = Number.isFinite(page) ? Math.min(MAX_PAGE, Math.max(1, Math.trunc(page))) : 1;
   const safeSize = Number.isFinite(pageSize) ? Math.min(maxPageSize, Math.max(1, Math.trunc(pageSize))) : maxPageSize;
@@ -232,55 +327,81 @@ export class Store {
     return Math.max(results[1]?.meta.changes ?? 0, results[4]?.meta.changes ?? 0);
   }
 
-  async useToken(digest: string, now: number): Promise<TokenRow | null> {
-    return (await this.useTokenBatch(digest, now, [])).token;
+  async useToken(digestOrLookup: string | TokenLookup, now: number): Promise<TokenRow | null> {
+    return (await this.useTokenBatch(digestOrLookup, now, [])).token;
   }
 
-  private async useTokenBatch(digest: string, now: number, extra: D1PreparedStatement[]): Promise<{ token: TokenRow | null; extra: D1Result[] }> {
-    const find = this.db.prepare("SELECT id, author, name FROM tokens WHERE digest = ? AND revoked_at IS NULL").bind(digest);
+  private async useTokenBatch(digestOrLookup: string | TokenLookup, now: number, extra: D1PreparedStatement[]): Promise<{ token: TokenRow | null; extra: D1Result[] }> {
+    const lookup = asLookup(digestOrLookup);
+    const cols = "id, author, name, role, expires_at, share_slug, max_expiry_days, allow_public_write, public_key";
+    if (lookup.kind === "id") {
+      const find = this.db.prepare(`SELECT ${cols} FROM tokens WHERE id = ? AND public_key IS NOT NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK})`).bind(lookup.id);
+      try {
+        const results = await this.db.batch([find, ...extra]);
+        const raw = results[0]?.results[0] as (Partial<TokenRow> & { id: string; author: string; name: string }) | undefined;
+        return { token: raw ? normalizeTokenRow(raw) : null, extra: results.slice(1) };
+      } catch (e) {
+        if ((await find.first<TokenRow>()) === null) return { token: null, extra: [] };
+        throw e;
+      }
+    }
+    const find = this.db.prepare(`SELECT ${cols} FROM tokens WHERE digest = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK})`).bind(lookup.digest);
+    const touch = this.db.prepare(`UPDATE tokens SET last_used_at = ? WHERE digest = ? AND (last_used_at IS NULL OR last_used_at < ?) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK})`).bind(now, lookup.digest, now - 60_000);
     try {
       const results = await this.db.batch([
         find,
-        this.db
-          .prepare("UPDATE tokens SET last_used_at = ? WHERE digest = ? AND (last_used_at IS NULL OR last_used_at < ?) AND revoked_at IS NULL")
-          .bind(now, digest, now - 60_000),
+        touch,
         ...extra,
       ]);
-      return { token: (results[0]?.results[0] as TokenRow | undefined) ?? null, extra: results.slice(2) };
+      const raw = results[0]?.results[0] as (Partial<TokenRow> & { id: string; author: string; name: string }) | undefined;
+      return { token: raw ? normalizeTokenRow(raw) : null, extra: results.slice(2) };
     } catch (e) {
       if ((await find.first<TokenRow>()) === null) return { token: null, extra: [] };
       throw e;
     }
   }
 
-  async useTokenWithShare(digest: string, author: string, slug: string, now: number): Promise<{ token: TokenRow | null; share: ShareRow | null }> {
-    const { token, extra } = await this.useTokenBatch(digest, now, [
+  async touchToken(id: string, now: number): Promise<void> {
+    await this.db
+      .prepare(`UPDATE tokens SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK})`)
+      .bind(now, id, now - 60_000)
+      .run();
+  }
+
+  async useTokenWithShare(digestOrLookup: string | TokenLookup, author: string, slug: string, now: number): Promise<{ token: TokenRow | null; share: ShareRow | null }> {
+    const lookup = asLookup(digestOrLookup);
+    const auth = scopedShareAuth(lookup, author, "d.");
+    const { token, extra } = await this.useTokenBatch(lookup, now, [
       this.db.prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
-        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${AUTH_DIGEST}`)
-        .bind(slug, author, digest, author),
+        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${auth.sql}`)
+        .bind(slug, author, ...auth.args),
     ]);
     return { token, share: (extra[0]?.results[0] as ShareRow | undefined) ?? null };
   }
 
-  async useTokenWithSettings(digest: string, author: string, slug: string, now: number) {
-    const { token, extra } = await this.useTokenBatch(digest, now, [
+  async useTokenWithSettings(digestOrLookup: string | TokenLookup, author: string, slug: string, now: number) {
+    const lookup = asLookup(digestOrLookup);
+    const auth = scopedShareAuth(lookup, author, "d.");
+    const { token, extra } = await this.useTokenBatch(lookup, now, [
       this.db.prepare(`SELECT ${SETTINGS_COLUMNS} FROM shares d
-        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${AUTH_DIGEST}`)
-        .bind(slug, author, digest, author),
+        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${auth.sql}`)
+        .bind(slug, author, ...auth.args),
     ]);
     const row = extra[0]?.results[0] as SettingsRow | undefined;
     return { token, settings: row ? settingsFromRow(row) : null };
   }
 
-  async useTokenWithShares(digest: string, author: string, q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number }, now: number) {
+  async useTokenWithShares(digestOrLookup: string | TokenLookup, author: string, q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number }, now: number) {
+    const lookup = asLookup(digestOrLookup);
+    const auth = scopedShareAuth(lookup, author, "d.");
     const { w, args } = this.listWhere(author, q);
     const { limit, offset } = paginationBounds(q.page, q.pageSize, 200);
-    const { token, extra } = await this.useTokenBatch(digest, now, [
-      this.db.prepare(`SELECT COUNT(*) AS n FROM shares d WHERE ${w} AND ${AUTH_DIGEST}`).bind(...args, digest, author),
+    const { token, extra } = await this.useTokenBatch(lookup, now, [
+      this.db.prepare(`SELECT COUNT(*) AS n FROM shares d WHERE ${w} AND ${auth.sql}`).bind(...args, ...auth.args),
       this.db
         .prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
-          WHERE ${w} AND ${AUTH_DIGEST} ORDER BY d.${q.sort} DESC, d.slug LIMIT ? OFFSET ?`)
-        .bind(...args, digest, author, limit, offset),
+          WHERE ${w} AND ${auth.sql} ORDER BY d.${q.sort} DESC, d.slug LIMIT ? OFFSET ?`)
+        .bind(...args, ...auth.args, limit, offset),
     ]);
     return {
       token,
@@ -289,28 +410,33 @@ export class Store {
     };
   }
 
-  async useTokenWithTokens(digest: string, author: string, now: number) {
-    const { token, extra } = await this.useTokenBatch(digest, now, [
+  async useTokenWithTokens(digestOrLookup: string | TokenLookup, author: string, now: number) {
+    const lookup = asLookup(digestOrLookup);
+    const auth = fullOnlyAuth(lookup, author);
+    const { token, extra } = await this.useTokenBatch(lookup, now, [
       this.db
-        .prepare(`SELECT id, name, created_at, last_used_at, revoked_at FROM tokens WHERE author = ? AND ${AUTH_DIGEST} ORDER BY created_at DESC, id`)
-        .bind(author, digest, author),
+        .prepare(`SELECT id, name, role, expires_at, share_slug, max_expiry_days, allow_public_write, (public_key IS NOT NULL) AS attenuatable, created_at, last_used_at, revoked_at FROM tokens WHERE author = ? AND ${auth.sql} ORDER BY created_at DESC, id`)
+        .bind(author, ...auth.args),
     ]);
     return {
       token,
-      tokens: (extra[0]?.results ?? []) as { id: string; name: string; created_at: number; last_used_at: number | null; revoked_at: number | null }[],
+      tokens: ((extra[0]?.results ?? []) as (Omit<TokenListItem, "attenuatable"> & { attenuatable: number | boolean })[])
+        .map((r) => ({ ...r, attenuatable: Boolean(r.attenuatable) })),
     };
   }
 
-  async useTokenWithVersions(digest: string, author: string, slug: string, now: number) {
-    const { token, extra } = await this.useTokenBatch(digest, now, [
+  async useTokenWithVersions(digestOrLookup: string | TokenLookup, author: string, slug: string, now: number) {
+    const lookup = asLookup(digestOrLookup);
+    const auth = scopedShareAuth(lookup, author, "d.");
+    const { token, extra } = await this.useTokenBatch(lookup, now, [
       this.db.prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
-        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${AUTH_DIGEST}`)
-        .bind(slug, author, digest, author),
+        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${auth.sql}`)
+        .bind(slug, author, ...auth.args),
       this.db
         .prepare(`SELECT v.n, v.kind, v.size, v.created_at, v.token_id, t.name AS token_name
           FROM versions v JOIN shares d ON d.slug = v.slug LEFT JOIN tokens t ON t.id = v.token_id
-          WHERE v.slug = ? AND d.author = ? AND ${live("d.")} AND ${AUTH_DIGEST} ORDER BY v.n DESC`)
-        .bind(slug, author, digest, author),
+          WHERE v.slug = ? AND d.author = ? AND ${live("d.")} AND ${auth.sql} ORDER BY v.n DESC`)
+        .bind(slug, author, ...auth.args),
     ]);
     return {
       token,
@@ -319,17 +445,19 @@ export class Store {
     };
   }
 
-  async useTokenWithVersionMeta(digest: string, author: string, slug: string, n: number, now: number, includeFiles = true): Promise<{
+  async useTokenWithVersionMeta(digestOrLookup: string | TokenLookup, author: string, slug: string, n: number, now: number, includeFiles = true): Promise<{
     token: TokenRow | null;
     shareFound: boolean;
     version: VersionMetaRow | null;
   }> {
-    const { token, extra } = await this.useTokenBatch(digest, now, [
+    const lookup = asLookup(digestOrLookup);
+    const auth = scopedShareAuth(lookup, author, "d.");
+    const { token, extra } = await this.useTokenBatch(lookup, now, [
       this.db
         .prepare(`SELECT d.slug AS share_slug, v.n, v.kind, v.body_key, ${includeFiles ? "v.files" : "NULL AS files"}, v.size, v.created_at, v.token_id
           FROM shares d LEFT JOIN versions v ON v.slug = d.slug AND v.n = ?
-          WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${AUTH_DIGEST}`)
-        .bind(n, slug, author, digest, author),
+          WHERE d.slug = ? AND d.author = ? AND ${live("d.")} AND ${auth.sql}`)
+        .bind(n, slug, author, ...auth.args),
     ]);
     const row = extra[0]?.results[0] as ({ share_slug: string; n: number | null } & Omit<VersionMetaRow, "n">) | undefined;
     if (!row) return { token, shareFound: false, version: null };
@@ -346,8 +474,11 @@ export class Store {
     return (await this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt).first()) !== null;
   }
 
-  async tokenLive(id: string): Promise<boolean> {
-    return (await this.db.prepare("SELECT 1 AS n FROM tokens WHERE id = ? AND revoked_at IS NULL").bind(id).first()) !== null;
+  async tokenLive(id: string, effectiveExpiresAt: number | null = null): Promise<boolean> {
+    return (await this.db
+      .prepare(`SELECT 1 AS n FROM tokens WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK}) AND (? IS NULL OR ? > ${CLOCK})`)
+      .bind(id, effectiveExpiresAt, effectiveExpiresAt)
+      .first()) !== null;
   }
 
   /**
@@ -362,32 +493,40 @@ export class Store {
     digest: string,
     now: number,
     signedInAt: number,
-    out?: { tokens?: { id: string; name: string; created_at: number; last_used_at: number | null; revoked_at: number | null }[] },
+    out?: { tokens?: TokenListItem[] },
+    scope: CreateTokenScope = {},
   ): Promise<boolean> {
     if (!Number.isFinite(signedInAt)) return false;
     if (signedInAt <= 0) return false;
+    const role: TokenRole = scope.role ?? "full";
+    const expiresAt = scope.expiresAt ?? null;
+    const shareSlug = role === "slug_writer" ? (scope.shareSlug ?? null) : null;
+    const maxExpiryDays = scope.maxExpiryDays ?? null;
+    const allowPublicWrite = scope.allowPublicWrite ?? (role === "full") ? 1 : 0;
+    const publicKey = scope.publicKey ?? null;
     const insert = this.db
-      .prepare(`INSERT INTO tokens (id, author, name, digest, created_at) SELECT ?, ?, ?, ?, ? WHERE ${NOT_REVOKED_SINCE}`)
-      .bind(id, author, name, digest, now, signedInAt);
+      .prepare(`INSERT INTO tokens (id, author, name, digest, created_at, role, expires_at, share_slug, max_expiry_days, allow_public_write, public_key) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${NOT_REVOKED_SINCE}`)
+      .bind(id, author, name, digest, now, role, expiresAt, shareSlug, maxExpiryDays, allowPublicWrite, publicKey, signedInAt);
     if (!out) return (await insert.run()).meta.changes === 1;
     const results = await this.db.batch([
       insert,
-      this.db.prepare("SELECT id, name, created_at, last_used_at, revoked_at FROM tokens WHERE author = ? ORDER BY created_at DESC, id").bind(author),
+      this.db.prepare("SELECT id, name, role, expires_at, share_slug, max_expiry_days, allow_public_write, (public_key IS NOT NULL) AS attenuatable, created_at, last_used_at, revoked_at FROM tokens WHERE author = ? ORDER BY created_at DESC, id").bind(author),
     ]);
-    out.tokens = (results[1]?.results ?? []) as NonNullable<typeof out.tokens>;
+    out.tokens = ((results[1]?.results ?? []) as (Omit<TokenListItem, "attenuatable"> & { attenuatable: number | boolean })[])
+      .map((r) => ({ ...r, attenuatable: Boolean(r.attenuatable) }));
     return results[0]?.meta.changes === 1;
   }
 
-  async listTokens(author: string) {
+  async listTokens(author: string): Promise<TokenListItem[]> {
     const r = await this.db
-      .prepare("SELECT id, name, created_at, last_used_at, revoked_at FROM tokens WHERE author = ? ORDER BY created_at DESC, id")
+      .prepare("SELECT id, name, role, expires_at, share_slug, max_expiry_days, allow_public_write, (public_key IS NOT NULL) AS attenuatable, created_at, last_used_at, revoked_at FROM tokens WHERE author = ? ORDER BY created_at DESC, id")
       .bind(author)
-      .all<{ id: string; name: string; created_at: number; last_used_at: number | null; revoked_at: number | null }>();
-    return r.results;
+      .all<Omit<TokenListItem, "attenuatable"> & { attenuatable: number | boolean }>();
+    return r.results.map((row) => ({ ...row, attenuatable: Boolean(row.attenuatable) }));
   }
 
   /** `by` is the token that asked, when a token asked rather than the Author's signed-in page. */
-  async revokeToken(author: string, id: string, now: number, by: string | null = null, signedInAt?: number): Promise<boolean> {
+  async revokeToken(author: string, id: string, now: number, by: string | null = null, signedInAt?: number, effExpiresAt: number | null = null): Promise<boolean> {
     if (by === null && signedInAt !== undefined) {
       if (!Number.isFinite(signedInAt) || !(signedInAt > 0)) return false;
       const r = await this.db
@@ -397,8 +536,8 @@ export class Store {
       return r.meta.changes > 0;
     }
     const r = await this.db
-      .prepare(`UPDATE tokens SET revoked_at = ? WHERE id = ? AND author = ? AND revoked_at IS NULL AND (? IS NULL OR ${LIVE_TOKEN})`)
-      .bind(now, id, author, by, by)
+      .prepare(`UPDATE tokens SET revoked_at = ? WHERE id = ? AND author = ? AND revoked_at IS NULL AND (? IS NULL OR ? > ${CLOCK}) AND (? IS NULL OR ${LIVE_TOKEN})`)
+      .bind(now, id, author, effExpiresAt, effExpiresAt, by, by)
       .run();
     return r.meta.changes > 0;
   }
@@ -424,28 +563,31 @@ export class Store {
       .run();
   }
 
-  async share(author: string, slug: string): Promise<ShareRow | null> {
+  async share(author: string, slug: string, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug">): Promise<ShareRow | null> {
+    const scope = effectiveScopePredicate(token, "d.");
     return this.db
       .prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
-        WHERE d.slug = ? AND d.author = ? AND ${live("d.")}`)
-      .bind(slug, author)
+        WHERE d.slug = ? AND d.author = ? AND ${scope.sql} AND ${live("d.")}`)
+      .bind(slug, author, ...scope.args)
       .first<ShareRow>();
   }
 
   async createShare(input: Body & {
     slug: string; author: string; title: string; description: string | null; tags: string;
     size: number; tokenId: string; now: number; limit: number; expiry: Expiry; readScope?: "private" | null;
+    tokenExpiresAt?: number | null; role?: TokenRole;
   }): Promise<Written> {
-    const { slug, author, title, description, tags, size, tokenId, now, limit, expiry, readScope = null } = input;
+    const { slug, author, title, description, tags, size, tokenId, now, limit, expiry, readScope = null, tokenExpiresAt = null, role = "full" } = input;
+    if (role === "slug_writer") return "gone";
     const cost = costOf(size, input.files);
     const key = await this.putBody(slug, input, cost, limit);
     if (key === null) return "full";
     const written = await this.commit(key, cost, [
-      this.db.prepare(`INSERT INTO versions (slug, n, body_key, size, created_at, token_id, kind, files) SELECT ?, 1, ?, ?, ?, ?, ?, ? WHERE ${RESERVED} AND ${LIVE_TOKEN}`)
-        .bind(slug, key, size, now, tokenId, input.kind, input.files, key, tokenId),
-      this.db.prepare(`INSERT INTO shares (slug, author, title, description, tags, public, read_scope, latest_version,
-          created_at, updated_at, changed_by, changed_at, expires_at, expiry_set) SELECT ?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?, ?, ?, ? WHERE ${WROTE}`)
-        .bind(slug, author, title, description, tags, readScope, now, now, tokenId, now, expiry.at, expiry.set ? 1 : 0, key),
+      this.db.prepare(`INSERT INTO versions (slug, n, body_key, size, created_at, token_id, kind, files) SELECT ?, 1, ?, ?, ?, ?, ?, ? WHERE (? IS NULL OR ? > ${CLOCK}) AND ${RESERVED} AND ${LIVE_TOKEN}`)
+        .bind(slug, key, size, now, tokenId, input.kind, input.files, tokenExpiresAt, tokenExpiresAt, key, tokenId),
+      this.db.prepare(`INSERT INTO shares (created_by_token_id, slug, author, title, description, tags, public, read_scope, latest_version,
+          created_at, updated_at, changed_by, changed_at, expires_at, expiry_set) SELECT ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?, ?, ?, ? WHERE ${WROTE}`)
+        .bind(tokenId, slug, author, title, description, tags, readScope, now, now, tokenId, now, expiry.at, expiry.set ? 1 : 0, key),
     ]);
     return written ? "written" : "gone";
   }
@@ -453,8 +595,13 @@ export class Store {
   async addVersion(input: Body & {
     author: string; slug: string; title?: string; description?: string | null; tags?: string;
     size: number; tokenId: string; now: number; limit: number; expiry: Expiry; out?: { share?: ShareRow };
+    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt">;
   }): Promise<Written> {
-    const { author, slug, title, description, tags, size, tokenId, now, limit, expiry, out } = input;
+    const { author, slug, title, description, tags, size, tokenId, now, limit, expiry, out, token } = input;
+    const eff: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt"> = token ?? {
+      id: tokenId, role: "full", shareSlug: null, allowPublicWrite: true, expiresAt: null,
+    };
+    const scope = effectiveScopePredicate(eff);
     const pruned = `slug = ? AND n <= (SELECT latest_version FROM shares WHERE slug = ?) - ${KEEP_VERSIONS}`;
     const cost = costOf(size, input.files);
     const key = await this.putBody(slug, input, cost, limit);
@@ -462,8 +609,8 @@ export class Store {
     const batchOut: { results?: D1Result[] } = {};
     const stmts: D1PreparedStatement[] = [
       this.db.prepare(`INSERT INTO versions (slug, n, body_key, size, created_at, token_id, kind, files)
-          SELECT slug, latest_version + 1, ?, ?, ?, ?, ?, ? FROM shares WHERE slug = ? AND author = ? AND ${live()} AND ${RESERVED} AND ${LIVE_TOKEN}`)
-        .bind(key, size, now, tokenId, input.kind, input.files, slug, author, key, tokenId),
+          SELECT slug, latest_version + 1, ?, ?, ?, ?, ?, ? FROM shares WHERE slug = ? AND author = ? AND ${scope.sql} AND (public = 0 OR ?) AND (? IS NULL OR ? > ${CLOCK}) AND ${live()} AND ${RESERVED} AND ${LIVE_TOKEN}`)
+        .bind(key, size, now, tokenId, input.kind, input.files, slug, author, ...scope.args, eff.allowPublicWrite ? 1 : 0, eff.expiresAt, eff.expiresAt, key, tokenId),
       this.db.prepare(`UPDATE shares SET latest_version = latest_version + 1, ${FIELDS}, ${EXPIRY},
           updated_at = ?, changed_by = ?, changed_at = MAX(?, changed_at + 1) WHERE slug = ? AND author = ? AND ${WROTE}`)
         .bind(title ?? null, description !== undefined ? 1 : 0, description ?? null, tags ?? null, ...expiryArgs(expiry), now, tokenId, now, slug, author, key),
@@ -482,15 +629,17 @@ export class Store {
     return written ? "written" : "gone";
   }
 
-  async updateFields(author: string, slug: string, fields: ShareFields, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }): Promise<boolean> {
+  async updateFields(author: string, slug: string, fields: ShareFields, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "expiresAt">): Promise<boolean> {
     const { title, description, tags, expiresAt, maxExpiryAt } = fields;
     const set = expiresAt !== undefined ? 1 : 0;
     const cap = maxExpiryAt ?? null;
+    const eff = token ?? { id: tokenId, role: "full" as const, shareSlug: null, expiresAt: null };
+    const scope = effectiveScopePredicate(eff);
     const r = await this.db
       .prepare(`UPDATE shares SET ${FIELDS}, expires_at = CASE WHEN ? = 1 THEN ? WHEN ? IS NOT NULL AND (expires_at IS NULL OR expires_at > ?) THEN ? ELSE expires_at END, expiry_set = MAX(expiry_set, ?),
-        updated_at = ?, changed_by = ?, changed_at = MAX(?, changed_at + 1) WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
+        updated_at = ?, changed_by = ?, changed_at = MAX(?, changed_at + 1) WHERE slug = ? AND author = ? AND ${scope.sql} AND (? IS NULL OR ? > ${CLOCK}) AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
       .bind(title ?? null, description !== undefined ? 1 : 0, description ?? null, tags ?? null,
-        set, expiresAt ?? null, cap, cap, cap, set, now, tokenId, now, slug, author, tokenId)
+        set, expiresAt ?? null, cap, cap, cap, set, now, tokenId, now, slug, author, ...scope.args, eff.expiresAt, eff.expiresAt, tokenId)
       .run<Omit<ShareRow, "changed_by_name">>();
     const row = r.results[0];
     if (!row) return false;
@@ -498,12 +647,12 @@ export class Store {
     return true;
   }
 
-  async setPublic(author: string, slug: string, value: boolean, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }): Promise<boolean> {
+  async setPublic(author: string, slug: string, value: boolean, tokenId: string, now: number, out?: { share?: ShareRow; tokenName?: string }, effExpiresAt: number | null = null): Promise<boolean> {
     const r = await this.db
       .prepare(`UPDATE shares SET public = ?1, read_scope = CASE WHEN ?1 THEN NULL ELSE read_scope END,
         recipient_emails = CASE WHEN ?1 THEN '[]' ELSE recipient_emails END, changed_by = ?, changed_at = MAX(?, changed_at + 1)
-        WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
-      .bind(value ? 1 : 0, tokenId, now, slug, author, tokenId)
+        WHERE slug = ? AND author = ? AND (? IS NULL OR ? > ${CLOCK}) AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)
+      .bind(value ? 1 : 0, tokenId, now, slug, author, effExpiresAt, effExpiresAt, tokenId)
       .run<Omit<ShareRow, "changed_by_name">>();
     const row = r.results[0];
     if (!row) return false;
@@ -546,12 +695,16 @@ export class Store {
     authority: SettingsAuthority,
     now: number,
     expectedRevision?: number,
+    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "expiresAt">,
   ) {
     const fence = authority.kind === "token" ? LIVE_TOKEN : NOT_REVOKED_SINCE;
     // Token IDs are hex. The Author's marker cannot match one in the display-name join.
     const changedBy = authority.kind === "token" ? authority.id : "author";
     const scope = settings.visibility === "private" || settings.visibility === "restricted" ? settings.visibility : null;
     const revClause = expectedRevision !== undefined ? " AND changed_at = ?" : "";
+    const tokScope = authority.kind === "token" ? effectiveScopePredicate(token) : { sql: "1 = 1", args: [] };
+    const tokExp = authority.kind === "token" ? (token?.expiresAt ?? null) : null;
+    const expClause = authority.kind === "token" ? ` AND (? IS NULL OR ? > ${CLOCK})` : "";
     const args: (string | number | null)[] = [
       settings.visibility === undefined ? null : Number(settings.visibility === "public"),
       Number(settings.visibility !== undefined),
@@ -564,6 +717,8 @@ export class Store {
       now,
       slug,
       author,
+      ...tokScope.args,
+      ...(authority.kind === "token" ? [tokExp, tokExp] : []),
       authority.kind === "token" ? authority.id : authority.issuedAt,
       ...(expectedRevision !== undefined ? [expectedRevision] : []),
     ];
@@ -572,12 +727,12 @@ export class Store {
         recipient_emails = CASE WHEN COALESCE(?1, public) THEN '[]' ELSE COALESCE(?, recipient_emails) END,
         tags = COALESCE(?, shares.tags),
         changed_by = ?, changed_at = MAX(?, changed_at + 1), updated_at = CASE WHEN ? THEN ? ELSE updated_at END
-      WHERE slug = ? AND author = ? AND ${live()} AND ${fence}${revClause} RETURNING ${SETTINGS_COLUMNS}, changed_at`)
+      WHERE slug = ? AND author = ? AND ${tokScope.sql}${expClause} AND ${live()} AND ${fence}${revClause} RETURNING ${SETTINGS_COLUMNS}, changed_at`)
       .bind(...args);
   }
 
-  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, authority: { kind: "token"; id: string }, now: number): Promise<ShareSettings | null> {
-    const result = await this.updateSettingsStatement(author, slug, settings, authority, now).first<SettingsRevRow>();
+  async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, authority: { kind: "token"; id: string; token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "expiresAt"> }, now: number): Promise<ShareSettings | null> {
+    const result = await this.updateSettingsStatement(author, slug, settings, authority, now, undefined, authority.token).first<SettingsRevRow>();
     return result ? settingsFromRow(result) : null;
   }
 
@@ -633,11 +788,11 @@ export class Store {
     return { status: "missing" };
   }
 
-  async deleteShare(author: string, slug: string, tokenId: string, now: number): Promise<boolean> {
+  async deleteShare(author: string, slug: string, tokenId: string, now: number, effExpiresAt: number | null = null): Promise<boolean> {
     const r = await this.db
       .prepare(`UPDATE shares SET deleted_at = ?, changed_by = ?, changed_at = ?
-        WHERE slug = ? AND author = ? AND ${live()} AND ${LIVE_TOKEN}`)
-      .bind(now, tokenId, now, slug, author, tokenId)
+        WHERE slug = ? AND author = ? AND (? IS NULL OR ? > ${CLOCK}) AND ${live()} AND ${LIVE_TOKEN}`)
+      .bind(now, tokenId, now, slug, author, effExpiresAt, effExpiresAt, tokenId)
       .run();
     return r.meta.changes > 0;
   }
@@ -772,15 +927,20 @@ export class Store {
     return { w: where.join(" AND "), args };
   }
 
-  async listShares(author: string, q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number }) {
+  async listShares(
+    author: string,
+    q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number },
+    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug">,
+  ) {
     const { w, args } = this.listWhere(author, q);
+    const scope = effectiveScopePredicate(token, "d.");
     const { limit, offset } = paginationBounds(q.page, q.pageSize, 200);
     const [count, rows] = await this.db.batch<{ n: number } & ShareRow>([
-      this.db.prepare(`SELECT COUNT(*) AS n FROM shares d WHERE ${w}`).bind(...args),
+      this.db.prepare(`SELECT COUNT(*) AS n FROM shares d WHERE ${w} AND ${scope.sql}`).bind(...args, ...scope.args),
       this.db
         .prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
-          WHERE ${w} ORDER BY d.${q.sort} DESC, d.slug LIMIT ? OFFSET ?`)
-        .bind(...args, limit, offset),
+          WHERE ${w} AND ${scope.sql} ORDER BY d.${q.sort} DESC, d.slug LIMIT ? OFFSET ?`)
+        .bind(...args, ...scope.args, limit, offset),
     ]);
     return { total: count?.results[0]?.n ?? 0, rows: (rows?.results ?? []) as ShareRow[] };
   }
@@ -945,35 +1105,38 @@ export class Store {
     total: number;
     activeTotal: number;
     revokedTotal: number;
+    expiredTotal: number;
     filteredTotal: number;
     tokens: UiTokenItem[];
   }> {
     const clauses = ["author = ?"];
     const args: (string | number)[] = [author];
-    if (q.status === "active") clauses.push("revoked_at IS NULL");
+    if (q.status === "active") clauses.push(`revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK})`);
     else if (q.status === "revoked") clauses.push("revoked_at IS NOT NULL");
+    else if (q.status === "expired") clauses.push(`revoked_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ${CLOCK}`);
     const trimmed = q.q.trim();
     if (trimmed !== "") {
       const escaped = `%${trimmed.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      clauses.push("(LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(id) LIKE ? ESCAPE '\\')");
-      args.push(escaped, escaped);
+      clauses.push("(LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(id) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(share_slug, '')) LIKE ? ESCAPE '\\')");
+      args.push(escaped, escaped, escaped);
     }
     const { limit, offset } = paginationBounds(q.page, q.pageSize, 100);
     const w = clauses.join(" AND ");
     const dir = q.sortDir === "asc" ? "ASC" : "DESC";
     const orderBy = q.sortBy === "name" ? `LOWER(name) ${dir}, id ASC`
       : q.sortBy === "last_used_at" ? `COALESCE(last_used_at, 0) ${dir}, created_at DESC, id ASC`
-      : q.sortBy === "status" ? `CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END ${dir}, created_at DESC, id ASC`
+      : q.sortBy === "status" ? `CASE WHEN revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK}) THEN 2 WHEN revoked_at IS NULL THEN 1 ELSE 0 END ${dir}, created_at DESC, id ASC`
       : `created_at ${dir}, id ASC`;
 
     const results = await this.db.batch([
       this.db.prepare(`SELECT
           (SELECT COUNT(*) FROM tokens WHERE author = ?) AS total,
-          (SELECT COUNT(*) FROM tokens WHERE author = ? AND revoked_at IS NULL) AS active_total,
+          (SELECT COUNT(*) FROM tokens WHERE author = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK})) AS active_total,
           (SELECT COUNT(*) FROM tokens WHERE author = ? AND revoked_at IS NOT NULL) AS revoked_total,
+          (SELECT COUNT(*) FROM tokens WHERE author = ? AND revoked_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ${CLOCK}) AS expired_total,
           (SELECT COUNT(*) FROM tokens WHERE ${w}) AS filtered_total`)
-        .bind(author, author, author, ...args),
-      this.db.prepare(`SELECT id, name, created_at, last_used_at, revoked_at
+        .bind(author, author, author, author, ...args),
+      this.db.prepare(`SELECT id, name, role, expires_at, share_slug, max_expiry_days, allow_public_write, (public_key IS NOT NULL) AS attenuatable, created_at, last_used_at, revoked_at
         FROM tokens
         WHERE ${w}
         ORDER BY ${orderBy}
@@ -981,18 +1144,25 @@ export class Store {
         .bind(...args, limit, offset),
     ]);
 
-    const counts = (results[0]?.results?.[0] ?? { total: 0, active_total: 0, revoked_total: 0, filtered_total: 0 }) as {
-      total: number; active_total: number; revoked_total: number; filtered_total: number;
+    const counts = (results[0]?.results?.[0] ?? { total: 0, active_total: 0, revoked_total: 0, expired_total: 0, filtered_total: 0 }) as {
+      total: number; active_total: number; revoked_total: number; expired_total: number; filtered_total: number;
     };
-    const rows = (results[1]?.results ?? []) as UiTokenItem[];
+    const rows = (results[1]?.results ?? []) as (Omit<UiTokenItem, "attenuatable"> & { attenuatable: number | boolean })[];
     return {
       total: Number(counts.total ?? 0),
       activeTotal: Number(counts.active_total ?? 0),
       revokedTotal: Number(counts.revoked_total ?? 0),
+      expiredTotal: Number(counts.expired_total ?? 0),
       filteredTotal: Number(counts.filtered_total ?? 0),
       tokens: rows.map((r) => ({
         id: r.id,
         name: r.name,
+        role: isTokenRole(r.role) ? r.role : "full",
+        expires_at: r.expires_at ?? null,
+        share_slug: r.share_slug ?? null,
+        max_expiry_days: r.max_expiry_days ?? null,
+        allow_public_write: Number(r.allow_public_write ?? 0),
+        attenuatable: Boolean(r.attenuatable),
         created_at: r.created_at,
         last_used_at: r.last_used_at,
         revoked_at: r.revoked_at,
@@ -1000,21 +1170,23 @@ export class Store {
     };
   }
 
-  async versions(author: string, slug: string) {
+  async versions(author: string, slug: string, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug">) {
+    const scope = effectiveScopePredicate(token, "d.");
     const r = await this.db
       .prepare(`SELECT v.n, v.kind, v.size, v.created_at, v.token_id, t.name AS token_name FROM versions v
-        JOIN shares d ON d.slug = v.slug AND d.author = ? AND ${live("d.")}
+        JOIN shares d ON d.slug = v.slug AND d.author = ? AND ${scope.sql} AND ${live("d.")}
         LEFT JOIN tokens t ON t.id = v.token_id WHERE v.slug = ? ORDER BY v.n DESC`)
-      .bind(author, slug)
+      .bind(author, ...scope.args, slug)
       .all<{ n: number; kind: Kind; size: number; created_at: number; token_id: string; token_name: string | null }>();
     return r.results;
   }
 
-  async versionMeta(author: string, slug: string, n: number): Promise<VersionMetaRow | null> {
+  async versionMeta(author: string, slug: string, n: number, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug">): Promise<VersionMetaRow | null> {
+    const scope = effectiveScopePredicate(token, "d.");
     return this.db
       .prepare(`SELECT v.n, v.kind, v.body_key, v.files, v.size, v.created_at, v.token_id FROM versions v
-        JOIN shares d ON d.slug = v.slug AND d.author = ? AND ${live("d.")} WHERE v.slug = ? AND v.n = ?`)
-      .bind(author, slug, n)
+        JOIN shares d ON d.slug = v.slug AND d.author = ? AND ${scope.sql} AND ${live("d.")} WHERE v.slug = ? AND v.n = ?`)
+      .bind(author, ...scope.args, slug, n)
       .first<VersionMetaRow>();
   }
 

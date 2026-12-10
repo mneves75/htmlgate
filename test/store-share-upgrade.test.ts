@@ -47,15 +47,26 @@ test("migration 0005 preserves every Share, Version, legacy body, trash row, and
       ...columnsBefore,
       { cid: columnsBefore.length, name: "read_scope", type: "TEXT", notnull: 0, dflt_value: null, pk: 0 },
       { cid: columnsBefore.length + 1, name: "recipient_emails", type: "TEXT", notnull: 1, dflt_value: "'[]'", pk: 0 },
+      { cid: columnsBefore.length + 2, name: "created_by_token_id", type: "TEXT", notnull: 0, dflt_value: null, pk: 0 },
     ]);
     expect(env.sqlite.prepare("SELECT * FROM shares ORDER BY slug").all()).toEqual(
-      shares.map((share) => ({ ...share, read_scope: null, recipient_emails: "[]" })),
+      shares.map((share) => ({ ...share, read_scope: null, recipient_emails: "[]", created_by_token_id: null })),
     );
     expect(env.sqlite.prepare("SELECT * FROM versions ORDER BY slug, n").all()).toEqual(versions);
     expect(env.sqlite.prepare("SELECT * FROM versions_d1_legacy ORDER BY slug, n").all()).toEqual(legacy);
     expect(env.sqlite.prepare("SELECT body_key, size, due_at FROM trash ORDER BY body_key").all()).toEqual(trash);
     expect(env.sqlite.prepare("SELECT nonce FROM trash ORDER BY body_key").all()).toEqual([{ nonce: "" }]);
-    expect(env.sqlite.prepare("SELECT * FROM tokens ORDER BY id").all()).toEqual(tokens);
+    expect(env.sqlite.prepare("SELECT * FROM tokens ORDER BY id").all()).toEqual(
+      tokens.map((tok) => ({
+        ...tok,
+        role: "full",
+        expires_at: null,
+        share_slug: null,
+        max_expiry_days: null,
+        allow_public_write: 1,
+        public_key: null,
+      })),
+    );
     expect(env.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'shares_%' ORDER BY name").all())
       .toEqual([{ name: "shares_by_author" }, { name: "shares_by_expiry" }]);
     expect(env.sqlite.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name LIKE 'drops%'").all()).toEqual([]);

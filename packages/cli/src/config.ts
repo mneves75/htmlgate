@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { isValidCapabilityToken } from "./capability.js";
 import { CliError } from "./errors.js";
 
 const TOKEN = /^hg_[A-Za-z0-9]{40}$/;
@@ -39,8 +40,8 @@ export function instanceOrigin(raw: string): string {
 }
 
 export function checkToken(token: string): string {
-  if (!TOKEN.test(token)) {
-    throw new CliError("invalid_token", "That is not an htmlgate token: it is hg_ followed by 40 letters and digits.", {
+  if (!TOKEN.test(token) && !isValidCapabilityToken(token)) {
+    throw new CliError("invalid_token", "That is not an htmlgate token: it is hg_ followed by 40 letters and digits (or a valid hgcap1d/hgcap1b capability token).", {
       hint: "Copy it again from your Instance's /tokens page.",
     });
   }

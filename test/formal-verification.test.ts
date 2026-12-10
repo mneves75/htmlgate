@@ -146,9 +146,9 @@ describe("formal state-machine verification via everystate TLA+", () => {
   });
 
   test.each([
-    ["the unguarded INSERT of 0.1.24", (s: string) => s.replace(/SELECT \?, \?, \?, \?, \? WHERE \$\{NOT_REVOKED_SINCE\}/, "VALUES (?, ?, ?, ?, ?)")],
+    ["the unguarded INSERT of 0.1.24", (s: string) => s.replace(/SELECT ([?, ]+) WHERE \$\{NOT_REVOKED_SINCE\}/, "VALUES ($1)")],
     ["a guard that no longer reads the revocation record", (s: string) => s.replace("FROM revocations WHERE at >= ?", "FROM tokens WHERE created_at >= ?")],
-    ["the request's clock bound in place of the sign-in time", (s: string) => s.replace(".bind(id, author, name, digest, now, signedInAt)", ".bind(id, author, name, digest, now, now)")],
+    ["the request's clock bound in place of the sign-in time", (s: string) => s.replace(/(createToken[\s\S]*?\.bind\([^)]*?),\s*signedInAt\)/, "$1, now)")],
   ])("code-to-model conformance rejects Store.createToken with %s", (_name, mutate) => {
     const storeSrc = readFileSync(join(process.cwd(), "src/store.ts"), "utf8");
     const tokenSrc = readFileSync(join(process.cwd(), "scripts/token.mjs"), "utf8");

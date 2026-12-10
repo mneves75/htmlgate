@@ -1016,6 +1016,18 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   border: 1px solid var(--board-rule);
 }
 
+.hg-token-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.4rem;
+  border-radius: 3px;
+  font-size: 0.75rem;
+  font-family: var(--mono);
+  color: var(--board-dim);
+  background: var(--cell);
+  border: 1px solid var(--board-rule);
+}
+
 .hg-btn-danger-ghost {
   display: inline-flex;
   align-items: center;

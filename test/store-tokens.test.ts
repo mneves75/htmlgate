@@ -45,7 +45,17 @@ describe("useToken", () => {
   test("returns the live token and records its first use", async () => {
     const { store, lastUsed } = setup();
     await store.createToken("aaaaaaaaaaaa", "a@example.com", "laptop", "d1", 1_000, 1_000);
-    expect(await store.useToken("d1", 5_000_000)).toEqual({ id: "aaaaaaaaaaaa", author: "a@example.com", name: "laptop" });
+    expect(await store.useToken("d1", 5_000_000)).toEqual({
+      id: "aaaaaaaaaaaa",
+      author: "a@example.com",
+      name: "laptop",
+      role: "full",
+      expires_at: null,
+      share_slug: null,
+      max_expiry_days: null,
+      allow_public_write: 1,
+      public_key: null,
+    });
     expect(lastUsed("aaaaaaaaaaaa")).toBe(5_000_000);
   });
 

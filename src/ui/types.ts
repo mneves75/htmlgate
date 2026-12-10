@@ -1,3 +1,4 @@
+import type { TokenRole } from "../capability";
 import type { ShareVisibility } from "../share-visibility";
 
 export type UiLanguage = "en" | "pt-BR";
@@ -46,6 +47,12 @@ export interface UiShareSettingsData {
 export interface UiToken {
   id: string;
   name: string;
+  role?: TokenRole;
+  expires_at?: number | null;
+  share_slug?: string | null;
+  max_expiry_days?: number | null;
+  allow_public_write?: number;
+  attenuatable?: boolean;
   created_at: number;
   last_used_at: number | null;
   revoked_at: number | null;
@@ -56,6 +63,7 @@ export interface UiTokensResponse {
   total: number;
   activeTotal: number;
   revokedTotal: number;
+  expiredTotal?: number;
   filteredTotal: number;
   pagination: {
     page: number;

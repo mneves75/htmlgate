@@ -74,7 +74,7 @@ export interface TokensFetchParams {
   page: number;
   pageSize: number;
   q: string;
-  status: "all" | "active" | "revoked";
+  status: "all" | "active" | "revoked" | "expired";
   sortBy: string;
   sortDir: "asc" | "desc";
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLI_INPUTS, tar, temporaryBuild, verifyArchive } from "./cli-archive.mjs";
@@ -156,9 +156,13 @@ export function installCli({ root = ROOT, run = spawnSync, read = readFileSync, 
     }
     const installedPrefix = realpathSync(absolutePath(["--prefix", FORMULA]));
     const nodePrefix = absolutePath(["--prefix", "node"]);
-    const build = temporaryBuild();
+    const workspace = temporaryBuild();
+    const build = join(workspace, "build");
+    const archiveFile = join(workspace, "source.tar");
+    mkdirSync(build);
     try {
-      tar(["-xf", "-", "-C", build], verified.bytes);
+      writeFileSync(archiveFile, verified.bytes, { mode: 0o600 });
+      tar(["-xf", archiveFile, "-C", build]);
       command(process.execPath, [join(ROOT, "node_modules/typescript/bin/tsc"), "-p", build,
         "--typeRoots", join(ROOT, "node_modules/@types")]);
       // Formula/htmlgate.rb installs LICENSE and README.md directly into the keg root via prefix.install.
@@ -182,7 +186,7 @@ export function installCli({ root = ROOT, run = spawnSync, read = readFileSync, 
         if (!read(target).equals(read(join(build, name)))) throw new Error(`Installed metafile mismatch: ${name}`);
       }
     } finally {
-      rmSync(build, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
     }
 
     verifyInstalledBinary({ installedPrefix, nodePrefix, version, options, run, read, command, step, absolutePath });

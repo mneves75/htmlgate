@@ -321,3 +321,20 @@ All read on 2026-10-05 as Markdown from `https://developers.cloudflare.com/<path
 | B3 | `/billing/get-started/create-billing-profile/` | 2026-05-29 |
 
 Reference server, read from a local clone at commit `ac00be7`: `the reference/schema.sql`, `the reference/src/db.ts`, `the reference/src/drops.ts`, `the reference/src/index.ts`, `the reference/src/auth.ts`, `the reference/src/github-oauth.ts`, `the reference/src/views/viewer.ts`, `the reference/scripts/setup.mjs`, `the reference/package.json`, `the reference/docs/superpowers/specs/2026-05-10-recent-drops-feed-design.md`.
+
+## 8. Re-verification addendum (2026-12-10): Artifacts GA, Workers Cache, & R2 pricing
+
+Re-verified against Cloudflare's primary documentation on 2026-12-10; details and architectural decisions for v0.6.0 live in [2026-artifacts-and-platform.md](2026-artifacts-and-platform.md).
+
+1. **Cloudflare Artifacts GA (`2026-12-10`, `/artifacts/`, blog `scaling-artifacts-to-40-million-repos`):**
+   - Each Artifact repo is backed by one Durable Object + SQLite running streaming TypeScript Git engines (`gitty-js`), paired with **no direct file-write RPC** on `env.ARTIFACTS` or REST (writes require Git push protocol v1, `isomorphic-git`, `import`, or `fork`/`shallow-fork`).
+   - Pricing: Free = 100 MB total, 32 MB per repo, 1,000 ops/day, 1,000 repos; Paid = 1 GB included + **$0.50/GB-mo**, 10k ops included + **$0.15/1k ops** ($150 per 1M writes; reads billed 100:1 = $1.50/1M; tokens 5:1), plus planned **$0.01/repo/mo** past 100k repos. Deletes are async (`202 Accepted`).
+   - Conclusion for `htmlgate`: **do not replace D1 + R2 with Artifacts storage.** Artifacts costs 27x–33x more per GB-month than R2 Standard and 33x–66x more per write, has no Share access/expiry/sandbox primitives, and adds Git wire overhead on small static HTML publishes. Instead, adopt Artifacts' high-leverage patterns directly on D1 + R2 (CAS deduplication, delta uploads, zero-copy forks, scoped/attenuatable Ed25519 capabilities, optimistic concurrency, named-key upserts).
+2. **R2 Standard storage pricing update (`/r2/pricing/`, checked `2026-12-08`):**
+   - R2 Standard storage rises from `$0.015/GB-mo` to **`$0.0185/GB-mo`** (effective `2027-01-01` for new subscriptions and `2027-03-15` for existing subscriptions; 10 GB-month free tier and Class A `$4.50/1M` / Class B `$0.36/1M` allowances unchanged).
+3. **Cloudflare Workers Cache GA (`/workers/cache/`, released `2026-11-28`):**
+   - Zoneless, Worker-owned tiered lower+upper edge cache with request collapsing, per-entrypoint `exports` caching (`wrangler >= 4.107.0`), `ctx.exports.<Entrypoint>.fetch()` with `ctx.props` isolation, and programmatic Instant Purge via `ctx.cache.purge({ tags })`.
+   - Traps: cache keys omit `Cookie`, and omitting `Cache-Control` caches HTTP `200` for 2 hours. Keep gateway `default` entrypoint `"cache": { "enabled": false }`, perform D1 auth first (`0 ms` stale window), isolate immutable R2 reads behind an opt-in named `BodyCache` `WorkerEntrypoint` (`+1` Worker req/hit), and probe live behind real Cloudflare Access on staging before production opt-in.
+4. **Data location reality (`/d1/configuration/data-location/`, `/r2/reference/data-location/`, `/durable-objects/reference/data-location/`, checked `2026-12-08`):**
+   - None of D1, R2, or Durable Objects run in South America (`sam`); DO `sam` hints silently spawn in `enam`. Support explicit creation-time `d1Location` (`--primary-location-hint`), `r2Location` (`--location-hint`), and `r2Jurisdiction` (`--cf-r2-jurisdiction`) in `scripts/setup.mjs`, rejecting `sam` upfront rather than silently misplacing resources.
+

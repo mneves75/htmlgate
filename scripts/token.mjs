@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomInt } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -11,6 +11,29 @@ const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 const newToken = () => "hg_" + Array.from({ length: 40 }, () => ALPHABET[randomInt(62)]).join("");
+
+const ROLES = new Set(["full", "publisher", "slug_writer"]);
+const SLUG = /^[A-Za-z0-9]{12}$/;
+const TTL_MS = { m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+function parseTtlMs(raw) {
+  const m = /^([1-9][0-9]{0,5})([mhd])$/i.exec(raw.trim());
+  if (!m) return null;
+  const ms = Number(m[1]) * TTL_MS[m[2].toLowerCase()];
+  if (!Number.isSafeInteger(ms) || ms < 60_000 || ms > 3650 * 86_400_000) return null;
+  return ms;
+}
+
+function newCapabilityRoot(id) {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const pubJwk = publicKey.export({ format: "jwk" });
+  const privJwk = privateKey.export({ format: "jwk" });
+  if (!pubJwk.x || !privJwk.d) throw new Error("Failed to generate Ed25519 keypair.");
+  const payload = { v: 1, id, sk: privJwk.d, chain: [] };
+  const token = `hgcap1d.${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}`;
+  const digest = createHash("sha256").update(`ed25519:${pubJwk.x}`).digest("hex");
+  return { token, digest, publicKey: pubJwk.x };
+}
 
 export function parseArgs(argv) {
   const flags = { config: "instance.json", local: false, persistTo: undefined };
@@ -25,6 +48,25 @@ export function parseArgs(argv) {
     if (a === "--config") flags.config = nextValue("path");
     else if (a === "--persist-to") flags.persistTo = nextValue("directory");
     else if (a === "--local") flags.local = true;
+    else if (a === "--role") {
+      const role = nextValue("role (full, publisher, slug_writer)");
+      if (!ROLES.has(role)) throw new Error(`Invalid --role "${role}". Use full, publisher, or slug_writer.`);
+      flags.role = role;
+    } else if (a === "--slug") {
+      const slug = nextValue("12-character Share slug");
+      if (!SLUG.test(slug)) throw new Error(`Invalid --slug "${slug}". Expected 12 alphanumeric characters.`);
+      flags.slug = slug;
+    } else if (a === "--expires") {
+      flags.expires = nextValue("duration (such as 7d, 12h, 30m)");
+      if (parseTtlMs(flags.expires) === null) throw new Error(`Invalid --expires "${flags.expires}". Use <N>m, <N>h, or <N>d.`);
+    } else if (a === "--max-expiry-days") {
+      const rawDays = nextValue("whole number of days (1..3650)");
+      if (!/^[1-9][0-9]{0,3}$/.test(rawDays) || Number(rawDays) > 3650) {
+        throw new Error(`Invalid --max-expiry-days "${rawDays}". Expected 1 to 3650.`);
+      }
+      flags.maxExpiryDays = Number(rawDays);
+    } else if (a === "--allow-public-write") flags.allowPublicWrite = true;
+    else if (a === "--attenuatable") flags.attenuatable = true;
     else if (a.startsWith("-")) throw new Error(`Unknown flag "${a}". Use --config <path>, --local, or --persist-to <dir>.`);
     else rest.push(a);
   }
@@ -121,18 +163,46 @@ function revokeSession(appId) {
 
 function createTokenCmd(inst, flags, arg) {
   if (!arg || !/^[A-Za-z0-9 ._-]{1,64}$/.test(arg)) throw new Error("Give the token a name: 1 to 64 letters, digits, spaces, '.', '_' or '-'.");
-  const token = newToken();
-  const digest = createHash("sha256").update(token).digest("hex");
-  d1(`INSERT INTO tokens (id, author, name, digest, created_at) VALUES ('${randomBytes(6).toString("hex")}', '${inst.author.replace(/'/g, "''")}', '${arg}', '${digest}', ${Date.now()})`, inst, flags);
+  const role = flags.role ?? "full";
+  if (role === "slug_writer" && !flags.slug) throw new Error("--role slug_writer requires --slug <12-char-slug>.");
+  if (role !== "slug_writer" && flags.slug) throw new Error("--slug applies only with --role slug_writer.");
+  if (flags.maxExpiryDays !== undefined && inst.maxExpiryDays !== undefined && flags.maxExpiryDays > inst.maxExpiryDays) {
+    throw new Error(`--max-expiry-days (${flags.maxExpiryDays}) cannot exceed Instance maxExpiryDays (${inst.maxExpiryDays}).`);
+  }
+  const now = Date.now();
+  const expiresAt = flags.expires ? now + parseTtlMs(flags.expires) : null;
+  const allowPublicWrite = role === "full" || flags.allowPublicWrite ? 1 : 0;
+  const id = randomBytes(6).toString("hex");
+  let token, digest, pkSql = "NULL";
+  if (flags.attenuatable) {
+    const root = newCapabilityRoot(id);
+    token = root.token;
+    digest = root.digest;
+    pkSql = `'${root.publicKey}'`;
+  } else {
+    token = newToken();
+    digest = createHash("sha256").update(token).digest("hex");
+  }
+  const slugSql = flags.slug ? `'${flags.slug}'` : "NULL";
+  const expSql = expiresAt !== null ? String(expiresAt) : "NULL";
+  const maxDaysSql = flags.maxExpiryDays !== undefined ? String(flags.maxExpiryDays) : "NULL";
+  d1(
+    `INSERT INTO tokens (id, author, name, digest, created_at, role, expires_at, share_slug, max_expiry_days, allow_public_write, public_key) VALUES ('${id}', '${inst.author.replace(/'/g, "''")}', '${arg}', '${digest}', ${now}, '${role}', ${expSql}, ${slugSql}, ${maxDaysSql}, ${allowPublicWrite}, ${pkSql})`,
+    inst,
+    flags,
+  );
   console.error(`Token "${arg}" created. It is shown once; store it where your Publisher reads it.`);
   console.log(token);
 }
 
 function listTokensCmd(inst, flags) {
   const when = (ms) => (ms ? new Date(ms).toISOString().slice(0, 16) : "never");
-  for (const t of d1("SELECT id, name, created_at, last_used_at, revoked_at FROM tokens ORDER BY created_at DESC", inst, flags).results) {
+  const now = Date.now();
+  for (const t of d1("SELECT id, name, role, expires_at, share_slug, max_expiry_days, allow_public_write, (public_key IS NOT NULL) AS attenuatable, created_at, last_used_at, revoked_at FROM tokens ORDER BY created_at DESC", inst, flags).results) {
     const name = t.name.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}]/gu, "");
-    console.log(`${t.id}  ${name.padEnd(24)} created ${when(t.created_at)}  last used ${when(t.last_used_at)}  ${t.revoked_at ? "REVOKED" : "live"}`);
+    const status = t.revoked_at ? "REVOKED" : t.expires_at && t.expires_at <= now ? "EXPIRED" : "live";
+    const scope = `${t.role ?? "full"}${t.share_slug ? `:${t.share_slug}` : ""}${t.attenuatable ? "+ed25519" : ""}`;
+    console.log(`${t.id}  ${name.padEnd(24)} role ${scope.padEnd(22)} created ${when(t.created_at)}  last used ${when(t.last_used_at)}  expires ${when(t.expires_at)}  ${status}`);
   }
 }
 

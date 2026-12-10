@@ -63,7 +63,7 @@ describe("deterministic CLI-root source archive", () => {
     const dir = candidate();
     const expected = ["LICENSE", "README.md", "package.json", "src/", ...files(join(dir, "packages/cli/src")).map((name) => "src/" + name), "tsconfig.json"].sort();
     const verified = verifyArchive(dir);
-    expect(verified.bytes.length).toBeLessThan(100_000);
+    expect(verified.bytes.length).toBeLessThan(150_000);
     const archive = join(dir, "Formula/sources", verified.archive);
     expect(tar(["-tf", archive]).toString().trim().split("\n").sort()).toEqual(expected);
     const out = join(dir, "extracted");

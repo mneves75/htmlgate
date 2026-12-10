@@ -2,6 +2,7 @@
 // so anything that is not one of these exact shapes gets the same not-found answer.
 import { guest, person } from "./access";
 import { handleApi, parseSettings } from "./api";
+import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs, type TokenRole } from "./capability";
 import { readConfig, type Config, type Env, type Language } from "./config";
 import { bytes, contentTypeFor, copyResponse, fail, HttpError, notModified, readCapped, readStreamText, redirect, stream, text } from "./http";
 import { serveShareSettings } from "./share-settings";
@@ -180,13 +181,64 @@ async function handleTokenPost(req: Request, url: URL, path: string, cfg: Config
   if (path === "/tokens") {
     const raw = await readCapped(req, MAX_FORM_BYTES);
     if (raw === null) return html(413, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "too-large"));
-    const name = (new URLSearchParams(raw).get("name") ?? "").trim();
+    const params = new URLSearchParams(raw);
+    const name = (params.get("name") ?? "").trim();
     if (!name || name.length > 64 || /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u.test(name)) {
       return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-name"));
     }
-    const token = newToken();
+    const roleRaw = (params.get("role") ?? "full").trim() || "full";
+    if (!isTokenRole(roleRaw)) return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
+    const role: TokenRole = roleRaw;
+    const rawSlug = (params.get("share_slug") ?? "").trim();
+    if ((role === "slug_writer" && !SLUG.test(rawSlug)) || (role !== "slug_writer" && rawSlug !== "")) {
+      return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
+    }
+    const expiresRaw = (params.get("expires_in") ?? "").trim();
+    const now = Date.now();
+    let expiresAt: number | null = null;
+    if (expiresRaw !== "") {
+      const ttlMs = parseTokenTtlMs(expiresRaw);
+      if (ttlMs === null) return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
+      expiresAt = now + ttlMs;
+    }
+    const maxExpRaw = (params.get("max_expiry_days") ?? "").trim();
+    let maxExpiryDays: number | null = null;
+    if (maxExpRaw !== "") {
+      if (!/^[1-9][0-9]{0,3}$/.test(maxExpRaw)) return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
+      maxExpiryDays = Number(maxExpRaw);
+      if (maxExpiryDays < 1 || maxExpiryDays > 3650 || (cfg.maxExpiryDays !== undefined && maxExpiryDays > cfg.maxExpiryDays)) {
+        return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
+      }
+    }
+    const allowPublicFlag = params.get("allow_public_write");
+    const allowPublicWrite = role === "full"
+      ? allowPublicFlag !== "0"
+      : allowPublicFlag === "1" || allowPublicFlag === "on" || allowPublicFlag === "true";
+    const attenuatableFlag = params.get("attenuatable");
+    const attenuatable = attenuatableFlag === "1" || attenuatableFlag === "on" || attenuatableFlag === "true";
+
+    const id = randomHex(6);
+    let token: string;
+    let digest: string;
+    let publicKey: string | null = null;
+    if (attenuatable) {
+      const minted = await mintCapabilityRoot(id);
+      token = minted.token;
+      digest = minted.digest;
+      publicKey = minted.publicKey;
+    } else {
+      token = newToken();
+      digest = await sha256Hex(token);
+    }
     const out: { tokens?: Awaited<ReturnType<Store["listTokens"]>> } = {};
-    if (!(await store.createToken(randomHex(6), cfg.author, name, await sha256Hex(token), Date.now(), issuedAt, out))) {
+    if (!(await store.createToken(id, cfg.author, name, digest, now, issuedAt, out, {
+      role,
+      expiresAt,
+      shareSlug: role === "slug_writer" ? rawSlug : null,
+      maxExpiryDays,
+      allowPublicWrite,
+      publicKey,
+    }))) {
       return html(403, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), undefined, "stale-sign-in"));
     }
     return html(200, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), { name, token }));

@@ -2,6 +2,16 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.0-beta.0] - 2026-12-10
+
+### Added
+
+- **Scoped API tokens & offline-attenuatable Ed25519 capabilities (`migrations/0013_token_scopes.sql`, `src/capability.ts`, `src/store.ts`, `src/api.ts`, `src/index.ts`, `src/pages.ts`, `src/ui/`, `scripts/token.mjs`, `packages/cli/src/capability.ts`, `formal/tla/TokenScopeEnforcement.tla`):** added server-enforced token roles (`full`, `publisher`, `slug_writer`), TTLs (`expires_at`), `max_expiry_days` ceilings, `allow_public_write` commit-time enforcement, `created_by_token_id` attribution, `404` anti-probing on out-of-scope slugs, Ed25519 delegatable/PoP/sealed capability chains (`hgcap1d`/`hgcap1p`/`hgcap1b`) with anti-truncation verification and instant D1 root revocation, CLI `tokens attenuate`, WCAG 2.5.8 `>= 24px` scope controls, and formal TLA+ verification + bug replays.
+
+### Fixed
+
+- **CLI installer large-archive pipe extraction (`scripts/cli-install.mjs`):** extract verified source tarballs via a temporary staging archive file instead of `stdin`, avoiding `spawnSync /usr/bin/tar EPIPE` once archives exceed the 64 KiB OS pipe buffer.
+
 ## [0.5.4] - 2026-12-10
 
 ### Added

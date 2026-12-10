@@ -2,6 +2,7 @@
 import { basename, extname } from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { InstanceApi, isVisibility, type ShareSettings, type Share, type Fields } from "./api.js";
+import { attenuateCapability, type CapRole } from "./capability.js";
 import { checkToken, checkWritable, forget, instanceOrigin, paths, resolve, save, selectInstance, type Paths } from "./config.js";
 import { CliError, exitCodeFor } from "./errors.js";
 import { loadPublishable, parseExpires, parseMetadata } from "./files.js";
@@ -51,6 +52,8 @@ Usage:
   htmlgate versions <slug>
   htmlgate tokens list
   htmlgate tokens revoke <id>
+  htmlgate tokens attenuate [--token <tok>] [--role full|publisher|slug_writer] [--slug <slug>]
+                            [--expires <7d|12h|2026-12-31>] [--max-expiry-days <n>] [--allow-public-write] [--bearer]
 
 ${PUBLIC_SCOPE}
 
@@ -60,6 +63,7 @@ Sign-in: \`htmlgate login\`, or $HTMLGATE_URL with $HTMLGATE_TOKEN. Exit codes: 
 `;
 
 const redact = (s: string) => s.replace(/hg_[A-Za-z0-9]{40}/g, "hg_…");
+const redactSecrets = (s: string) => redact(s).replace(/hgcap1[dpb]\.[A-Za-z0-9_.-]+/g, "hgcap1…");
 
 let json = detectAgent(process.env) !== null;
 
@@ -69,7 +73,7 @@ const safeJson = (v: unknown) =>
   JSON.stringify(v).replace(/[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 function emit(payload: unknown, text: () => string, stream: NodeJS.WriteStream = process.stdout): void {
-  stream.write(redact(json ? safeJson(payload) + "\n" : printable(text())));
+  stream.write(redactSecrets(json ? safeJson(payload) + "\n" : printable(text())));
 }
 
 function die(err: unknown): never {
@@ -87,6 +91,16 @@ const GLOBAL = {
   version: { type: "boolean", short: "v" },
 } as const satisfies ParseArgsConfig["options"];
 
+const TOKEN_OPTIONS = {
+  token: { type: "string" },
+  role: { type: "string" },
+  slug: { type: "string" },
+  expires: { type: "string" },
+  "max-expiry-days": { type: "string" },
+  "allow-public-write": { type: "boolean" },
+  bearer: { type: "boolean" },
+} as const satisfies ParseArgsConfig["options"];
+
 const OPTIONS = {
   login: { "token-stdin": { type: "boolean" } },
   logout: {},
@@ -99,7 +113,7 @@ const OPTIONS = {
     metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" },
     email: { type: "string", multiple: true }, "clear-emails": { type: "boolean" },
   },
-  url: {}, delete: {}, public: {}, gate: {}, versions: {}, tokens: {},
+  url: {}, delete: {}, public: {}, gate: {}, versions: {}, tokens: TOKEN_OPTIONS, token: TOKEN_OPTIONS,
 } as const satisfies Record<string, ParseArgsConfig["options"]>;
 
 type Command = keyof typeof OPTIONS;
@@ -293,9 +307,53 @@ function table(cells: string[][], head: string[]): string {
   return [line(head), ...rows.map(line)].join("\n") + "\n";
 }
 
-async function tokens(p: Paths, args: string[]) {
-  const sub = arg(args, 0, "tokens list or tokens revoke <id>");
-  if (sub !== "list" && sub !== "revoke") throw new CliError("invalid_arg", `Unknown tokens command "${sub}". Use list or revoke.`);
+async function tokens(p: Paths, args: string[], v: Values) {
+  const sub = arg(args, 0, "tokens list, tokens revoke <id>, or tokens attenuate");
+  if (sub === "attenuate") {
+    maxArgs(args, 1);
+    const roleRaw = str(v.role);
+    if (roleRaw !== undefined && roleRaw !== "full" && roleRaw !== "publisher" && roleRaw !== "slug_writer") {
+      throw new CliError("invalid_arg", `Invalid --role "${roleRaw}". Use full, publisher, or slug_writer.`);
+    }
+    const role: CapRole | undefined = roleRaw;
+    const slug = str(v.slug);
+    const expiresRaw = str(v.expires);
+    let exp: number | undefined;
+    if (expiresRaw !== undefined) {
+      const parsedExp = parseExpires(expiresRaw, Date.now());
+      if (parsedExp === null) throw new CliError("invalid_arg", "--expires cannot be 'never' when narrowing a capability.");
+      exp = parsedExp;
+    }
+    const maxExpRaw = str(v["max-expiry-days"]);
+    let maxExpiryDays: number | undefined;
+    if (maxExpRaw !== undefined) {
+      if (!/^[1-9][0-9]{0,3}$/.test(maxExpRaw) || Number(maxExpRaw) > 3650) {
+        throw new CliError("invalid_arg", `Invalid --max-expiry-days "${maxExpRaw}". Expected 1 to 3650.`);
+      }
+      maxExpiryDays = Number(maxExpRaw);
+    }
+    const rawParent = str(v.token);
+    const parentToken = rawParent === "-"
+      ? (await readStdin()).trim()
+      : rawParent !== undefined
+        ? rawParent.trim()
+        : (await resolve(p, process.env)).token;
+    const derived = await attenuateCapability(parentToken, {
+      ...(role !== undefined ? { role } : {}),
+      ...(slug !== undefined ? { slug } : {}),
+      ...(exp !== undefined ? { exp } : {}),
+      ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}),
+      ...(v["allow-public-write"] === true ? { allowPublicWrite: true } : {}),
+      ...(v.bearer === true ? { bearer: true } : {}),
+    });
+    const out = { token: derived, kind: v.bearer === true ? "bearer" : "delegatable", ...(role ? { role } : {}), ...(slug ? { slug } : {}), ...(exp !== undefined ? { expires_at: exp } : {}) };
+    process.stdout.write(json ? safeJson(out) + "\n" : derived + "\n");
+    return;
+  }
+  if (sub !== "list" && sub !== "revoke") throw new CliError("invalid_arg", `Unknown tokens command "${sub}". Use list, revoke, or attenuate.`);
+  for (const key of ["token", "role", "slug", "expires", "max-expiry-days", "allow-public-write", "bearer"] as const) {
+    if (v[key] !== undefined) throw new CliError("invalid_arg", `--${key} only applies to tokens attenuate.`);
+  }
   maxArgs(args, sub === "list" ? 1 : 2);
   const id = sub === "revoke" ? arg(args, 1, "the token id from `htmlgate tokens list`") : "";
   if (sub === "revoke" && !/^[0-9a-f]{12}$/.test(id)) throw new CliError("invalid_token_id", `"${id}" is not a token id: 12 hex characters, from \`htmlgate tokens list\`.`);
@@ -390,7 +448,8 @@ async function main(): Promise<void> {
       return emit(all, () => table(all.map((x) => [`v${x.n}`, x.kind, `${x.size} B`, minute(x.created_at), x.token.name ?? "-"]), ["VERSION", "KIND", "SIZE", "CREATED", "TOKEN"]));
     }
     case "tokens":
-      return tokens(p, args);
+    case "token":
+      return tokens(p, args, values);
   }
 }
 

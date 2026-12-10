@@ -20,7 +20,8 @@ export type ModelName =
   | "EraseSweepLifecycle"
   | "ZipInflateAbort"
   | "AudienceLifecycle"
-  | "ShareSettingsConcurrency";
+  | "ShareSettingsConcurrency"
+  | "TokenScopeEnforcement";
 
 export type StoreBugVariant =
   | "none"
@@ -97,6 +98,14 @@ export type ShareSettingsBugVariant =
   | "non-monotonic-revision"
   | "tags-overwrite-visibility";
 
+export type TokenScopeBugVariant =
+  | "none"
+  | "allow-public-write-bypass"
+  | "expired-token-read"
+  | "chain-truncation"
+  | "role-widening"
+  | "slug-oracle";
+
 export type AnyBugVariant =
   | StoreBugVariant
   | RevokeBugVariant
@@ -107,7 +116,8 @@ export type AnyBugVariant =
   | EraseSweepBugVariant
   | ZipInflateBugVariant
   | AudienceBugVariant
-  | ShareSettingsBugVariant;
+  | ShareSettingsBugVariant
+  | TokenScopeBugVariant;
 
 export interface Violation {
   invariant: string;
@@ -143,6 +153,7 @@ export const ALL_MODELS: readonly ModelName[] = [
   "ZipInflateAbort",
   "AudienceLifecycle",
   "ShareSettingsConcurrency",
+  "TokenScopeEnforcement",
 ];
 
 export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
@@ -214,6 +225,14 @@ export const HISTORICAL_SHARE_SETTINGS_BUGS: readonly { bug: ShareSettingsBugVar
   { bug: "tags-overwrite-visibility", expectedInvariant: "TagsOnlyPreservesAccessMode", source: "src/store.ts updateSettingsStatement: tags-only edits must preserve public/read_scope" },
 ];
 
+export const HISTORICAL_TOKEN_SCOPE_BUGS: readonly { bug: TokenScopeBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "allow-public-write-bypass", expectedInvariant: "NoWriteToPublicWithoutPermission", source: "src/store.ts addVersion: must enforce (public = 0 OR ?) at commit time" },
+  { bug: "expired-token-read", expectedInvariant: "NoReadWhenExpiredOrRevoked", source: "src/store.ts / src/api.ts: expired token must fail with 401 on reads and writes" },
+  { bug: "chain-truncation", expectedInvariant: "NoTruncatedChainAccepted", source: "src/capability.ts: terminal signature must bind leaf key over entire chain" },
+  { bug: "role-widening", expectedInvariant: "NoRoleWidening", source: "src/capability.ts: child link must never exceed parent role rank" },
+  { bug: "slug-oracle", expectedInvariant: "NoOutOfScopeOracle", source: "src/api.ts / src/store.ts: out-of-scope slug requests must answer 404" },
+];
+
 export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; expectedInvariant: string; source: string }[] = [
   ...HISTORICAL_STORE_BUGS.map((b) => ({ model: "StoreLifecycle" as const, ...b })),
   ...HISTORICAL_REVOKE_BUGS.map((b) => ({ model: "RevokeAllContainment" as const, ...b })),
@@ -228,6 +247,7 @@ export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; e
   { model: "AudienceLifecycle", bug: "skip-settings-token-fence", expectedInvariant: "SettingsCommitRequiresLiveToken", source: "abstract control: authorize settings only at request start" },
   { model: "AudienceLifecycle", bug: "legacy-unpublish-widens", expectedInvariant: "LegacyUnpublishPreservesNarrowAudience", source: "abstract control: reset a narrow audience on legacy unpublish" },
   ...HISTORICAL_SHARE_SETTINGS_BUGS.map((b) => ({ model: "ShareSettingsConcurrency" as const, ...b })),
+  ...HISTORICAL_TOKEN_SCOPE_BUGS.map((b) => ({ model: "TokenScopeEnforcement" as const, ...b })),
 ];
 
 function parseEverystateOutput(model: ModelName, variant: AnyBugVariant, output: string, ok: boolean): CheckResult {

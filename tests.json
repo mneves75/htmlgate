@@ -1,4 +1,65 @@
 {
+  "v060Roadmap": {
+    "targetVersion": "0.6.0",
+    "baseCommit": "4ebbcff",
+    "updatedAt": "2026-12-10",
+    "tickets": [
+      {
+        "id": "V060-00",
+        "phase": 0,
+        "title": "Research docs, plans 019-022, and local falsification probes",
+        "passes": true
+      },
+      {
+        "id": "V060-01",
+        "phase": 1,
+        "title": "Scoped tokens (full/publisher/slug_writer, TTL, allow_public_write commit fence, 404 anti-probing)",
+        "passes": true
+      },
+      {
+        "id": "V060-02",
+        "phase": 1,
+        "title": "Offline-attenuatable Ed25519 capability tokens (hgcap1d/p/b, CLI attenuate, TLA+ model, zero D1 wave regression)",
+        "passes": true
+      },
+      {
+        "id": "V060-03",
+        "phase": 2,
+        "title": "Author-scoped CAS on R2 (blobs/check, blob put, site_cas publish, zero-copy clone, version diff, CasBlobLifecycle.tla)",
+        "passes": false
+      },
+      {
+        "id": "V060-04",
+        "phase": 2,
+        "title": "Atomic named-key upsert (by-key), ETag/If-Match 412 cleanup, bounded raw text/html, storage:inventory",
+        "passes": false
+      },
+      {
+        "id": "V060-05",
+        "phase": 3,
+        "title": "Opt-in BodyCache WorkerEntrypoint, creation-time D1/R2 placement hints, and optional contentDomain",
+        "passes": false
+      },
+      {
+        "id": "V060-06",
+        "phase": 4,
+        "title": "Frontend modernization (Author UI + landing) & sequential 5-pass mobile polish (CLS=0)",
+        "passes": false
+      },
+      {
+        "id": "V060-07",
+        "phase": 5,
+        "title": "cccc audit, mneves-prune-tests, improve & cross-model code-review, full check + bench + mutate",
+        "passes": false
+      },
+      {
+        "id": "V060-08",
+        "phase": 6,
+        "title": "v0.6.0 bump, docs/CHANGELOG/formula sync, mneves-security gate, push, Feynman report",
+        "passes": false
+      }
+    ]
+  },
   "shareAudienceCandidate": {
     "verifiedSource": "b34224c9440de839a96a29fb25e40dd62ac6a32d",
     "candidateSuite": {

@@ -1,3 +1,4 @@
+import { sealCapabilityPop } from "./capability.js";
 import { CliError, exitCodeFor } from "./errors.js";
 import type { Content } from "./files.js";
 import { userAgent } from "./useragent.js";
@@ -233,16 +234,20 @@ export class InstanceApi {
 
   private async call(method: Method, path: string, body?: unknown, omitServerError = false): Promise<unknown> {
     const zip = body instanceof Uint8Array ? body : undefined;
+    const reqUrl = new URL(path, this.origin);
+    const bearer = this.token.startsWith("hgcap1d.")
+      ? await sealCapabilityPop(this.token, method, reqUrl.pathname)
+      : this.token;
     let res: Response;
     try {
-      res = await fetch(this.origin + path, {
+      res = await fetch(reqUrl.href, {
         method,
         ...(body !== undefined ? { body: zip ?? JSON.stringify(body) } : {}),
         redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
           "user-agent": userAgent(),
-          authorization: `Bearer ${this.token}`,
+          authorization: `Bearer ${bearer}`,
           ...(body !== undefined ? { "content-type": zip ? "application/zip" : "application/json" } : {}),
         },
       });

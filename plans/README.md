@@ -1,3 +1,14 @@
+# v0.6.0: Artifacts-inspired capabilities, CAS deduplication, caching, & mobile polish
+
+Planned on `2026-12-10` on `t3/cloudflare-artifacts-improvement-plan` from `4ebbcff`, grounded in [2026-artifacts-and-platform.md](../docs/research/2026-artifacts-and-platform.md).
+
+| Order | Plan | Status | Dependency |
+|---|---|---|---|
+| 19 | [Scoped & offline-attenuatable Ed25519 publisher tokens](019-scoped-attenuatable-tokens.md) | Planned | none |
+| 20 | [Author-scoped CAS blobs, named-key upsert, If-Match, raw text/html, & orphan inventory](020-cas-delta-named-upsert-and-raw-html.md) | Planned | 19 (scoping rules) |
+| 21 | [Opt-in Workers Cache BodyCache, creation-time placement, & optional contentDomain](021-workers-cache-placement-and-content-domain.md) | Planned | 20 |
+| 22 | [Frontend modernization & 5-pass sequential mobile polish](022-frontend-modernization-and-mobile-polish.md) | Planned | 19 |
+
 # beta.10: sites from a zip, expiry, an htmlgate CLI of our own
 
 What the review changed: a sandboxed Drop never sends the Access cookie (measured in Chromium), so a

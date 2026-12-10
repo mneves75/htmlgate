@@ -8,7 +8,7 @@ const MAX_UI_JSON_BYTES = 64 * 1024;
 const MAX_SEARCH_LENGTH = 200;
 const VISIBILITY_FILTERS = new Set(["all", "private", "restricted", "gated", "public"]);
 const SORT_FIELDS = new Set<UiShareSortBy>(["updated_at", "created_at", "title", "latest_version", "views_recent", "views_total", "visibility"]);
-const TOKEN_STATUS_FILTERS = new Set(["all", "active", "revoked"]);
+const TOKEN_STATUS_FILTERS = new Set(["all", "active", "revoked", "expired"]);
 const TOKEN_SORT_FIELDS = new Set<UiTokenSortBy>(["created_at", "last_used_at", "name", "status"]);
 
 function dayFrom(ms: number, offsetDays: number): string {
@@ -127,6 +127,7 @@ export async function handleUiApi(
       total: result.total,
       activeTotal: result.activeTotal,
       revokedTotal: result.revokedTotal,
+      expiredTotal: result.expiredTotal,
       filteredTotal: result.filteredTotal,
       pagination: {
         page: query.page,

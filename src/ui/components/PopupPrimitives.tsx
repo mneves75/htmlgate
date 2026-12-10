@@ -36,6 +36,7 @@ function computeFloatingStyle(
   const spaceAbove = rect.top - sideOffset - 12;
   const openAbove = spaceBelow < 160 && spaceAbove > spaceBelow;
   const maxHeight = Math.max(120, Math.min(352, openAbove ? spaceAbove : spaceBelow));
+  const transformOrigin = `${openAbove ? "bottom" : "top"} ${align === "end" ? "right" : "left"}`;
   if (openAbove) {
     return {
       position: "fixed",
@@ -43,6 +44,7 @@ function computeFloatingStyle(
       bottom: `${Math.round(vh - rect.top + sideOffset)}px`,
       minWidth: `${Math.round(rect.width)}px`,
       maxHeight: `${Math.round(maxHeight)}px`,
+      transformOrigin,
       zIndex: 40,
     };
   }
@@ -52,6 +54,7 @@ function computeFloatingStyle(
     top: `${Math.round(rect.bottom + sideOffset)}px`,
     minWidth: `${Math.round(rect.width)}px`,
     maxHeight: `${Math.round(maxHeight)}px`,
+    transformOrigin,
     zIndex: 40,
   };
 }

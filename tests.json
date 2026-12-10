@@ -44,7 +44,7 @@
         "id": "V060-06",
         "phase": 4,
         "title": "Frontend modernization (Author UI + landing) & sequential 5-pass mobile polish (CLS=0)",
-        "passes": false
+        "passes": true
       },
       {
         "id": "V060-07",

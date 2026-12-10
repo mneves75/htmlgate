@@ -178,7 +178,7 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
         columnHelper.accessor("title", {
           id: "title",
           header: t.colShare,
-          size: 320,
+          size: 460,
           minSize: 180,
           maxSize: 640,
           enableSorting: true,

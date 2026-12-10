@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>htmlgate: private links for the HTML your agent makes</title>
 <meta name="description" content="Your agent publishes one HTML file with one command and gets a link back. Only the people on your list can open it. Runs in your own Cloudflare account; htmlgate itself costs nothing.">
@@ -92,7 +92,7 @@
 </div>
 <ol class="route">
 <li><h3>Install it in your account</h3><p><code>pnpm run setup</code> creates the database, the bucket, the Worker and the Cloudflare Access sign-in. Run the command again to update the Instance.</p></li>
-<li><h3>Give your agent a token</h3><p>One per machine or per agent, made on the token page. If one leaks, revoke it there and it stops working on its next request.</p></li>
+<li><h3>Give your agent a token</h3><p>One per machine or per agent, made on the token page with role, expiry or pinned slug. If one leaks, revoke it there and it stops working on its next request.</p></li>
 <li><h3>Your agent publishes</h3><p><code>htmlgate publish file.html</code> returns the URL. To update it without changing the link, publish with <code>--slug</code>: the same address gets a new Version, and the latest 20 are kept.</p></li>
 </ol>
 </div>
@@ -109,7 +109,7 @@
 <li><div><h3>Your account, your keys</h3><p>You install it in your own Cloudflare account. Nobody else holds your credentials, including the person who wrote htmlgate.</p></div></li>
 <li><div><h3>Agent HTML in a sandbox</h3><p>Every Share runs isolated, in an opaque origin. Its scripts cannot read the Viewer's cookies or act as the Viewer.</p></div></li>
 <li><div><h3>Remove gated access</h3><p>A Share can be private, restricted to selected emails or open to the Instance Allowlist. Removing a recipient from a restricted Share blocks their next read. Anyone with a public link can still open it.</p></div></li>
-<li><div><h3>Built for agents</h3><p>A CLI with <code>--output json</code>, documented exit codes, and a ready-made skill that teaches your agent to publish on its own.</p></div></li>
+<li><div><h3>Built for agents</h3><p>A CLI with <code>--output json</code>, scoped and offline-attenuatable Ed25519 tokens, deduplicated updates, and a ready-made skill that teaches your agent to publish on its own.</p></div></li>
 <li><div><h3>Version history</h3><p>Every update with <code>--slug</code> becomes a new Version at the same URL. The latest 20 are kept, each with its own link.</p></div></li>
 </ul>
 </div>
@@ -124,7 +124,7 @@
 <div class="spec">
 <dl class="facts">
 <div class="free"><dt>htmlgate</dt><dd><strong>$0</strong>. Open source, under the MIT licence.</dd></div>
-<div><dt>Workers</dt><dd>The free plan should be enough, but it is untested. Version 0.1 runs on the paid plan.</dd></div>
+<div><dt>Workers</dt><dd>The free plan should fit light personal instances, though it is unmeasured at scale; the paid plan raises subrequest ceilings.</dd></div>
 <div><dt>R2, where the files live</dt><dd>You turn on the subscription once in the dashboard. It includes 10 GB-month free; past that, Cloudflare bills storage and operations. By default, htmlgate limits publishing to 5 GB of tracked storage.</dd></div>
 <div><dt>Public links</dt><dd>Every visit to a public link runs on your account: Worker requests, D1 queries and R2 reads. The storage cap does not count visits. The operator guide shows the rate limiting rule and the billing alert; setup creates neither.</dd></div>
 <div><dt>Zero Trust, the sign-in</dt><dd>It has a free plan, and Cloudflare still asks for payment details.</dd></div>
@@ -141,7 +141,7 @@
 </div>
 <ul class="list">
 <li>You want a public website with SEO and a pretty domain. Use a static site host.</li>
-<li>Several people will publish, each with their own account. In 0.1, whoever installs it is the only Author.</li>
+<li>Several people will publish, each with their own account. Each Instance has a single Author.</li>
 <li>You don't have a Cloudflare account and don't want one.</li>
 <li>Your pages go past 2 MiB, or your sites past 10 MiB zipped. Those are the limits for each Share.</li>
 </ul>

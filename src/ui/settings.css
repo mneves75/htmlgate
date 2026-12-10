@@ -19,13 +19,15 @@
 
 @media (min-width: 44rem) {
   #htmlgate-settings-root {
-    min-block-size: 46.75rem;
+    min-block-size: max(46.75rem, calc(100dvh - 12rem));
   }
 }
 
 .hg-settings-form {
   display: grid;
   gap: 1.5rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .hg-notice-ok {
@@ -77,11 +79,17 @@
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-text-btn:hover {
-  background: var(--sunken);
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .hg-text-btn:hover {
+    background: var(--sunken);
+    color: var(--ink);
+  }
 }
 
 .hg-field-desc {
@@ -114,21 +122,42 @@
   border-radius: 6px;
   background: var(--ground);
   cursor: pointer;
-  transition: border-color 0.12s ease;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-mode-card:hover {
-  border-color: var(--field);
-  background: var(--sunken);
+@media (prefers-reduced-motion: no-preference) {
+  .hg-mode-card {
+    transition: border-color 0.14s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .hg-btn-secondary,
+  .hg-text-btn {
+    transition: background-color 0.14s cubic-bezier(0.23, 1, 0.32, 1), border-color 0.14s cubic-bezier(0.23, 1, 0.32, 1), transform 0.12s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .hg-btn-secondary:active:not(:disabled),
+  .hg-text-btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hg-mode-card:hover {
+    border-color: var(--field);
+    background: var(--sunken);
+  }
 }
 
 .hg-mode-card:has([data-checked]) {
   border-color: var(--ink);
   background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--ink);
 }
 
 .hg-mode-card.is-public:has([data-checked]) {
   border-color: var(--public);
+  box-shadow: inset 0 0 0 1px var(--public);
 }
 
 .hg-mode-top {
@@ -171,6 +200,8 @@
 }
 
 .hg-section-block {
+  min-width: 0;
+  max-width: 100%;
   padding-top: 1.15rem;
   border-top: 1px solid var(--rule);
 }
@@ -188,6 +219,8 @@
   flex-wrap: wrap;
   gap: 0.55rem;
   align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .hg-input-group,
@@ -263,10 +296,16 @@
   color: var(--ink);
   cursor: pointer;
   white-space: nowrap;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-btn-secondary:hover {
-  background: var(--sunken);
+@media (hover: hover) and (pointer: fine) {
+  .hg-btn-secondary:hover {
+    background: var(--sunken);
+  }
 }
 
 .hg-btn-secondary:disabled {
@@ -281,12 +320,15 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .hg-chip {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  min-width: 0;
   max-width: 100%;
   padding: 0.15rem 0.2rem 0.15rem 0.55rem;
   border: 1px solid var(--field);
@@ -321,6 +363,8 @@
 }
 
 .hg-chip-text {
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -338,11 +382,17 @@
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-chip-remove:hover {
-  background: var(--rule);
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .hg-chip-remove:hover {
+    background: var(--rule);
+    color: var(--ink);
+  }
 }
 
 .hg-empty-inline {
@@ -363,6 +413,18 @@
   font-size: 0.8125rem;
   font-weight: 600;
   color: var(--muted);
+}
+
+@media (pointer: coarse) {
+  .hg-btn-secondary,
+  .hg-text-btn {
+    min-height: 2.75rem;
+  }
+
+  .hg-chip-remove {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+  }
 }
 
 @media (forced-colors: active) {

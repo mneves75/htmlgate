@@ -27,6 +27,13 @@
   max-width: 100%;
 }
 
+@media (min-width: 44rem) {
+  #htmlgate-metrics-root,
+  #htmlgate-tokens-root {
+    min-block-size: max(46.75rem, calc(100dvh - 12rem));
+  }
+}
+
 .hg-board-shell {
   display: grid;
   gap: 0.9rem;
@@ -124,11 +131,17 @@
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-input-clear:hover {
-  background: var(--sunken);
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .hg-input-clear:hover {
+    background: var(--sunken);
+    color: var(--ink);
+  }
 }
 
 /* Select & Popover triggers */
@@ -147,6 +160,8 @@
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
+  min-width: 0;
+  max-width: 100%;
   min-height: 2.5rem;
   padding: 0.4rem 0.75rem;
   border: 1px solid var(--field);
@@ -155,22 +170,34 @@
   color: var(--ink);
   cursor: pointer;
   white-space: nowrap;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-select-trigger:hover,
-.hg-btn-secondary:hover,
-.hg-btn-ghost:hover {
-  background: var(--sunken);
+.hg-select-trigger > span:not(.hg-trigger-prefix) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hg-select-trigger:hover,
+  .hg-btn-secondary:hover,
+  .hg-btn-ghost:hover {
+    background: var(--sunken);
+  }
+
+  .hg-btn-ghost:hover:not(:disabled) {
+    color: var(--ink);
+    border-color: var(--field);
+  }
 }
 
 .hg-btn-ghost {
   border-color: var(--rule);
   color: var(--muted);
-}
-
-.hg-btn-ghost:hover:not(:disabled) {
-  color: var(--ink);
-  border-color: var(--field);
 }
 
 .hg-btn-ghost:disabled,
@@ -195,12 +222,21 @@
   max-width: min(24rem, calc(100vw - 1.5rem));
   max-height: min(var(--available-height, 20rem), 22rem);
   overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--board-rule) transparent;
+  scrollbar-width: thin;
   padding: 0.35rem;
   border: 1px solid var(--rule);
   border-radius: 6px;
   background: var(--ground);
   color: var(--ink);
-  box-shadow: 0 14px 30px -12px oklch(0% 0 0 / 0.35);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 8%, transparent), 0 10px 24px -8px oklch(0% 0 0 / 0.24), 0 2px 6px -2px oklch(0% 0 0 / 0.12);
+}
+
+.hg-table-wrap:focus-visible,
+.hg-popup:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .hg-popup-title {
@@ -234,11 +270,19 @@
   color: var(--ink);
   cursor: pointer;
   user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-popup-item[data-highlighted],
-.hg-popup-item:hover {
+.hg-popup-item[data-highlighted] {
   background: var(--sunken);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hg-popup-item:hover {
+    background: var(--sunken);
+  }
 }
 
 .hg-popup-item[data-selected] {
@@ -299,10 +343,16 @@
   font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-check-row:hover {
-  background: var(--sunken);
+@media (hover: hover) and (pointer: fine) {
+  .hg-check-row:hover {
+    background: var(--sunken);
+  }
 }
 
 .hg-checkbox {
@@ -394,10 +444,16 @@
   background: var(--ground);
   color: var(--ink);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-combo-trigger:hover {
-  background: var(--sunken);
+@media (hover: hover) and (pointer: fine) {
+  .hg-combo-trigger:hover {
+    background: var(--sunken);
+  }
 }
 
 /* Status line */
@@ -414,19 +470,30 @@
 }
 
 .hg-ssr-toolbar {
-  min-block-size: 4.35rem;
+  min-block-size: 4.325rem;
 }
 
 .hg-ssr-toolbar.has-tags {
-  min-block-size: 7.625rem;
+  min-block-size: 7.598rem;
 }
 
 .hg-ssr-pager {
   min-block-size: 2.5rem;
 }
 
+.hg-ssr-board .board-head {
+  padding-block: 0.625rem;
+}
+
 .hg-ssr-board .row {
-  padding-block: 0.94rem;
+  padding-block: 0.617rem;
+}
+
+.hg-ssr-board .c-share-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
 }
 
 .hg-ssr-metrics .metrics-row {
@@ -455,6 +522,8 @@
   border: 1px solid var(--board-edge);
   border-radius: var(--radius);
   overflow-x: auto;
+  scrollbar-color: var(--board-rule) transparent;
+  scrollbar-width: thin;
   max-inline-size: 100%;
   min-width: 0;
   container-type: inline-size;
@@ -526,11 +595,17 @@
   text-transform: uppercase;
   cursor: pointer;
   text-align: left;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-sort-btn:hover {
-  background: var(--cell);
-  color: var(--board-ink);
+@media (hover: hover) and (pointer: fine) {
+  .hg-sort-btn:hover {
+    background: var(--cell);
+    color: var(--board-ink);
+  }
 }
 
 .hg-th[aria-sort] .hg-sort-btn {
@@ -575,13 +650,54 @@
   height: 100%;
   border-radius: 1px;
   background: var(--board-rule);
-  transition: background-color 0.12s ease;
 }
 
-.hg-resizer:hover::after,
+@media (prefers-reduced-motion: no-preference) {
+  .hg-resizer::after {
+    transition: background-color 0.14s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .hg-popup {
+    transition: opacity 0.14s cubic-bezier(0.23, 1, 0.32, 1), transform 0.14s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  @starting-style {
+    .hg-popup {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+  }
+
+  .hg-select-trigger,
+  .hg-btn-secondary,
+  .hg-btn-ghost,
+  .hg-btn-danger-ghost,
+  .hg-page-btn,
+  .hg-row-tag,
+  .hg-combo-trigger {
+    transition: background-color 0.14s cubic-bezier(0.23, 1, 0.32, 1), border-color 0.14s cubic-bezier(0.23, 1, 0.32, 1), transform 0.12s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .hg-select-trigger:active:not(:disabled),
+  .hg-btn-secondary:active:not(:disabled),
+  .hg-btn-ghost:active:not(:disabled),
+  .hg-btn-danger-ghost:active:not(:disabled),
+  .hg-page-btn:active:not([data-disabled]),
+  .hg-row-tag:active:not(:disabled),
+  .hg-combo-trigger:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+}
+
 .hg-resizer.is-resizing::after,
 .hg-resizer:focus-visible::after {
   background: var(--signal);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hg-resizer:hover::after {
+    background: var(--signal);
+  }
 }
 
 .hg-data-row td {
@@ -589,6 +705,7 @@
   border-top: 1px solid var(--board-rule);
   vertical-align: middle;
   min-width: 0;
+  max-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -596,8 +713,10 @@
   border-top: 0;
 }
 
-.hg-data-row:hover td {
-  background: color-mix(in oklab, var(--cell) 55%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .hg-data-row:hover td {
+    background: color-mix(in oklab, var(--cell) 55%, transparent);
+  }
 }
 
 /* Group header row */
@@ -622,10 +741,16 @@
   font-weight: 700;
   text-align: left;
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-group-toggle:hover {
-  background: color-mix(in oklab, var(--signal) 14%, var(--cell));
+@media (hover: hover) and (pointer: fine) {
+  .hg-group-toggle:hover {
+    background: color-mix(in oklab, var(--signal) 14%, var(--cell));
+  }
 }
 
 .hg-group-count {
@@ -639,8 +764,11 @@
 /* Share cell */
 .hg-cell-share {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.3rem;
+  width: 100%;
   min-width: 0;
+  max-width: 100%;
 }
 
 .hg-share-title {
@@ -649,15 +777,19 @@
   align-items: center;
   min-height: 1.5rem;
   min-width: 1.5rem;
+  max-width: 100%;
   font-weight: 650;
   color: var(--board-ink);
   text-decoration: none;
   overflow-wrap: anywhere;
+  white-space: normal;
   unicode-bidi: isolate;
 }
 
-.hg-share-title:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .hg-share-title:hover {
+    text-decoration: underline;
+  }
 }
 
 .hg-share-sub {
@@ -670,6 +802,7 @@
 .hg-slug-flap {
   font-size: 0.75rem;
   color: var(--board-dim);
+  font-variant-numeric: tabular-nums;
 }
 
 .hg-settings-link {
@@ -682,8 +815,10 @@
   text-decoration-color: color-mix(in oklab, var(--signal) 55%, transparent);
 }
 
-.hg-settings-link:hover {
-  text-decoration-color: var(--signal);
+@media (hover: hover) and (pointer: fine) {
+  .hg-settings-link:hover {
+    text-decoration-color: var(--signal);
+  }
 }
 
 .hg-row-tags-inline {
@@ -691,25 +826,42 @@
   flex-wrap: wrap;
   gap: 0.3rem;
   margin-top: 0.1rem;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .hg-row-tag {
+  display: inline-flex;
+  align-items: center;
   font: inherit;
   font-family: var(--mono);
   font-size: 0.75rem;
   font-weight: 500;
+  min-width: 0;
+  max-width: 100%;
   min-height: 1.5rem;
   padding: 0.1rem 0.45rem;
   border: 1px solid var(--board-rule);
   border-radius: 3px;
   background: var(--cell);
   color: var(--board-ink);
+  text-align: left;
   cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-row-tag:hover {
-  border-color: var(--signal);
-  background: var(--cell);
+@media (hover: hover) and (pointer: fine) {
+  .hg-row-tag:hover {
+    border-color: var(--signal);
+    background: var(--cell);
+  }
 }
 
 .hg-row-tag.is-active {
@@ -723,6 +875,7 @@
 .hg-time-flap {
   font-size: 0.875rem;
   color: var(--board-ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .hg-views-num {
@@ -744,9 +897,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-.hg-by-cell {
+.hg-by-cell,
+.hg-tag-col-text {
+  display: inline-block;
+  max-width: 100%;
   font-size: 0.875rem;
   color: var(--board-dim);
+  overflow-wrap: anywhere;
   unicode-bidi: isolate;
 }
 
@@ -787,6 +944,9 @@
   .hg-data-row td {
     border: 0;
     padding: 0;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
   }
 
   .hg-data-row td.hg-col-title,
@@ -864,11 +1024,17 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   background: var(--ground);
   color: var(--ink);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-page-btn:hover:not([data-disabled]) {
-  background: var(--sunken);
-  border-color: var(--field);
+@media (hover: hover) and (pointer: fine) {
+  .hg-page-btn:hover:not([data-disabled]) {
+    background: var(--sunken);
+    border-color: var(--field);
+  }
 }
 
 .hg-page-btn[data-current] {
@@ -908,11 +1074,17 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-text-btn:hover {
-  background: var(--sunken);
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .hg-text-btn:hover {
+    background: var(--sunken);
+    color: var(--ink);
+  }
 }
 
 .hg-field-error {
@@ -926,6 +1098,7 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  min-width: 0;
   max-width: 100%;
   padding: 0.15rem 0.2rem 0.15rem 0.55rem;
   border: 1px solid var(--field);
@@ -941,6 +1114,8 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
 }
 
 .hg-chip-text {
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -958,11 +1133,17 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-chip-remove:hover {
-  background: var(--rule);
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .hg-chip-remove:hover {
+    background: var(--rule);
+    color: var(--ink);
+  }
 }
 
 .hg-query-error {
@@ -987,7 +1168,8 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
 .hg-token-name {
   font-weight: 650;
   color: var(--board-ink);
-  word-break: break-word;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
 }
 
 .hg-token-name.is-revoked {
@@ -1019,13 +1201,18 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
 .hg-token-scope-pill {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   padding: 0.1rem 0.4rem;
   border-radius: 3px;
   font-size: 0.75rem;
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
   color: var(--board-dim);
   background: var(--cell);
   border: 1px solid var(--board-rule);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hg-btn-danger-ghost {
@@ -1042,10 +1229,16 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   font-size: 0.8125rem;
   font-weight: 650;
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.hg-btn-danger-ghost:hover {
-  background: color-mix(in oklab, var(--board-danger) 16%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .hg-btn-danger-ghost:hover {
+    background: color-mix(in oklab, var(--board-danger) 16%, transparent);
+  }
 }
 
 .hg-revoke-popover {
@@ -1059,6 +1252,40 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
   display: flex;
   justify-content: flex-end;
   padding-top: 0.2rem;
+}
+
+@media (pointer: coarse) {
+  .hg-select-trigger,
+  .hg-btn-secondary,
+  .hg-btn-ghost,
+  .hg-combo-trigger,
+  .hg-page-btn,
+  .hg-popup-item,
+  .hg-check-row,
+  .hg-btn-danger-ghost,
+  .hg-input-clear,
+  .hg-text-btn,
+  .hg-sort-btn,
+  .hg-group-toggle {
+    min-height: 2.75rem;
+  }
+
+  .hg-combo-trigger,
+  .hg-input-clear,
+  .hg-page-btn {
+    min-width: 2.75rem;
+  }
+
+  .hg-chip-remove,
+  .hg-row-tag,
+  .hg-share-title,
+  .hg-settings-link {
+    min-height: 2.25rem;
+  }
+
+  .hg-chip-remove {
+    min-width: 2.25rem;
+  }
 }
 
 @media (forced-colors: active) {

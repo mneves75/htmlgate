@@ -117,7 +117,10 @@ const en = {
   expiresPlaceholder: "never (or 7d, 12h, 30m)",
   maxExpiryLabel: "Max Share days",
   maxExpiryPlaceholder: "Instance default",
-  allowPublicWriteLabel: "Allow updating Public Shares",
+  allowPublicWriteLabel: "Public Share updates",
+  allowPublicWriteAuto: "Default (on for Full, off for Scoped)",
+  allowPublicWriteYes: "Allow updating Public Shares",
+  allowPublicWriteNo: "Never update Public Shares",
   attenuatableLabel: "Attenuatable Ed25519 key (for offline narrowing)",
   create: "Create token",
   yours: "Your tokens",
@@ -247,7 +250,10 @@ const ptBR: typeof en = {
   expiresPlaceholder: "nunca (ou 7d, 12h, 30m)",
   maxExpiryLabel: "Dias máximos do Share",
   maxExpiryPlaceholder: "Padrão da Instância",
-  allowPublicWriteLabel: "Permitir atualizar Shares públicos",
+  allowPublicWriteLabel: "Shares públicos",
+  allowPublicWriteAuto: "Padrão (ativo para Total, desativado para restrito)",
+  allowPublicWriteYes: "Permitir atualizar Shares públicos",
+  allowPublicWriteNo: "Nunca atualizar Shares públicos",
   attenuatableLabel: "Chave Ed25519 atenuável (para restrição offline)",
   create: "Criar token",
   yours: "Seus tokens",
@@ -1196,9 +1202,9 @@ ${created ? `<div class="pass reveal" role="status">
 <div class="scope-field"><label for="share_slug">${t.slugLabel}</label><input id="share_slug" name="share_slug" type="text" maxlength="12" pattern="[A-Za-z0-9]{12}" placeholder="${t.slugPlaceholder}"></div>
 <div class="scope-field"><label for="expires_in">${t.expiresLabel}</label><input id="expires_in" name="expires_in" type="text" maxlength="16" placeholder="${t.expiresPlaceholder}"></div>
 <div class="scope-field"><label for="max_expiry_days">${t.maxExpiryLabel}</label><input id="max_expiry_days" name="max_expiry_days" type="number" min="1" max="3650" placeholder="${t.maxExpiryPlaceholder}"></div>
+<div class="scope-field"><label for="allow_public_write">${t.allowPublicWriteLabel}</label><select id="allow_public_write" name="allow_public_write"><option value="auto" selected>${t.allowPublicWriteAuto}</option><option value="1">${t.allowPublicWriteYes}</option><option value="0">${t.allowPublicWriteNo}</option></select></div>
 </div>
 <div class="scope-checks">
-<label class="scope-check"><input type="checkbox" name="allow_public_write" value="1"> <span>${t.allowPublicWriteLabel}</span></label>
 <label class="scope-check"><input type="checkbox" name="attenuatable" value="1"> <span>${t.attenuatableLabel}</span></label>
 </div>
 </details>

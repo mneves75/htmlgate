@@ -124,15 +124,26 @@ describe("scoped publisher and slug_writer tokens", () => {
     expect(res.status).toBe(403);
     expect((await inst.api("GET", `/api/shares/${targetSlug}`)).json.latest_version).toBe(1);
 
-    // Subsequent PUT while already public also returns 403
+    // Subsequent PUT and metadata/settings PATCHes while already public also return 403
     const directDenied = await inst.call(`/api/shares/${targetSlug}`, {
       method: "PUT",
       body: JSON.stringify({ html: "<p>still-denied</p>" }),
       headers: { authorization: `Bearer ${swDenied.token}`, "content-type": "application/json" },
     });
     expect(directDenied.status).toBe(403);
+    expect((await inst.call(`/api/shares/${targetSlug}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title: "denied-title" }),
+      headers: { authorization: `Bearer ${swDenied.token}`, "content-type": "application/json" },
+    })).status).toBe(403);
+    expect((await inst.call(`/api/shares/${targetSlug}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify({ tags: { blocked: "yes" } }),
+      headers: { authorization: `Bearer ${swDenied.token}`, "content-type": "application/json" },
+    })).status).toBe(403);
+    expect((await inst.api("GET", `/api/shares/${targetSlug}`)).json.title).toBe("public-fence");
 
-    // Explicitly opted-in token CAN update the public Share
+    // Explicitly opted-in token CAN update both versions and metadata/settings on the public Share
     const allowedRes = await inst.call(`/api/shares/${targetSlug}`, {
       method: "PUT",
       body: JSON.stringify({ html: "<p>allowed-pub</p>" }),
@@ -140,6 +151,16 @@ describe("scoped publisher and slug_writer tokens", () => {
     });
     expect(allowedRes.status).toBe(200);
     expect(((await allowedRes.json()) as { latest_version: number }).latest_version).toBe(2);
+    expect((await inst.call(`/api/shares/${targetSlug}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title: "allowed-title" }),
+      headers: { authorization: `Bearer ${swAllowed.token}`, "content-type": "application/json" },
+    })).status).toBe(200);
+    expect((await inst.call(`/api/shares/${targetSlug}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify({ tags: { env: "pub" } }),
+      headers: { authorization: `Bearer ${swAllowed.token}`, "content-type": "application/json" },
+    })).status).toBe(200);
   });
 
   test("expires_at refuses reads and writes with 401 and max_expiry_days clamps default and explicit expiries", async () => {
@@ -204,5 +225,63 @@ describe("scoped publisher and slug_writer tokens", () => {
       body: JSON.stringify({ html: PAGE, title: "10d-denied", expires_at: Date.now() + 10 * 86_400_000 }),
       headers: { authorization: `Bearer ${bounded.token}`, "content-type": "application/json" },
     })).status).toBe(400);
+  });
+
+  test("HG-01 & HG-02: scoped tokens isolate legacy digest lookups and explicit UI/form allow_public_write=0 blocks Public PATCH/PUT", async () => {
+    const legacyLookup = async (raw: string) =>
+      inst.fake.db.prepare("SELECT id FROM tokens WHERE digest = ? AND revoked_at IS NULL").bind(await sha256Hex(raw)).first<{ id: string }>();
+
+    // Unrestricted full token matches both v0.6 and legacy lookup
+    const fullTok = await mintScopedToken({ name: "unrestricted-full", role: "full" });
+    expect(await legacyLookup(fullTok.token)).not.toBeNull();
+
+    // Scoped, expiring, max-expiry-bounded, and allowPublicWrite=false ordinary tokens store scoped: digests
+    const targetSlug = (await inst.api("POST", "/api/shares", { html: PAGE, title: "domain-sep" })).json.slug as string;
+    const pubScoped = await mintScopedToken({ name: "scoped-pub", role: "publisher" });
+    const swScoped = await mintScopedToken({ name: "scoped-sw", role: "slug_writer", shareSlug: targetSlug });
+    const ttlFull = await mintScopedToken({ name: "ttl-full", role: "full", expiresAt: Date.now() + 60_000 });
+    const maxFull = await mintScopedToken({ name: "max-full", role: "full", maxExpiryDays: 5 });
+    for (const tok of [pubScoped.token, swScoped.token, ttlFull.token, maxFull.token]) {
+      expect(await legacyLookup(tok), tok).toBeNull();
+      expect((await inst.call("/api/shares", { headers: { authorization: `Bearer ${tok}` } })).status).toBe(200);
+    }
+
+    // /tokens UI exposes explicit auto/1/0 select and POST /tokens respects allow_public_write=0 for full role
+    const pageHtml = await (await inst.call("/tokens", { as: AUTHOR })).text();
+    expect(pageHtml).toContain('name="allow_public_write"');
+    expect(pageHtml).toContain('value="0"');
+    const createdForm = await inst.call("/tokens", {
+      as: AUTHOR,
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ name: "full-no-pub", role: "full", allow_public_write: "0" }).toString(),
+    });
+    expect(createdForm.status).toBe(200);
+    const fullNoPubTok = /<code id="new-token">(hg_[A-Za-z0-9]{40})<\/code>/.exec(await createdForm.text())?.[1];
+    expect(fullNoPubTok).toBeTruthy();
+    expect(await legacyLookup(fullNoPubTok!)).toBeNull();
+
+    // full token with allow_public_write=0 cannot PUT or PATCH an already-Public Share, but can re-gate it
+    expect((await inst.api("POST", `/api/shares/${targetSlug}/visibility`, { public: true })).status).toBe(200);
+    expect((await inst.call(`/api/shares/${targetSlug}`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${fullNoPubTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ html: "<p>blocked</p>" }),
+    })).status).toBe(403);
+    expect((await inst.call(`/api/shares/${targetSlug}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${fullNoPubTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ title: "blocked" }),
+    })).status).toBe(403);
+    expect((await inst.call(`/api/shares/${targetSlug}/settings`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${fullNoPubTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ tags: { k: "v" } }),
+    })).status).toBe(403);
+    expect((await inst.call(`/api/shares/${targetSlug}/settings`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${fullNoPubTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ visibility: "gated" }),
+    })).status).toBe(200);
   });
 });

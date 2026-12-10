@@ -436,5 +436,24 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }
+
+    // Cloning a page with a leading UTF-8 BOM preserves exact byte sequence and length
+    const bomHtml = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode("<!doctype html><h1>BOM</h1>")]);
+    const bomCreated = await inst.call("/api/shares", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${inst.token}`,
+        "content-type": "text/html; charset=utf-8",
+        "x-htmlgate-meta": Buffer.from(JSON.stringify({ title: "BOM Page" }), "utf8").toString("base64url"),
+      },
+      body: bomHtml,
+    });
+    expect(bomCreated.status).toBe(201);
+    const bomSlug = ((await bomCreated.json()) as { slug: string }).slug;
+    const bomCloned = await inst.api("POST", `/api/shares/${bomSlug}/clone`, { title: "BOM Clone" });
+    expect(bomCloned.status).toBe(201);
+    const clonedRaw = new Uint8Array(await (await inst.call(`/s/${bomCloned.json.slug}/raw`, { as: AUTHOR })).arrayBuffer());
+    expect(Array.from(clonedRaw.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    expect(clonedRaw.byteLength).toBe(bomHtml.byteLength);
   }, 30_000);
 });

@@ -321,10 +321,13 @@ async function handleTokenPost(req: Request, url: URL, path: string, cfg: Config
         return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
       }
     }
-    const allowPublicFlag = params.get("allow_public_write");
-    const allowPublicWrite = role === "full"
-      ? allowPublicFlag !== "0"
-      : allowPublicFlag === "1" || allowPublicFlag === "on" || allowPublicFlag === "true";
+    const allowPublicRaw = params.get("allow_public_write");
+    const allowPublicFlag = allowPublicRaw === null ? "" : allowPublicRaw.trim();
+    let allowPublicWrite: boolean;
+    if (allowPublicFlag === "" || allowPublicFlag === "auto") allowPublicWrite = role === "full";
+    else if (allowPublicFlag === "1" || allowPublicFlag === "on" || allowPublicFlag === "true") allowPublicWrite = true;
+    else if (allowPublicFlag === "0" || allowPublicFlag === "off" || allowPublicFlag === "false") allowPublicWrite = false;
+    else return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
     const attenuatableFlag = params.get("attenuatable");
     const attenuatable = attenuatableFlag === "1" || attenuatableFlag === "on" || attenuatableFlag === "true";
 
@@ -629,9 +632,13 @@ async function readCachedBody(
     } else if (spec.size !== undefined) {
       u.searchParams.set("size", String(spec.size));
     }
-    const cachedRes = await bodyCache.fetch(new Request(u.href));
-    if (cachedRes.status === 200 && cachedRes.body) return cachedRes.body;
-    if (cachedRes.status === 404) return null;
+    try {
+      const cachedRes = await bodyCache.fetch(new Request(u.href));
+      if (cachedRes.status === 200 && cachedRes.body) return cachedRes.body;
+      if (cachedRes.status === 404) return null;
+    } catch (e) {
+      console.error("cache read", e);
+    }
   }
   return spec.entry
     ? store.siteBytes({ key: spec.key, entry: { path: "index.html", ...spec.entry } })

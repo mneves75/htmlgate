@@ -241,7 +241,13 @@ async function routeShareMember(
         throw new HttpError(403, "forbidden", "Only full-role tokens can change Share visibility or recipient emails.");
       }
       const settings = await store.updateSettings(cfg.author, slug, fields, { kind: "token", id: token.id, token }, Date.now());
-      if (!settings) throw notFound();
+      if (!settings) {
+        const after = await store.share(cfg.author, slug, token);
+        if (after && after.public === 1 && !token.allowPublicWrite) {
+          throw new HttpError(403, "forbidden", "This token cannot update a Public Share.");
+        }
+        throw notFound();
+      }
       purgeShareCache(ctx, slug, cfg.bodyCacheEnabled === true);
       return json(200, token.role === "full" ? settings : { ...settings, emails: [] });
     }
@@ -948,7 +954,13 @@ async function patch(req: Request, store: Store, cfg: Config, token: EffectiveTo
     expiresAt: f.expires_at,
     ...(maxExpiryAt !== undefined ? { maxExpiryAt } : {}),
   }, token.id, now, out, token);
-  if (!changed) throw notFound();
+  if (!changed) {
+    const after = await store.share(cfg.author, slug, token);
+    if (after && after.public === 1 && !token.allowPublicWrite) {
+      throw new HttpError(403, "forbidden", "This token cannot update a Public Share.");
+    }
+    throw notFound();
+  }
   purgeShareCache(ctx, slug, cfg.bodyCacheEnabled === true);
   return shareJson(out.share ?? await mustShare(store, cfg, slug, token), url);
 }

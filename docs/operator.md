@@ -78,7 +78,7 @@ On the first run:
 
 ### Guest sign-in for individual Shares
 
-**Rollback boundary.** Once an Author can save Private or Restricted Shares, keep every serving Worker on a version that enforces migration 0012, including during rollback. A pre-0012 Worker reads those rows as ordinary Gated Shares and opens them to the whole Instance Allowlist. If no compatible rollback version is available, close all ingress and roll forward with a repaired Worker. Removing the guest Access application alone cannot protect these rows.
+**Rollback boundary.** Once an Author can save Private or Restricted Shares, keep every serving Worker on a version that enforces migration `0012` or later. Once `v0.6.0` migrations (`0013`–`0015`) are applied, keep all serving Workers on **`v0.6.0+`** — pre-0.6 Workers ignore `role`, `expires_at`, `share_slug`, `max_expiry_days`, and `allow_public_write` on legacy digest queries and do not know how to garbage-collect `site_cas`, `blobs`, or `blob_grants`. As a fail-closed defense in depth, `v0.6.0` stores ordinary scoped, expiring, `max_expiry_days`-bounded, or `allow_public_write = 0` tokens under `"scoped:"`-prefixed digests so any accidental pre-0.6 code rejects them with `401`. Rolling back below `v0.6.0` is unsupported while scoped or CAS state exists: contain ingress, restore D1 via Time Travel to a pre-`0013` bookmark, revoke existing sessions/tokens/tickets, and reconcile R2 ([Recovery](#recovery)). A pre-0.6 Worker never cleans up or serves CAS artifacts; roll forward with `v0.6.0+` instead of downgrading below `0012`/`0013`.
 
 Set `"guestAccess": true` on an Instance with a Custom Domain to provision a second sign-in application for `/s/*`. Cloudflare Access authenticates anyone who can sign in through an enabled identity provider. The Worker reads the verified email and decides whether the reader can open that Share. Management still uses the Worker-wide Access application and Instance Allowlist. Setup checks that the two paths redirect to different audiences.
 
@@ -171,7 +171,7 @@ The Worker limits changes, 60 a minute per token, and view counts: a Share's pag
 - `access`: the team's certs endpoint did not answer, or not with keys, so no sign-in could be verified. While it lasts, every gated page answers not-found, the Author's included. The line holds an error code and message, never the token. A token that fails its own checks is not logged, whoever sent it.
 - `trash`, `erase cleanup` or `erase sweep`: deleting bodies from the bucket failed after a change, an erase, or a scheduled erase prefix sweep. The answer already went out; the hourly cleanup retries (a failing erase sweep backs off 5 minutes per slug).
 - `missing body`: a Version's row points at a body the bucket does not have. The reader got a 404.
-- `cache purge`: purging `share-<slug>` tags on `BodyCache` failed after a Share write, erase, or scheduled expiry when `bodyCache` is enabled.
+- `cache read` or `cache purge`: reading from or purging `share-<slug>` tags on `BodyCache` failed when `bodyCache` is enabled (`cache read` falls back directly to R2).
 - `view count`: counting a view of a Share's page failed. The reader got the page anyway; the next view tries again.
 
 **Uptime.** Point an external monitor at these, which need no sign-in:

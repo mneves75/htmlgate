@@ -35,6 +35,7 @@ function makeEnv(teamUrl: string, over: Partial<Env> = {}) {
 
 function makeCtx(env: Env, opts: {
   enableBodyCache?: boolean;
+  failCacheFetch?: boolean;
   trackPurges?: string[][];
   trackGatewayPurges?: string[][];
   purgeResponse?: { ok?: boolean; success?: boolean; errors?: unknown[] };
@@ -62,6 +63,7 @@ function makeCtx(env: Env, opts: {
           BodyCache: {
             async fetch(req: Request) {
               exportsCalls.push(req);
+              if (opts.failCacheFetch) throw new Error("cache rpc down");
               return bodyCache.fetch(req);
             },
             async purgeShare(slugs: string[]) {
@@ -335,6 +337,18 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     const validRaw = await worker.fetch(new Request(`https://content.example.com/c/${validTicket}/raw`), env, ctx);
     expect(validRaw.status).toBe(200);
     expect(await validRaw.text()).toContain("Ticket Body");
+
+    // Rejecting BodyCache.fetch falls back cleanly to direct R2 without 500
+    const errFallbackSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failFetchCtx = makeCtx(env, { failCacheFetch: true }).ctx;
+      const fallbackRaw = await worker.fetch(new Request(`https://content.example.com/c/${validTicket}/raw`), env, failFetchCtx);
+      expect(fallbackRaw.status).toBe(200);
+      expect(await fallbackRaw.text()).toContain("Ticket Body");
+      expect(errFallbackSpy).toHaveBeenCalledWith("cache read", expect.any(Error));
+    } finally {
+      errFallbackSpy.mockRestore();
+    }
 
     const expiredTicket = await sealTicket(tkKey!, AUD, { slug: liveTicketSlug, n: 1, email: AUTHOR, exp: Date.now() - 1000 });
     const expiredRaw = await worker.fetch(new Request(`https://content.example.com/c/${expiredTicket}/raw`), env, ctx);

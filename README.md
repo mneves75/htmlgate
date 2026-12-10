@@ -147,7 +147,7 @@ selects a Version and an unknown Version answers not-found.
 Tokens carry a role (`full`, `publisher`, or `slug_writer`), optional expiry (`expires_at`), optional `max_expiry_days` ceiling, and `allow_public_write` gating (checked atomically at D1 commit time):
 
 - **`full`**: can create, read, update, change visibility/settings, clone, and delete every Share on the Instance, and list/revoke tokens (`hg_` / root tokens can never create tokens).
-- **`publisher`**: can create Shares and read, update, or soft-delete only Shares created by its own token ID; cannot change visibility/emails or touch other tokens' Shares.
+- **`publisher`**: can create Shares and read or publish updates to Shares created by its own token ID; cannot change visibility/emails, delete Shares, or touch other tokens' Shares.
 - **`slug_writer`**: pinned to a single `share_slug`; can read and publish new Versions only to that Share (and cannot create new Shares or list other tokens); out-of-scope Share requests return `404` without revealing existence.
 - **Attenuatable Ed25519 capabilities (`hgcap1d` / `hgcap1p` / `hgcap1b`)**: minted with an Ed25519 root key (`--attenuatable`) and narrowed offline via `htmlgate tokens attenuate` (monotonically restricting role, slug, TTL, `max_expiry_days`, and `allow_public_write`) without network calls; revoking the root ID on `/tokens` or via `htmlgate tokens revoke <id>` stops the entire chain at once.
 

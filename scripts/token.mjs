@@ -66,6 +66,7 @@ export function parseArgs(argv) {
       }
       flags.maxExpiryDays = Number(rawDays);
     } else if (a === "--allow-public-write") flags.allowPublicWrite = true;
+    else if (a === "--no-allow-public-write") flags.noAllowPublicWrite = true;
     else if (a === "--attenuatable") flags.attenuatable = true;
     else if (a.startsWith("-")) throw new Error(`Unknown flag "${a}". Use --config <path>, --local, or --persist-to <dir>.`);
     else rest.push(a);
@@ -169,9 +170,12 @@ function createTokenCmd(inst, flags, arg) {
   if (flags.maxExpiryDays !== undefined && inst.maxExpiryDays !== undefined && flags.maxExpiryDays > inst.maxExpiryDays) {
     throw new Error(`--max-expiry-days (${flags.maxExpiryDays}) cannot exceed Instance maxExpiryDays (${inst.maxExpiryDays}).`);
   }
+  if (flags.allowPublicWrite && flags.noAllowPublicWrite) {
+    throw new Error("Choose either --allow-public-write or --no-allow-public-write.");
+  }
   const now = Date.now();
   const expiresAt = flags.expires ? now + parseTtlMs(flags.expires) : null;
-  const allowPublicWrite = role === "full" || flags.allowPublicWrite ? 1 : 0;
+  const allowPublicWrite = flags.noAllowPublicWrite ? 0 : (role === "full" || flags.allowPublicWrite ? 1 : 0);
   const id = randomBytes(6).toString("hex");
   let token, digest, pkSql = "NULL";
   if (flags.attenuatable) {
@@ -181,7 +185,9 @@ function createTokenCmd(inst, flags, arg) {
     pkSql = `'${root.publicKey}'`;
   } else {
     token = newToken();
-    digest = createHash("sha256").update(token).digest("hex");
+    const rawDigest = createHash("sha256").update(token).digest("hex");
+    const scoped = role !== "full" || expiresAt !== null || Boolean(flags.slug) || flags.maxExpiryDays !== undefined || allowPublicWrite === 0;
+    digest = scoped ? `scoped:${rawDigest}` : rawDigest;
   }
   const slugSql = flags.slug ? `'${flags.slug}'` : "NULL";
   const expSql = expiresAt !== null ? String(expiresAt) : "NULL";

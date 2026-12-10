@@ -558,7 +558,7 @@ details.versions a[aria-current] { background: var(--signal); color: var(--signa
 .bar .ver { margin: 0; color: var(--board-dim); font-family: var(--mono); font-size: .75rem; }
 .older { margin: 0; padding: .45rem clamp(.75rem, 3vw, 1.25rem); background: var(--signal); color: var(--signal-ink); font-size: .875rem; font-weight: 600; --focus: var(--signal-ink); }
 .older a { font-weight: 750; }
-iframe.share { flex: 1; width: 100%; border: 0; background: #ffffff; color-scheme: light; }
+iframe.share { flex: 1; width: 100%; border: 0; background: Canvas; }
 @media (forced-colors: active) { details.versions summary { border: 1px solid CanvasText; } }
 @media print { .bar, .older { display: none !important; } }
 `;

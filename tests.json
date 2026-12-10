@@ -62,7 +62,7 @@
         "id": "V060-08",
         "phase": 6,
         "title": "v0.6.0 bump, docs/CHANGELOG/formula sync, mneves-security gate, push, Feynman report",
-        "passes": false
+        "passes": true
       }
     ]
   },

@@ -4,10 +4,10 @@ Planned on `2026-12-10` on `t3/cloudflare-artifacts-improvement-plan` from `4ebb
 
 | Order | Plan | Status | Dependency |
 |---|---|---|---|
-| 19 | [Scoped & offline-attenuatable Ed25519 publisher tokens](019-scoped-attenuatable-tokens.md) | Planned | none |
-| 20 | [Author-scoped CAS blobs, named-key upsert, If-Match, raw text/html, & orphan inventory](020-cas-delta-named-upsert-and-raw-html.md) | Planned | 19 (scoping rules) |
-| 21 | [Opt-in Workers Cache BodyCache, creation-time placement, & optional contentDomain](021-workers-cache-placement-and-content-domain.md) | Planned | 20 |
-| 22 | [Frontend modernization & 5-pass sequential mobile polish](022-frontend-modernization-and-mobile-polish.md) | Planned | 19 |
+| 19 | [Scoped & offline-attenuatable Ed25519 publisher tokens](019-scoped-attenuatable-tokens.md) | Implemented | none |
+| 20 | [Author-scoped CAS blobs, named-key upsert, If-Match, raw text/html, & orphan inventory](020-cas-delta-named-upsert-and-raw-html.md) | Implemented | 19 (scoping rules) |
+| 21 | [Opt-in Workers Cache BodyCache, creation-time placement, & optional contentDomain](021-workers-cache-placement-and-content-domain.md) | Implemented | 20 |
+| 22 | [Frontend modernization & 5-pass sequential mobile polish](022-frontend-modernization-and-mobile-polish.md) | Implemented | 19 |
 
 # beta.10: sites from a zip, expiry, an htmlgate CLI of our own
 

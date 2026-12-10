@@ -4,8 +4,8 @@ Agent-first HTML hosting that you run in your own Cloudflare account. A Publishe
 
 ## How it works
 
-- **Metadata in D1, bodies in R2.** Each Version is one private R2 object under a key used once: a page's HTML, or a site's zip as published. Every read goes through the Worker, so the gate and the sandbox apply. Bodies that leave the 20-Version window are queued for deletion. Scheduled cleanup also removes expired Shares' bodies when enabled.
-- **A Share can be a site.** Publish a zip or a folder with an `index.html` at its top, and the Share opens there; its pages load their CSS, scripts, images and data by relative links. The zip is checked whole before anything is stored (paths, links, sizes, checksums), and each file is read from it with one ranged R2 read.
+- **Metadata in D1, bodies in R2.** Each page Version or legacy site ZIP is one private R2 object; content-addressed directory sites (`site_cas`) deduplicate immutable SHA-256 blobs under an author-scoped R2 prefix (`blobs/<sha256(author)>/...`) so unchanged assets upload once across Versions. Every read goes through the Worker, so the gate and the sandbox apply. Bodies that leave the 20-Version window (or reach 0 references) are queued for deletion. Scheduled cleanup also removes expired Shares' bodies when enabled.
+- **A Share can be a site.** Publish a zip or a folder with an `index.html` at its top, and the Share opens there; its pages load their CSS, scripts, images and data by relative links. Directories default to incremental CAS delta sync (`--zip` opts into single-archive zips). Each file is verified against its declared size and SHA-256 checksum (or ZIP CRC-32), and served from R2 with one ranged read.
 - **Every Share expires.** 30 days after its latest publish by default (`expiryDays` in `instance.json`; 0 means never). A Publisher can set a date, or never, and that date then stays. From its expiry a Share answers as missing everywhere. The hourly cleanup deletes its bodies when scheduled cleanup is enabled.
 - **One Instance per person.** You deploy your own copy, an Instance, into your own Cloudflare account. Nobody else holds your credentials.
 - **Every Share starts gated.** Only people on the Instance Allowlist can open it after signing in through Cloudflare Access. Making a Share public opens all its retained Versions, including earlier Gated drafts, and later Versions stay public until you gate the Share again. To publish only the intended Version, publish it as a fresh Share first. Gating takes effect on the next request. Copies that people already downloaded can remain with them.
@@ -19,7 +19,7 @@ Agent-first HTML hosting that you run in your own Cloudflare account. A Publishe
 | Path | Who | What |
 |---|---|---|
 | `/s/<slug>`, `/s/<slug>/raw` and `/s/<slug>/pdf` | signed-in readers authorized for this Share | viewer, raw HTML or printable PDF |
-| `/f/<ticket>/<path>` | whoever holds the ticket, for up to an hour | a Gated site's files |
+| `/f/<ticket>/<path>` and `/c/<ticket>/raw` | whoever holds the ticket, for up to an hour | a Gated site's files, or ticketed raw HTML on optional `contentDomain` |
 | `/p/<slug>`, `/p/<slug>/raw` and `/p/<slug>/pdf` | anyone | Public Shares only (viewer, raw HTML, or printable PDF export) |
 | `/p/<slug>/<version>/<path>` | anyone | a Public site's files |
 | `/api/*` | Publishers, with a token | the Publisher API |
@@ -90,9 +90,11 @@ Create a token on your Instance's token page, then sign the CLI in. It checks th
 ```sh
 htmlgate login https://html.example.com               # your domain, or <name>.<subdomain>.workers.dev without one; paste the token when asked
 htmlgate publish page.html --title "My page"
-htmlgate publish ./dist --title "My site"             # a folder with an index.html; dotfiles stay behind
+htmlgate publish ./dist --title "My site"             # a folder with an index.html; CAS delta sync by default (--zip opts out)
 htmlgate publish site.zip --expires 7d                 # a zip; the Share expires in 7 days (or a date, or never)
-htmlgate publish page.html --upsert --metadata pr=42   # reuse the matching Share when the Publisher runs serially
+htmlgate publish report.html --key nightly --title "Nightly"  # atomic named-key upsert (use --if-match for CAS optimism)
+htmlgate clone <slug> --title "Public release"         # zero-copy gated clone from an existing Share or Version
+htmlgate diff <slug> 1 2                               # compare CAS manifests between Versions
 htmlgate public <slug>                                 # anyone with the link can open every kept Version
 ```
 
@@ -142,7 +144,14 @@ selects a Version and an unknown Version answers not-found.
 
 ## What a token can do
 
-A token can create, change, delete and make public every Share on the Instance, and read them all. It can list and revoke tokens, but it can never create one. If a token leaks:
+Tokens carry a role (`full`, `publisher`, or `slug_writer`), optional expiry (`expires_at`), optional `max_expiry_days` ceiling, and `allow_public_write` gating (checked atomically at D1 commit time):
+
+- **`full`**: can create, read, update, change visibility/settings, clone, and delete every Share on the Instance, and list/revoke tokens (`hg_` / root tokens can never create tokens).
+- **`publisher`**: can create Shares and read, update, or soft-delete only Shares created by its own token ID; cannot change visibility/emails or touch other tokens' Shares.
+- **`slug_writer`**: pinned to a single `share_slug`; can read and publish new Versions only to that Share (and cannot create new Shares or list other tokens); out-of-scope Share requests return `404` without revealing existence.
+- **Attenuatable Ed25519 capabilities (`hgcap1d` / `hgcap1p` / `hgcap1b`)**: minted with an Ed25519 root key (`--attenuatable`) and narrowed offline via `htmlgate tokens attenuate` (monotonically restricting role, slug, TTL, `max_expiry_days`, and `allow_public_write`) without network calls; revoking the root ID on `/tokens` or via `htmlgate tokens revoke <id>` stops the entire chain at once.
+
+If a token leaks:
 
 1. Revoke it from the token page, or with `htmlgate tokens revoke <id>` from any other Publisher.
 2. List public Shares with `htmlgate list --public`.
@@ -202,7 +211,8 @@ dependency for the legacy JavaScript compiler API.
 pnpm run build:ui      # bundle `src/ui/` into content-hashed immutable assets (`--check` verifies parity)
 pnpm run check         # UI asset parity, AST lint, formal Store/revokeAll model check, typecheck, and end-to-end tests through `wrangler dev`, including the htmlgate CLI
 pnpm run lint          # 9 AST invariant rules plus version/release-date sync (`pnpm run version:sync <ver> [YYYY-MM-DD] && pnpm run cli:formula`)
-pnpm run verify:model  # exhaustive BFS model check of D1/R2 Store lifecycle (2 concurrent emptyTrash workers) and revokeAll containment + 9 historical bug replays
+pnpm run verify:model  # exhaustive BFS model check across 12 TLA+ models (including StoreLifecycle, RevokeAllContainment, TokenScopeEnforcement, CasBlobLifecycle) + 56 historical bug replays
+pnpm run storage:inventory -- --config instance.json  # read-only D1 vs R2 orphan/discrepancy scan
 pnpm run mutate        # requires an assertion to catch each violation; runner failures are BROKEN
 pnpm run bench         # every page's load time in headless Chrome, the landing's included; fails at 50 ms p95
 HTMLGATE_TOKEN=hg_... pnpm run bench --live https://<instance-host>   # the same for a deployed Instance's public pages

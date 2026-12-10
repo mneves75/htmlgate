@@ -9,9 +9,9 @@ htmlgate is the user's own private HTML host on their Cloudflare account. You pu
 
 ## Before you publish
 
-- You need the `htmlgate` CLI (`htmlgate --version`). On macOS, the user installs it via Homebrew (`brew tap mneves75/htmlgate https://github.com/mneves75/htmlgate.git && brew install mneves75/htmlgate/htmlgate`, or `pnpm run cli:install` from a checkout); on other machines without Homebrew, install from the repository with `pnpm run build:cli && npm install -g ./packages/cli`. You also need the Instance URL and a token (`hg_` followed by 40 letters and digits). The user creates the token on their Instance's `/tokens` page or with `pnpm run token create <name>`.
+- You need the `htmlgate` CLI (`htmlgate --version`). On macOS, the user installs it via Homebrew (`brew tap mneves75/htmlgate https://github.com/mneves75/htmlgate.git && brew install mneves75/htmlgate/htmlgate`, or `pnpm run cli:install` from a checkout); on other machines without Homebrew, install from the repository with `pnpm run build:cli && npm install -g ./packages/cli`. You also need the Instance URL and a token (`hg_` or an Ed25519 capability `hgcap1d.`/`hgcap1b.`). The user creates the token on their Instance's `/tokens` page (choosing role `full`, `publisher`, or `slug_writer` and optional TTL / `max_expiry_days` / `allow_public_write` / `--attenuatable`) or with `pnpm run token create <name>`.
 - Check whether the CLI is already signed in before you ask for anything: `htmlgate status` exits 0 when it is and the Instance accepts the token, 2 when it is not, and 8 when the Instance cannot be reached. It says which Instance it uses. It never prints the token.
-- A token can change, delete and make public every Share on the Instance. Never print it, log it, pass it as a command argument or put it in a Share. Never ask for it in chat: ask the user to run `htmlgate login <instance-url>` and paste it there.
+- A token's authority matches its role (`full`, `publisher` for its own Shares, or `slug_writer` for a single slug). Never print it, log it, pass it as a command argument or put it in a Share. Never ask for it in chat: ask the user to run `htmlgate login <instance-url>` and paste it there, or issue an attenuated sub-agent capability via `htmlgate tokens attenuate`.
 
 ## Publish
 
@@ -19,11 +19,11 @@ Inside the project directory:
 
 ```sh
 htmlgate publish page.html --title "Short title" --description "One line"
-htmlgate publish page.html --title "PR 42" --upsert --metadata pr=42   # same URL on every run
-htmlgate publish page.html --slug <slug>   # a new Version of that Share; adding --metadata replaces all its tags
-htmlgate publish ./dist --title "Report"   # a site: a folder with an index.html at its top
-htmlgate publish site.zip --title "Report" # a site from a zip
-htmlgate publish page.html --expires 7d    # or 12h, 2026-12-31, 2026-12-31T18:00:00Z, never
+htmlgate publish page.html --title "PR 42" --key pr-42  # atomic idempotent upsert by named key (use --if-match for CAS check)
+htmlgate publish page.html --slug <slug>                 # a new Version of that Share; adding --metadata replaces all its tags
+htmlgate publish ./dist --title "Report"                 # a site: a folder with an index.html at its top (CAS delta sync; --zip opts out)
+htmlgate publish site.zip --title "Report"               # a site from a zip
+htmlgate publish page.html --expires 7d                  # or 12h, 2026-12-31, 2026-12-31T18:00:00Z, never
 ```
 
 The CLI prints the URL. A new Share is gated: its URL is `https://<instance-host>/s/<slug>`. Add `--output json` for a parseable answer; the CLI picks JSON on its own when it detects a coding agent.
@@ -33,14 +33,17 @@ The CLI prints the URL. A new Share is gated: its URL is `https://<instance-host
 ```sh
 htmlgate public <slug>                   # anyone with the link
 htmlgate gate <slug>                     # gated again, from the next request
+htmlgate clone <slug> --title "Public"   # zero-copy gated fork of an existing Share (or --version <n>)
+htmlgate diff <slug> 1 2                 # compare CAS manifests between Versions
 htmlgate list --public                   # which Shares are public (--metadata k=v filters)
 htmlgate versions <slug>                 # the kept Versions and which token wrote each
-htmlgate update <slug> --file page.html  # a new Version (a page, a .zip or a folder); without --file, --title, --description and --metadata change fields only. --metadata always replaces every tag
+htmlgate update <slug> --file page.html  # a new Version (page, .zip, or folder); use --if-match "<slug>-v<n>" to prevent clobbers
 htmlgate update <slug> --expires never   # change when it expires; a date you set stays through later publishes
 htmlgate url <slug>
 htmlgate delete <slug>
 htmlgate tokens list                     # the Author's tokens (never their secrets)
 htmlgate tokens revoke <id>              # it stops on its next request
+htmlgate tokens attenuate --role slug_writer --slug <slug> --expires 2h --bearer
 ```
 
 A token can never create a token. Only the user can, signed in on `/tokens`.

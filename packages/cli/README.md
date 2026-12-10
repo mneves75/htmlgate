@@ -84,8 +84,10 @@ In CI, set `HTMLGATE_URL` and `HTMLGATE_TOKEN` and skip `login`.
 ## Commands
 
 ```sh
-htmlgate publish <page.html | site.zip | folder> [--title <t>] [--description <d>] [--metadata k=v]... [--upsert | --slug <slug>] [--expires <when>]
-htmlgate update <slug> [--file <f>] [--title <t>] [--description <d>] [--metadata k=v]... [--clear-metadata] [--expires <when>]
+htmlgate publish <page.html | site.zip | folder> [--title <t>] [--description <d>] [--metadata k=v]... [--upsert | --slug <slug> | --key <k>] [--if-match <v>] [--zip] [--provenance <json>] [--expires <when>]
+htmlgate update <slug> [--file <f>] [--title <t>] [--description <d>] [--metadata k=v]... [--clear-metadata] [--if-match <v>] [--zip] [--provenance <json>] [--expires <when>]
+htmlgate clone <slug> [--version <n>] [--title <t>] [--description <d>] [--metadata k=v]... [--provenance <json>] [--expires <when>]
+htmlgate diff <slug> <from-version> <to-version>
 htmlgate list [--metadata k=v]... [--public | --gated] [-n <count>]
 htmlgate status
 htmlgate url <slug>
@@ -96,19 +98,22 @@ htmlgate settings <slug> [--visibility private|public|restricted|gated] [--metad
 htmlgate versions <slug>
 htmlgate tokens list
 htmlgate tokens revoke <id>
+htmlgate tokens attenuate [--token <tok>] [--role full|publisher|slug_writer] [--slug <slug>] [--expires <7d|12h|2026-12-31>] [--max-expiry-days <n>] [--allow-public-write] [--bearer]
 ```
 
 - **publish:** creates a Share, which starts gated. The title defaults to the file or folder name.
-  - An `.html` file is a page. A `.zip`, or a folder, is a site that opens at its `index.html`. A folder is zipped in memory; names that start with `.` (`.env`, `.git`, `.DS_Store`) are left out, and a symbolic link anywhere inside it refuses the whole publish. The CLI scans at most 4,096 entries across the folder, counting empty directories and skipped names. Included file and directory paths are limited to 512 UTF-8 bytes relative to the folder. A site's links must be relative.
+  - An `.html` file is a page (uploaded as raw `Content-Type: text/html` with `X-Htmlgate-Meta`). A `.zip`, or a folder, is a site that opens at its `index.html`. Folders default to author-scoped CAS delta sync (`--zip` opts into a single zipped upload); unchanged blobs reuse existing R2 objects in 250-hash check batches with bounded `429 Retry-After` retries. Names that start with `.` (`.env`, `.git`, `.DS_Store`) are left out, and a symbolic link anywhere inside it refuses the whole publish. The CLI scans at most 4,096 entries across the folder, counting empty directories and skipped names. Included file and directory paths are limited to 512 UTF-8 bytes relative to the folder. A site's links must be relative.
   - `--expires` sets when the Share expires: `never`, `30d`, `12h`, a date (`2026-12-31`, at 00:00 UTC) or a date and time with its zone (`2026-12-31T18:00:00Z`). Without it the Instance's default applies, 30 days after each publish unless set. A date you set stays through later publishes until you change it.
   - `--slug` publishes a new Version of that Share instead, keeping its title unless you pass `--title`. With `--metadata` it also replaces every tag of that Share.
+  - `--key` atomically creates or updates the Share mapped to that named publish key (`PUT /api/shares/by-key/:key`); pair with `--if-match` (`"<slug>-v<n>"` or `*`) for optimistic concurrency (`412 precondition_failed`). Live upserts never fall back to creating a second Share across keys.
   - `--upsert` looks the Share up by its `--metadata` first. If none matches, it creates one with those tags. If one matches, it adds a Version and keeps that Share's tags and visibility. It also keeps the title unless you pass `--title`. If more than one matches, it refuses rather than guess. The lookup and the write are separate requests, so concurrent publishers can create duplicates or update a Share whose audience has changed since lookup. Coordinate publishers before changing the audience of an upsert target.
-- **update:** `--file` makes a new Version, from a page, a `.zip` or a folder. Without it, only the fields change. `--metadata` replaces every tag, and `--clear-metadata` removes them all (on its own when `--file` is a site). `--expires` changes the expiry date.
+- **update:** `--file` makes a new Version, from a page, a `.zip` or a folder (CAS delta sync by default, `--zip` to send a zip). Without it, only the fields change. `--metadata` replaces every tag, and `--clear-metadata` removes them all (on its own when `--file` is a site). `--if-match` enforces strong ETag (`"<slug>-v<n>"`) fencing; `--provenance` attaches a JSON provenance object; `--expires` changes the expiry date.
+- **clone / diff:** `clone` forks a new gated/private Share (zero-copy for CAS sites) from an existing Share or `--version`; `diff` compares added, removed, and modified files (including MIME changes) between two Versions.
 - **list:** reads every page. `--metadata` filters are ANDed together. At a terminal it shows each Share's expiry date; in JSON, `expires_at`.
 - **versions:** each kept Version, page or site.
 - **settings:** reads the Share's visibility, Tags and exact recipient addresses. Set `--visibility private` for author-only access, `restricted` for specified recipients, `gated` for the Instance Allowlist, or `public` for anyone with the link. Repeat `--metadata k=v` to replace the Share's Tags and `--email` to replace its recipients. Use `--clear-metadata` or `--clear-emails` to empty either field. Omitted fields keep their current values. This command requires an Instance with Share settings support.
-- **public / gate:** `public` opens every retained Version to anyone with its link. Later Versions are public while the Share stays public, including updates by slug or metadata upsert. To share only the current content, publish it as a new Share without `--slug` or `--upsert` and make that new Share public. `gate` closes public links from the next request.
-- **tokens:** list the Author's tokens, which never includes their secrets, or revoke one. A token can never create a token.
+- **public / gate:** `public` opens every retained Version to anyone with its link. Later Versions are public while the Share stays public, including updates by slug, `--key`, or metadata upsert. To share only the current content, publish it as a new Share without `--slug`, `--key`, or `--upsert` and make that new Share public. `gate` closes public links from the next request.
+- **tokens:** list the Author's tokens (never their secrets), revoke one by ID, or `attenuate` an `hgcap1d.` capability offline into a stricter delegatable (`hgcap1d.`) or terminal bearer (`hgcap1b.`) chain without contacting the server. A token can never create a token.
 
 Repeat `--metadata` for each pair. A pair splits at its first `=`.
 
@@ -133,7 +138,7 @@ Text by default. JSON with `--output json`, or on its own when a coding agent's 
 
 - The Instance must use https. The only exception is loopback (`localhost`, `127.0.0.1`, `[::1]`), for development.
 - The CLI never follows a redirect: a redirected request fails with exit 8. Each request, its answer included, times out after 30 seconds, also with exit 8.
-- The token never appears in output, and the CLI never takes it as a command-line argument.
+- The token never appears in output (`hg_…` and `hgcap1…` chains are redacted), and the CLI never takes a token to `/login` as a command-line argument.
 - Text a server sends is printed without control or bidi characters, and a newline or tab inside a field or an error message cannot start a new row, column or line.
 - `publish` opens only a real file named by its real path: a path with a symbolic link anywhere on it, the file or any directory, is refused (macOS's own `/tmp`, `/var` and `/etc` excepted). A repository therefore cannot plant `page.html` or `output/` pointing at a secret, whatever spelling of the path you use. On macOS (`O_NOFOLLOW_ANY`) and Linux (the opened file's own path is checked) the check is part of the open, so renaming or swapping directories during the publish cannot slip a link in; on other systems each directory is checked just before the open, which a concurrent writer could race. It reads at most 2 MiB for a page and 10 MiB for a zip. A folder is walked the same way: every file in it is opened by its real path with the same check.
 - The CLI refuses to write the credentials file through a symlink; a symlinked `~/.config` is fine. It writes the file atomically under a lock, with mode 0600 from the start, so two logins at once cannot lose each other's entry.

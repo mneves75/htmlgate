@@ -1,6 +1,6 @@
 {
   "name": "htmlgate",
-  "version": "0.6.0-beta.0",
+  "version": "0.6.0",
   "private": true,
   "license": "MIT",
   "description": "Self-deployed, private-by-default HTML hosting for agents, on your own Cloudflare account.",

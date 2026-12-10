@@ -2,6 +2,16 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.4] - 2026-12-10
+
+### Added
+
+- **Instance expiry ceiling and private default (`src/config.ts`, `src/api.ts`, `src/store.ts`, `scripts/setup.mjs`, `test/instance-policy.test.ts`):** `maxExpiryDays` caps every Share's expiry (legacy expiries clamp on the next write; blank policy variables fail closed) and `defaultVisibility: "private"` makes new Shares Author-only. Deployed 2026-12-09 ahead of this tag.
+
+### Fixed
+
+- **The viewer passes the reader's colour scheme to the Share (`src/pages.ts`, `test/browser.test.ts`):** the frame no longer forces `color-scheme: light`, which made every framed Share's `prefers-color-scheme` report light under a dark system. The frame inherits the viewer's `light dark` and paints `Canvas` behind the Share, so a Share renders as it does when opened on its own.
+
 ## [0.5.3] - 2026-12-08
 
 ### Changed

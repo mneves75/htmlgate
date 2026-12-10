@@ -214,6 +214,36 @@ describe("the pages work by keyboard and touch", () => {
   }, 120_000);
 });
 
+describe("the viewer passes the reader's colour scheme to the Share", () => {
+  const SCHEME = `${SESSION}-scheme`;
+  afterAll(async () => abIn(SCHEME, "close").catch(() => {}));
+
+  // A frame's prefers-color-scheme follows the colour-scheme of its iframe element, not the system: a frame
+  // styled `color-scheme: light` reported light to every Share under a dark system (Chromium, 2026-12-10).
+  test("a framed Share sees the reader's dark or light preference", async () => {
+    const jwt = JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) });
+    await abIn(SCHEME, "open", "about:blank");
+    await abIn(SCHEME, "set", "headers", jwt);
+    const call = api(await createTokenIn(SCHEME, "scheme"));
+    const html = `<!doctype html><title>t</title><meta name="color-scheme" content="light dark"><p id="s"></p>
+<script>document.getElementById("s").textContent = "scheme-" + (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>`;
+    const { json: d } = await call("POST", "/api/shares", { html, title: "Scheme" });
+    for (const scheme of ["dark", "light"]) {
+      await abIn(SCHEME, "set", "media", scheme);
+      // Headers are set after the media, which resets them.
+      await abIn(SCHEME, "set", "headers", jwt);
+      await abIn(SCHEME, "open", `${base}/s/${d.slug}`);
+      // The frame is an opaque origin, out of reach of eval on the viewer; the snapshot reads its text.
+      let seen = "";
+      for (let i = 0; i < 20 && !/scheme-(dark|light)/.test(seen); i++) {
+        await abIn(SCHEME, "wait", "150");
+        seen = await abIn(SCHEME, "snapshot");
+      }
+      expect(/scheme-(dark|light)/.exec(seen)?.[0], scheme).toBe(`scheme-${scheme}`);
+    }
+  }, 60_000);
+});
+
 describe("the token page in a real browser", () => {
   test("the Author creates a token by submitting the form, and it works on the API", async () => {
     const token = await createTokenInPage("browser laptop");

@@ -26,13 +26,13 @@
         "id": "V060-03",
         "phase": 2,
         "title": "Author-scoped CAS on R2 (blobs/check, blob put, site_cas publish, zero-copy clone, version diff, CasBlobLifecycle.tla)",
-        "passes": false
+        "passes": true
       },
       {
         "id": "V060-04",
         "phase": 2,
         "title": "Atomic named-key upsert (by-key), ETag/If-Match 412 cleanup, bounded raw text/html, storage:inventory",
-        "passes": false
+        "passes": true
       },
       {
         "id": "V060-05",

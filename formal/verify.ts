@@ -21,7 +21,8 @@ export type ModelName =
   | "ZipInflateAbort"
   | "AudienceLifecycle"
   | "ShareSettingsConcurrency"
-  | "TokenScopeEnforcement";
+  | "TokenScopeEnforcement"
+  | "CasBlobLifecycle";
 
 export type StoreBugVariant =
   | "none"
@@ -106,6 +107,14 @@ export type TokenScopeBugVariant =
   | "role-widening"
   | "slug-oracle";
 
+export type CasBlobBugVariant =
+  | "none"
+  | "claim-expired-blob"
+  | "decrement-deletes-inflight-lease"
+  | "delete-live-ref-blob"
+  | "cross-scope-blob-oracle"
+  | "clone-inherits-public";
+
 export type AnyBugVariant =
   | StoreBugVariant
   | RevokeBugVariant
@@ -117,7 +126,8 @@ export type AnyBugVariant =
   | ZipInflateBugVariant
   | AudienceBugVariant
   | ShareSettingsBugVariant
-  | TokenScopeBugVariant;
+  | TokenScopeBugVariant
+  | CasBlobBugVariant;
 
 export interface Violation {
   invariant: string;
@@ -154,6 +164,7 @@ export const ALL_MODELS: readonly ModelName[] = [
   "AudienceLifecycle",
   "ShareSettingsConcurrency",
   "TokenScopeEnforcement",
+  "CasBlobLifecycle",
 ];
 
 export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
@@ -233,6 +244,14 @@ export const HISTORICAL_TOKEN_SCOPE_BUGS: readonly { bug: TokenScopeBugVariant; 
   { bug: "slug-oracle", expectedInvariant: "NoOutOfScopeOracle", source: "src/api.ts / src/store.ts: out-of-scope slug requests must answer 404" },
 ];
 
+export const HISTORICAL_CAS_BLOB_BUGS: readonly { bug: CasBlobBugVariant; expectedInvariant: string; source: string }[] = [
+  { bug: "claim-expired-blob", expectedInvariant: "NoDanglingCasBlob", source: "src/store.ts casLiveBlobCheck: commit must enforce live ref_count > 0 or unexpired BLOB_LEASE" },
+  { bug: "decrement-deletes-inflight-lease", expectedInvariant: "InFlightLeaseProtectedFromDecrement", source: "src/store.ts eraseShare/expire/casPruneVersionStatements: DELETE FROM blobs must stay fenced to affected version_blobs" },
+  { bug: "delete-live-ref-blob", expectedInvariant: "NoDanglingCasBlob", source: "src/store.ts emptyTrash/eraseShare: never delete or trash blobs while ref_count > 0" },
+  { bug: "cross-scope-blob-oracle", expectedInvariant: "NoCrossScopeBlobOracle", source: "src/store.ts checkBlobs: restricted tokens must query only their own live version_blobs" },
+  { bug: "clone-inherits-public", expectedInvariant: "CloneAlwaysPrivateOrGated", source: "src/store.ts cloneShare/insertShareStatement: cloned Shares always initialize public = 0" },
+];
+
 export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; expectedInvariant: string; source: string }[] = [
   ...HISTORICAL_STORE_BUGS.map((b) => ({ model: "StoreLifecycle" as const, ...b })),
   ...HISTORICAL_REVOKE_BUGS.map((b) => ({ model: "RevokeAllContainment" as const, ...b })),
@@ -248,6 +267,7 @@ export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; e
   { model: "AudienceLifecycle", bug: "legacy-unpublish-widens", expectedInvariant: "LegacyUnpublishPreservesNarrowAudience", source: "abstract control: reset a narrow audience on legacy unpublish" },
   ...HISTORICAL_SHARE_SETTINGS_BUGS.map((b) => ({ model: "ShareSettingsConcurrency" as const, ...b })),
   ...HISTORICAL_TOKEN_SCOPE_BUGS.map((b) => ({ model: "TokenScopeEnforcement" as const, ...b })),
+  ...HISTORICAL_CAS_BLOB_BUGS.map((b) => ({ model: "CasBlobLifecycle" as const, ...b })),
 ];
 
 function parseEverystateOutput(model: ModelName, variant: AnyBugVariant, output: string, ok: boolean): CheckResult {
@@ -884,6 +904,48 @@ export function detectCodeDeviationsFromSource(
         detail: "serveShareSettings() must reject non-finite or non-positive issuedAt on POST.",
       });
     }
+  }
+
+  const checkBlobsBlock = extractBody(store, "src/store.ts", "method", "checkBlobs");
+  if (!checkBlobsBlock.includes("d.created_by_token_id = ?") || !checkBlobsBlock.includes("d.slug = ?")) {
+    findings.push({
+      codeFile: "src/store.ts",
+      symbol: "Store.checkBlobs",
+      model: "CasBlobLifecycle",
+      detectedVariant: "cross-scope-blob-oracle",
+      detail: "Store.checkBlobs() must scope publisher and slug_writer tokens strictly to their own live version_blobs.",
+    });
+  }
+  const casLiveBlock = extractBody(store, "src/store.ts", "method", "casLiveBlobCheck");
+  const blobLeaseDecl = extractBody(store, "src/store.ts", "const", "BLOB_LEASE");
+  if (!casLiveBlock.includes("${BLOB_LEASE}") || !blobLeaseDecl.includes("${CLOCK}")) {
+    findings.push({
+      codeFile: "src/store.ts",
+      symbol: "Store.casLiveBlobCheck",
+      model: "CasBlobLifecycle",
+      detectedVariant: "claim-expired-blob",
+      detail: "Store.casLiveBlobCheck() must check ref_count > 0 or unexpired BLOB_LEASE.",
+    });
+  }
+  const casPruneBlock = extractBody(store, "src/store.ts", "method", "casPruneVersionStatements");
+  if (!casPruneBlock.includes("ref_count <= 0") || !casPruneBlock.includes("FROM version_blobs vb")) {
+    findings.push({
+      codeFile: "src/store.ts",
+      symbol: "Store.casPruneVersionStatements",
+      model: "CasBlobLifecycle",
+      detectedVariant: "decrement-deletes-inflight-lease",
+      detail: "Store.casPruneVersionStatements() must fence zero-ref blob deletion to pruned version_blobs.",
+    });
+  }
+  const insertShareBlock = extractBody(store, "src/store.ts", "method", "insertShareStatement");
+  if (!insertShareBlock.includes("0, ?, 1")) {
+    findings.push({
+      codeFile: "src/store.ts",
+      symbol: "Store.insertShareStatement",
+      model: "CasBlobLifecycle",
+      detectedVariant: "clone-inherits-public",
+      detail: "Store.insertShareStatement() must always initialize newly created/cloned Shares as public = 0.",
+    });
   }
 
   return findings;

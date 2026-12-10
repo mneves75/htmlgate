@@ -1,11 +1,21 @@
 import { parseCapabilityHeader, verifyCapabilityChain, type TokenScope } from "./capability";
 import type { Config, Env } from "./config";
-import { fail, HttpError, json, noContent, readCapped, readCappedBytes, stream } from "./http";
-import { EMAIL, POSITIVE, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex } from "./ids";
+import { bytes, contentTypeFor, fail, HttpError, json, noContent, readCapped, readCappedBytes, stream } from "./http";
+import { EMAIL, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids";
 import { shareVisibility } from "./share-visibility";
 import { KEEP_VERSIONS, Store, type Body, type EffectiveToken, type Expiry, type ShareRow, type TokenLookup, type TokenRow, type VersionMetaRow } from "./store";
 import type { ShareSettings } from "./share-settings";
-import { encodeIndex, listIndex, readSite, SITE_LIMITS, SiteError, type SiteEntry } from "./zip";
+import {
+  encodeIndex,
+  listIndex,
+  readSite,
+  SITE_LIMITS,
+  SiteError,
+  validateCasManifest,
+  writeStoreZip,
+  type CasFileEntry,
+  type SiteEntry,
+} from "./zip";
 
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_TITLE = 200;
@@ -16,11 +26,31 @@ export const MAX_TAG_VALUE = 256;
 // JSON escaping can make a body up to six times longer (\u0001 for one byte), plus the other fields.
 const MAX_REQUEST_BYTES = 6 * MAX_HTML_BYTES + 64 * 1024;
 const MAX_FIELDS_BYTES = 64 * 1024;
+const MAX_PROVENANCE_BYTES = 1024;
+const MAX_META_HEADER_BYTES = 8192;
+const MAX_CAS_MANIFEST_STRUCT = 10_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_EXPIRY_MS = 60 * 1000;
 const MAX_EXPIRY_MS = 3650 * DAY_MS;
 
-type Fields = { html?: string; title?: string; description?: string | null; metadata?: Record<string, string>; expires_at?: number | null };
+type Fields = {
+  html?: string | Uint8Array;
+  kind?: "site_cas";
+  files?: CasFileEntry[];
+  provenance?: string | null;
+  title?: string;
+  description?: string | null;
+  metadata?: Record<string, string>;
+  expires_at?: number | null;
+};
+
+type ParsedPublish = {
+  f: Fields;
+  body?: (Body & { size: number });
+  casFiles?: CasFileEntry[];
+};
+
+type IfMatch = { kind: "any" } | { kind: "versions"; versions: number[] } | { kind: "none" };
 
 type Prefetched = {
   settings?: ShareSettings | null;
@@ -75,7 +105,7 @@ async function prefetchForRequest(
       method === "GET" && c === "versions" && d !== undefined && POSITIVE.test(d)
       && (parts.length === 4 || (parts.length === 5 && parts[4] === "zip"))
     ) {
-      const r = await store.useTokenWithVersionMeta(lookup, cfg.author, b, Number(d), now, parts.length === 4);
+      const r = await store.useTokenWithVersionMeta(lookup, cfg.author, b, Number(d), now, true);
       prefetched.version = { shareFound: r.shareFound, version: r.version };
       return { token: r.token, prefetched };
     }
@@ -225,8 +255,16 @@ async function routeShareMember(
   if (c === "versions" && d !== undefined && POSITIVE.test(d) && method === "GET") {
     const v = await versionMeta(store, cfg, slug, Number(d), prefetched.version, token);
     if (!v) return fail(404, "version_not_found", "That Version does not exist or is no longer kept.");
-    const common = { n: v.n, kind: v.kind, size: v.size, created_at: v.created_at, token_id: v.token_id };
-    if (v.kind === "site") return json(200, { ...common, files: listIndex(v.files ?? "{}") });
+    const provenance = v.provenance ? JSON.parse(v.provenance) : undefined;
+    const common = {
+      n: v.n,
+      kind: v.kind,
+      size: v.size,
+      created_at: v.created_at,
+      token_id: v.token_id,
+      ...(provenance !== undefined ? { provenance } : {}),
+    };
+    if (v.kind === "site" || v.kind === "site_cas") return json(200, { ...common, files: listIndex(v.files ?? "{}") });
     const body = await store.body(v.body_key);
     if (body === null) {
       console.error("missing body", v.body_key);
@@ -237,6 +275,12 @@ async function routeShareMember(
   if (c === "visibility" && d === undefined && method === "POST") {
     if (token.role !== "full") throw new HttpError(403, "forbidden", "Only full-role tokens can change Share visibility.");
     return await visibility(req, store, cfg, token, slug, url);
+  }
+  if (c === "clone" && d === undefined && partCount === 3 && method === "POST") {
+    return await cloneRoute(req, store, cfg, token, slug, url);
+  }
+  if (c === "diff" && d === undefined && partCount === 3 && method === "GET") {
+    return await diffRoute(url, store, cfg, token, slug);
   }
   return fail(404, "not_found", "No such request. See /api/onboard.");
 }
@@ -250,6 +294,15 @@ async function routeShares(req: Request, store: Store, cfg: Config, token: Effec
       if (token.role === "slug_writer") throw new HttpError(403, "forbidden", "slug_writer tokens can only update their assigned Share.");
       return await create(req, store, cfg, token, url);
     }
+  } else if (b === "blobs") {
+    if (parts.length === 3 && c === "check" && method === "POST") {
+      return await checkBlobsRoute(req, store, cfg, token);
+    }
+    if (parts.length === 3 && c !== undefined && method === "PUT") {
+      return await putBlobRoute(req, store, cfg, token, c);
+    }
+  } else if (b === "by-key" && parts.length === 3 && c !== undefined && method === "PUT") {
+    return await upsertByKeyRoute(req, store, cfg, token, c, url);
   } else if (SLUG.test(b) && parts.length === 5 && c === "versions" && d !== undefined && POSITIVE.test(d) && parts[4] === "zip" && method === "GET") {
     return await zipOf(store, cfg, b, Number(d), prefetched.version, token);
   } else if (SLUG.test(b) && parts.length <= 4) {
@@ -325,11 +378,16 @@ function onboard(url: URL, cfg: Config): Response {
         + "Backlog or failures can delay physical deletion. There is no guaranteed deletion deadline.",
     },
     requests: [
-      `POST /api/shares {html, title, description?, metadata?, expires_at?} -> 201 Share (starts ${cfg.defaultVisibility})`,
+      `POST /api/shares {html, title, description?, metadata?, expires_at?, provenance?} or {kind:'site_cas', files, title, ...} or raw text/html + X-Htmlgate-Meta -> 201 Share (starts ${cfg.defaultVisibility})`,
       `POST /api/shares?title=&description=&metadata.<key>=&expires_at=<ms>${maxDays === undefined ? "|never" : ""} with Content-Type: application/zip -> 201 Share (a site)`,
+      "POST /api/shares/blobs/check {hashes} -> {missing}",
+      "PUT /api/shares/blobs/:sha256 (binary bytes) -> 200|201 blob receipt",
+      "PUT /api/shares/by-key/:key -> 200 updated or 201 created live Share for publish key",
+      "POST /api/shares/:slug/clone {version?, title?, description?, metadata?, expires_at?, provenance?} -> 201 cloned Share (always gated/private)",
+      "GET /api/shares/:slug/diff?from=<a>&to=<b> -> added/removed/modified CAS file diff",
       "GET /api/shares?page&pageSize&sortBy=updated_at|created_at&public=true|false&metadata.<key>=<value>",
       "GET /api/shares/:slug",
-      "PUT /api/shares/:slug {html, title?, description?, metadata?, expires_at?} -> new Version",
+      "PUT /api/shares/:slug (optional If-Match: \"v<n>\") -> new Version or 412 precondition_failed",
       "PUT /api/shares/:slug?title=&... with Content-Type: application/zip -> new Version (a site)",
       "PATCH /api/shares/:slug {title?, description?, metadata?, expires_at?}",
       "DELETE /api/shares/:slug -> 204 (soft delete)",
@@ -348,8 +406,31 @@ function viewerUrl(url: URL, slug: string, isPublic: boolean) {
   return `${url.origin}/${isPublic ? "p" : "s"}/${slug}`;
 }
 
+function shareEtag(version: number): string {
+  return `"v${version}"`;
+}
+
 function shareJson(d: ShareRow, url: URL, status = 200): Response {
-  return json(status, shareObject(d, url));
+  return json(status, shareObject(d, url), { etag: shareEtag(d.latest_version) });
+}
+
+function parseIfMatch(header: string | null): IfMatch | null {
+  if (header === null) return null;
+  const trimmed = header.trim();
+  if (trimmed === "") return { kind: "none" };
+  if (trimmed === "*") return { kind: "any" };
+  const versions: number[] = [];
+  for (const part of trimmed.split(",")) {
+    const m = /^(?:W\/)?"v([1-9][0-9]*)"$/.exec(part.trim());
+    if (m) versions.push(Number(m[1]));
+  }
+  return versions.length > 0 ? { kind: "versions", versions } : { kind: "none" };
+}
+
+function matchesIfMatch(im: IfMatch, currentVersion: number): boolean {
+  if (im.kind === "any") return true;
+  if (im.kind === "versions") return im.versions.includes(currentVersion);
+  return false;
 }
 
 function shareObject(d: ShareRow, url: URL) {
@@ -379,7 +460,7 @@ async function mustShare(store: Store, cfg: Config, slug: string, token?: Pick<E
 const MAX_JSON_DEPTH = 8;
 const MAX_JSON_STRUCT = 1000;
 
-export function checkJsonShape(raw: string): void {
+export function checkJsonShape(raw: string, maxStruct = MAX_JSON_STRUCT): void {
   let depth = 0;
   let tokens = 0;
   let inString = false;
@@ -397,32 +478,32 @@ export function checkJsonShape(raw: string): void {
     } else if (ch === 123 || ch === 91) { // { or [
       depth++;
       tokens++;
-      if (depth > MAX_JSON_DEPTH || tokens > MAX_JSON_STRUCT) {
+      if (depth > MAX_JSON_DEPTH || tokens > maxStruct) {
         throw new HttpError(400, "invalid_json", "The JSON body is too deeply nested or complex.");
       }
     } else if (ch === 125 || ch === 93) { // } or ]
       depth--;
       tokens++;
-      if (depth < 0 || tokens > MAX_JSON_STRUCT) {
+      if (depth < 0 || tokens > maxStruct) {
         throw new HttpError(400, "invalid_json", "The body is not valid JSON.");
       }
     } else if (ch === 44 || ch === 58) { // , or :
       tokens++;
-      if (tokens > MAX_JSON_STRUCT) {
+      if (tokens > maxStruct) {
         throw new HttpError(400, "invalid_json", "The JSON body is too deeply nested or complex.");
       }
     }
   }
 }
 
-async function readBody(req: Request, fieldsOnly = false): Promise<Record<string, unknown>> {
+async function readBody(req: Request, fieldsOnly = false, maxStruct = MAX_JSON_STRUCT): Promise<Record<string, unknown>> {
   const raw = await readCapped(req, fieldsOnly ? MAX_FIELDS_BYTES : MAX_REQUEST_BYTES);
   if (raw === null) {
     throw fieldsOnly
       ? new HttpError(413, "body_too_large", `This request is at most ${MAX_FIELDS_BYTES} bytes.`)
       : new HttpError(413, "html_too_large", `A Share is at most ${MAX_HTML_BYTES} bytes.`);
   }
-  checkJsonShape(raw);
+  checkJsonShape(raw, maxStruct);
   let body: unknown;
   try {
     body = JSON.parse(raw);
@@ -430,7 +511,11 @@ async function readBody(req: Request, fieldsOnly = false): Promise<Record<string
     throw new HttpError(400, "invalid_json", "The body is not valid JSON.");
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) throw new HttpError(400, "invalid_json", "The body must be a JSON object.");
-  return body as Record<string, unknown>;
+  const rec = body as Record<string, unknown>;
+  if (!fieldsOnly && rec.kind !== "site_cas" && maxStruct > MAX_JSON_STRUCT) {
+    checkJsonShape(raw, MAX_JSON_STRUCT);
+  }
+  return rec;
 }
 
 export function parseSettings(body: Record<string, unknown>): Partial<ShareSettings> {
@@ -461,15 +546,74 @@ export function parseSettings(body: Record<string, unknown>): Partial<ShareSetti
   return settings;
 }
 
-async function readPublish(req: Request, url: URL, cfg: Pick<Config, "maxExpiryDays">): Promise<{ f: Fields; body: (Body & { size: number }) | undefined }> {
+function parseHtmlMetaHeader(raw: string): Record<string, unknown> {
+  if (raw.length === 0 || raw.length > 10_940 || !/^[A-Za-z0-9_-]+$/.test(raw)) {
+    throw new HttpError(400, "invalid_arg", "X-Htmlgate-Meta must be non-empty base64url JSON.");
+  }
+  const b64 = raw.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((raw.length + 3) % 4);
+  let bin: string;
+  try {
+    bin = atob(b64);
+  } catch {
+    throw new HttpError(400, "invalid_arg", "X-Htmlgate-Meta is not valid base64url.");
+  }
+  if (bin.length > MAX_META_HEADER_BYTES) {
+    throw new HttpError(400, "invalid_arg", `X-Htmlgate-Meta is at most ${MAX_META_HEADER_BYTES} bytes.`);
+  }
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new HttpError(400, "invalid_arg", "X-Htmlgate-Meta must be valid UTF-8.");
+  }
+  checkJsonShape(text);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "invalid_json", "X-Htmlgate-Meta is not valid JSON.");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new HttpError(400, "invalid_json", "X-Htmlgate-Meta must decode to a JSON object.");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+async function readPublish(req: Request, url: URL, cfg: Pick<Config, "maxExpiryDays">): Promise<ParsedPublish> {
   const type = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (type === "text/html") {
+    const hasMeta = req.headers.has("x-htmlgate-meta");
+    if (hasMeta && [...url.searchParams].length > 0) {
+      throw new HttpError(400, "invalid_arg", "Send metadata either in X-Htmlgate-Meta or query parameters, not both.");
+    }
+    const metaObj = hasMeta
+      ? parseHtmlMetaHeader(req.headers.get("x-htmlgate-meta")!)
+      : queryFields(url);
+    const f = parseFields(metaObj, ["title", "description", "metadata", "expires_at", "provenance"], cfg);
+    const rawBytes = await readCappedBytes(req, MAX_HTML_BYTES);
+    if (rawBytes === null) throw new HttpError(413, "html_too_large", `A Share is at most ${MAX_HTML_BYTES} bytes.`);
+    try {
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(rawBytes);
+    } catch {
+      throw new HttpError(400, "invalid_arg", "text/html body must be valid UTF-8.");
+    }
+    return { f, body: { body: rawBytes, kind: "page", files: null, size: rawBytes.byteLength } };
+  }
   if (type !== "application/zip") {
-    const f = parseFields(await readBody(req), ["html", "title", "description", "metadata", "expires_at"], cfg);
+    const rawBody = await readBody(req, false, MAX_CAS_MANIFEST_STRUCT);
+    if (rawBody.kind === "site_cas") {
+      const f = parseFields(rawBody, ["kind", "files", "title", "description", "metadata", "expires_at", "provenance"], cfg);
+      if (f.files === undefined) throw new HttpError(400, "site_invalid", "files is required for kind 'site_cas'.");
+      return { f, casFiles: f.files };
+    }
+    const f = parseFields(rawBody, ["html", "title", "description", "metadata", "expires_at", "provenance"], cfg);
     return { f, body: f.html === undefined ? undefined : { body: f.html, kind: "page", files: null, size: f.size! } };
   }
   const zip = await readCappedBytes(req, SITE_LIMITS.zipBytes);
   if (zip === null) throw new HttpError(413, "site_too_large", `A site's zip is at most ${SITE_LIMITS.zipBytes} bytes.`);
-  const f = parseFields(queryFields(url), ["title", "description", "metadata", "expires_at"], cfg);
+  const f = parseFields(queryFields(url), ["title", "description", "metadata", "expires_at", "provenance"], cfg);
   let entries: SiteEntry[];
   try {
     entries = await readSite(zip);
@@ -551,9 +695,43 @@ function parseExpiryField(at: unknown, cfg?: Pick<Config, "maxExpiryDays">): num
   return at;
 }
 
+function parseProvenanceField(raw: unknown): string | null {
+  if (raw === null) return null;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      throw new HttpError(400, "invalid_arg", "provenance must be a valid JSON object.");
+    }
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new HttpError(400, "invalid_arg", "provenance must be a JSON object.");
+  }
+  const encoded = JSON.stringify(raw);
+  if (new TextEncoder().encode(encoded).byteLength > MAX_PROVENANCE_BYTES) {
+    throw new HttpError(400, "invalid_arg", `provenance is at most ${MAX_PROVENANCE_BYTES} bytes.`);
+  }
+  return encoded;
+}
+
 function parseFields(body: Record<string, unknown>, allowed: (keyof Fields)[], cfg?: Pick<Config, "maxExpiryDays">): Fields & { size?: number } {
   rejectDisallowedKeys(body, allowed);
   const out: Fields & { size?: number } = {};
+  if (body.kind !== undefined) {
+    if (body.kind !== "site_cas") throw new HttpError(400, "invalid_arg", "kind must be 'site_cas'.");
+    out.kind = "site_cas";
+  }
+  if (body.files !== undefined) {
+    try {
+      out.files = validateCasManifest(body.files, contentTypeFor);
+    } catch (e) {
+      if (e instanceof SiteError) throw new HttpError(e.code === "site_too_large" ? 413 : 400, e.code, e.message);
+      throw e;
+    }
+  }
+  if (body.provenance !== undefined) {
+    out.provenance = parseProvenanceField(body.provenance);
+  }
   if (body.html !== undefined) {
     if (typeof body.html !== "string") throw new HttpError(400, "invalid_arg", "html must be a string.");
     const size = new TextEncoder().encode(body.html).length;
@@ -586,53 +764,140 @@ const notFound = () => new HttpError(404, "not_found", "No such Share.");
 const noRoom = () =>
   new HttpError(507, "quota_exceeded", "This Instance has no room left for Shares. Deleted Shares count until they expire: tell the Operator.");
 
-async function create(req: Request, store: Store, cfg: Config, token: EffectiveToken, url: URL) {
-  const policy = effectiveExpiryPolicy(cfg, token);
-  const { f, body } = await readPublish(req, url, policy);
-  if (body === undefined) throw new HttpError(400, "html_required", "html is required.");
+async function commitNewShare(
+  store: Store,
+  cfg: Config,
+  token: EffectiveToken,
+  url: URL,
+  f: Fields,
+  body: (Body & { size: number }) | undefined,
+  casFiles: CasFileEntry[] | undefined,
+  publishKey?: string,
+): Promise<{ status: "written"; res: Response } | { status: "full" | "gone" }> {
+  if (body === undefined && casFiles === undefined) throw new HttpError(400, "html_required", "html is required.");
   if (f.title === undefined) throw new HttpError(400, "title_required", "title is required.");
+  const policy = effectiveExpiryPolicy(cfg, token);
   const slug = newSlug();
   const now = Date.now();
   const tags = JSON.stringify(f.metadata ?? {});
   const expiry = expiryOf(f, policy, now);
   const readScope = cfg.defaultVisibility === "private" ? "private" : null;
-  const created = await store.createShare({
-    ...body, slug, author: cfg.author, title: f.title, description: f.description ?? null, tags,
-    tokenId: token.id, now, limit: cfg.storageLimit, expiry, readScope, tokenExpiresAt: token.expiresAt, role: token.role,
-  });
-  if (created === "full") throw noRoom();
-  if (created === "gone") throw new HttpError(503, "busy", "The upload took too long. Try again.");
-  return shareJson({
-    slug, author: cfg.author, title: f.title, description: f.description ?? null, tags, public: 0, read_scope: readScope,
-    latest_version: 1, created_at: now, updated_at: now, changed_by: token.id, changed_by_name: token.name,
-    changed_at: now, expires_at: expiry.at,
-  }, url, 201);
+  let created: "written" | "full" | "gone";
+  if (casFiles) {
+    const resolved = await store.resolveCasBlobs(cfg.author, casFiles);
+    if (!resolved.ok) throw new HttpError(400, "blob_missing", `Missing or expired blob(s): ${resolved.missing.slice(0, 5).join(", ")}.`);
+    created = await store.createCasShare({
+      slug, author: cfg.author, title: f.title, description: f.description ?? null, tags,
+      tokenId: token.id, now, limit: cfg.storageLimit, expiry, readScope, tokenExpiresAt: token.expiresAt, role: token.role,
+      provenance: f.provenance ?? null, publishKey, cas: resolved,
+    });
+  } else {
+    created = await store.createShare({
+      ...body!, slug, author: cfg.author, title: f.title, description: f.description ?? null, tags,
+      tokenId: token.id, now, limit: cfg.storageLimit, expiry, readScope, tokenExpiresAt: token.expiresAt, role: token.role,
+      provenance: f.provenance ?? null, publishKey,
+    });
+  }
+  if (created !== "written") return { status: created };
+  return {
+    status: "written",
+    res: shareJson({
+      slug, author: cfg.author, title: f.title, description: f.description ?? null, tags, public: 0, read_scope: readScope,
+      latest_version: 1, created_at: now, updated_at: now, changed_by: token.id, changed_by_name: token.name,
+      changed_at: now, expires_at: expiry.at,
+    }, url, 201),
+  };
+}
+
+async function create(req: Request, store: Store, cfg: Config, token: EffectiveToken, url: URL) {
+  const policy = effectiveExpiryPolicy(cfg, token);
+  const { f, body, casFiles } = await readPublish(req, url, policy);
+  const out = await commitNewShare(store, cfg, token, url, f, body, casFiles);
+  if (out.status === "written") return out.res;
+  if (out.status === "full") throw noRoom();
+  throw new HttpError(503, "busy", "The upload took too long. Try again.");
+}
+
+function failPrecondition(currentVersion: number | null): Response {
+  const extra: Record<string, string> = currentVersion !== null ? { etag: shareEtag(currentVersion) } : {};
+  return json(
+    412,
+    {
+      error: {
+        code: "precondition_failed",
+        message: currentVersion !== null
+          ? `Share is at version ${currentVersion}, which does not match If-Match.`
+          : "No live Share matched the If-Match precondition.",
+        ...(currentVersion !== null ? { current_version: currentVersion } : {}),
+      },
+    },
+    extra,
+  );
 }
 
 async function replace(req: Request, store: Store, cfg: Config, token: EffectiveToken, slug: string, url: URL, existing?: ShareRow | null) {
+  const im = parseIfMatch(req.headers.get("if-match"));
   const current = existing !== undefined ? existing : await store.share(cfg.author, slug, token);
   if (!current) throw notFound();
   if (current.public === 1 && !token.allowPublicWrite) {
     throw new HttpError(403, "forbidden", "This token cannot publish new versions to a Public Share.");
   }
+  if (im && !matchesIfMatch(im, current.latest_version)) {
+    return failPrecondition(current.latest_version);
+  }
+  const expectedVersion = im?.kind === "versions" ? current.latest_version : undefined;
   const policy = effectiveExpiryPolicy(cfg, token);
-  const { f, body } = await readPublish(req, url, policy);
-  if (body === undefined) throw new HttpError(400, "html_required", "PUT needs html or a zip. Use PATCH to change only fields.");
+  const { f, body, casFiles } = await readPublish(req, url, policy);
+  if (body === undefined && casFiles === undefined) throw new HttpError(400, "html_required", "PUT needs html or a zip. Use PATCH to change only fields.");
+  return await commitVersionUpdate(store, cfg, token, current.slug, url, f, body, casFiles, expectedVersion);
+}
+
+async function commitVersionUpdate(
+  store: Store,
+  cfg: Config,
+  token: EffectiveToken,
+  slug: string,
+  url: URL,
+  f: Fields,
+  body: (Body & { size: number }) | undefined,
+  casFiles: CasFileEntry[] | undefined,
+  expectedVersion?: number,
+  publishKey?: string,
+): Promise<Response> {
+  const policy = effectiveExpiryPolicy(cfg, token);
   const now = Date.now();
   const out: { share?: ShareRow } = {};
-  const added = await store.addVersion({
-    ...body, author: cfg.author, slug,
-    title: f.title,
-    description: f.description,
-    tags: f.metadata !== undefined ? JSON.stringify(f.metadata) : undefined,
-    tokenId: token.id, now, limit: cfg.storageLimit, expiry: expiryOf(f, policy, now), out, token,
-  });
+  let added: "written" | "full" | "gone";
+  if (casFiles) {
+    const resolved = await store.resolveCasBlobs(cfg.author, casFiles);
+    if (!resolved.ok) throw new HttpError(400, "blob_missing", `Missing or expired blob(s): ${resolved.missing.slice(0, 5).join(", ")}.`);
+    added = await store.addCasVersion({
+      author: cfg.author, slug,
+      title: f.title,
+      description: f.description,
+      tags: f.metadata !== undefined ? JSON.stringify(f.metadata) : undefined,
+      tokenId: token.id, now, limit: cfg.storageLimit, expiry: expiryOf(f, policy, now), out, token,
+      provenance: f.provenance ?? null, expectedVersion, publishKey, cas: resolved,
+    });
+  } else {
+    added = await store.addVersion({
+      ...body!, author: cfg.author, slug,
+      title: f.title,
+      description: f.description,
+      tags: f.metadata !== undefined ? JSON.stringify(f.metadata) : undefined,
+      tokenId: token.id, now, limit: cfg.storageLimit, expiry: expiryOf(f, policy, now), out, token,
+      provenance: f.provenance ?? null, expectedVersion, publishKey,
+    });
+  }
   if (added === "full") throw noRoom();
   if (added === "gone") {
     const after = await store.share(cfg.author, slug, token);
     if (!after) throw notFound();
     if (after.public === 1 && !token.allowPublicWrite) {
       throw new HttpError(403, "forbidden", "This token cannot publish new versions to a Public Share.");
+    }
+    if (expectedVersion !== undefined && after.latest_version !== expectedVersion) {
+      return failPrecondition(after.latest_version);
     }
     throw new HttpError(503, "busy", "The upload took too long. Try again.");
   }
@@ -672,6 +937,30 @@ async function versionMeta(
   return store.versionMeta(cfg.author, slug, n, token);
 }
 
+async function readStreamBytes(body: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array | null> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) return null;
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
 async function zipOf(
   store: Store,
   cfg: Config,
@@ -682,14 +971,179 @@ async function zipOf(
 ) {
   if (token?.role === "slug_writer" && slug !== token.shareSlug) throw notFound();
   const v = await versionMeta(store, cfg, slug, n, prefetched, token);
-  if (!v || v.kind !== "site") return fail(404, "version_not_found", "That Version does not exist, is no longer kept, or is a page.");
+  if (!v || (v.kind !== "site" && v.kind !== "site_cas")) return fail(404, "version_not_found", "That Version does not exist, is no longer kept, or is a page.");
+  const zipHeaders = {
+    "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+    "content-disposition": `attachment; filename="${slug}-v${n}.zip"`,
+  };
+  if (v.kind === "site_cas") {
+    const entries = Object.entries(JSON.parse(v.files ?? "{}") as Record<string, [string, number, string]>);
+    const files: { path: string; data: Uint8Array }[] = [];
+    let total = 0;
+    for (const [path, [r2Key, size]] of entries) {
+      total += size;
+      if (total > SITE_LIMITS.zipBytes) {
+        return fail(413, "site_too_large", `A site's zip is at most ${SITE_LIMITS.zipBytes} bytes.`);
+      }
+      const s = await store.siteBytes({ key: r2Key, size });
+      if (!s) return fail(404, "version_not_found", "That Version's files are gone.");
+      const data = await readStreamBytes(s, SITE_LIMITS.fileBytes);
+      if (data === null) return fail(413, "site_too_large", `A site's file is at most ${SITE_LIMITS.fileBytes} bytes.`);
+      files.push({ path, data });
+    }
+    const zip = writeStoreZip(files);
+    if (zip.byteLength > SITE_LIMITS.zipBytes) {
+      return fail(413, "site_too_large", `A site's zip is at most ${SITE_LIMITS.zipBytes} bytes.`);
+    }
+    return bytes(zip.slice().buffer, "application/zip", zipHeaders);
+  }
   const body = await store.bodyStream(v.body_key);
   if (!body) console.error("missing body", v.body_key);
   if (!body) return fail(404, "version_not_found", "That Version's zip is gone.");
-  return stream(body, "application/zip", {
-    "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
-    "content-disposition": `attachment; filename="${slug}-v${n}.zip"`,
+  return stream(body, "application/zip", zipHeaders);
+}
+
+async function checkBlobsRoute(req: Request, store: Store, cfg: Config, token: EffectiveToken): Promise<Response> {
+  const body = await readBody(req, true);
+  if (!Array.isArray(body.hashes) || body.hashes.length === 0 || body.hashes.length > SITE_LIMITS.files) {
+    throw new HttpError(400, "invalid_arg", `hashes must be an array of 1 to ${SITE_LIMITS.files} SHA-256 digests.`);
+  }
+  const hashes: string[] = [];
+  for (const h of body.hashes) {
+    if (typeof h !== "string" || !SHA256.test(h)) {
+      throw new HttpError(400, "invalid_arg", "Each hash must be a 64-character lowercase hex SHA-256 digest.");
+    }
+    hashes.push(h);
+  }
+  const missing = await store.checkBlobs(cfg.author, hashes, token);
+  return json(200, { missing });
+}
+
+async function putBlobRoute(req: Request, store: Store, cfg: Config, token: EffectiveToken, sha256: string): Promise<Response> {
+  if (!SHA256.test(sha256)) {
+    throw new HttpError(400, "invalid_arg", "Blob digest must be 64 lowercase hex characters.");
+  }
+  const bytes = await readCappedBytes(req, SITE_LIMITS.fileBytes);
+  if (bytes === null) {
+    throw new HttpError(413, "site_too_large", `A site's file is at most ${SITE_LIMITS.fileBytes} bytes.`);
+  }
+  const actual = await sha256HexBytes(bytes);
+  if (actual !== sha256) {
+    throw new HttpError(400, "sha256_mismatch", "Uploaded bytes do not match the requested SHA-256 digest.");
+  }
+  const res = await store.putBlob(cfg.author, sha256, bytes, cfg.storageLimit, token.id);
+  if (res === "full") throw noRoom();
+  if (res === "gone") throw new HttpError(503, "busy", "The upload took too long. Try again.");
+  return json(res === "created" ? 201 : 200, { sha256, size: bytes.byteLength, status: res });
+}
+
+async function upsertByKeyRoute(req: Request, store: Store, cfg: Config, token: EffectiveToken, publishKey: string, url: URL): Promise<Response> {
+  if (!PUBLISH_KEY.test(publishKey)) {
+    throw new HttpError(400, "invalid_arg", "Publish key must be 1 to 128 URL-safe characters.");
+  }
+  const im = parseIfMatch(req.headers.get("if-match"));
+  if (im?.kind === "none") return failPrecondition(null);
+  const existing = await store.shareByKey(cfg.author, publishKey, token);
+  if (existing.state === "forbidden") {
+    throw new HttpError(403, "forbidden", "This publish key points to a Share outside this token's scope.");
+  }
+  if (existing.state === "live") {
+    if (existing.share.public === 1 && !token.allowPublicWrite) {
+      throw new HttpError(403, "forbidden", "This token cannot publish new versions to a Public Share.");
+    }
+    if (im && !matchesIfMatch(im, existing.share.latest_version)) {
+      return failPrecondition(existing.share.latest_version);
+    }
+    const expectedVersion = im?.kind === "versions" ? existing.share.latest_version : undefined;
+    const policy = effectiveExpiryPolicy(cfg, token);
+    const { f, body, casFiles } = await readPublish(req, url, policy);
+    if (body === undefined && casFiles === undefined) {
+      throw new HttpError(400, "html_required", "PUT needs html, a zip, or a site_cas manifest.");
+    }
+    return await commitVersionUpdate(store, cfg, token, existing.share.slug, url, f, body, casFiles, expectedVersion, publishKey);
+  }
+  if (im) return failPrecondition(null);
+  if (token.role === "slug_writer") {
+    throw new HttpError(403, "forbidden", "slug_writer tokens can only update their assigned Share.");
+  }
+  const policy = effectiveExpiryPolicy(cfg, token);
+  const { f, body, casFiles } = await readPublish(req, url, policy);
+  const out = await commitNewShare(store, cfg, token, url, f, body, casFiles, publishKey);
+  if (out.status === "written") return out.res;
+  if (out.status === "full") throw noRoom();
+  const raced = await store.shareByKey(cfg.author, publishKey, token);
+  if (raced.state === "forbidden") {
+    throw new HttpError(403, "forbidden", "This publish key points to a Share outside this token's scope.");
+  }
+  if (raced.state === "live") {
+    if (raced.share.public === 1 && !token.allowPublicWrite) {
+      throw new HttpError(403, "forbidden", "This token cannot publish new versions to a Public Share.");
+    }
+    return await commitVersionUpdate(store, cfg, token, raced.share.slug, url, f, body, casFiles, undefined, publishKey);
+  }
+  throw new HttpError(503, "busy", "The upload took too long. Try again.");
+}
+
+async function cloneRoute(req: Request, store: Store, cfg: Config, token: EffectiveToken, slug: string, url: URL): Promise<Response> {
+  if (token.role === "slug_writer") {
+    throw new HttpError(403, "forbidden", "slug_writer tokens cannot clone Shares.");
+  }
+  const raw = await readCapped(req, MAX_FIELDS_BYTES);
+  if (raw === null) throw new HttpError(413, "body_too_large", `This request is at most ${MAX_FIELDS_BYTES} bytes.`);
+  let parsed: Record<string, unknown> = {};
+  if (raw.trim() !== "") {
+    checkJsonShape(raw);
+    let obj: unknown;
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      throw new HttpError(400, "invalid_json", "The body is not valid JSON.");
+    }
+    if (typeof obj !== "object" || obj === null || Array.isArray(obj)) {
+      throw new HttpError(400, "invalid_json", "The body must be a JSON object.");
+    }
+    parsed = obj as Record<string, unknown>;
+  }
+  const { version: rawVer, ...fieldSource } = parsed;
+  if (rawVer !== undefined && (typeof rawVer !== "number" || !Number.isSafeInteger(rawVer) || rawVer < 1)) {
+    throw new HttpError(400, "invalid_arg", "version must be a positive integer.");
+  }
+  const policy = effectiveExpiryPolicy(cfg, token);
+  const f = parseFields(fieldSource, ["title", "description", "metadata", "expires_at", "provenance"], policy);
+  const now = Date.now();
+  const res = await store.cloneShare({
+    author: cfg.author,
+    srcSlug: slug,
+    srcVersion: rawVer as number | undefined,
+    titleOverride: f.title,
+    descriptionOverride: f.description,
+    tagsOverride: f.metadata !== undefined ? JSON.stringify(f.metadata) : undefined,
+    token,
+    now,
+    limit: cfg.storageLimit,
+    expiry: expiryOf(f, policy, now),
+    readScope: cfg.defaultVisibility === "private" ? "private" : null,
+    provenance: f.provenance,
   });
+  if (res.status === "forbidden") throw new HttpError(403, "forbidden", "slug_writer tokens cannot clone Shares.");
+  if (res.status === "not-found") throw notFound();
+  if (res.status === "full") throw noRoom();
+  if (res.status === "gone") throw new HttpError(503, "busy", "The upload took too long. Try again.");
+  return shareJson(res.share, url, 201);
+}
+
+async function diffRoute(url: URL, store: Store, cfg: Config, token: EffectiveToken, slug: string): Promise<Response> {
+  const from = url.searchParams.get("from") ?? "";
+  const to = url.searchParams.get("to") ?? "";
+  if (!POSITIVE.test(from) || !POSITIVE.test(to)) {
+    throw new HttpError(400, "invalid_arg", "from and to must be positive version integers.");
+  }
+  const res = await store.diffVersions(cfg.author, slug, Number(from), Number(to), token);
+  if (res.status === "not-found") throw notFound();
+  if (res.status === "not-cas") {
+    return fail(400, "version_not_cas", "Diff is only supported between content-addressed site versions.");
+  }
+  return json(200, res.diff);
 }
 
 async function remove(store: Store, cfg: Config, token: EffectiveToken, slug: string) {

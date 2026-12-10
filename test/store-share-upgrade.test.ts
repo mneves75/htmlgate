@@ -52,7 +52,9 @@ test("migration 0005 preserves every Share, Version, legacy body, trash row, and
     expect(env.sqlite.prepare("SELECT * FROM shares ORDER BY slug").all()).toEqual(
       shares.map((share) => ({ ...share, read_scope: null, recipient_emails: "[]", created_by_token_id: null })),
     );
-    expect(env.sqlite.prepare("SELECT * FROM versions ORDER BY slug, n").all()).toEqual(versions);
+    expect(env.sqlite.prepare("SELECT * FROM versions ORDER BY slug, n").all()).toEqual(
+      versions.map((v) => ({ ...v, provenance: null })),
+    );
     expect(env.sqlite.prepare("SELECT * FROM versions_d1_legacy ORDER BY slug, n").all()).toEqual(legacy);
     expect(env.sqlite.prepare("SELECT body_key, size, due_at FROM trash ORDER BY body_key").all()).toEqual(trash);
     expect(env.sqlite.prepare("SELECT nonce FROM trash ORDER BY body_key").all()).toEqual([{ nonce: "" }]);

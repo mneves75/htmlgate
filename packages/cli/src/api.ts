@@ -2,11 +2,13 @@ import { sealCapabilityPop } from "./capability.js";
 import { CliError, exitCodeFor } from "./errors.js";
 import type { Content } from "./files.js";
 import { userAgent } from "./useragent.js";
+import { writeZip } from "./zip.js";
 
 const TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const MAX_META_HEADER_BYTES = 8192;
 const DEC = new TextDecoder();
-const STATUS_CODES: Record<number, string> = { 401: "unauthorized", 403: "forbidden", 404: "not_found", 413: "html_too_large", 429: "rate_limited" };
+const STATUS_CODES: Record<number, string> = { 401: "unauthorized", 403: "forbidden", 404: "not_found", 412: "precondition_failed", 413: "html_too_large", 429: "rate_limited" };
 
 export interface Share {
   slug: string;
@@ -27,6 +29,7 @@ export interface Fields {
   description?: string;
   metadata?: Record<string, string>;
   expires_at?: number | null;
+  provenance?: Record<string, unknown>;
 }
 
 interface SharePage {
@@ -37,10 +40,28 @@ interface SharePage {
 
 interface Version {
   n: number;
-  kind: "page" | "site";
+  kind: "page" | "site" | "site_cas";
   size: number;
   created_at: number;
   token: { id: string | null; name: string | null };
+}
+
+export interface DiffEntry {
+  path: string;
+  sha256: string;
+  size: number;
+  content_type: string;
+  old_sha256?: string | null;
+  old_size?: number | null;
+}
+
+export interface DiffResult {
+  from: number;
+  to: number;
+  added: DiffEntry[];
+  removed: DiffEntry[];
+  modified: DiffEntry[];
+  unchangedCount: number;
 }
 
 interface Token {
@@ -152,8 +173,8 @@ function httpError(status: number, parsed: unknown): CliError {
 export class InstanceApi {
   constructor(private readonly origin: string, private readonly token: string) {}
 
-  private shareCall(method: Method, path: string, body?: unknown): Promise<Share> {
-    return this.call(method, path, body).then((v) => asShare(v, this.origin));
+  private shareCall(method: Method, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<Share> {
+    return this.call(method, path, body, false, extraHeaders).then((v) => asShare(v, this.origin));
   }
 
   publish(content: Content, fields: Fields & { title: string }): Promise<Share> {
@@ -164,18 +185,117 @@ export class InstanceApi {
     return this.shareCall("GET", `/api/shares/${safeSlugPath(slug)}`);
   }
 
-  replace(slug: string, content: Content, fields: Fields): Promise<Share> {
-    return this.send("PUT", `/api/shares/${safeSlugPath(slug)}`, content, fields);
+  replace(slug: string, content: Content, fields: Fields, ifMatch?: string): Promise<Share> {
+    return this.send("PUT", `/api/shares/${safeSlugPath(slug)}`, content, fields, ifMatch);
   }
 
-  private send(method: "POST" | "PUT", path: string, content: Content, fields: Fields): Promise<Share> {
-    if (content.kind === "page") return this.shareCall(method, path, { html: content.html, ...fields });
+  upsertByKey(key: string, content: Content, fields: Fields, ifMatch?: string): Promise<{ share: Share; created: boolean }> {
+    const path = `/api/shares/by-key/${encodeURIComponent(key)}`;
+    return this.sendWithStatus("PUT", path, content, fields, ifMatch);
+  }
+
+  clone(slug: string, opts: Fields & { version?: number } = {}): Promise<Share> {
+    return this.shareCall("POST", `/api/shares/${safeSlugPath(slug)}/clone`, opts);
+  }
+
+  async diff(slug: string, from: number, to: number): Promise<DiffResult> {
+    const v = await this.call("GET", `/api/shares/${safeSlugPath(slug)}/diff?from=${from}&to=${to}`);
+    if (!isObj(v) || !Array.isArray(v.added) || !Array.isArray(v.removed) || !Array.isArray(v.modified) || !isNonNegInt(v.unchangedCount)) {
+      throw badShape("a Version diff");
+    }
+    return v as unknown as DiffResult;
+  }
+
+  private buildMetaHeader(fields: Fields): string | undefined {
+    const payload: Record<string, unknown> = Object.create(null);
+    if (fields.title !== undefined) payload.title = fields.title;
+    if (fields.description !== undefined) payload.description = fields.description;
+    if (fields.metadata !== undefined) payload.metadata = fields.metadata;
+    if (fields.expires_at !== undefined) payload.expires_at = fields.expires_at;
+    if (fields.provenance !== undefined) payload.provenance = fields.provenance;
+    if (Object.keys(payload).length === 0) return undefined;
+    const raw = Buffer.from(JSON.stringify(payload), "utf8");
+    if (raw.byteLength > MAX_META_HEADER_BYTES) return undefined;
+    return raw.toString("base64url");
+  }
+
+  private async prepareCasManifest(content: Extract<Content, { kind: "site_cas" }>, fields: Fields): Promise<Record<string, unknown> | Uint8Array> {
+    const uniqueByHash = new Map<string, Uint8Array>();
+    for (const f of content.files) {
+      if (!uniqueByHash.has(f.sha256)) uniqueByHash.set(f.sha256, f.data);
+    }
+    const hashes = [...uniqueByHash.keys()];
+    let missing: string[];
+    try {
+      const checkRes = await this.call("POST", "/api/shares/blobs/check", { hashes });
+      if (!isObj(checkRes) || !Array.isArray(checkRes.missing) || !checkRes.missing.every((h) => typeof h === "string")) {
+        throw badShape("blob check response");
+      }
+      missing = checkRes.missing;
+    } catch (e) {
+      if (e instanceof CliError && e.code === "not_found") {
+        return writeZip(content.files.map((f) => ({ path: f.path, data: f.data })));
+      }
+      throw e;
+    }
+    const CONCURRENCY = 4;
+    for (let i = 0; i < missing.length; i += CONCURRENCY) {
+      await Promise.all(
+        missing.slice(i, i + CONCURRENCY).map(async (hash) => {
+          const data = uniqueByHash.get(hash);
+          if (!data) throw new CliError("unknown", `Server requested unknown hash ${hash}.`);
+          await this.call("PUT", `/api/shares/blobs/${hash}`, data, false, { "content-type": "application/octet-stream" });
+        }),
+      );
+    }
+    return {
+      kind: "site_cas",
+      files: content.files.map((f) => ({ path: f.path, sha256: f.sha256, size: f.size })),
+      ...fields,
+    };
+  }
+
+  private async send(method: "POST" | "PUT", path: string, content: Content, fields: Fields, ifMatch?: string): Promise<Share> {
+    return (await this.sendWithStatus(method, path, content, fields, ifMatch)).share;
+  }
+
+  private async sendWithStatus(method: "POST" | "PUT", path: string, content: Content, fields: Fields, ifMatch?: string): Promise<{ share: Share; created: boolean }> {
+    const matchHeader: Record<string, string> = ifMatch !== undefined ? { "if-match": ifMatch } : {};
+    if (content.kind === "page") {
+      const metaHeader = this.buildMetaHeader(fields);
+      const canRaw = metaHeader !== undefined || (fields.title === undefined && fields.description === undefined && fields.metadata === undefined && fields.expires_at === undefined && fields.provenance === undefined);
+      if (canRaw) {
+        try {
+          const r = await this.callWithStatus(method, path, content.html, false, {
+            "content-type": "text/html; charset=utf-8",
+            ...(metaHeader !== undefined ? { "x-htmlgate-meta": metaHeader } : {}),
+            ...matchHeader,
+          });
+          return { share: asShare(r.body, this.origin), created: r.status === 201 };
+        } catch (e) {
+          // Automatic JSON fallback if speaking to an older server without raw text/html publish.
+          if (!(e instanceof CliError) || (e.details?.status !== 415 && e.code !== "invalid_json")) throw e;
+        }
+      }
+      const r = await this.callWithStatus(method, path, { html: content.html, ...fields }, false, matchHeader);
+      return { share: asShare(r.body, this.origin), created: r.status === 201 };
+    }
+    if (content.kind === "site_cas") {
+      const prepared = await this.prepareCasManifest(content, fields);
+      if (prepared instanceof Uint8Array) {
+        return this.sendWithStatus(method, path, { kind: "site", zip: prepared }, fields, ifMatch);
+      }
+      const r = await this.callWithStatus(method, path, prepared, false, matchHeader);
+      return { share: asShare(r.body, this.origin), created: r.status === 201 };
+    }
     const qs = new URLSearchParams();
     if (fields.title !== undefined) qs.set("title", fields.title);
     if (fields.description !== undefined) qs.set("description", fields.description);
     if (fields.expires_at !== undefined) qs.set("expires_at", fields.expires_at === null ? "never" : String(fields.expires_at));
+    if (fields.provenance !== undefined) qs.set("provenance", JSON.stringify(fields.provenance));
     const query = metaQuery(qs, fields.metadata);
-    return this.shareCall(method, query ? `${path}?${query}` : path, content.zip);
+    const r = await this.callWithStatus(method, query ? `${path}?${query}` : path, content.zip, false, matchHeader);
+    return { share: asShare(r.body, this.origin), created: r.status === 201 };
   }
 
   patch(slug: string, body: Fields): Promise<Share> {
@@ -232,23 +352,30 @@ export class InstanceApi {
     await this.call("DELETE", `/api/tokens/${encodeURIComponent(id)}`);
   }
 
-  private async call(method: Method, path: string, body?: unknown, omitServerError = false): Promise<unknown> {
-    const zip = body instanceof Uint8Array ? body : undefined;
+  private async call(method: Method, path: string, body?: unknown, omitServerError = false, extraHeaders: Record<string, string> = {}): Promise<unknown> {
+    return (await this.callWithStatus(method, path, body, omitServerError, extraHeaders)).body;
+  }
+
+  private async callWithStatus(method: Method, path: string, body?: unknown, omitServerError = false, extraHeaders: Record<string, string> = {}): Promise<{ status: number; body: unknown }> {
+    const rawBytes = body instanceof Uint8Array ? body : undefined;
+    const rawString = typeof body === "string" ? body : undefined;
     const reqUrl = new URL(path, this.origin);
     const bearer = this.token.startsWith("hgcap1d.")
       ? await sealCapabilityPop(this.token, method, reqUrl.pathname)
       : this.token;
+    const defaultContentType = rawBytes ? "application/zip" : "application/json";
     let res: Response;
     try {
       res = await fetch(reqUrl.href, {
         method,
-        ...(body !== undefined ? { body: zip ?? JSON.stringify(body) } : {}),
+        ...(body !== undefined ? { body: rawBytes ?? rawString ?? JSON.stringify(body) } : {}),
         redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
           "user-agent": userAgent(),
           authorization: `Bearer ${bearer}`,
-          ...(body !== undefined ? { "content-type": zip ? "application/zip" : "application/json" } : {}),
+          ...(body !== undefined ? { "content-type": defaultContentType } : {}),
+          ...extraHeaders,
         },
       });
     } catch (e) {
@@ -259,7 +386,7 @@ export class InstanceApi {
         hint: "Use the Instance's own address. A redirect to a sign-in page means the URL is not the Instance's API.",
       });
     }
-    if (res.status === 204) return undefined;
+    if (res.status === 204) return { status: 204, body: undefined };
     const text = await readBounded(res, this.origin);
     let parsed: unknown;
     try {
@@ -274,6 +401,6 @@ export class InstanceApi {
       throw httpError(res.status, omitServerError ? undefined : parsed);
     }
     if (parsed === undefined) throw badShape("JSON");
-    return parsed;
+    return { status: res.status, body: parsed };
   }
 }

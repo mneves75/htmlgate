@@ -23,6 +23,7 @@
     "test:oracles": "vitest run --config vitest.oracle.config.ts",
     "check": "pnpm run build:ui --check && pnpm run lint && pnpm run verify:model && pnpm typecheck && pnpm run test:oracles && pnpm test",
     "setup": "node scripts/setup.mjs",
+    "storage:inventory": "node scripts/storage-inventory.mjs",
     "token": "node scripts/token.mjs",
     "mutate": "node scripts/mutate.mjs",
     "smoke": "node scripts/smoke.mjs",

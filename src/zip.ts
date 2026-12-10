@@ -23,8 +23,22 @@ export interface SiteEntry {
   method: 0 | 8;
 }
 
+export interface CasFileEntry {
+  path: string;
+  sha256: string;
+  size: number;
+  contentType: string;
+  r2Key?: string;
+}
+
+export type CasStoredEntry = [r2Key: string, size: number, contentType: string];
+
 export function encodeIndex(entries: SiteEntry[]): string {
   return JSON.stringify(Object.fromEntries(entries.map((e) => [e.path, [e.offset, e.csize, e.size, e.method]])));
+}
+
+export function encodeCasIndex(entries: { path: string; r2Key: string; size: number; contentType: string }[]): string {
+  return JSON.stringify(Object.fromEntries(entries.map((e) => [e.path, [e.r2Key, e.size, e.contentType]])));
 }
 
 export function decodeEntry(path: string, stored: string): SiteEntry {
@@ -32,8 +46,24 @@ export function decodeEntry(path: string, stored: string): SiteEntry {
   return { path, offset, csize, size, method };
 }
 
+export function decodeCasEntry(stored: string): CasStoredEntry {
+  return JSON.parse(stored) as CasStoredEntry;
+}
+
 export function listIndex(stored: string): { path: string; size: number }[] {
-  return Object.entries(JSON.parse(stored) as Record<string, [number, number, number, number]>).map(([path, e]) => ({ path, size: e[2] }));
+  return Object.entries(JSON.parse(stored) as Record<string, [number, ...number[]]>).map(([path, e]) => ({
+    path,
+    size: typeof e[0] === "string" ? e[1]! : e[2]!,
+  }));
+}
+
+export function listCasManifest(stored: string): { path: string; r2Key: string; size: number; contentType: string }[] {
+  return Object.entries(JSON.parse(stored) as Record<string, CasStoredEntry>).map(([path, [r2Key, size, contentType]]) => ({
+    path,
+    r2Key,
+    size,
+    contentType,
+  }));
 }
 
 export class SiteError extends Error {
@@ -227,23 +257,8 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
       throw invalid("A site needs an index.html at the top of the zip.");
     }
   }
-  const finalPaths = new Set<string>();
-  for (const e of files) {
-    if (enc.encode(e.path).length > SITE_LIMITS.pathBytes) {
-      throw invalid(`${quoted(e.path)} is too long: a path is at most ${SITE_LIMITS.pathBytes} bytes.`);
-    }
-    finalPaths.add(e.path);
-  }
-  for (const e of files) {
-    let slash = e.path.indexOf("/");
-    while (slash !== -1) {
-      const parent = e.path.slice(0, slash);
-      if (finalPaths.has(parent)) {
-        throw invalid(`${quoted(parent)} is both a file and a folder in the zip.`);
-      }
-      slash = e.path.indexOf("/", slash + 1);
-    }
-  }
+  const finalPaths = assertSiteFileTree(files.map((e) => e.path), "in the zip");
+  void finalPaths;
 
   // Verify every non-directory entry (including skipped macOS metadata) and any directory carrying compressed bytes.
   const inflates: Found[] = [];
@@ -265,7 +280,86 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
   return files.map(({ path, offset, csize, size, method }) => ({ path, offset, csize, size, method }));
 }
 
-function checkPath(path: string, raw: string, enforceLimit = true): void {
+function assertSiteFileTree(paths: string[], where: string): Set<string> {
+  const finalPaths = new Set<string>();
+  for (const p of paths) {
+    if (enc.encode(p).length > SITE_LIMITS.pathBytes) {
+      throw invalid(`${quoted(p)} is too long: a path is at most ${SITE_LIMITS.pathBytes} bytes.`);
+    }
+    finalPaths.add(p);
+  }
+  for (const p of paths) {
+    let slash = p.indexOf("/");
+    while (slash !== -1) {
+      const parent = p.slice(0, slash);
+      if (finalPaths.has(parent)) {
+        throw invalid(`${quoted(parent)} is both a file and a folder ${where}.`);
+      }
+      slash = p.indexOf("/", slash + 1);
+    }
+  }
+  return finalPaths;
+}
+
+const SAFE_CONTENT_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}(?:\s*;\s*charset=[a-z0-9._-]+)?$/i;
+
+/** Validates a CAS site manifest with the same file count, path, size, and `index.html` invariants as `readSite`. */
+export function validateCasManifest(
+  rawFiles: unknown,
+  defaultContentType: (path: string) => string,
+): CasFileEntry[] {
+  if (!Array.isArray(rawFiles) || rawFiles.length === 0) {
+    throw invalid("files must be a non-empty array of site entries.");
+  }
+  if (rawFiles.length > SITE_LIMITS.files) {
+    throw tooLarge(`A site has at most ${SITE_LIMITS.files} files; this one has ${rawFiles.length}.`);
+  }
+  const seen = new Set<string>();
+  const entries: CasFileEntry[] = [];
+  let total = 0;
+  for (const item of rawFiles) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw invalid("Each site file entry must be an object.");
+    }
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.path !== "string" || rec.path.length === 0) {
+      throw invalid("Each site file needs a non-empty path.");
+    }
+    const rawPath = rec.path.replace(/^(?:\.\/)+/, "");
+    const path = rawPath.normalize("NFC");
+    checkPath(path, rec.path, true);
+    if (seen.has(path)) throw invalid(`${quoted(path)} is in the site manifest twice.`);
+    seen.add(path);
+    if (typeof rec.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(rec.sha256)) {
+      throw invalid(`${quoted(path)} needs a lowercase 64-character hex sha256.`);
+    }
+    if (typeof rec.size !== "number" || !Number.isSafeInteger(rec.size) || rec.size < 0) {
+      throw invalid(`${quoted(path)} needs a valid byte size.`);
+    }
+    if (rec.size > SITE_LIMITS.fileBytes) {
+      throw tooLarge(`${quoted(path)} is ${rec.size} bytes; a site's file is at most ${SITE_LIMITS.fileBytes}.`);
+    }
+    total += rec.size;
+    if (total > SITE_LIMITS.totalBytes) {
+      throw tooLarge(`A site holds at most ${SITE_LIMITS.totalBytes} bytes; this one holds ${total}.`);
+    }
+    let contentType: string;
+    if (rec.contentType !== undefined) {
+      if (typeof rec.contentType !== "string" || rec.contentType.length > 128 || !SAFE_CONTENT_TYPE.test(rec.contentType)) {
+        throw invalid(`${quoted(path)} has an invalid contentType.`);
+      }
+      contentType = rec.contentType;
+    } else {
+      contentType = defaultContentType(path);
+    }
+    entries.push({ path, sha256: rec.sha256, size: rec.size, contentType });
+  }
+  if (!seen.has("index.html")) throw invalid("A site needs an index.html at the top of the manifest.");
+  assertSiteFileTree(entries.map((e) => e.path), "in the site manifest");
+  return entries;
+}
+
+export function checkPath(path: string, raw: string, enforceLimit = true): void {
   if (path.includes("\\")) throw invalid(`${quoted(raw)} has a backslash in its path. Use / between folders.`);
   if (/(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u.test(path)) throw invalid(`${quoted(raw)} has a control character in its name.`);
   const maxBytes = enforceLimit ? SITE_LIMITS.pathBytes : SITE_LIMITS.pathBytes * 2;
@@ -388,6 +482,70 @@ function crc32(sum: number, bytes: Uint8Array): number {
   }
   while (i < bytes.length) c = CRC_T0[(c ^ bytes[i++]!) & 0xff]! ^ (c >>> 8);
   return c >>> 0;
+}
+
+const ZIP_UTF8_FLAG = 0x0800;
+const ZIP_MADE_BY_UNIX = (3 << 8) | 20;
+const ZIP_REGULAR_FILE = (0o100644 << 16) >>> 0;
+const ZIP_DOS_DATE_1980 = (0 << 9) | (1 << 5) | 1;
+
+/** Assembles a deterministic stored (method 0) ZIP archive from CAS entries. */
+export function writeStoreZip(files: { path: string; data: Uint8Array }[]): Uint8Array {
+  const locals: Uint8Array[] = [];
+  const centrals: Uint8Array[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.path);
+    const body = f.data;
+    const crc = (crc32(0xffffffff, body) ^ 0xffffffff) >>> 0;
+
+    const local = new Uint8Array(30 + name.length + body.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, LOCAL, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, ZIP_UTF8_FLAG, true);
+    lv.setUint16(12, ZIP_DOS_DATE_1980, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, body.length, true);
+    lv.setUint32(22, body.length, true);
+    lv.setUint16(26, name.length, true);
+    local.set(name, 30);
+    local.set(body, 30 + name.length);
+
+    const central = new Uint8Array(46 + name.length);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, CENTRAL, true);
+    cv.setUint16(4, ZIP_MADE_BY_UNIX, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, ZIP_UTF8_FLAG, true);
+    cv.setUint16(14, ZIP_DOS_DATE_1980, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, body.length, true);
+    cv.setUint32(24, body.length, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(38, ZIP_REGULAR_FILE, true);
+    cv.setUint32(42, offset, true);
+    central.set(name, 46);
+
+    locals.push(local);
+    centrals.push(central);
+    offset += local.length;
+  }
+  const cdSize = centrals.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, EOCD, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  const out = new Uint8Array(offset + cdSize + end.length);
+  let at = 0;
+  for (const part of [...locals, ...centrals, end]) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
 }
 
 export function entryStream(stored: ReadableStream<Uint8Array>, e: SiteEntry): ReadableStream<Uint8Array> {

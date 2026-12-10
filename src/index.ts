@@ -13,7 +13,7 @@ import { CLEANUP_BATCH, Store, type ShareReader } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "./ticket";
 import { handleUiApi } from "./ui-api";
 import { UI_ASSETS } from "./ui/generated-assets";
-import { decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
+import { decodeCasEntry, decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
 
 async function html(status: number, page: PageResult | Promise<PageResult>): Promise<Response> {
   const p = await page;
@@ -509,12 +509,17 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
   if (mode !== "viewer") {
     const version = await store.viewableVersion(cfg.author, slug, publicOnly, v === null ? null : Number(v), reader ?? undefined);
     if (!version) return null;
-    if (version.kind === "site") {
+    if (version.kind === "site" || version.kind === "site_cas") {
       if (mode === "pdf") {
         // Serve site PDF directly at /(s|p)/<slug>/pdf in 1 D1 wave with <base href="..."> so the top-level URL
         // (and any PDF footer/links Chromium prints) stays completely free of bearer tickets.
         if (version.index_entry === null) return null;
-        const rawBytes = await store.siteBytes({ key: version.body_key, entry: decodeEntry("index.html", version.index_entry) });
+        const rawBytes = version.kind === "site_cas"
+          ? await (() => {
+            const [r2Key, size] = decodeCasEntry(version.index_entry!);
+            return store.siteBytes({ key: r2Key, size });
+          })()
+          : await store.siteBytes({ key: version.body_key, entry: decodeEntry("index.html", version.index_entry) });
         if (rawBytes === null) return null;
         const doc = await readStreamText(rawBytes, SITE_LIMITS.fileBytes);
         if (doc === null) return null;
@@ -537,7 +542,8 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
   if (!found) return null;
   const n = v === null ? found.share.latest_version : Number(v);
   if (!found.kept.includes(n)) return null;
-  const frame = found.kinds.get(n) === "site" ? await siteUrl(cfg, slug, n, reader, instanceSignIn) : undefined;
+  const frameKind = found.kinds.get(n);
+  const frame = frameKind === "site" || frameKind === "site_cas" ? await siteUrl(cfg, slug, n, reader, instanceSignIn) : undefined;
   if (frame === null) return null;
   const erase = instanceSignIn && reader?.email === cfg.author;
   return html(200, viewerPage(cfg.language, found.share, prefix, n, found.kept, found.share.latest_version, frame, erase, url.origin, reader?.email === cfg.author));
@@ -591,7 +597,7 @@ async function serveSiteFile(env: Env, cfg: Config, slug: string, n: number, res
   const file = await store.siteFile(cfg.author, slug, publicOnly, n, path, reader);
   if (!file) return null;
   const bytes = await store.siteBytes(file);
-  return bytes === null ? null : stream(bytes, contentTypeFor(path), SITE_HEADERS);
+  return bytes === null ? null : stream(bytes, file.kind === "site_cas" ? file.contentType : contentTypeFor(path), SITE_HEADERS);
 }
 
 async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: string, rest: string): Promise<Response> {

@@ -6,10 +6,14 @@ WITH clock(now_ms) AS (
   FROM versions
 ), trash_totals AS (
   SELECT COUNT(*) AS trash_count,
-         COALESCE(SUM(MAX(size, 20 * 1024)), 0) AS trash_bytes,
+         COALESCE(SUM(CASE WHEN body_key LIKE 'blobs/%' THEN size ELSE MAX(size, 20 * 1024) END), 0) AS trash_bytes,
          COUNT(*) FILTER (WHERE due_at <= now_ms) AS due_trash_count,
          MIN(due_at) FILTER (WHERE due_at <= now_ms) AS oldest_due_trash_at_ms
   FROM trash CROSS JOIN clock
+), blob_totals AS (
+  SELECT COUNT(*) AS blob_count,
+         COALESCE(SUM(size), 0) AS blob_bytes
+  FROM blobs WHERE ref_count > 0
 ), expired_shares AS (
   SELECT expires_at, deleted_at,
          EXISTS (SELECT 1 FROM versions WHERE versions.slug = shares.slug) AS has_versions
@@ -23,9 +27,9 @@ WITH clock(now_ms) AS (
          MIN(expires_at) FILTER (WHERE has_versions) AS oldest_due_expired_share_at_ms
   FROM expired_shares
 )
-SELECT now_ms AS measured_at_ms, version_bytes + trash_bytes AS tracked_bytes,
-       version_count, version_bytes, trash_count, trash_bytes,
+SELECT now_ms AS measured_at_ms, version_bytes + trash_bytes + blob_bytes AS tracked_bytes,
+       version_count, version_bytes, trash_count, trash_bytes, blob_count, blob_bytes,
        due_trash_count, oldest_due_trash_at_ms,
        retained_expired_share_count, expired_tombstone_count,
        due_expired_share_count, oldest_due_expired_share_at_ms
-FROM clock CROSS JOIN version_totals CROSS JOIN trash_totals CROSS JOIN expiry_totals;
+FROM clock CROSS JOIN version_totals CROSS JOIN trash_totals CROSS JOIN blob_totals CROSS JOIN expiry_totals;

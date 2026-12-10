@@ -1,10 +1,21 @@
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir, readlink, type FileHandle } from "node:fs/promises";
 import { join, parse, resolve, sep } from "node:path";
 import { CliError } from "./errors.js";
 import { SITE_LIMITS, writeZip, type ZipFile } from "./zip.js";
 
-export type Content = { kind: "page"; html: string } | { kind: "site"; zip: Uint8Array };
+export interface CasFolderFile {
+  path: string;
+  data: Uint8Array;
+  sha256: string;
+  size: number;
+}
+
+export type Content =
+  | { kind: "page"; html: string }
+  | { kind: "site"; zip: Uint8Array }
+  | { kind: "site_cas"; files: CasFolderFile[] };
 
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_FOLDER_ENTRIES = 4096;
@@ -56,12 +67,15 @@ async function openReal(path: string): Promise<FileHandle> {
   return fh;
 }
 
-export async function loadPublishable(file: string): Promise<{ filePath: string; content: Content }> {
+export async function loadPublishableCas(file: string, forceZip = false): Promise<{ filePath: string; content: Content }> {
   const filePath = resolve(file);
   const isZip = /\.zip$/i.test(filePath);
   const cap = isZip ? SITE_LIMITS.zipBytes : MAX_HTML_BYTES;
   const read = await readReal(filePath, file, cap, isZip ? "a site's zip" : "a Share", true);
-  if (read === "folder") return { filePath, content: { kind: "site", zip: await zipFolder(filePath, file) } };
+  if (read === "folder") {
+    if (forceZip) return { filePath, content: { kind: "site", zip: await zipFolder(filePath, file) } };
+    return { filePath, content: { kind: "site_cas", files: await readFolderFiles(filePath, file) } };
+  }
   if (isZip) return { filePath, content: { kind: "site", zip: new Uint8Array(read) } };
   return { filePath, content: { kind: "page", html: DEC.decode(read) } };
 }
@@ -102,8 +116,12 @@ async function readReal(filePath: string, shown: string, cap: number, what: stri
   }
 }
 
-async function zipFolder(root: string, shown: string): Promise<Uint8Array> {
-  const files: ZipFile[] = [];
+export async function loadPublishable(file: string): Promise<{ filePath: string; content: Content }> {
+  return loadPublishableCas(file, true);
+}
+
+export async function readFolderFiles(root: string, shown: string): Promise<CasFolderFile[]> {
+  const files: CasFolderFile[] = [];
   let total = 0;
   const tooLarge = (message: string) => new CliError("file_too_large", message, { hint: "Leave out large media, or publish fewer files." });
   let visited = 0;
@@ -137,15 +155,26 @@ async function zipFolder(root: string, shown: string): Promise<Uint8Array> {
       if (data === "folder") throw new CliError("unsafe_path", `${join(shown, path)} changed into a folder while it was read.`);
       total += data.length;
       if (total > SITE_LIMITS.totalBytes) throw tooLarge(`${shown} holds more than ${SITE_LIMITS.totalBytes} bytes; a site holds at most that.`);
-      files.push({ path, data: new Uint8Array(data) });
+      const copy = new Uint8Array(data);
+      const sha256 = createHash("sha256").update(copy).digest("hex");
+      files.push({ path, data: copy, sha256, size: copy.byteLength });
     }
   }
   await walk(root, "");
   if (!files.some((f) => f.path === "index.html")) {
     throw new CliError("site_invalid", `${shown} has no index.html at its top.`, { hint: "A site opens at its index.html." });
   }
-  const zip = writeZip(files);
-  if (zip.length > SITE_LIMITS.zipBytes) throw tooLarge(`${shown} zips to ${zip.length} bytes; a site's zip is at most ${SITE_LIMITS.zipBytes}.`);
+  return files;
+}
+
+async function zipFolder(root: string, shown: string): Promise<Uint8Array> {
+  const folderFiles = await readFolderFiles(root, shown);
+  const zip = writeZip(folderFiles.map((f): ZipFile => ({ path: f.path, data: f.data })));
+  if (zip.length > SITE_LIMITS.zipBytes) {
+    throw new CliError("file_too_large", `${shown} zips to ${zip.length} bytes; a site's zip is at most ${SITE_LIMITS.zipBytes}.`, {
+      hint: "Leave out large media, or publish fewer files.",
+    });
+  }
   return zip;
 }
 

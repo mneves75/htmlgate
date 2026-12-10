@@ -5,7 +5,7 @@ import { InstanceApi, isVisibility, type ShareSettings, type Share, type Fields 
 import { attenuateCapability, type CapRole } from "./capability.js";
 import { checkToken, checkWritable, forget, instanceOrigin, paths, resolve, save, selectInstance, type Paths } from "./config.js";
 import { CliError, exitCodeFor } from "./errors.js";
-import { loadPublishable, parseExpires, parseMetadata } from "./files.js";
+import { loadPublishableCas, parseExpires, parseMetadata } from "./files.js";
 import { readHidden, readStdin } from "./prompt.js";
 import { setAgent, VERSION } from "./useragent.js";
 
@@ -39,9 +39,13 @@ Usage:
   htmlgate logout [<instance-url>]
   htmlgate status
   htmlgate publish <page.html | site.zip | folder> [--title <t>] [--description <d>] [--metadata k=v]...
-                   [--upsert | --slug <slug>] [--expires <30d|12h|2026-12-31|never>]
+                   [--upsert | --slug <slug> | --key <key>] [--if-match <v>] [--zip] [--provenance <json>]
+                   [--expires <30d|12h|2026-12-31|never>]
   htmlgate update <slug> [--file <f>] [--title <t>] [--description <d>] [--metadata k=v]... [--clear-metadata]
-                  [--expires <when>]
+                  [--if-match <v>] [--zip] [--provenance <json>] [--expires <when>]
+  htmlgate clone <slug> [--version <n>] [--title <t>] [--description <d>] [--metadata k=v]...
+                 [--provenance <json>] [--expires <when>]
+  htmlgate diff <slug> <from-version> <to-version>
   htmlgate list [--metadata k=v]... [--public | --gated] [-n <count>]
   htmlgate url <slug>
   htmlgate delete <slug>
@@ -105,8 +109,10 @@ const OPTIONS = {
   login: { "token-stdin": { type: "boolean" } },
   logout: {},
   status: {},
-  publish: { title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, upsert: { type: "boolean" }, slug: { type: "string" }, expires: { type: "string" } },
-  update: { file: { type: "string" }, title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" }, expires: { type: "string" } },
+  publish: { title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, upsert: { type: "boolean" }, slug: { type: "string" }, key: { type: "string" }, "if-match": { type: "string" }, zip: { type: "boolean" }, provenance: { type: "string" }, expires: { type: "string" } },
+  update: { file: { type: "string" }, title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" }, "if-match": { type: "string" }, zip: { type: "boolean" }, provenance: { type: "string" }, expires: { type: "string" } },
+  clone: { version: { type: "string" }, title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, provenance: { type: "string" }, expires: { type: "string" } },
+  diff: {},
   list: { metadata: { type: "string", multiple: true }, public: { type: "boolean" }, gated: { type: "boolean" }, limit: { type: "string", short: "n" } },
   settings: {
     visibility: { type: "string" },
@@ -198,20 +204,70 @@ async function login(p: Paths, args: string[], values: Values) {
   emit({ api_url: origin, saved: p.store }, () => `Signed in to ${origin}. The token is in ${p.store}.\n`);
 }
 
+function parseIfMatchFlag(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const s = raw.trim();
+  if (!s) throw new CliError("invalid_arg", "--if-match cannot be blank.");
+  if (s === "*" || /^(?:W\/)?"v[1-9][0-9]*"$/.test(s)) return s;
+  const m = /^v?([1-9][0-9]*)$/.exec(s);
+  if (m) return `"v${m[1]}"`;
+  throw new CliError("invalid_arg", `Invalid --if-match "${raw}". Pass a version number (e.g. 3) or ETag (e.g. "v3").`);
+}
+
+function parseProvenanceFlag(raw: string | undefined): Record<string, unknown> | undefined {
+  if (raw === undefined) return undefined;
+  let obj: unknown;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    throw new CliError("invalid_arg", "--provenance must be valid JSON.");
+  }
+  if (typeof obj !== "object" || obj === null || Array.isArray(obj)) {
+    throw new CliError("invalid_arg", "--provenance must be a JSON object.");
+  }
+  return obj as Record<string, unknown>;
+}
+
 async function publish(p: Paths, args: string[], v: Values) {
   maxArgs(args, 1);
   const file = arg(args, 0, "the HTML file, .zip or folder to publish");
   const slug = str(v.slug);
   if (slug === "") throw new CliError("invalid_arg", "--slug needs the Share's slug.");
+  const publishKey = str(v.key);
+  if (publishKey !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(publishKey)) {
+    throw new CliError("invalid_arg", `Invalid --key "${publishKey}". Use 1 to 128 URL-safe characters.`);
+  }
   const metadata = parseMetadata(list(v.metadata));
   const hasMeta = Object.keys(metadata).length > 0;
-  if (slug && v.upsert) throw new CliError("invalid_arg", "--slug and --upsert are mutually exclusive.", { hint: "--slug names the Share; --upsert finds it by --metadata." });
+  if ((slug ? 1 : 0) + (v.upsert ? 1 : 0) + (publishKey ? 1 : 0) > 1) {
+    throw new CliError("invalid_arg", "--slug, --upsert, and --key are mutually exclusive.");
+  }
   if (v.upsert && !hasMeta) throw new CliError("invalid_arg", "--upsert needs at least one --metadata key=value to match on.");
+  const ifMatch = parseIfMatchFlag(str(v["if-match"]));
+  const provenance = parseProvenanceFlag(str(v.provenance));
   const given = str(v.title)?.trim();
   const description = str(v.description);
-  const fields: Fields = { ...(given ? { title: given } : {}), ...(description ? { description } : {}), ...expiresOf(v) };
-  const { filePath, content } = await loadPublishable(file);
+  const fields: Fields = {
+    ...(given ? { title: given } : {}),
+    ...(description ? { description } : {}),
+    ...(provenance ? { provenance } : {}),
+    ...expiresOf(v),
+  };
+  const { filePath, content } = await loadPublishableCas(file, v.zip === true);
   const api = await connect(p);
+
+  if (publishKey !== undefined) {
+    const res = await api.upsertByKey(publishKey, content, {
+      ...fields,
+      title: given || defaultTitle(filePath),
+      ...(hasMeta ? { metadata } : {}),
+    }, ifMatch);
+    emit(
+      { url: res.share.url, slug: res.share.slug, key: publishKey, created: res.created, latest_version: res.share.latest_version, kind: content.kind, expires_at: res.share.expires_at },
+      () => cell(res.share.url) + "\n" + (process.stdout.isTTY ? `${res.created ? "created" : "updated"} v${res.share.latest_version}\n` : ""),
+    );
+    return;
+  }
 
   let target = slug;
   let matched: boolean | undefined;
@@ -226,7 +282,7 @@ async function publish(p: Paths, args: string[], v: Values) {
     matched = target !== undefined;
   }
   const d = target
-    ? await api.replace(target, content, matched ? fields : { ...fields, ...(hasMeta ? { metadata } : {}) })
+    ? await api.replace(target, content, matched ? fields : { ...fields, ...(hasMeta ? { metadata } : {}) }, ifMatch)
     : await api.publish(content, { ...fields, title: given || defaultTitle(filePath), ...(hasMeta ? { metadata } : {}) });
   emit({ url: d.url, slug: d.slug, kind: content.kind, expires_at: d.expires_at, ...(matched !== undefined ? { matched } : {}) },
     () => cell(d.url) + "\n" + (process.stdout.isTTY ? `expires: ${expiresText(d.expires_at)}\n` : ""));
@@ -238,19 +294,29 @@ async function update(p: Paths, args: string[], v: Values) {
   const metadata = replacementMetadata(v);
   const title = str(v.title);
   const description = str(v.description);
-  const fields: Fields = { ...(title !== undefined ? { title } : {}), ...(description !== undefined ? { description } : {}), ...(metadata ? { metadata } : {}), ...expiresOf(v) };
+  const provenance = parseProvenanceFlag(str(v.provenance));
+  const ifMatch = parseIfMatchFlag(str(v["if-match"]));
+  const fields: Fields = {
+    ...(title !== undefined ? { title } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(metadata ? { metadata } : {}),
+    ...(provenance ? { provenance } : {}),
+    ...expiresOf(v),
+  };
   const file = str(v.file);
   if (!file && Object.keys(fields).length === 0) {
     throw new CliError("invalid_arg", "update needs --file, --title, --description, --metadata, --clear-metadata or --expires.");
   }
-  const content = file ? (await loadPublishable(file)).content : undefined;
-  if (content?.kind === "site" && v["clear-metadata"]) {
+  const content = file ? (await loadPublishableCas(file, v.zip === true)).content : undefined;
+  if ((content?.kind === "site" || content?.kind === "site_cas") && v["clear-metadata"]) {
     throw new CliError("invalid_arg", "--clear-metadata cannot go with a site's --file.", { hint: "Run update --clear-metadata on its own first." });
   }
+  if (!content && ifMatch) throw new CliError("invalid_arg", "--if-match requires --file on update.");
+  if (!content && provenance) throw new CliError("invalid_arg", "--provenance requires --file on update.");
   const api = await connect(p);
-  const d = content !== undefined ? await api.replace(slug, content, fields) : await api.patch(slug, fields);
+  const d = content !== undefined ? await api.replace(slug, content, fields, ifMatch) : await api.patch(slug, fields);
   const mode = content !== undefined ? "put" : "patch";
-  emit({ url: d.url, slug: d.slug, mode }, () => `${mode === "put" ? "updated (new version)" : "patched"}: ${cell(d.url)}\n`);
+  emit({ url: d.url, slug: d.slug, mode, latest_version: d.latest_version }, () => `${mode === "put" ? "updated (new version)" : "patched"}: ${cell(d.url)}\n`);
 }
 
 const MAX_LIST_PAGES = 500;
@@ -441,6 +507,43 @@ async function main(): Promise<void> {
       if (cmd === "public" && !json && process.stdin.isTTY && process.stderr.isTTY) process.stderr.write(PUBLIC_SCOPE + "\n");
       const d = await api.setPublic(slug, cmd === "public");
       return emit({ slug: d.slug, url: d.url, public: d.public }, () => `${d.public ? "public" : "gated"}: ${cell(d.url)}\n`);
+    }
+    case "clone": {
+      maxArgs(args, 1);
+      const slug = shareSlug(args);
+      const rawVer = str(values.version);
+      if (rawVer !== undefined && !/^[1-9][0-9]{0,8}$/.test(rawVer)) {
+        throw new CliError("invalid_arg", `--version "${rawVer}" must be a positive integer.`);
+      }
+      const meta = parseMetadata(list(values.metadata));
+      const provenance = parseProvenanceFlag(str(values.provenance));
+      const title = str(values.title)?.trim();
+      const description = str(values.description);
+      const d = await (await connect(p)).clone(slug, {
+        ...(rawVer !== undefined ? { version: Number(rawVer) } : {}),
+        ...(title ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(Object.keys(meta).length ? { metadata: meta } : {}),
+        ...(provenance ? { provenance } : {}),
+        ...expiresOf(values),
+      });
+      return emit({ url: d.url, slug: d.slug, visibility: d.visibility, cloned_from: slug }, () => `${cell(d.url)}\n`);
+    }
+    case "diff": {
+      maxArgs(args, 3);
+      const slug = shareSlug(args);
+      const fromRaw = args[1];
+      const toRaw = args[2];
+      if (!fromRaw || !toRaw || !/^[1-9][0-9]{0,8}$/.test(fromRaw) || !/^[1-9][0-9]{0,8}$/.test(toRaw)) {
+        throw new CliError("invalid_arg", "diff takes <slug> <from-version> <to-version>.");
+      }
+      const d = await (await connect(p)).diff(slug, Number(fromRaw), Number(toRaw));
+      return emit(d, () => [
+        ...d.added.map((e) => `+ ${e.path} (${e.size} B)`),
+        ...d.removed.map((e) => `- ${e.path} (${e.size} B)`),
+        ...d.modified.map((e) => `~ ${e.path} (${e.old_size ?? "?"} -> ${e.size} B)`),
+        `unchanged: ${d.unchangedCount}`,
+      ].join("\n") + "\n");
     }
     case "versions": {
       maxArgs(args, 1);

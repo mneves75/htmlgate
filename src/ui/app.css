@@ -675,7 +675,8 @@
   .hg-page-btn,
   .hg-row-tag,
   .hg-combo-trigger {
-    transition: background-color 0.14s cubic-bezier(0.23, 1, 0.32, 1), border-color 0.14s cubic-bezier(0.23, 1, 0.32, 1), transform 0.12s cubic-bezier(0.23, 1, 0.32, 1);
+    /* Theme changes must switch the text and its background in the same frame. */
+    transition: border-color 0.14s cubic-bezier(0.23, 1, 0.32, 1), transform 0.12s cubic-bezier(0.23, 1, 0.32, 1);
   }
 
   .hg-select-trigger:active:not(:disabled),

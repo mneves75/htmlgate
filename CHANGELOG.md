@@ -6,6 +6,7 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 ### Fixed
 
+- Author controls now switch foreground and background together when the system theme changes. This prevents a brief loss of contrast on Metrics and Tokens while preserving border and press animations.
 - The example Shares table now fits the publish panel at 320 px and when the Updated column returns at 481 px. Compact spacing preserves the existing columns and font sizes. Browser tests check the command, tables and reader frames in both languages across 13 viewport widths.
 
 ## [0.6.1] - 2026-12-11

@@ -15,13 +15,13 @@ const CSP = "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'se
 const PAGES = [
   {
     path: "/", lang: "pt-BR", canonical: "https://htmlgate.com/", other: "/en/",
-    title: "htmlgate: link privado para o HTML que o seu agente gera",
+    title: "htmlgate: hospedagem privada de HTML para agentes de IA",
     description: "Um comando publica, um login protege. Na sua conta Cloudflare.",
     imageAlt: "Marca htmlgate e endereço htmlgate.com.",
   },
   {
     path: "/en/", lang: "en-US", canonical: "https://htmlgate.com/en/", other: "/",
-    title: "htmlgate: private links for the HTML your agent makes",
+    title: "htmlgate: private HTML hosting for AI agents",
     description: "One command publishes. One sign-in protects it. In your own Cloudflare account.",
     imageAlt: "htmlgate wordmark and htmlgate.com address.",
   },
@@ -71,6 +71,8 @@ describe("pages", () => {
     expect(r.headers.location).toBeUndefined();
     expect(r.headers["x-robots-tag"]).toBeUndefined();
     expect(r.body).toContain(`<html lang="${p.lang}">`);
+    // The tab title is not covered by the og/twitter assertions below, so it is pinned here.
+    expect(r.body).toContain(`<title>${p.title}</title>`);
     expect(r.body).toContain(`<link rel="canonical" href="${p.canonical}">`);
     const meta = (name: string) => {
       const matches = [...r.body.matchAll(new RegExp(`<meta\\b(?=[^>]*\\b(?:name|property)="${name}")(?=[^>]*\\bcontent="([^"]*)")[^>]*>`, "g"))];
@@ -336,6 +338,24 @@ describe("in a real browser", () => {
       }
     }
   }, 180_000);
+
+  // The page-level scrollWidth check above misses a table that spills out of its own column without
+  // reaching the viewport edge, so every board and frame is measured against its container's content box.
+  test.each([1024, 1100, 1280, 1440, 768])("at %ipx every board and frame fits inside its column", async (w) => {
+    await ab("open", "about:blank");
+    await ab("set", "viewport", String(w), "900");
+    for (const p of PAGES) {
+      await ab("open", `${base}${p.path}`);
+      await ab("wait", "--fn", "document.readyState === 'complete' && document.getAnimations().length === 0");
+      const spills = await ab("eval", `JSON.stringify([...document.querySelectorAll('.board, .verbs, .frame')].flatMap((el) => {
+        const box = el.parentElement, cs = getComputedStyle(box), r = box.getBoundingClientRect();
+        const right = r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
+        const over = Math.round(el.getBoundingClientRect().right - right);
+        return over > 0 ? [el.className + ' +' + over + 'px'] : [];
+      }))`);
+      expect(JSON.parse(JSON.parse(spills)), `${p.path} at ${w}`).toEqual([]);
+    }
+  }, 120_000);
 });
 
 describe("deploying the landing", () => {

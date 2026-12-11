@@ -93,8 +93,8 @@ htmlgate publish page.html --title "My page"
 htmlgate publish ./dist --title "My site"             # a folder with an index.html; CAS delta sync by default (--zip opts out)
 htmlgate publish site.zip --expires 7d                 # a zip; the Share expires in 7 days (or a date, or never)
 htmlgate publish report.html --key nightly --title "Nightly"  # atomic named-key upsert (use --if-match for CAS optimism)
-htmlgate clone <slug> --title "Public release"         # zero-copy gated clone from an existing Share or Version
-htmlgate diff <slug> 1 2                               # compare CAS manifests between Versions
+htmlgate clone <slug> --title "Public release"         # gated clone of a Share or Version (zero-copy for CAS sites)
+htmlgate diff <slug> 1 2                               # files changed between two CAS site Versions
 htmlgate public <slug>                                 # anyone with the link can open every kept Version
 ```
 

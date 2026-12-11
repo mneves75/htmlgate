@@ -133,11 +133,42 @@ describe("what the pages claim is what the product does", () => {
     }
   });
 
-  test("every htmlgate subcommand and flag on the pages exists in the CLI", () => {
+  // The CLI's own surface, read from the file the pages have to agree with: the verbs the switch
+  // dispatches, and the flags the GLOBAL, TOKEN_OPTIONS and OPTIONS tables parse plus every --flag
+  // HELP and the error hints spell out.
+  function cliSurface(src: string) {
+    const verbs = new Set([...src.matchAll(/case "([a-z]+)":/g)].map((m) => m[1]!));
+    const flags = new Set([...src.matchAll(/--([a-z][a-z-]*)/g)].map((m) => m[1]!));
+    const tables = /const GLOBAL = \{[\s\S]*?\} as const satisfies Record<string, ParseArgsConfig\["options"\]>;/.exec(src)?.[0] ?? "";
+    // A table key is a flag unless it is a command name that HELP never writes as --name. The
+    // command names share the `name: { ... }` shape, and one of them (`public`) is a real flag too.
+    for (const m of tables.matchAll(/"?([a-z][a-z-]*)"?\s*:\s*\{/g)) if (flags.has(m[1]!) || !verbs.has(m[1]!)) flags.add(m[1]!);
+    return { verbs, flags };
+  }
+
+  test("every htmlgate verb and every --flag the pages show exists in the CLI", () => {
+    const { verbs, flags } = cliSurface(cli);
+    // Guards that the two sets were really read from bin.ts, not left empty by a moved table:
+    // --limit only exists as a parsed key (HELP documents `-n`), and --public is the one flag whose
+    // name is also a command.
+    expect(flags.has("limit"), "packages/cli/src/bin.ts OPTIONS table read").toBe(true);
+    expect(flags.has("public"), "a flag whose name is also a verb").toBe(true);
+    expect(verbs.size, "packages/cli/src/bin.ts verbs").toBeGreaterThan(10);
     for (const [lang, html] of Object.entries(PAGES)) {
-      const t = visibleText(html);
-      for (const m of t.matchAll(/\bhtmlgate (publish|public|gate|list|login)\b/g)) expect(cli, `${lang}: ${m[0]}`).toContain(`case "${m[1]}"`);
-      for (const f of new Set(t.match(/--(?:slug|output|public|title)\b/g) ?? [])) expect(cli, `${lang}: ${f}`).toContain(f);
+      // A command is copied out of <code> or <pre>. Running text such as "o htmlgate não cobra nada"
+      // or "htmlgate charges you" is not a verb, so verbs are read only from those two containers.
+      // The lookahead keeps `mneves75/htmlgate https://...` in the install block from reading as a verb.
+      const blocks = [...html.matchAll(/<(code|pre)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2]!.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&"));
+      const pageVerbs = new Set(blocks.flatMap((block) => [...block.matchAll(/\bhtmlgate ([a-z][a-z-]*)\b(?!:)/g)].map((m) => m[1]!)));
+      expect(pageVerbs.size, `${lang}: no command on the page`).toBeGreaterThan(0);
+      for (const verb of pageVerbs) expect(verbs.has(verb), `${lang}: htmlgate ${verb}`).toBe(true);
+      // A `tokens` subcommand must be one the tokens verb dispatches.
+      for (const m of blocks.join("\n").matchAll(/\bhtmlgate tokens ([a-z]+)\b/g)) expect(cli, `${lang}: htmlgate tokens ${m[1]}`).toContain(`sub === "${m[1]}"`);
+      // Running prose keeps the earlier guard: a named verb outside <code> must still exist.
+      for (const m of visibleText(html).matchAll(/\bhtmlgate (publish|public|gate|list|login)\b/g)) expect(verbs.has(m[1]!), `${lang}: ${m[0]}`).toBe(true);
+      const pageFlags = [...new Set([...visibleText(html).matchAll(/--([a-z][a-z-]*)/g)].map((m) => m[1]!))].sort();
+      expect(pageFlags.length, `${lang}: no flag on the page`).toBeGreaterThan(0);
+      for (const flag of pageFlags) expect(flags.has(flag), `${lang}: --${flag}`).toBe(true);
     }
   });
 
@@ -450,7 +481,7 @@ describe("the running Worker", () => {
       await ab("wait", "--fn", "document.readyState === 'complete' && document.getAnimations().length === 0");
       expect(await ab("eval", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().length > 0")).toBe("true");
       expect(await ab("eval", "document.querySelectorAll('details').length >= 5")).toBe("true");
-      expect(await ab("eval", "(() => { const d = document.querySelector('details'); d.open = true; return getComputedStyle(d.querySelector('p')).display !== 'none'; })()")).toBe("true");
+      expect(await ab("eval", "(() => { const d = document.querySelector('.faq details'); d.open = true; return getComputedStyle(d.querySelector('p')).display !== 'none'; })()")).toBe("true");
       // At desktop width every link is on screen and reachable by Tab: none may hide.
       expect(await ab("eval", `[...document.querySelectorAll('a[href]')].every(a => a.tabIndex >= 0 && a.getClientRects().length > 0)`)).toBe("true");
       // No element wider than the viewport at desktop width either.

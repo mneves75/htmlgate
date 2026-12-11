@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import ts from "typescript-classic";
 import { checkVersionSync } from "./sync-version.mjs";
 
@@ -219,6 +220,38 @@ export function checkDesignTokenSync(root = ROOT) {
       line: 1,
       message: `Landing --accent must alias var(--signal) (got ${siteTokens["--accent"] ?? "missing"}).`,
     });
+  }
+  return findings;
+}
+
+/**
+ * Owner decision D1 (plans/023-landing-redesign.md): the five landing files stay inside these raw and
+ * gzip ceilings. The gzip figure is this repository's own measure, taken with zlib at level 9 so it is
+ * reproducible and is the tightest common level; the edge serves a smaller brotli body.
+ */
+export const LANDING_BYTE_CEILINGS = [
+  { file: "site/public/index.html", raw: 18000, gzip: 6000 },
+  { file: "site/public/en/index.html", raw: 18000, gzip: 6000 },
+  { file: "site/public/privacidade/index.html", raw: 18000, gzip: 6000 },
+  { file: "site/public/en/privacy/index.html", raw: 18000, gzip: 6000 },
+  { file: "site/public/style.css", raw: 20000, gzip: 6000 },
+];
+
+export function checkLandingBytes(root = ROOT) {
+  const findings = [];
+  for (const { file, raw, gzip } of LANDING_BYTE_CEILINGS) {
+    if (!existsSync(join(root, file))) {
+      findings.push({ rule: "landing-byte-ceiling", file, line: 1, message: `Landing file "${file}" is missing; the byte ceiling cannot be checked and the route it serves would 404.` });
+      continue;
+    }
+    const bytes = readFileSync(join(root, file));
+    const packed = gzipSync(bytes, { level: 9 }).length;
+    if (bytes.length > raw) {
+      findings.push({ rule: "landing-byte-ceiling", file, line: 1, message: `${file} is ${bytes.length} B raw, over the ${raw} B ceiling (owner decision D1). Trim copy or move bytes out of the landing.` });
+    }
+    if (packed > gzip) {
+      findings.push({ rule: "landing-byte-ceiling", file, line: 1, message: `${file} is ${packed} B gzipped at level 9, over the ${gzip} B ceiling (owner decision D1). Trim copy or move bytes out of the landing.` });
+    }
   }
   return findings;
 }
@@ -749,6 +782,7 @@ export function lintRepo(root = ROOT) {
     }
   }
   findings.push(...checkDesignTokenSync(root));
+  findings.push(...checkLandingBytes(root));
   findings.push(...checkCiAndHygiene(root));
   findings.push(...checkBrokenLocalDocLinks(root));
   const { mismatches } = checkVersionSync(root);

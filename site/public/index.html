@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>htmlgate: link privado para o HTML que o seu agente gera</title>
-<meta name="description" content="O seu agente publica um arquivo HTML com um comando e recebe um link. Só abre quem está na sua lista. Roda na sua conta Cloudflare, e o htmlgate não cobra nada.">
+<title>htmlgate: hospedagem privada de HTML para agentes de IA</title>
+<meta name="description" content="Um comando publica um arquivo HTML ou um site e devolve um link. Por padrão, quem abre entra pela Cloudflare Access. Roda na sua conta Cloudflare.">
 <link rel="canonical" href="https://htmlgate.com/">
 <link rel="alternate" hreflang="pt-BR" href="https://htmlgate.com/">
 <link rel="alternate" hreflang="en-US" href="https://htmlgate.com/en/">
 <link rel="alternate" hreflang="x-default" href="https://htmlgate.com/">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="pt_BR">
-<meta property="og:title" content="htmlgate: link privado para o HTML que o seu agente gera">
+<meta property="og:title" content="htmlgate: hospedagem privada de HTML para agentes de IA">
 <meta property="og:description" content="Um comando publica, um login protege. Na sua conta Cloudflare.">
 <meta property="og:url" content="https://htmlgate.com/">
 <meta property="og:image" content="https://htmlgate.com/media/htmlgate-15s.jpg">
@@ -21,7 +21,7 @@
 <meta property="og:image:height" content="900">
 <meta property="og:image:alt" content="Marca htmlgate e endereço htmlgate.com.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="htmlgate: link privado para o HTML que o seu agente gera">
+<meta name="twitter:title" content="htmlgate: hospedagem privada de HTML para agentes de IA">
 <meta name="twitter:description" content="Um comando publica, um login protege. Na sua conta Cloudflare.">
 <meta name="twitter:image" content="https://htmlgate.com/media/htmlgate-15s.jpg">
 <meta name="twitter:image:alt" content="Marca htmlgate e endereço htmlgate.com.">
@@ -47,7 +47,7 @@
 <div class="wrap">
 <div class="copy">
 <h1>Compartilhe o HTML que seu agente cria.</h1>
-<p class="sub">Publique um relatório ou site estático com um comando. Por padrão, quem recebe o link faz login para abrir. Você controla o acesso na sua conta Cloudflare.</p>
+<p class="sub">Publique um relatório ou um site estático com um comando. Por padrão, quem recebe o link entra pelo Cloudflare Access antes de abrir. O acesso fica na sua conta Cloudflare.</p>
 <div class="actions">
 <a class="button" href="#install">Instalar o htmlgate<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 12h15"/><path d="M13 6l6 6-6 6"/></svg></a>
 <a class="button quiet" href="#how-it-works">Ver como funciona</a>
@@ -55,92 +55,143 @@
 <p class="fine">O htmlgate não cobra nada. A conta Cloudflare é sua, e a fatura dela também.</p>
 </div>
 <div class="publish-example">
-<p class="cmd"><span class="prompt" aria-hidden="true">$</span> <code>htmlgate publish fechamento.html <span class="nb">--title</span> "Fechamento de outubro"</code></p>
+<p class="cmd"><span class="prompt" aria-hidden="true">$</span> <code>htmlgate publish fechamento.html <span class="nb">--title</span> "Fechamento de outubro" <span class="nb">--key</span> outubro-2026</code></p>
 <table class="board">
 <caption>Exemplo de quadro de Shares</caption>
 <thead>
-<tr><th scope="col">Status</th><th scope="col">Share</th><th scope="col">Versão</th><th scope="col" class="t">Atualizado</th></tr>
+<tr><th scope="col">Situação</th><th scope="col">Share</th><th scope="col">Versão</th><th scope="col" class="v">30 dias</th><th scope="col" class="t">Atualizado</th><th scope="col" class="b">Por</th></tr>
 </thead>
 <tbody>
-<tr><td><span class="st gated">Fechado</span></td><td><span class="name">Fechamento de outubro</span> <span class="flap slug">q7Rk2mXa9LpB</span></td><td><span class="flap">v1</span></td><td class="t">14:02</td></tr>
-<tr><td><span class="st gated">Fechado</span></td><td><span class="name">Funil de vendas</span> <span class="flap slug">Hn4xT8vQe2Zs</span></td><td><span class="flap">v7</span></td><td class="t">13:48</td></tr>
-<tr><td><span class="st public">Público</span></td><td><span class="name">Protótipo do cadastro</span> <span class="flap slug">Zp9cW3mK7rLd</span></td><td><span class="flap">v3</span></td><td class="t">11:15</td></tr>
-<tr><td><span class="st gated">Fechado</span></td><td><span class="name">Revisão do PR 482</span> <span class="flap slug">Bv6tY1nQ8sJx</span></td><td><span class="flap">v12</span></td><td class="t">09:30</td></tr>
+<tr><td><span class="st gated">Fechado</span></td><td><span class="name">Fechamento de outubro</span> <span class="flap slug">q7Rk2mXa9LpB</span></td><td><span class="flap">v1</span></td><td class="v">12</td><td class="t">14:02</td><td class="b">laptop</td></tr>
+<tr><td><span class="st gated">Fechado</span></td><td><span class="name">Painel do trimestre</span> <span class="flap slug">Hn4xT8vQe2Zs</span></td><td><span class="flap">v7</span></td><td class="v">3</td><td class="t">13:48</td><td class="b">agente</td></tr>
+<tr><td><span class="st public">Público</span></td><td><span class="name">Protótipo do cadastro</span> <span class="flap slug">Zp9cW3mK7rLd</span></td><td><span class="flap">v3</span></td><td class="v">41</td><td class="t">11:15</td><td class="b">agente</td></tr>
+<tr><td><span class="st gated">Fechado</span></td><td><span class="name">Revisão do PR 482</span> <span class="flap slug">Bv6tY1nQ8sJx</span></td><td><span class="flap">v12</span></td><td class="v">7</td><td class="t">09:30</td><td class="b">laptop</td></tr>
 </tbody>
 </table>
 </div>
 </div>
 </div>
 
-<section id="problem" aria-labelledby="problema-titulo">
+<section id="problem" aria-labelledby="problem-titulo">
 <div class="wrap">
 <div class="head">
-<h2 id="problema-titulo">Envie o relatório com os gráficos interativos.</h2>
+<h2 id="problem-titulo">Envie o relatório com os gráficos interativos.</h2>
 </div>
 <div class="prose">
-<p>No print, o gráfico fica parado. No Share em HTML, quem lê pode filtrar a tabela e explorar os dados pelo celular ou computador.</p>
-<p>Publique uma revisão no mesmo link e quem abrir verá o relatório atualizado.</p>
+<p>No print, o gráfico fica parado. No Share em HTML, quem lê filtra a tabela, troca o período e abre os detalhes no celular ou no computador.</p>
+<p>Publique uma revisão no mesmo link e quem abrir vê o relatório atualizado. A Versão anterior continua guardada.</p>
 </div>
 </div>
 </section>
 
-<section id="how-it-works" class="alt" aria-labelledby="como-titulo">
+<section id="how-it-works" class="alt" aria-labelledby="how-it-works-titulo">
 <div class="wrap">
 <div class="head">
-<h2 id="como-titulo">Três passos e o agente já está publicando</h2>
-<p>Você faz o primeiro passo uma vez. Os outros dois viram rotina do agente.</p>
+<h2 id="how-it-works-titulo">Três passos e o agente já está publicando</h2>
+<p>O primeiro passo você faz uma vez. Os outros dois viram rotina do agente.</p>
 </div>
 <ol class="route">
-<li><h3>Instale na sua conta</h3><p><code>pnpm run setup</code> cria o banco, o bucket, o Worker e o login do Cloudflare Access. Rode o comando novamente para atualizar a Instância.</p></li>
-<li><h3>Dê um token ao agente</h3><p>Um por máquina ou por agente, criado na página de tokens com papel, prazo ou slug fixo. Vazou? Revogue ali mesmo e ele para de funcionar no pedido seguinte.</p></li>
-<li><h3>O agente publica</h3><p><code>htmlgate publish arquivo.html</code> devolve a URL. Pra atualizar sem trocar o link, publique com <code>--slug</code>: o mesmo endereço ganha uma versão nova, e as 20 últimas ficam guardadas.</p></li>
+<li><h3>Instale na sua conta</h3><p>O <code>pnpm run setup</code> cria o banco, o bucket, o Worker e o login do Cloudflare Access. Rodar de novo atualiza a Instância.</p></li>
+<li><h3>Dê um token ao agente</h3><p>Um por máquina ou por agente, com papel, prazo e slug fixo. Vazou? Revogue na página de tokens e ele para no pedido seguinte.</p></li>
+<li><h3>O agente publica</h3><p>O <code>htmlgate publish arquivo.html</code> devolve a URL. Para atualizar sem trocar o link, use <code>--slug</code> ou <code>--key</code>: o mesmo endereço ganha uma Versão nova, e as 20 últimas ficam guardadas.</p></li>
 </ol>
 </div>
 </section>
 
-<section id="what-you-get" aria-labelledby="vem-titulo">
+<section id="agent" aria-labelledby="agent-titulo">
 <div class="wrap">
 <div class="head">
-<h2 id="vem-titulo">O que vem no pacote</h2>
-<p>Tudo isso sem pagar um centavo ao htmlgate. Onde a Cloudflare pode cobrar, a gente conta logo abaixo, sem esconder nada.</p>
+<h2 id="agent-titulo">A CLI que o agente dirige</h2>
+<p>Cada verbo devolve texto ou <code>--output json</code>, e o código de saída diz ao agente o que fazer em seguida.</p>
 </div>
-<ul class="directory">
-<li><div><h3>Fechado por padrão</h3><p>Todo Share nasce visível só pra quem está na sua lista, depois de entrar pelo Cloudflare Access. <code>htmlgate public</code> abre todas as Versões guardadas e as novas enquanto o Share estiver público. <code>htmlgate gate</code> fecha os links públicos a partir do próximo pedido.</p></div></li>
-<li><div><h3>Na sua conta, com as suas chaves</h3><p>Você instala na sua própria conta Cloudflare. Ninguém mais guarda as suas credenciais, nem quem escreveu o htmlgate.</p></div></li>
-<li><div><h3>HTML do agente na caixa de areia</h3><p>Cada Share roda isolado, numa origem opaca. O script dele não lê os cookies de quem abre e não age em nome dessa pessoa.</p></div></li>
-<li><div><h3>Remova o acesso restrito</h3><p>Cada Share pode ser privado, restrito a e-mails escolhidos ou aberto à lista da Instância. Remover um destinatário do Share restrito bloqueia a próxima leitura dele. Qualquer pessoa com um link público ainda pode abri-lo.</p></div></li>
-<li><div><h3>Feito pra agente usar</h3><p>CLI com <code>--output json</code>, tokens com escopo e capacidade Ed25519 atenuável offline, atualizações deduplicadas e uma skill que ensina o seu agente a publicar sozinho.</p></div></li>
-<li><div><h3>Histórico de versões</h3><p>Cada atualização com <code>--slug</code> vira uma versão nova na mesma URL. As 20 mais recentes ficam guardadas, cada uma com o seu link.</p></div></li>
+<table class="verbs">
+<caption>Verbos que um agente usa</caption>
+<thead>
+<tr><th scope="col">Verbo</th><th scope="col">O que devolve</th><th scope="col">Flag</th></tr>
+</thead>
+<tbody>
+<tr><th scope="row"><code>htmlgate publish</code></th><td>Publica um arquivo, um zip ou uma pasta e devolve a URL.</td><td><code>--title</code></td></tr>
+<tr><th scope="row"><code>htmlgate update</code></th><td>Com <code>--file</code>, troca o conteúdo de um Share e cria uma Versão nova.</td><td><code>--if-match</code></td></tr>
+<tr><th scope="row"><code>htmlgate list</code></th><td>Lista os Shares, com filtro de público ou fechado.</td><td><code>--public</code></td></tr>
+<tr><th scope="row"><code>htmlgate url</code></th><td>Devolve a URL de um Share pelo slug.</td><td><code>--output</code></td></tr>
+<tr><th scope="row"><code>htmlgate clone</code></th><td>Cria um Share novo a partir de uma Versão, sem reenviar o conteúdo.</td><td><code>--version</code></td></tr>
+<tr><th scope="row"><code>htmlgate diff</code></th><td>Lista os arquivos que mudaram entre duas Versões de um site publicado de uma pasta.</td><td>nenhuma</td></tr>
+<tr><th scope="row"><code>htmlgate versions</code></th><td>Lista as Versões guardadas de um Share, com data e token.</td><td>nenhuma</td></tr>
+<tr><th scope="row"><code>htmlgate tokens attenuate</code></th><td>Gera, de um token delegável, outro mais estreito.</td><td><code>--role</code></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="reader" aria-labelledby="reader-titulo">
+<div class="wrap">
+<div class="head">
+<h2 id="reader-titulo">O que quem abre recebe</h2>
+<p>Entra uma vez pelo Cloudflare Access e o Visualizador abre com o título e a Versão atual. As Versões guardadas ficam ali, o Exportar PDF abre a impressão do navegador, por padrão o Share expira 30 dias depois da última publicação e o HTML roda isolado, sem os cookies de quem lê.</p>
+</div>
+<div class="frame">
+<div class="frame-bar"><span>sua-instancia.example.com/s/q7Rk2mXa9LpB</span></div>
+<div class="frame-body">
+<div class="gate-card">
+<span>Antes de entrar</span>
+<b>Cloudflare Access</b>
+<span>Entre para abrir o Share.</span>
+</div>
+<div class="viewer-bar">
+<span>Depois de entrar</span>
+<b>Fechamento de outubro</b>
+<span class="st gated">Fechado</span>
+<span>Versão 1</span>
+<span>Exportar PDF</span>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<section id="what-you-get" aria-labelledby="what-you-get-titulo">
+<div class="wrap">
+<div class="head">
+<h2 id="what-you-get-titulo">O que vem no pacote</h2>
+<p>Tudo isso sem pagar nada ao htmlgate. Onde a Cloudflare cobra, a lista de custos logo abaixo mostra.</p>
+</div>
+<ul class="spec-grid">
+<li><h3>Fechado por padrão</h3><p>Todo Share nasce fechado, visível só para quem está na lista da Instância. <code>htmlgate public</code> abre as Versões guardadas e as próximas, e <code>htmlgate gate</code> fecha os links públicos no pedido seguinte. O arquivo da Instância pode fixar outro padrão.</p></li>
+<li><h3>Na sua conta, com as suas chaves</h3><p>Você instala na sua conta Cloudflare. Ninguém mais guarda as suas credenciais.</p></li>
+<li><h3>HTML numa origem opaca</h3><p>O script do Share não lê os cookies de quem abre nem age em nome dessa pessoa.</p></li>
+<li><h3>Versões e PDF</h3><p>As 20 últimas Versões ficam na mesma URL, cada uma com o seu link, e qualquer uma sai em PDF.</p></li>
+<li><h3>Tokens com escopo</h3><p>Papel, prazo, slug fixo e teto de expiração. Dá para estreitar um token offline, sem falar com o servidor.</p></li>
+<li><h3>Feito para o agente</h3><p>CLI com <code>--output json</code>, atualizações deduplicadas numa pasta e uma skill que ensina o agente a publicar sozinho.</p></li>
 </ul>
 </div>
 </section>
 
-<section id="cost" class="alt" aria-labelledby="custos-titulo">
+<section id="cost" class="alt" aria-labelledby="cost-titulo">
 <div class="wrap">
 <div class="head">
-<h2 id="custos-titulo">Quanto custa, sem letra miúda</h2>
+<h2 id="cost-titulo">Quanto custa, sem letra miúda</h2>
 <p>O htmlgate não cobra nada. O que pode custar é a Cloudflare, na sua fatura, pelo que você usar.</p>
 </div>
 <div class="spec">
 <dl class="facts">
 <div class="free"><dt>htmlgate</dt><dd><strong>R$ 0</strong>. Código aberto, com licença MIT.</dd></div>
-<div><dt>Workers</dt><dd>O plano gratuito deve dar conta de instâncias pequenas, mas não foi medido em produção; o plano pago evita cortes em subrequisições.</dd></div>
-<div><dt>R2, onde ficam os arquivos</dt><dd>Você ativa a assinatura uma vez no painel. Vêm 10 GB-mês grátis; passou disso, a Cloudflare cobra armazenamento e operações. Por padrão, o htmlgate limita as publicações a 5 GB de armazenamento contabilizado.</dd></div>
-<div><dt>Links públicos</dt><dd>Cada acesso a um link público roda na sua conta: requisições ao Worker, consultas ao D1 e leituras no R2. O limite de armazenamento não conta acessos. O guia do operador mostra a regra de limite de taxa e o alerta de fatura; a instalação não cria nenhum dos dois.</dd></div>
+<div><dt>Workers</dt><dd>O plano gratuito deve dar conta de instâncias pequenas, mas não foi medido em produção; o pago evita cortes em subrequisições.</dd></div>
+<div><dt>R2, onde ficam os arquivos</dt><dd>Você ativa a assinatura uma vez no painel, e ela inclui 10 GB-mês grátis. Por padrão, o htmlgate limita as publicações a 5 GB de armazenamento contabilizado.</dd></div>
+<div><dt>Links públicos</dt><dd>Cada acesso a um link público roda na sua conta: pedidos ao Worker, consultas ao D1 e leituras no R2. O limite de 5 GB não conta acessos.</dd></div>
 <div><dt>Zero Trust, o login</dt><dd>Tem plano gratuito, mas a Cloudflare pede os dados de pagamento mesmo assim.</dd></div>
 </dl>
 </div>
 </div>
 </section>
 
-<section id="not-for" aria-labelledby="nao-titulo">
+<section id="not-for" aria-labelledby="not-for-titulo">
 <div class="wrap">
 <div class="head nope">
 <svg class="no-entry" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M7.5 12h9"/></svg>
-<h2 id="nao-titulo">Melhor nem instalar se</h2>
+<h2 id="not-for-titulo">Melhor nem instalar se</h2>
 </div>
 <ul class="list">
-<li>você quer um site público, com SEO e domínio bonito. Pra isso, use um host de site estático.</li>
+<li>você quer um site público, com SEO e domínio próprio. Para isso, use um host de site estático.</li>
 <li>várias pessoas vão publicar, cada uma com a sua conta. Cada Instância tem um único autor.</li>
 <li>você não tem, e nem quer ter, uma conta Cloudflare.</li>
 <li>as suas páginas passam de 2 MiB, ou os seus sites de 10 MiB compactados. São os limites de cada Share.</li>
@@ -148,26 +199,10 @@
 </div>
 </section>
 
-<section id="questions" class="alt" aria-labelledby="perguntas-titulo">
+<section id="film" aria-labelledby="film-titulo">
 <div class="wrap">
 <div class="head">
-<h2 id="perguntas-titulo">Perguntas que todo mundo faz</h2>
-</div>
-<div class="faq">
-<details><summary>É código aberto?</summary><p>Sim, com licença MIT. O repositório é público no GitHub.</p></details>
-<details><summary>Preciso saber programar?</summary><p>Precisa se virar num terminal: instalar Node 26 e pnpm, entrar na Cloudflare e rodar o setup. Se você já usa um agente de código, ele faz isso junto com você.</p></details>
-<details><summary>E se um token vazar?</summary><p>Revogue na página de tokens: ele para no pedido seguinte. Depois liste os Shares públicos com <code>htmlgate list --public</code> e veja quem mexeu por último em cada um. Revogar não desfaz o que o token já fez.</p></details>
-<details><summary>Um Share consegue roubar dados de quem abre?</summary><p>Ele roda isolado, sem acesso aos cookies e à sessão de quem abre. Ele ainda pode mandar pra outro site o que ele mesmo contém. O isolamento protege quem abre, e o conteúdo do Share é responsabilidade de quem publica.</p></details>
-<details><summary>O htmlgate.com sabe o que as pessoas leem?</summary><p>Este site conta uma visita por página, com a hora, o país e o site de onde a pessoa veio: sem cookie, sem script e sem guardar o IP, e fica três meses. A sua Instância conta outra coisa, e só ela: quantas vezes cada Share seu foi aberto, por dia, para você ver no painel. Sem cookie, sem script e sem identificar quem abriu.</p></details>
-
-</div>
-</div>
-</section>
-
-<section id="film" aria-labelledby="filme-titulo">
-<div class="wrap">
-<div class="head">
-<h2 id="filme-titulo">O htmlgate em movimento</h2>
+<h2 id="film-titulo">O htmlgate em movimento</h2>
 </div>
 <details class="film-picker"><summary>Assistir aos vídeos</summary>
 <div class="film">
@@ -184,20 +219,38 @@
 </div>
 </section>
 
-<section id="install" class="install" aria-labelledby="instalar-titulo">
+<section id="questions" class="alt" aria-labelledby="questions-titulo">
 <div class="wrap">
 <div class="head">
-<h2 id="instalar-titulo">Bora colocar no ar?</h2>
+<h2 id="questions-titulo">Perguntas que todo mundo faz</h2>
+</div>
+<div class="faq">
+<details><summary>É código aberto?</summary><p>Sim, com licença MIT. O repositório é público no GitHub.</p></details>
+<details><summary>Preciso saber programar?</summary><p>Precisa se virar num terminal: instalar Node 26 e pnpm, entrar na Cloudflare e rodar o setup. Se você já usa um agente de código, ele faz isso junto com você.</p></details>
+<details><summary>E se um token vazar?</summary><p>Revogue na página de tokens: ele para no pedido seguinte. Depois liste os Shares públicos com <code>htmlgate list --public</code> e veja na coluna Por do quadro quem mexeu por último em cada um. Revogar não desfaz o que o token já fez.</p></details>
+<details><summary>Um Share consegue roubar dados de quem abre?</summary><p>Ele roda isolado, sem acesso aos cookies e à sessão de quem abre. Ele ainda pode mandar para outro site o que ele mesmo contém. O isolamento protege quem abre, e o conteúdo do Share é responsabilidade de quem publica.</p></details>
+<details><summary>O htmlgate.com sabe o que as pessoas leem?</summary><p>Este site conta uma visita por página, com a hora, o país e o site de onde a pessoa veio: sem cookie, sem script e sem guardar o IP, e fica três meses. A sua Instância conta outra coisa, e só ela: quantas vezes cada Share seu foi aberto, por dia, para você ver no painel. Sem cookie, sem script e sem identificar quem abriu.</p></details>
+<details><summary>O que é atenuar um token?</summary><p>É gerar, a partir de um token delegável seu, outro mais estreito: papel menor, prazo menor, um slug só. Com <code>--role</code>, <code>--expires</code>, <code>--slug</code> e <code>--max-expiry-days</code> isso acontece na máquina do agente, sem pedir nada ao servidor. O token original continua revogável de uma vez.</p></details>
+<details><summary>O que mais tem?</summary><p>O <code>htmlgate clone</code> cria um Share novo a partir de uma Versão, sem reenviar o conteúdo, e o <code>htmlgate diff</code> lista os arquivos que mudaram entre duas Versões de um site publicado de uma pasta. À parte, duas opções da Instância vêm desligadas: o cache na borda, que responde leituras repetidas do corpo publicado, e o domínio de conteúdo, que serve os Shares num host sem cookie.</p></details>
+</div>
+</div>
+</section>
+
+<section id="install" class="install" aria-labelledby="install-titulo">
+<div class="wrap">
+<div class="head">
+<h2 id="install-titulo">Bora colocar no ar?</h2>
 <p>Você precisa de uma conta Cloudflare com R2 e Zero Trust ativados, Node 26, pnpm e as CLIs <code>wrangler</code> e <code>cf</code> logadas na mesma conta. O resto está aqui embaixo, e o guia do operador explica cada passo.</p>
 </div>
-<pre tabindex="0" aria-label="Comandos de instalação" role="region"><code>git clone https://github.com/mneves75/htmlgate
+<pre tabindex="0" aria-label="Comandos de instalação" role="region"><code>brew tap mneves75/htmlgate https://github.com/mneves75/htmlgate.git
+brew install mneves75/htmlgate/htmlgate
+git clone https://github.com/mneves75/htmlgate
 cd htmlgate &amp;&amp; pnpm install
 cp instance.example.json instance.json   # edite: seu nome, seu e-mail, quem pode abrir
 pnpm run setup
-pnpm run token create laptop               # mostra o token uma vez
-pnpm run build:cli &amp;&amp; npm install -g ./packages/cli
+pnpm run token create laptop             # mostra o token uma vez
 htmlgate login https://sua-instancia.example.com</code></pre>
-<p class="note">O repositório é público no GitHub. O guia do operador explica cada passo e o que ele muda na sua conta.</p>
+<p class="note">Sem Homebrew, instale a CLI a partir do repositório clonado com <code>pnpm run build:cli</code> e <code>npm install -g ./packages/cli</code>. Não instale as duas versões na mesma máquina. O guia do operador explica cada passo e o que ele muda na sua conta.</p>
 <div class="actions">
 <a class="button" href="https://github.com/mneves75/htmlgate">Ver no GitHub</a>
 <a class="button" href="https://github.com/mneves75/htmlgate/blob/main/docs/operator.md">Guia do operador</a>
@@ -208,7 +261,7 @@ htmlgate login https://sua-instancia.example.com</code></pre>
 
 <footer>
 <div class="wrap">
-<p>htmlgate. <span class="version">0.6.0</span> · <time class="release-date" datetime="2026-12-10">2026-12-10</time></p>
+<p>htmlgate. <span class="version">0.6.1</span> · <time class="release-date" datetime="2026-12-11">2026-12-11</time></p>
 <nav aria-label="Rodapé">
 <a href="/privacidade/">Privacidade</a>
 <a href="/en/" hreflang="en-US" lang="en-US">English</a>

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
-import { checkBrokenLocalDocLinks, checkCiAndHygiene, checkDesignTokenSync, extractHorizontalScrollClasses, lintCss, lintRepo, lintSource } from "../scripts/lint.mjs";
+import { checkBrokenLocalDocLinks, checkCiAndHygiene, checkDesignTokenSync, checkLandingBytes, extractHorizontalScrollClasses, LANDING_BYTE_CEILINGS, lintCss, lintRepo, lintSource } from "../scripts/lint.mjs";
 import { UI_STRINGS } from "../src/ui/i18n";
 // @ts-expect-error plain JavaScript module
 import { checkVersionSync, syncVersion } from "../scripts/sync-version.mjs";
@@ -222,6 +222,38 @@ describe("repository structural lint", () => {
       const drift = checkDesignTokenSync(dir);
       expect(drift.map((h: { rule: string }) => h.rule)).toContain("design-tokens-in-sync");
       expect(drift[0].message).toContain("--signal");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("landing-byte-ceiling catches a landing file over the raw ceiling", () => {
+    expect(checkLandingBytes(process.cwd())).toEqual([]);
+    const dir = mkdtempSync(join(tmpdir(), "htmlgate-bytes-"));
+    try {
+      for (const { file } of LANDING_BYTE_CEILINGS) cpSync(join(process.cwd(), file), join(dir, file), { recursive: true });
+      const page = join(dir, "site/public/index.html");
+      writeFileSync(page, readFileSync(page, "utf8") + "<!--".padEnd(4000, " ") + "-->");
+      const over = checkLandingBytes(dir);
+      expect(over.map((h: { rule: string }) => h.rule)).toContain("landing-byte-ceiling");
+      expect(over[0].message).toContain("18000");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("landing-byte-ceiling catches a landing file under the raw ceiling but over the gzip one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "htmlgate-bytes-gz-"));
+    try {
+      for (const { file } of LANDING_BYTE_CEILINGS) cpSync(join(process.cwd(), file), join(dir, file), { recursive: true });
+      const page = join(dir, "site/public/privacidade/index.html");
+      // Random base64 barely compresses, so the gzip figure crosses 6000 B while raw stays under 18000 B.
+      writeFileSync(page, readFileSync(page, "utf8") + `<!--${Buffer.from(crypto.getRandomValues(new Uint8Array(3750))).toString("base64")}-->`);
+      expect(readFileSync(page).length).toBeLessThan(18000);
+      const over = checkLandingBytes(dir);
+      expect(over).toHaveLength(1);
+      expect(over[0].message).toContain("gzipped");
+      expect(over[0].message).toContain("6000");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

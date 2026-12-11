@@ -2,6 +2,29 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-11
+
+### Changed
+
+- **Public landing redesign for what v0.6.0 ships (`site/public/index.html`, `site/public/en/index.html`, `site/public/style.css`, `plans/023-landing-redesign.md`):** the hero board mirrors the real Shares board columns (Status, Share, Version, 30 days, Updated, By). There are new `agent` (CLI verb and flag table) and `reader` (static sign-in and Viewer frame, no fake controls) sections, a six-item `what-you-get` grid, two new FAQ entries (token attenuation; clone, diff, `bodyCache` and `contentDomain`), and the film moved above the FAQ. Install now puts Homebrew first; the from-the-repository npm path became a note, matching the README. Title and social strings were refreshed. Both languages keep full parity. The page still ships with zero script, no `<img>`, no web fonts, and the 19 shared design tokens untouched.
+
+### Added
+
+- **Landing gates (`scripts/lint.mjs`, `test/lint.test.ts`, `test/reviewer-landing.test.ts`, `test/site.test.ts`):** added `checkLandingBytes`, with owner-approved ceilings (D1) of 18,000 B raw and 6,000 B gzip-9 per HTML page and 20,000 B raw for `style.css`, plus a raw-only and a gzip-only negative test. Every `htmlgate` verb, `tokens` subcommand and `--flag` the pages show must now exist in `packages/cli/src/bin.ts`. The landing `<title>` is pinned. A browser check now requires every `.board`, `.verbs` and `.frame` to fit its column at 768, 1024, 1100, 1280 and 1440 px.
+
+### Fixed
+
+- **Hero board overflow:** the six-column hero board spilled up to 116 px out of its column in the two-column hero (1024 to 1440 px). From 64rem the cells are narrower, and "By" and "30 days" are hidden below 80rem and 70rem.
+- **Claims corrected against the code:**
+  - `htmlgate diff` lists the files that changed between two Versions of a site published from a folder: content-addressed only, and the API answers `400 version_not_cas` otherwise. It does not compare single pages.
+  - `htmlgate clone` is zero-copy only for CAS sites; a page body is copied.
+  - `htmlgate public` also opens later Versions while the Share stays public.
+  - `tokens attenuate` needs a delegatable `hgcap1d` token.
+  - `update` creates a Version only with `--file`.
+  - Export PDF opens the browser print dialog.
+  - The 30-day expiry is a default.
+  - The README `clone`/`diff` examples were corrected to match.
+
 ## [0.6.0] - 2026-12-10
 
 ### Added

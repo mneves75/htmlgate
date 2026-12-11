@@ -8,6 +8,7 @@ Planned on `2026-12-10` on `t3/cloudflare-artifacts-improvement-plan` from `4ebb
 | 20 | [Author-scoped CAS blobs, named-key upsert, If-Match, raw text/html, & orphan inventory](020-cas-delta-named-upsert-and-raw-html.md) | Implemented | 19 (scoping rules) |
 | 21 | [Opt-in Workers Cache BodyCache, creation-time placement, & optional contentDomain](021-workers-cache-placement-and-content-domain.md) | Implemented | 20 |
 | 22 | [Frontend modernization & 5-pass sequential mobile polish](022-frontend-modernization-and-mobile-polish.md) | Implemented | 19 |
+| 23 | [Landing redesign for what v0.6.0 actually ships](023-landing-redesign.md) | Implemented in v0.6.1 | 19, 20, 21 |
 
 # beta.10: sites from a zip, expiry, an htmlgate CLI of our own
 

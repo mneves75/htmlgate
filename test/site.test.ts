@@ -341,13 +341,13 @@ describe("in a real browser", () => {
 
   // The page-level scrollWidth check above misses a table that spills out of its own column without
   // reaching the viewport edge, so every board and frame is measured against its container's content box.
-  test.each([1024, 1100, 1280, 1440, 768])("at %ipx every board and frame fits inside its column", async (w) => {
+  test.each([320, 375, 480, 481, 704, 705, 768, 1023, 1024, 1100, 1120, 1280, 1440])("at %ipx every board and frame fits inside its column", async (w) => {
     await ab("open", "about:blank");
     await ab("set", "viewport", String(w), "900");
     for (const p of PAGES) {
       await ab("open", `${base}${p.path}`);
       await ab("wait", "--fn", "document.readyState === 'complete' && document.getAnimations().length === 0");
-      const spills = await ab("eval", `JSON.stringify([...document.querySelectorAll('.board, .verbs, .frame')].flatMap((el) => {
+      const spills = await ab("eval", `JSON.stringify([...document.querySelectorAll('.cmd, .board, .verbs, .frame')].flatMap((el) => {
         const box = el.parentElement, cs = getComputedStyle(box), r = box.getBoundingClientRect();
         const right = r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
         const over = Math.round(el.getBoundingClientRect().right - right);

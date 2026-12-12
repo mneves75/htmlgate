@@ -357,7 +357,8 @@
   gap: 0.3rem;
   min-width: 0;
   max-width: 100%;
-  padding: 0.15rem 0.2rem 0.15rem 0.55rem;
+  padding-block: 0.15rem;
+  padding-inline: 0.2rem 0.55rem;
   border: 1px solid var(--field);
   border-radius: 4px;
   background: var(--sunken);
@@ -398,6 +399,8 @@
 }
 
 .hg-chip-remove {
+  /* Keep the action anchored when a saved value changes width. */
+  order: -1;
   display: inline-flex;
   align-items: center;
   justify-content: center;

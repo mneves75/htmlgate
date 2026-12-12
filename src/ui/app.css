@@ -478,11 +478,12 @@
 }
 
 .hg-ssr-board .board-head {
-  padding-block: 0.625rem;
+  min-block-size: calc(2.5rem + 1px);
+  padding-block: 0.6rem;
 }
 
-.hg-ssr-board .row {
-  padding-block: 0.617rem;
+.hg-ssr-board .c-share {
+  gap: 0.3rem;
 }
 
 .hg-ssr-board .c-share-sub {

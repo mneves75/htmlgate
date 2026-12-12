@@ -1,7 +1,5 @@
 import { useState, type FormEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Field, FieldLabel } from "@ui-sdk/react/field";
-import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import type { ShareVisibility } from "../../share-visibility";
 import { fetchUiShareSettings, saveUiShareSettings, UiApiError, type ShareSettingsPatch } from "../api";
 import { SETTINGS_STRINGS } from "../settings-i18n";
@@ -196,29 +194,26 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
         </div>
       ) : null}
 
-      <Field className="hg-field">
-        <FieldLabel className="hg-field-label">{dict.accessLegend}</FieldLabel>
-        <RadioGroup
-          name="visibility"
-          className="hg-mode-grid"
-          disabled={busy}
-          value={visibility}
-          onValueChange={(value) => {
-            if (value === "private" || value === "restricted" || value === "gated" || value === "public") {
-              setVisibility(value);
-              setBanner(null);
-            }
-          }}
-        >
+      <fieldset className="hg-field" disabled={busy}>
+        <legend className="hg-field-label">{dict.accessLegend}</legend>
+        <div className="hg-mode-grid">
           {MODES.map((mode) => {
             const copy = dict.modes[mode];
             const isPublic = mode === "public";
             return (
               <label key={mode} className={`hg-mode-card${isPublic ? " is-public" : ""}`}>
                 <span className="hg-mode-top">
-                  <Radio value={mode} className="hg-radio">
-                    <RadioIndicator className="hg-radio-dot" />
-                  </Radio>
+                  <input
+                    type="radio"
+                    name="visibility"
+                    className="hg-radio"
+                    value={mode}
+                    checked={visibility === mode}
+                    onChange={() => {
+                      setVisibility(mode);
+                      setBanner(null);
+                    }}
+                  />
                   <span className={`state state-${isPublic ? "public" : "gated"} hg-mode-badge`}>
                     {copy.title}
                   </span>
@@ -227,8 +222,8 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
               </label>
             );
           })}
-        </RadioGroup>
-      </Field>
+        </div>
+      </fieldset>
 
       <div className={`hg-section-block${visibility === "restricted" ? " is-emphasized" : ""}`}>
         <EmailInput

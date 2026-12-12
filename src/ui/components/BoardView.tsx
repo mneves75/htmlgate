@@ -1,7 +1,6 @@
 import type { Column, ColumnSizingState, Header, HeaderGroup, Cell, Row, RowData } from "@tanstack/react-table";
 import { useEffect, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
 import {
   Pagination,
@@ -17,7 +16,6 @@ import type { ShareVisibility } from "../../share-visibility";
 import type { BoardDict } from "../board-i18n";
 import { boardFeatures, formatBoardTime, PAGE_SIZE_ITEMS } from "./board-utils";
 import {
-  CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -230,15 +228,12 @@ export function BoardView<TData extends RowData>({
                   const label = typeof col.columnDef.header === "string" ? col.columnDef.header : col.id;
                   return (
                     <label key={col.id} className="hg-check-row">
-                      <Checkbox
+                      <input
+                        type="checkbox"
                         className="hg-checkbox"
                         checked={col.getIsVisible()}
-                        onCheckedChange={(checked) => col.toggleVisibility(Boolean(checked))}
-                      >
-                        <CheckboxIndicator className="hg-checkbox-ind">
-                          <CheckIcon />
-                        </CheckboxIndicator>
-                      </Checkbox>
+                        onChange={(event) => col.toggleVisibility(event.currentTarget.checked)}
+                      />
                       <span>{label}</span>
                     </label>
                   );

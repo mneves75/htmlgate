@@ -1,7 +1,7 @@
 @layer ui-sdk;
 
 /* Interactive Author UI stylesheet: extends htmlgate's Departures design tokens
-   for TanStack Table + TanStack Query + ui-sdk components. */
+   for the author boards and UI SDK components. */
 
 .ui-ico {
   width: 1rem;
@@ -358,27 +358,9 @@
 .hg-checkbox {
   width: 1.125rem;
   height: 1.125rem;
-  min-height: 1.125rem;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1.5px solid var(--field);
-  border-radius: 3px;
-  background: var(--ground);
-  color: var(--signal-ink);
+  margin: 0;
+  accent-color: var(--signal);
   cursor: pointer;
-}
-
-.hg-checkbox[data-checked] {
-  background: var(--signal);
-  border-color: var(--signal);
-}
-
-.hg-checkbox-ind {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .hg-reset-widths {

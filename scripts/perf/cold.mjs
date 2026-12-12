@@ -78,6 +78,18 @@ async function interact(page, name) {
     await page.locator("#erase-share").fill("invalid");
     await page.locator('form.create[action="/erase"] button').click();
     await page.locator('[role="alert"]').waitFor();
+    // Recreate a network chunk boundary just before the Settings link without painting the partial row.
+    const stable = await page.locator(".row").first().evaluate(row => {
+      const badge = row.querySelector(".c-state");
+      const link = row.querySelector('.c-share a[href$="/settings"]');
+      const full = badge.getBoundingClientRect().top;
+      const parent = link.parentElement;
+      link.remove();
+      const partial = badge.getBoundingClientRect().top;
+      parent.append(link);
+      return full === partial;
+    });
+    if (!stable) throw Error("Share status moved when the Settings link arrived");
   } else if (name === "new token") {
     await page.locator("#name").fill("sample");
     await page.locator('form.create[action="/tokens"] button').click();

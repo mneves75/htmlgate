@@ -30,11 +30,10 @@ function parseNonNegative(raw, fallback) {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 const GAP_MS = parseNonNegative(process.env.HTMLGATE_LIVE_GAP_MS, 600);
-let last = 0;
+let wait = 0;
 async function paced(url, init) {
-  const wait = last + GAP_MS - Date.now();
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  last = Date.now();
+  wait = GAP_MS;
   return fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
 }
 

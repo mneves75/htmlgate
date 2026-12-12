@@ -15,6 +15,15 @@ writeFileSync(preload, String.raw`
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 const scenario = process.env.RELEASE_CONTROL;
+// Simulate an occasional slow dispatch without sleeping through a minute of live pacing.
+let clock = Date.now();
+if (process.env.CONTROL_CLOCK === "paced") {
+  Date.now = () => clock;
+  globalThis.setTimeout = (callback, ms) => {
+    clock += ms;
+    queueMicrotask(callback);
+  };
+}
 const fixtures = new Map();
 let next = 0;
 let navigation = "";
@@ -24,6 +33,7 @@ let stalled = false;
 childProcess.execFile = (_bin, args, _opts, callback) => {
   const command = args[2];
   if (command === "open") {
+    if (navigation === "about:blank") clock += 35;
     navigation = args[3];
     console.log("CONTROL " + JSON.stringify({ open: args[3], at: Date.now() }));
   }
@@ -51,6 +61,7 @@ childProcess.execFile[Symbol.for("nodejs.util.promisify.custom")] = (...args) =>
 syncBuiltinESMExports();
 const json = (body, status = 200) => Response.json(body, { status });
 globalThis.fetch = async (url, init = {}) => {
+  if (next === 0) clock += 35;
   const target = new URL(url);
   const path = target.pathname;
   const method = init.method ?? "GET";
@@ -159,7 +170,7 @@ async function execute(tool: "bench" | "smoke", scenario = "pass", url = "https:
     ...(scenario.startsWith("hang-") ? { timeout: 25_000 } : {}),
     // Pin the budget: these controls assert on the verdict's wording and outcome, so they must measure the same
     // number on the 18-core dev machine (50 ms) and on CI's 3-core runner (150 ms).
-    env: { ...process.env, HTMLGATE_TOKEN: "hg_disposable-control", RELEASE_CONTROL: scenario, HTMLGATE_BENCH_BUDGET_MS: budget, ...(paced ? {} : { HTMLGATE_LIVE_GAP_MS: "0" }), ...extraEnv },
+    env: { ...process.env, HTMLGATE_TOKEN: "hg_disposable-control", RELEASE_CONTROL: scenario, HTMLGATE_BENCH_BUDGET_MS: budget, ...(paced ? { CONTROL_CLOCK: "paced" } : { HTMLGATE_LIVE_GAP_MS: "0" }), ...extraEnv },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
@@ -317,7 +328,7 @@ test.concurrent("smoke keeps its requests at least 600 ms apart by default, so 2
   expect(result.code, result.out + result.err).toBe(0);
   const times = result.requests.filter((r) => r.path !== undefined).map((r) => r.at);
   expect(times.length).toBeGreaterThan(10);
-  expect(Math.min(...gaps(times))).toBeGreaterThanOrEqual(595);
+  expect(Math.min(...gaps(times))).toBeGreaterThanOrEqual(600);
 });
 
 test.concurrent("bench --live holds every request 600 ms after an API request and 1.2 s after a page load, its two requests", async () => {
@@ -327,6 +338,6 @@ test.concurrent("bench --live holds every request 600 ms after an API request an
   expect(sent.filter((r) => r.open).length).toBeGreaterThan(5);
   expect(sent.filter((r) => r.method === "POST").length).toBeGreaterThan(1);
   expect(sent.at(-1)?.method).toBe("DELETE");
-  const tooSoon = sent.slice(1).filter((r, i) => r.at - sent[i]!.at < (sent[i]!.open ? 1195 : 595));
+  const tooSoon = sent.slice(1).filter((r, i) => r.at - sent[i]!.at < (sent[i]!.open ? 1200 : 600));
   expect(tooSoon).toEqual([]);
 });

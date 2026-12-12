@@ -1,4 +1,5 @@
 // Failing closed, the storage cap and the write rate limit. Decisions: #13, #14.
+import { request } from "node:http";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { inject } from "vitest";
 import { AUTHOR, settings, startInstance, type Instance } from "./global-setup";
@@ -91,55 +92,28 @@ describe("the storage cap", () => {
 describe("request bodies", () => {
   test("a body that never ends is refused once it passes the cap, without waiting for its end", { timeout: 60_000 }, async () => {
     const token = await mintToken("endless");
-    const chunk = new TextEncoder().encode("x".repeat(64 * 1024));
-    // One attempt: an endless body as far as the Worker can tell, stopping once the answer is in (or at 200 MiB) so it
-    // never keeps this process busy after the test. A refused socket surfaces as a TypeError rather than an answer, so
-    // the attempt reports that instead of throwing: it is the local dev proxy's cut, not a test verdict.
-    const attempt = async () => {
-      let sent = 0;
-      let answered = false;
-      const body = new ReadableStream<Uint8Array>({
-        pull(c) {
-          if (answered || sent >= 200 * 1024 * 1024) return c.close();
-          sent += chunk.length;
-          c.enqueue(chunk);
-        },
+    // Leave the chunked upload open at exactly one byte over the JSON limit.
+    // Continuing to write after the refusal races the dev proxy closing the socket.
+    const overLimit = 6 * 2 * 1024 * 1024 + 64 * 1024 + 1;
+    const response = await new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+      const req = request(`${base}/api/shares`, {
+        method: "POST", agent: false, signal: AbortSignal.timeout(15_000),
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      }, (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", chunk => { body += chunk; });
+        res.on("error", reject);
+        res.on("end", () => {
+          resolve({ status: res.statusCode, body });
+          req.destroy();
+        });
       });
-      const started = Date.now();
-      try {
-        const r = await fetch(`${base}/api/shares`, {
-          // connection: close keeps the cut socket out of fetch's pool, where a later request would hit EPIPE.
-          method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", connection: "close" }, body, duplex: "half",
-        } as RequestInit);
-        answered = true;
-        if (r.status !== 413 && r.status !== 500) {
-          return { status: r.status, answer: await r.text().catch(() => ""), sent, elapsed: Date.now() - started };
-        }
-        const answer = await r.text();
-        return { status: r.status, answer, sent, elapsed: Date.now() - started };
-      } catch (e) {
-        if (e instanceof TypeError) return { terminated: e.message, sent, elapsed: Date.now() - started };
-        throw e;
-      } finally {
-        answered = true;
-      }
-    };
-    let outcome = await attempt();
-    // The Worker answers 413 without reading on. Wrangler's local dev proxy (not present in production) sometimes
-    // reports that early answer as a 500 "Network connection lost", or terminates the request outright. Nothing else
-    // is accepted, and a termination twice is a failed assertion, not a broken test.
-    if ("terminated" in outcome) outcome = await attempt();
-    expect("terminated" in outcome ? outcome.terminated : undefined, "the request terminated without an answer twice").toBeUndefined();
-    const { status, answer, sent, elapsed } = outcome as { status: number; answer: string; sent: number; elapsed: number };
-    if (status === 500) expect(answer).toMatch(/^Error: Network connection lost\./);
-    else {
-      expect(status).toBe(413);
-      let code: unknown;
-      try { code = JSON.parse(answer).error?.code; } catch {}
-      expect(code, answer).toBe("html_too_large");
-    }
-    expect(elapsed).toBeLessThan(15_000);
-    expect(sent).toBeLessThan(200 * 1024 * 1024);
+      req.on("error", reject);
+      req.write(Buffer.alloc(overLimit, "x"));
+    });
+    expect(response.status, response.body).toBe(413);
+    expect(JSON.parse(response.body).error.code).toBe("html_too_large");
   });
 });
 

@@ -30,11 +30,13 @@ const arg = (name: string) => {
 const RUNS = Math.floor(parseFinite(arg("--runs"), 20, 1));
 const LIVE = arg("--live");
 const GAP_MS = LIVE ? parseFinite(process.env.HTMLGATE_LIVE_GAP_MS, 600, 0) : 0;
-let next = 0;
+// Apply the previous operation's cost after it returns. Browser startup can consume
+// an entire gap if the delay is measured from before dispatch.
+let previousCost = 0;
 async function pace(requests: number) {
-  const wait = next - Date.now();
+  const wait = previousCost * GAP_MS;
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  next = Date.now() + requests * GAP_MS;
+  previousCost = requests;
 }
 async function send(url: string, init: RequestInit): Promise<Response> {
   await pace(1);

@@ -12,7 +12,9 @@ import { buildArchive, digest, formulaMetadata, tar, verifyArchive } from "../sc
 const cli = JSON.parse(readFileSync("packages/cli/package.json", "utf8"));
 const root = JSON.parse(readFileSync("package.json", "utf8"));
 const source = readFileSync("Formula/htmlgate.rb", "utf8");
-const lockfile = readFileSync("pnpm-lock.yaml", "utf8");
+// Other tools can resolve different Node declarations in the same lockfile.
+const nodeTypes = readFileSync("pnpm-lock.yaml", "utf8").split(`  '@types/node@${root.devDependencies["@types/node"]}':`).at(-1)!;
+const undiciTypes = nodeTypes.match(/^\n    dependencies:\n      undici-types: (\S+)/)?.[1];
 const tap = "mneves75/htmlgate";
 const formula = `${tap}/htmlgate`;
 const tag = releaseTag(cli.version);
@@ -159,8 +161,8 @@ describe("the Homebrew formula", () => {
   });
   test.each([
     ["typescript", `https://registry.npmjs.org/typescript/-/typescript-${root.devDependencies.typescript}.tgz`, "typescript", "da2513f4b95176d6dde8b51aab7afe8a927656c9d277369793f77f7e59371c08"],
-    ["types-node", `https://registry.npmjs.org/@types/node/-/node-${root.devDependencies["@types/node"]}.tgz`, "@types/node", "fd501fe34c262aa03bdff545d80c58f4ae3084fc426a5ae9e9448fe7a725e9cd"],
-    ["undici-types", `https://registry.npmjs.org/undici-types/-/undici-types-${lockfile.match(/^  undici-types@([^:\s]+):$/m)?.[1]}.tgz`, "undici-types", "2abf595a86b87dd22951218848ec4ad89c018db0e656716dc04b8b2f9290a0f4"],
+    ["types-node", `https://registry.npmjs.org/@types/node/-/node-${root.devDependencies["@types/node"]}.tgz`, "@types/node", "6f95258fb2191ed1bd8b5c4e5408e90493e21d33458e14223328612bb2dd7cc2"],
+    ["undici-types", `https://registry.npmjs.org/undici-types/-/undici-types-${undiciTypes}.tgz`, "undici-types", "3a587851ccbf1021b20eac8a38eb819d7e2a1ab77aa477cb24cae5473a3e78c6"],
   ])("stages checksum-pinned %s without npm or npx", (name, url, destination, checksum) => {
     const resource = source.match(new RegExp(`resource "${name}" do\\n([\\s\\S]*?)\\n  end`))?.[1];
     expect(resource).toBeDefined();

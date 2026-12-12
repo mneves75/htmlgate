@@ -200,10 +200,10 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
 
   return (
     <form className="panel hg-settings-form" onSubmit={handleSubmit} noValidate>
-      {banner ? (
+      {banner?.kind === "error" ? (
         <div
-          className={`notice${banner.kind === "error" ? " err" : " hg-notice-ok"}`}
-          role={banner.kind === "error" ? "alert" : "status"}
+          className="notice err"
+          role="alert"
         >
           <p>{banner.text}</p>
           {conflict ? (
@@ -296,11 +296,9 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
         >
           {mutation.isPending ? dict.saving : dict.save}
         </Button>
-        {dirty && !busy ? (
-          <span className="hg-dirty-indicator" role="status">
-            {dict.unsavedChanges}
-          </span>
-        ) : null}
+        <span role="status" className={banner?.kind === "status" ? "hg-notice-ok" : "hg-dirty-indicator"}>
+          {banner?.kind === "status" ? banner.text : dirty && !busy ? dict.unsavedChanges : ""}
+        </span>
       </div>
     </form>
   );

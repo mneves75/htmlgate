@@ -278,19 +278,18 @@ describe("repository structural lint", () => {
 
       writeFileSync(join(dir, ".gitignore"), readFileSync(join(process.cwd(), ".gitignore"), "utf8"));
       const wf = readFileSync(join(dir, ".github/workflows/release-validation.yml"), "utf8");
-      const lastPnpmIdx = wf.lastIndexOf("pnpm@");
-      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.slice(0, lastPnpmIdx) + "pnpm # pnpm@12.9.1" + wf.slice(lastPnpmIdx + 11));
-      const jobPinDrift = checkCiAndHygiene(dir);
-      expect(jobPinDrift.some((h: { message: string }) => h.message.includes('Job "mutate"'))).toBe(true);
+      const pin: string = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).packageManager;
+      const lastPnpmIdx = wf.lastIndexOf(pin);
+      expect(lastPnpmIdx).toBeGreaterThan(0);
+      for (const replacement of [`pnpm # ${pin}`, `${pin}-beta.1`, `${pin}#suffix`]) {
+        const changed = wf.slice(0, lastPnpmIdx) + replacement + wf.slice(lastPnpmIdx + pin.length);
+        writeFileSync(join(dir, ".github/workflows/release-validation.yml"), changed);
+        expect(checkCiAndHygiene(dir).some((h: { message: string }) => h.message.includes('Job "mutate"'))).toBe(true);
+      }
 
-      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.slice(0, lastPnpmIdx) + "pnpm@12.9.1-beta.1" + wf.slice(lastPnpmIdx + 11));
-      expect(checkCiAndHygiene(dir).some((h: { message: string }) => h.message.includes('Job "mutate"'))).toBe(true);
-
-      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.replace("npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1", 'printf "npm install pnpm@12.9.1"'));
+      const install = `npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts ${pin}`;
+      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.replace(install, `printf "npm install ${pin}"`));
       expect(checkCiAndHygiene(dir).some((h: { message: string }) => h.message.includes('Job "checks"'))).toBe(true);
-
-      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.slice(0, lastPnpmIdx) + "pnpm@12.9.1#suffix" + wf.slice(lastPnpmIdx + 11));
-      expect(checkCiAndHygiene(dir).some((h: { message: string }) => h.message.includes('Job "mutate"'))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

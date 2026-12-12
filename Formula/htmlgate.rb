@@ -2,9 +2,9 @@ class Htmlgate < Formula
   desc "Publish HTML pages and sites to your own htmlgate Instance and get a URL"
   homepage "https://github.com/mneves75/htmlgate"
   # This formula must stay in the tap's Formula/ directory to resolve its source archive.
-  url "file://#{Pathname(__FILE__).realpath.dirname}/sources/302163a25ba59c0507031187f88ea2bbe6f5fb8c3901d6df712ad78fb36adbff.tar"
-  sha256 "302163a25ba59c0507031187f88ea2bbe6f5fb8c3901d6df712ad78fb36adbff"
-  version "0.6.2"
+  url "file://#{Pathname(__FILE__).realpath.dirname}/sources/5e6c009565ca55ceb74388492957b0de9fa5fa9aa9d540bc81b0151621d363de.tar"
+  sha256 "5e6c009565ca55ceb74388492957b0de9fa5fa9aa9d540bc81b0151621d363de"
+  version "0.7.0"
   revision 1
   license "MIT"
 
@@ -31,13 +31,13 @@ class Htmlgate < Formula
   end
 
   resource "types-node" do
-    url "https://registry.npmjs.org/@types/node/-/node-24.19.0.tgz"
-    sha256 "fd501fe34c262aa03bdff545d80c58f4ae3084fc426a5ae9e9448fe7a725e9cd"
+    url "https://registry.npmjs.org/@types/node/-/node-26.6.12.tgz"
+    sha256 "6f95258fb2191ed1bd8b5c4e5408e90493e21d33458e14223328612bb2dd7cc2"
   end
 
   resource "undici-types" do
-    url "https://registry.npmjs.org/undici-types/-/undici-types-7.24.6.tgz"
-    sha256 "2abf595a86b87dd22951218848ec4ad89c018db0e656716dc04b8b2f9290a0f4"
+    url "https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz"
+    sha256 "3a587851ccbf1021b20eac8a38eb819d7e2a1ab77aa477cb24cae5473a3e78c6"
   end
 
   def install

@@ -3,6 +3,13 @@ import { writeFileSync } from "node:fs";
 const errors = (values = []) => values.map((e) => ({ name: e.name, message: e.message }));
 
 export default class MutationReporter {
+  onInit() {
+    // Vitest 5 preserves exit code 1 if interrupted after a failed assertion.
+    // The parent must distinguish interrupted teardown from a completed run.
+    process.once("SIGINT", () => { process.exitCode = 130; });
+    process.once("SIGTERM", () => { process.exitCode = 143; });
+  }
+
   onTestRunEnd(modules, unhandledErrors, reason) {
     const report = {
       reason, errors: errors(unhandledErrors),

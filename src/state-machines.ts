@@ -422,3 +422,23 @@ export function transitionShareSettings(
   }
   throw new Error(`Invalid ShareSettingsConcurrency event ${event.type} in phase ${state.phase}`);
 }
+
+// UiAssetDelivery. RFC 9110 §13.1.2 uses weak comparison. Commas and
+// asterisks inside a quoted opaque tag are data, never list separators.
+export function decideUiAssetResponse(
+  method: "GET" | "HEAD",
+  ifNoneMatch: string | null,
+  etag: string,
+): "not-modified" | "headers-only" | "body" {
+  const list = ifNoneMatch?.trim();
+  if (list === "*" || list === etag) return "not-modified";
+  if (list) {
+    // Sticky scans cannot skip malformed members to find a later match.
+    const member = /[ \t,]*(?:W\/)?("[^"]*")[ \t]*/y;
+    for (let match = member.exec(list); match; match = member.exec(list)) {
+      if (match[1] === etag) return "not-modified";
+      if (list[member.lastIndex] !== ",") break;
+    }
+  }
+  return method === "HEAD" ? "headers-only" : "body";
+}

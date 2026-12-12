@@ -452,8 +452,9 @@ describe("Redesigned Author UI in a real headless browser", () => {
     expect(otherSession.status).toBe(200);
 
     await ab("find", "role", "button", "click", "--name", "Save settings");
-    await ab("wait", "--fn", `Boolean(document.querySelector('.hg-settings-form .notice'))`);
-    const noticeText = await ab("get", "text", ".hg-settings-form .notice");
+    const saveResult = ".hg-settings-form :is(.notice, .hg-notice-ok)";
+    await ab("wait", "--fn", `Boolean(document.querySelector('${saveResult}')?.textContent)`);
+    const noticeText = await ab("get", "text", saveResult);
     expect(noticeText).toContain("Settings changed in another tab or session");
     expect(noticeText).toContain("Load latest");
 

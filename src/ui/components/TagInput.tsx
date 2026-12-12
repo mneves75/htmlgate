@@ -153,19 +153,17 @@ export function TagInput({
         <FieldLabel className="hg-field-label">{dict.tagsLabel}</FieldLabel>
         <div className="hg-field-meta">
           <span className="hg-counter">{dict.tagCount(tagCount)}</span>
-          {tagCount > 0 ? (
-            <Button
-              type="button"
-              className="hg-text-btn"
-              disabled={disabled}
-              onClick={() => {
-                onChange(Object.create(null) as Record<string, string>);
-                onErrorChange(null);
-              }}
-            >
-              {dict.clearTags}
-            </Button>
-          ) : null}
+          <Button
+            type="button"
+            className="hg-text-btn"
+            disabled={disabled || tagCount === 0}
+            onClick={() => {
+              onChange(Object.create(null) as Record<string, string>);
+              onErrorChange(null);
+            }}
+          >
+            {dict.clearTags}
+          </Button>
         </div>
       </div>
 
@@ -176,38 +174,6 @@ export function TagInput({
           <span className="hg-input-lead" aria-hidden="true">
             <TagIcon />
           </span>
-          {entries.map(([k, v]) => {
-            const label = v ? `${k}: ${v}` : k;
-            return (
-              <span key={k} className="hg-chip hg-chip-tag">
-                <span className="hg-chip-text">
-                  {v ? (
-                    <>
-                      <span className="hg-tag-k">{k}</span>
-                      <span className="hg-tag-sep">:</span>
-                      <span className="hg-tag-v">{v}</span>
-                    </>
-                  ) : (
-                    k
-                  )}
-                </span>
-                <button
-                  type="button"
-                  className="hg-chip-remove"
-                  disabled={disabled}
-                  aria-label={dict.removeTag(label)}
-                  onClick={() => {
-                    const next = cloneTagMap(tags);
-                    delete next[k];
-                    onChange(next);
-                    onErrorChange(null);
-                  }}
-                >
-                  <CloseIcon />
-                </button>
-              </span>
-            );
-          })}
           <Input
             id="settings-tags-input"
             className="hg-tags-inline-input"
@@ -247,13 +213,47 @@ export function TagInput({
         </Button>
       </div>
 
-      {error ? (
-        <FieldError match className="hg-field-error">
-          {error}
-        </FieldError>
-      ) : null}
-
-      {tagCount === 0 ? <p className="hg-empty-inline">{dict.tagsEmpty}</p> : null}
+      {error && (
+        <FieldError match className="hg-field-error">{error}</FieldError>
+      )}
+      {tagCount ? (
+        <ul className="hg-chip-list" aria-label={dict.tagsLabel}>
+          {entries.map(([k, v]) => {
+            const label = v ? `${k}: ${v}` : k;
+            return (
+              <li key={k} className="hg-chip hg-chip-tag">
+                <span className="hg-chip-text">
+                  {v ? (
+                    <>
+                      <span className="hg-tag-k">{k}</span>
+                      <span className="hg-tag-sep">:</span>
+                      <span className="hg-tag-v">{v}</span>
+                    </>
+                  ) : (
+                    k
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="hg-chip-remove"
+                  disabled={disabled}
+                  aria-label={dict.removeTag(label)}
+                  onClick={() => {
+                    const next = cloneTagMap(tags);
+                    delete next[k];
+                    onChange(next);
+                    onErrorChange(null);
+                  }}
+                >
+                  <CloseIcon />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : !error && (
+        <p className="hg-empty-inline">{dict.tagsEmpty}</p>
+      )}
     </Field>
   );
 }

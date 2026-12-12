@@ -17,6 +17,7 @@ test.each([
   ["hook", "beforeAll(() => { throw new Error('hook failed') }); test('control', () => expect(1).toBe(1))", "BROKEN", null],
   ["unhandled", "test('control', () => { Promise.reject(new Error('unhandled')); expect(1).toBe(1) })", "BROKEN", null],
   ["close-signal", "test('control', () => expect(1).toBe(2))", "BROKEN", null],
+  ["close-interrupt", "test('control', () => expect(1).toBe(2))", "BROKEN", null],
   ["close-error", "test('control', () => expect(1).toBe(2))", "BROKEN", null],
 ] as const)("the real reporter classifies %s", async (name, body, expected, keeps) => {
   mkdirSync(join(process.cwd(), ".scratch"), { recursive: true });
@@ -28,7 +29,10 @@ test.each([
     writeFileSync(join(process.cwd(), file), `import { beforeAll, expect, test } from 'vitest';\n${body};\n`);
     const setup = join(dir, "setup.mjs");
     const closing = name.startsWith("close-");
-    if (closing) writeFileSync(setup, name === "close-error" ? "export default () => () => { throw new Error('late close failure') };" : "export default () => () => { process.kill(process.pid, 'SIGTERM') };");
+    const signal = name === "close-interrupt" ? "SIGINT" : "SIGTERM";
+    if (closing) writeFileSync(setup, name === "close-error"
+      ? "export default () => () => { throw new Error('late close failure') };"
+      : `export default () => () => { process.kill(process.pid, '${signal}') };`);
     writeFileSync(config, `export default { test: { include: [${JSON.stringify(file)}], reporters: ['./scripts/mutation-reporter.mjs'], teardownTimeout: 1000, ${closing ? `globalSetup: [${JSON.stringify(setup)}]` : ""} } };\n`);
     const result = await new Promise<{ status: number | null; signal: string | null; stderr: string }>((resolve) => {
       execFile(process.execPath, [join(process.cwd(), "node_modules/vitest/vitest.mjs"), "run", "--config", config], {

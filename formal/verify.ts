@@ -1,14 +1,25 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript-classic";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const TLA_DIR = join(ROOT, "formal", "tla");
-const EVERYSTATE = join(ROOT, "node_modules", ".bin", "everystate");
+// Avoid starting a second Node process for each model and replay. Use the
+// executable selected by the pinned package or defer to its launcher.
+function everystateCommand() {
+  const exe = process.platform === "win32" ? "everystate.exe" : "everystate";
+  const native = join(ROOT, "node_modules", "everystate", "native", `${process.platform}-${process.arch}`, exe);
+  try {
+    accessSync(native, constants.X_OK);
+    return native;
+  } catch {
+    return join(ROOT, "node_modules", ".bin", "everystate");
+  }
+}
+const EVERYSTATE = everystateCommand();
 
 export type ModelName =
   | "StoreLifecycle"
@@ -22,7 +33,8 @@ export type ModelName =
   | "AudienceLifecycle"
   | "ShareSettingsConcurrency"
   | "TokenScopeEnforcement"
-  | "CasBlobLifecycle";
+  | "CasBlobLifecycle"
+  | "UiAssetDelivery";
 
 export type StoreBugVariant =
   | "none"
@@ -127,7 +139,11 @@ export type AnyBugVariant =
   | AudienceBugVariant
   | ShareSettingsBugVariant
   | TokenScopeBugVariant
-  | CasBlobBugVariant;
+  | CasBlobBugVariant
+  | "split-quoted-comma"
+  | "ignore-weak"
+  | "first-only"
+  | "head-sends-body";
 
 export interface Violation {
   invariant: string;
@@ -165,6 +181,7 @@ export const ALL_MODELS: readonly ModelName[] = [
   "ShareSettingsConcurrency",
   "TokenScopeEnforcement",
   "CasBlobLifecycle",
+  "UiAssetDelivery",
 ];
 
 export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
@@ -268,6 +285,10 @@ export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; e
   ...HISTORICAL_SHARE_SETTINGS_BUGS.map((b) => ({ model: "ShareSettingsConcurrency" as const, ...b })),
   ...HISTORICAL_TOKEN_SCOPE_BUGS.map((b) => ({ model: "TokenScopeEnforcement" as const, ...b })),
   ...HISTORICAL_CAS_BLOB_BUGS.map((b) => ({ model: "CasBlobLifecycle" as const, ...b })),
+  { model: "UiAssetDelivery", bug: "split-quoted-comma", expectedInvariant: "NoSpurious304", source: "commit 1bd3d39: quoted commas do not delimit validators" },
+  { model: "UiAssetDelivery", bug: "ignore-weak", expectedInvariant: "MatchingRequestRevalidates", source: "control: require a strong tag" },
+  { model: "UiAssetDelivery", bug: "first-only", expectedInvariant: "MatchingRequestRevalidates", source: "control: ignore later validators" },
+  { model: "UiAssetDelivery", bug: "head-sends-body", expectedInvariant: "HeadNeverSendsBody", source: "control: respond to HEAD as GET" },
 ];
 
 function parseEverystateOutput(model: ModelName, variant: AnyBugVariant, output: string, ok: boolean): CheckResult {

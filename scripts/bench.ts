@@ -30,11 +30,13 @@ const arg = (name: string) => {
 const RUNS = Math.floor(parseFinite(arg("--runs"), 20, 1));
 const LIVE = arg("--live");
 const GAP_MS = LIVE ? parseFinite(process.env.HTMLGATE_LIVE_GAP_MS, 600, 0) : 0;
-let next = 0;
+// Apply the previous operation's cost after it returns. Browser startup can consume
+// an entire gap if the delay is measured from before dispatch.
+let previousCost = 0;
 async function pace(requests: number) {
-  const wait = next - Date.now();
+  const wait = previousCost * GAP_MS;
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  next = Date.now() + requests * GAP_MS;
+  previousCost = requests;
 }
 async function send(url: string, init: RequestInit): Promise<Response> {
   await pace(1);
@@ -42,6 +44,7 @@ async function send(url: string, init: RequestInit): Promise<Response> {
 }
 const SITE = arg("--site");
 const LANDING: [string, string, number][] = [["landing (pt-BR)", "/", 200], ["landing (en-US)", "/en/", 200]];
+if (process.argv.includes("--cold")) LANDING.push(["privacy (pt-BR)", "/privacidade/", 200], ["privacy (en-US)", "/en/privacy/", 200], ["site 404", "/missing", 404]);
 
 const { HTMLGATE_TOKEN: _t, CLOUDFLARE_API_TOKEN: _c, ...BROWSER_ENV } = process.env;
 const ab = async (...args: string[]) => (await run(BIN, ["--session", SESSION, ...args], { timeout: 30_000, env: BROWSER_ENV })).stdout.trim();
@@ -97,6 +100,11 @@ async function makeSharePublic(base: string, token: string, slug: string): Promi
 }
 
 async function measure(base: string, pages: [string, string, number][], headers: Record<string, string>, where: string): Promise<number> {
+  if (process.argv.includes("--cold")) {
+    // @ts-expect-error JavaScript browser probe runs outside the Worker type environment.
+    const { cold } = await import("./perf/cold.mjs");
+    return cold(base, pages, headers);
+  }
   await ab("open", "about:blank");
   if (Object.keys(headers).length) await ab("set", "headers", JSON.stringify(headers));
   const nav = async (path: string) => {
@@ -224,8 +232,10 @@ async function live(url: string): Promise<number> {
 
 async function main() {
   try {
+    if (process.argv.includes("--cold") && (SITE || LIVE)) throw Error("--cold uses local fixtures only");
     const site = SITE && parseOrigin(SITE, "--site");
     const over = LIVE ? await live(LIVE) : site ? await measure(site, LANDING, {}, site) : await local();
+    if (process.argv.includes("--cold")) return;
     if (!over) {
       console.log(`\nEvery page loads under ${BUDGET_MS} ms (p95).`);
       process.exitCode = 0;

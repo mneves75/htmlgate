@@ -477,16 +477,13 @@
   min-block-size: 7.598rem;
 }
 
-.hg-ssr-pager {
-  min-block-size: 2.5rem;
-}
-
 .hg-ssr-board .board-head {
-  padding-block: 0.625rem;
+  min-block-size: calc(2.5rem + 1px);
+  padding-block: 0.6rem;
 }
 
-.hg-ssr-board .row {
-  padding-block: 0.617rem;
+.hg-ssr-board .c-share {
+  gap: 0.3rem;
 }
 
 .hg-ssr-board .c-share-sub {
@@ -530,6 +527,7 @@
 }
 
 .hg-empty-board {
+  min-block-size: 16rem;
   background: var(--board);
   color: var(--board-ink);
   border: 1px solid var(--board-edge);

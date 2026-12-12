@@ -1,26 +1,47 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
+import { request } from "node:http";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { inject } from "vitest";
 import { importJWK, SignJWT } from "jose";
 import { AUD, AUTHOR } from "./global-setup";
 
-function optionalInject(key: "base" | "state" | "teamUrl" | "privateJwk"): string | undefined {
-  try {
-    return inject(key);
-  } catch {
-    return undefined;
-  }
-}
+const instances = inject("instances");
+const instance = instances[Number(process.env.VITEST_POOL_ID) - 1];
+if (instances.length && !instance) throw new Error(`No test Instance for pool slot ${process.env.VITEST_POOL_ID}`);
 
 function requireInject(key: "base" | "state" | "teamUrl" | "privateJwk"): string {
-  const value = optionalInject(key);
+  const value = key === "base" || key === "state" ? instance?.[key] : inject(key);
   if (value === undefined) throw new Error(`Missing Vitest context "${key}" (global-setup skipped starting the test Instance/certs).`);
   return value;
 }
 
-export const base = optionalInject("base") as string;
+export const base = instance?.base as string;
+
+/** A late refusal after EOF must be distinguishable from a transport failure. */
+export function openPost(path: string, headers: HeadersInit, prefix: Buffer) {
+  return new Promise<{ status: number | undefined; body: string; beforeEnd: boolean }>((resolve, reject) => {
+    const req = request(base + path, {
+      method: "POST", agent: false, signal: AbortSignal.timeout(30_000),
+      headers: Object.fromEntries(new Headers(headers)),
+    }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", chunk => { body += chunk; });
+      res.on("error", reject);
+      res.on("end", () => {
+        resolve({ status: res.statusCode, body, beforeEnd: !req.writableEnded });
+        req.destroy();
+      });
+    });
+    const deadline = setTimeout(() => req.end(), 15_000);
+    req.on("close", () => clearTimeout(deadline));
+    req.on("error", reject);
+    req.write(prefix);
+  });
+}
+
 let keyPromise: ReturnType<typeof importJWK> | undefined;
 function signingKey() {
   return (keyPromise ??= importJWK(JSON.parse(requireInject("privateJwk")), "RS256"));

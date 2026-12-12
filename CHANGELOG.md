@@ -2,6 +2,20 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-12
+
+### Changed
+
+- Author boards and settings now use Preact compat with UI SDK and TanStack. Shared mounting code keeps the server-rendered fallback and separate, content-hashed bundles. No data migration is required.
+- Pagination now precedes the results so it stays reachable while a search changes the row count. Settings keeps the save confirmation beside the button, lists tags below the input, and reserves room for validation feedback and counters.
+- Upgraded the runtime and development dependencies, including pnpm 12.29.0, Vitest 5, Wrangler 4.173.1, UI SDK beta.25 and Everystate 0.4.9. Updated the Homebrew compiler resources to match Node 26 declarations.
+- Parallel integration tests use separate Workers and stores. Four balanced mutation jobs run alongside the checks job.
+
+### Added
+
+- A local slow-network Chrome probe measures request and response sizes, navigation timing, overflow and layout shifts at two widths. Run `pnpm run bench --cold`.
+- The conditional asset delivery model covers GET, HEAD and cache validators. The verifier runs 13 bounded TLA+ models and 60 negative controls. See [coverage and limits](docs/model-coverage.md).
+
 ## [0.6.2] - 2026-12-11
 
 ### Fixed

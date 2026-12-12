@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { inject } from "vitest";
 import { AUTHOR, settings, startInstance, type Instance } from "./global-setup";
-import { api, asPerson, mintToken, page } from "./helpers";
+import { api, asPerson, mintToken, openPost, page } from "./helpers";
 
 const teamUrl = inject("teamUrl");
 const extra: Instance[] = [];
@@ -91,78 +91,39 @@ describe("the storage cap", () => {
 describe("request bodies", () => {
   test("a body that never ends is refused once it passes the cap, without waiting for its end", { timeout: 60_000 }, async () => {
     const token = await mintToken("endless");
-    const chunk = new TextEncoder().encode("x".repeat(64 * 1024));
-    // One attempt: an endless body as far as the Worker can tell, stopping once the answer is in (or at 200 MiB) so it
-    // never keeps this process busy after the test. A refused socket surfaces as a TypeError rather than an answer, so
-    // the attempt reports that instead of throwing: it is the local dev proxy's cut, not a test verdict.
-    const attempt = async () => {
-      let sent = 0;
-      let answered = false;
-      const body = new ReadableStream<Uint8Array>({
-        pull(c) {
-          if (answered || sent >= 200 * 1024 * 1024) return c.close();
-          sent += chunk.length;
-          c.enqueue(chunk);
-        },
-      });
-      const started = Date.now();
-      try {
-        const r = await fetch(`${inject("base")}/api/shares`, {
-          // connection: close keeps the cut socket out of fetch's pool, where a later request would hit EPIPE.
-          method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", connection: "close" }, body, duplex: "half",
-        } as RequestInit);
-        answered = true;
-        if (r.status !== 413 && r.status !== 500) {
-          return { status: r.status, answer: await r.text().catch(() => ""), sent, elapsed: Date.now() - started };
-        }
-        const answer = await r.text();
-        return { status: r.status, answer, sent, elapsed: Date.now() - started };
-      } catch (e) {
-        if (e instanceof TypeError) return { terminated: e.message, sent, elapsed: Date.now() - started };
-        throw e;
-      } finally {
-        answered = true;
-      }
-    };
-    let outcome = await attempt();
-    // The Worker answers 413 without reading on. Wrangler's local dev proxy (not present in production) sometimes
-    // reports that early answer as a 500 "Network connection lost", or terminates the request outright. Nothing else
-    // is accepted, and a termination twice is a failed assertion, not a broken test.
-    if ("terminated" in outcome) outcome = await attempt();
-    expect("terminated" in outcome ? outcome.terminated : undefined, "the request terminated without an answer twice").toBeUndefined();
-    const { status, answer, sent, elapsed } = outcome as { status: number; answer: string; sent: number; elapsed: number };
-    if (status === 500) expect(answer).toMatch(/^Error: Network connection lost\./);
-    else {
-      expect(status).toBe(413);
-      let code: unknown;
-      try { code = JSON.parse(answer).error?.code; } catch {}
-      expect(code, answer).toBe("html_too_large");
-    }
-    expect(elapsed).toBeLessThan(15_000);
-    expect(sent).toBeLessThan(200 * 1024 * 1024);
+    const overLimit = 6 * 2 * 1024 * 1024 + 64 * 1024 + 1;
+    const response = await openPost("/api/shares", {
+      authorization: `Bearer ${token}`, "content-type": "application/json",
+    }, Buffer.alloc(overLimit, "x"));
+    expect(response.beforeEnd, "the Worker waited for the upload to end").toBe(true);
+    expect(response.status, response.body).toBe(413);
+    expect(JSON.parse(response.body).error.code).toBe("html_too_large");
   });
 });
 
 describe("the write rate limit", () => {
   test("a token gets 429 with Retry-After after 60 changes in a minute, and reads still work", { timeout: 60_000 }, async () => {
-    const call = api(await mintToken("busy"));
-    const { json: d } = await call("POST", "/api/shares", { html: page("0"), title: "busy" });
-    // The limiter counts a rolling minute, so the burst has to finish inside it. Sent one at a time, 70 writes can each
-    // take most of a second on a loaded host (a full suite runs several Instances at once), the earliest age out of the
-    // window, and a working limiter reads as no limit at all. Four at a time keeps the burst inside the window without
-    // changing what is asserted: the same token, the same 60-change limit, and the first 429 must carry Retry-After.
-    let limited: Awaited<ReturnType<typeof call>> | undefined;
-    for (let i = 1; i <= 70 && !limited; i += 4) {
-      const answers = await Promise.all(Array.from({ length: Math.min(4, 71 - i) }, (_, k) =>
-        call("PATCH", `/api/shares/${d.slug}`, { title: "busy " + (i + k) })));
-      for (const r of answers) {
-        if (r.status === 429) { limited = r; break; }
-        expect(r.status).toBe(200);
+    // Miniflare resets its bucket at each wall-clock minute. Only a burst that
+    // actually straddles that boundary needs a fresh token and another window.
+    const minute = () => Math.floor(Date.now() / 60_000);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const call = api(await mintToken("busy"));
+      const start = minute();
+      const created = await call("POST", "/api/shares", { html: page("0"), title: "busy" });
+      expect(created.status).toBe(201);
+      const path = `/api/shares/${created.json.slug}`;
+      for (let i = 1; i < 60; i += 4) {
+        const answers = await Promise.all(Array.from({ length: Math.min(4, 60 - i) }, (_, k) =>
+          call("PATCH", path, { title: "busy " + (i + k) })));
+        for (const answer of answers) expect(answer.status).toBe(200);
       }
+      const limited = await call("PATCH", path, { title: "write 61" });
+      if (limited.status === 200 && minute() !== start && attempt === 0) continue;
+      expect(limited.status).toBe(429);
+      expect(limited.json.error.code).toBe("rate_limited");
+      expect(limited.headers.get("retry-after")).toBe("60");
+      expect((await call("GET", path)).status).toBe(200);
+      return;
     }
-    expect(limited, "no 429 within 70 writes").toBeDefined();
-    expect(limited!.json.error.code).toBe("rate_limited");
-    expect(limited!.headers.get("retry-after")).toBe("60");
-    expect((await call("GET", `/api/shares/${d.slug}`)).status).toBe(200);
   });
 });

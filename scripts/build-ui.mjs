@@ -21,6 +21,11 @@ async function buildBundle(root, jsEntry, cssEntry) {
       format: "esm",
       target: ["es2022", "chrome120", "firefox120", "safari17"],
       jsx: "automatic",
+      alias: {
+        react: "preact/compat",
+        "react-dom": "preact/compat",
+        "react/jsx-runtime": "preact/jsx-runtime",
+      },
       define: { "process.env.NODE_ENV": '"production"' },
       write: false,
       legalComments: "none",

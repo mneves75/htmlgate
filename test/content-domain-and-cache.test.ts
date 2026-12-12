@@ -44,6 +44,7 @@ function makeCtx(env: Env, opts: {
   const bcCtx = {
     waitUntil() {},
     cache: {
+      async invalidate() { throw new Error("Unexpected cache invalidation"); },
       async purge(arg: { tags?: string[] }) {
         opts.trackPurges?.push(arg.tags ?? []);
         return opts.purgeResponse ?? { success: true, errors: [] };
@@ -73,6 +74,7 @@ function makeCtx(env: Env, opts: {
         } as unknown as Cloudflare.Exports)
       : ({} as Cloudflare.Exports),
     cache: {
+      async invalidate() { throw new Error("Unexpected cache invalidation"); },
       async purge(arg: { tags?: string[] }) {
         opts.trackGatewayPurges?.push(arg.tags ?? []);
         return { success: true, errors: [] };
@@ -80,6 +82,7 @@ function makeCtx(env: Env, opts: {
     },
     tracing: {} as Tracing,
     abort() {},
+    mapVirtualHost() { throw new Error("Unexpected virtual host mapping"); },
   };
   return {
     ctx,

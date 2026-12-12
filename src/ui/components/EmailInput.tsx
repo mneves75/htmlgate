@@ -120,19 +120,17 @@ export function EmailInput({
         <FieldLabel className="hg-field-label">{dict.emailsLabel}</FieldLabel>
         <div className="hg-field-meta">
           <span className="hg-counter">{dict.emailCount(emails.length)}</span>
-          {emails.length > 0 ? (
-            <Button
-              type="button"
-              className="hg-text-btn"
-              disabled={disabled}
-              onClick={() => {
-                onChange([]);
-                onErrorChange(null);
-              }}
-            >
-              {dict.clearEmails}
-            </Button>
-          ) : null}
+          <Button
+            type="button"
+            className="hg-text-btn"
+            disabled={disabled || emails.length === 0}
+            onClick={() => {
+              onChange([]);
+              onErrorChange(null);
+            }}
+          >
+            {dict.clearEmails}
+          </Button>
         </div>
       </div>
 
@@ -176,12 +174,9 @@ export function EmailInput({
         </Button>
       </div>
 
-      {error ? (
-        <FieldError match className="hg-field-error">
-          {error}
-        </FieldError>
-      ) : null}
-
+      {error && (
+        <FieldError match className="hg-field-error">{error}</FieldError>
+      )}
       {emails.length > 0 ? (
         <ul className="hg-chip-list" aria-label={dict.emailsLabel}>
           {emails.map((email) => (
@@ -199,7 +194,7 @@ export function EmailInput({
             </li>
           ))}
         </ul>
-      ) : (
+      ) : !error && (
         <p className="hg-empty-inline">{dict.emailsEmpty}</p>
       )}
     </Field>

@@ -300,6 +300,7 @@ describe("pages for people", () => {
     }
     const author = await asPerson(AUTHOR, { headers });
     const response = await openPost("/tokens", author.headers, Buffer.from("name=" + "a".repeat(4092)));
+    expect(response.beforeEnd, "the Worker waited for the upload to end").toBe(true);
     expect(response.status).toBe(413);
     expect(response.body).not.toMatch(/hg_[A-Za-z0-9]{40}/);
     expect((await call("GET", "/api/tokens")).json.data.length).toBe(before);

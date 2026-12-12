@@ -95,6 +95,7 @@ describe("request bodies", () => {
     const response = await openPost("/api/shares", {
       authorization: `Bearer ${token}`, "content-type": "application/json",
     }, Buffer.alloc(overLimit, "x"));
+    expect(response.beforeEnd, "the Worker waited for the upload to end").toBe(true);
     expect(response.status, response.body).toBe(413);
     expect(JSON.parse(response.body).error.code).toBe("html_too_large");
   });

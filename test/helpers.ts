@@ -19,11 +19,11 @@ function requireInject(key: "base" | "state" | "teamUrl" | "privateJwk"): string
 
 export const base = instance?.base as string;
 
-/** Keep a chunked POST open without racing the dev proxy by writing after the refusal. */
+/** A late refusal after EOF must be distinguishable from a transport failure. */
 export function openPost(path: string, headers: HeadersInit, prefix: Buffer) {
-  return new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+  return new Promise<{ status: number | undefined; body: string; beforeEnd: boolean }>((resolve, reject) => {
     const req = request(base + path, {
-      method: "POST", agent: false, signal: AbortSignal.timeout(15_000),
+      method: "POST", agent: false, signal: AbortSignal.timeout(30_000),
       headers: Object.fromEntries(new Headers(headers)),
     }, (res) => {
       let body = "";
@@ -31,10 +31,12 @@ export function openPost(path: string, headers: HeadersInit, prefix: Buffer) {
       res.on("data", chunk => { body += chunk; });
       res.on("error", reject);
       res.on("end", () => {
-        resolve({ status: res.statusCode, body });
+        resolve({ status: res.statusCode, body, beforeEnd: !req.writableEnded });
         req.destroy();
       });
     });
+    const deadline = setTimeout(() => req.end(), 15_000);
+    req.on("close", () => clearTimeout(deadline));
     req.on("error", reject);
     req.write(prefix);
   });

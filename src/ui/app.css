@@ -494,7 +494,7 @@
   font-size: 0.75rem;
 }
 
-/* Departure Board TanStack Table */
+/* Departure board */
 .hg-table-wrap {
   background: var(--board);
   color: var(--board-ink);

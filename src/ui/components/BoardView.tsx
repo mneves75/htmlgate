@@ -1,5 +1,4 @@
-import type { Column, ColumnSizingState, Header, HeaderGroup, Cell, Row, RowData } from "@tanstack/react-table";
-import { useEffect, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
 import {
@@ -14,7 +13,7 @@ import {
 import { UiPopover, UiSelect } from "./PopupPrimitives";
 import type { ShareVisibility } from "../../share-visibility";
 import type { BoardDict } from "../board-i18n";
-import { boardFeatures, formatBoardTime, PAGE_SIZE_ITEMS } from "./board-utils";
+import { formatBoardTime, PAGE_SIZE_ITEMS, type BoardSort } from "./board-utils";
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -65,20 +64,25 @@ export interface SelectOption {
   label: string;
 }
 
-type BoardFeatures = typeof boardFeatures;
-
-interface BoardTableLike<TData extends RowData> {
-  getTotalSize: () => number;
-  getHeaderGroups: () => HeaderGroup<BoardFeatures, TData>[];
-  getRowModel: () => { rows: Row<BoardFeatures, TData>[] };
-  getVisibleLeafColumns: () => Column<BoardFeatures, TData>[];
-  FlexRender: (props:
-    | { header: Header<BoardFeatures, TData, unknown>; cell?: never }
-    | { cell: Cell<BoardFeatures, TData, unknown>; header?: never }
-  ) => ReactNode;
+/** One board column. Rows arrive sorted and paginated from the server. */
+export interface BoardColumn<T> {
+  id: string;
+  header: string;
+  size: number;
+  minSize: number;
+  maxSize: number;
+  /** Direction of the first click; omit for an unsortable column. */
+  sort?: "asc" | "desc";
+  /** Always shown and left out of the Columns menu. */
+  fixed?: boolean;
+  cell: (row: T) => ReactNode;
 }
 
-export interface BoardViewProps<TData extends RowData> {
+/** `true` opens every group; otherwise only the group ids mapped to true are open. */
+export type BoardExpanded = true | Record<string, boolean>;
+export type ColumnSizing = Record<string, number>;
+
+export interface BoardViewProps<T> {
   t: BoardDict;
   searchId: string;
   searchLabel: string;
@@ -90,12 +94,21 @@ export interface BoardViewProps<TData extends RowData> {
   filterValue: string;
   onFilterChange: (val: string) => void;
   groupItems: SelectOption[];
+  /** The group mode; while `groupBy` is set it is also the grouped column id. */
   groupValue: string;
   onGroupChange: (val: string) => void;
   groupTriggerPrefix?: string;
-  toggleableColumns: Column<BoardFeatures, TData>[];
-  columnSizing: ColumnSizingState;
-  setColumnSizing: Dispatch<SetStateAction<ColumnSizingState>>;
+  /** Group label of a row, or null when the board is not grouped. */
+  groupBy: ((row: T) => string) | null;
+  expanded: BoardExpanded;
+  setExpanded: Dispatch<SetStateAction<BoardExpanded>>;
+  columns: BoardColumn<T>[];
+  rows: T[];
+  rowId: (row: T) => string;
+  sort: BoardSort;
+  onSortChange: (next: BoardSort) => void;
+  columnSizing: ColumnSizing;
+  setColumnSizing: Dispatch<SetStateAction<ColumnSizing>>;
   hasActiveFilters: boolean;
   onResetAll: () => void;
   tagFilterSlot?: ReactNode;
@@ -104,15 +117,12 @@ export interface BoardViewProps<TData extends RowData> {
   onRetry: () => void;
   showingRangeText: string;
   isFetching: boolean;
-  rowCount: number;
   emptyTitle: string;
   emptyLead: string;
   captionId: string;
   captionText: string;
-  table: BoardTableLike<TData>;
-  labelForGroupValue: (columnId: string, raw: unknown) => string;
   groupCountText: (n: number) => string;
-  rowClassName?: (row: TData) => string;
+  rowClassName?: (row: T) => string;
   pageSize: number;
   pageIndex: number;
   filteredTotal: number;
@@ -121,7 +131,7 @@ export interface BoardViewProps<TData extends RowData> {
   onPageChange: (pageIndex: number) => void;
 }
 
-export function BoardView<TData extends RowData>({
+export function BoardView<T>({
   t,
   searchId,
   searchLabel,
@@ -136,7 +146,14 @@ export function BoardView<TData extends RowData>({
   groupValue,
   onGroupChange,
   groupTriggerPrefix,
-  toggleableColumns,
+  groupBy,
+  expanded,
+  setExpanded,
+  columns,
+  rows,
+  rowId,
+  sort,
+  onSortChange,
   columnSizing,
   setColumnSizing,
   hasActiveFilters,
@@ -147,13 +164,10 @@ export function BoardView<TData extends RowData>({
   onRetry,
   showingRangeText,
   isFetching,
-  rowCount,
   emptyTitle,
   emptyLead,
   captionId,
   captionText,
-  table,
-  labelForGroupValue,
   groupCountText,
   rowClassName,
   pageSize,
@@ -162,9 +176,92 @@ export function BoardView<TData extends RowData>({
   paginationLabel,
   onPageSizeChange,
   onPageChange,
-}: BoardViewProps<TData>) {
-  const visibleLeafColumns = table.getVisibleLeafColumns();
+}: BoardViewProps<T>) {
+  const [visibility, setVisibility] = useState<Record<string, boolean>>({});
+  const [drag, setDrag] = useState<{ column: string; pointer: number; origin: number } | null>(null);
   const hasCustomSizing = Object.keys(columnSizing).length > 0;
+  const grouped = groupBy ? groupValue : null;
+  // The grouped column moves first and stays blank on data rows.
+  const ordered = grouped
+    ? [...columns.filter((col) => col.id === grouped), ...columns.filter((col) => col.id !== grouped)]
+    : columns;
+  const visible = ordered.filter((col) => visibility[col.id] ?? true);
+  const sizeOf = (col: BoardColumn<T>) =>
+    Math.min(Math.max(col.minSize, columnSizing[col.id] ?? col.size), col.maxSize);
+  const resetSize = (id: string) =>
+    setColumnSizing((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+
+  const resize = (col: BoardColumn<T>, width: number) =>
+    setColumnSizing(prev => ({ ...prev, [col.id]: Math.min(col.maxSize, Math.max(col.minSize, width)) }));
+
+  const groups = new Map<string, T[]>();
+  if (groupBy) {
+    for (const row of rows) {
+      const label = groupBy(row);
+      const list = groups.get(label);
+      if (list) list.push(row);
+      else groups.set(label, [row]);
+    }
+  }
+  const toggleGroup = (id: string, open: boolean) =>
+    setExpanded((prev) => {
+      const next: Record<string, boolean> = {};
+      if (prev === true) for (const label of groups.keys()) next[`${grouped}:${label}`] = true;
+      else Object.assign(next, prev);
+      if (open) delete next[id];
+      else next[id] = true;
+      return next;
+    });
+
+  const renderRow = (row: T) => {
+    const extraCls = rowClassName ? rowClassName(row) : "";
+    return (
+      <tr key={rowId(row)} className={`hg-data-row${extraCls ? ` ${extraCls}` : ""}`}>
+        {visible.map((col) => (
+          <td
+            key={col.id}
+            style={{ width: `${sizeOf(col)}px` }}
+            className={`hg-td hg-col-${col.id}`}
+            data-label={col.header}
+          >
+            {col.id === grouped ? null : col.cell(row)}
+          </td>
+        ))}
+      </tr>
+    );
+  };
+
+  const body: ReactNode[] = [];
+  if (groupBy) {
+    for (const [label, list] of groups) {
+      const id = `${grouped}:${label}`;
+      const isExpanded = expanded === true || expanded[id] === true;
+      body.push(
+        <tr key={id} className="hg-group-row">
+          <td colSpan={visible.length}>
+            <button
+              type="button"
+              className="hg-group-toggle"
+              aria-expanded={isExpanded}
+              aria-label={t.expandGroup(label)}
+              onClick={() => toggleGroup(id, isExpanded)}
+            >
+              {isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+              <span className="hg-group-label">{label}</span>
+              <span className="hg-group-count">{groupCountText(list.length)}</span>
+            </button>
+          </td>
+        </tr>,
+      );
+      if (isExpanded) for (const row of list) body.push(renderRow(row));
+    }
+  } else {
+    for (const row of rows) body.push(renderRow(row));
+  }
 
   return (
     <div className="hg-board-shell">
@@ -224,20 +321,20 @@ export function BoardView<TData extends RowData>({
               align="end"
             >
               <div className="hg-col-checks">
-                {toggleableColumns.map((col) => {
-                  const label = typeof col.columnDef.header === "string" ? col.columnDef.header : col.id;
-                  return (
-                    <label key={col.id} className="hg-check-row">
-                      <input
-                        type="checkbox"
-                        className="hg-checkbox"
-                        checked={col.getIsVisible()}
-                        onChange={(event) => col.toggleVisibility(event.currentTarget.checked)}
-                      />
-                      <span>{label}</span>
-                    </label>
-                  );
-                })}
+                {ordered.filter((col) => !col.fixed).map((col) => (
+                  <label key={col.id} className="hg-check-row">
+                    <input
+                      type="checkbox"
+                      className="hg-checkbox"
+                      checked={visibility[col.id] ?? true}
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked;
+                        setVisibility(prev => ({ ...prev, [col.id]: checked }));
+                      }}
+                    />
+                    <span>{col.header}</span>
+                  </label>
+                ))}
               </div>
               {hasCustomSizing ? (
                 <Button
@@ -325,7 +422,7 @@ export function BoardView<TData extends RowData>({
         </Pagination>
       </div>
 
-      {rowCount === 0 ? (
+      {rows.length === 0 ? (
         <section className="board hg-empty-board">
           <div className="empty">
             <h2>{emptyTitle}</h2>
@@ -348,135 +445,88 @@ export function BoardView<TData extends RowData>({
         >
           <table
             className="hg-table"
-            style={{ width: `${Math.max(table.getTotalSize(), 680)}px` }}
+            style={{ width: `${Math.max(visible.reduce((sum, col) => sum + sizeOf(col), 0), 680)}px` }}
           >
             <caption id={captionId} className="lbl">
               {captionText}
             </caption>
             <thead>
-              {table.getHeaderGroups().map((headerGroup) => (
-                <tr key={headerGroup.id}>
-                  {headerGroup.headers.map((header) => {
-                    const col = header.column;
-                    const canSort = col.getCanSort();
-                    const sorted = col.getIsSorted();
-                    const canResize = col.getCanResize();
-                    const colName = typeof col.columnDef.header === "string"
-                      ? col.columnDef.header
-                      : col.id;
-                    const minW = col.columnDef.minSize ?? 64;
-                    const maxW = col.columnDef.maxSize ?? 640;
-                    return (
-                      <th
-                        key={header.id}
-                        scope="col"
-                        style={{ width: `${header.getSize()}px` }}
-                        aria-sort={
-                          sorted === "asc"
-                            ? "ascending"
-                            : sorted === "desc"
-                              ? "descending"
-                              : undefined
-                        }
-                        className={`hg-th hg-col-${col.id}${canSort ? " is-sortable" : ""}`}
-                      >
-                        {header.isPlaceholder ? null : canSort ? (
-                          <button
-                            type="button"
-                            className="hg-sort-btn"
-                            onClick={col.getToggleSortingHandler()}
-                          >
-                            <span><table.FlexRender header={header} /></span>
-                            <SortIcon dir={sorted} />
-                          </button>
-                        ) : (
-                          <span className="hg-th-plain">
-                            <table.FlexRender header={header} />
-                          </span>
-                        )}
-                        {canResize ? (
-                          <div
-                            role="separator"
-                            aria-orientation="vertical"
-                            aria-label={t.resizeColumn(colName)}
-                            aria-valuenow={Math.round(header.getSize())}
-                            aria-valuemin={minW}
-                            aria-valuemax={maxW}
-                            tabIndex={0}
-                            className={`hg-resizer${col.getIsResizing() ? " is-resizing" : ""}`}
-                            onMouseDown={header.getResizeHandler()}
-                            onTouchStart={header.getResizeHandler()}
-                            onDoubleClick={() => col.resetSize()}
-                            onKeyDown={(e) => {
-                              const current = header.getSize();
-                              const step = e.shiftKey ? 32 : 20;
-                              if (e.key === "ArrowRight") {
-                                e.preventDefault();
-                                setColumnSizing((prev) => ({ ...prev, [col.id]: Math.min(maxW, current + step) }));
-                              } else if (e.key === "ArrowLeft") {
-                                e.preventDefault();
-                                setColumnSizing((prev) => ({ ...prev, [col.id]: Math.max(minW, current - step) }));
-                              } else if (e.key === "Home") {
-                                e.preventDefault();
-                                col.resetSize();
-                              }
-                            }}
-                          />
-                        ) : null}
-                      </th>
-                    );
-                  })}
-                </tr>
-              ))}
-            </thead>
-            <tbody>
-              {table.getRowModel().rows.map((row) => {
-                if (row.getIsGrouped()) {
-                  const groupColId = row.groupingColumnId ?? "";
-                  const groupLabel = labelForGroupValue(groupColId, row.groupingValue);
-                  const isExpanded = row.getIsExpanded();
+              <tr>
+                {visible.map((col) => {
+                  const size = sizeOf(col);
+                  const sorted = sort?.id === col.id ? (sort.desc ? "desc" : "asc") : false;
                   return (
-                    <tr key={row.id} className="hg-group-row">
-                      <td colSpan={visibleLeafColumns.length}>
+                    <th
+                      key={col.id}
+                      scope="col"
+                      style={{ width: `${size}px` }}
+                      aria-sort={
+                        sorted === "asc"
+                          ? "ascending"
+                          : sorted === "desc"
+                            ? "descending"
+                            : undefined
+                      }
+                      className={`hg-th hg-col-${col.id}${col.sort ? " is-sortable" : ""}`}
+                    >
+                      {col.sort ? (
                         <button
                           type="button"
-                          className="hg-group-toggle"
-                          aria-expanded={isExpanded}
-                          aria-label={t.expandGroup(groupLabel)}
-                          onClick={row.getToggleExpandedHandler()}
+                          className="hg-sort-btn"
+                          // Cycle through both directions, then restore the server default.
+                          onClick={() => onSortChange(
+                            !sorted
+                              ? { id: col.id, desc: col.sort === "desc" }
+                              : sorted !== col.sort
+                                ? null
+                                : { id: col.id, desc: sorted === "asc" },
+                          )}
                         >
-                          {isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                          <span className="hg-group-label">{groupLabel}</span>
-                          <span className="hg-group-count">{groupCountText(row.subRows.length)}</span>
+                          <span>{col.header}</span>
+                          <SortIcon dir={sorted} />
                         </button>
-                      </td>
-                    </tr>
+                      ) : (
+                        <span className="hg-th-plain">{col.header}</span>
+                      )}
+                      <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={t.resizeColumn(col.header)}
+                        aria-valuenow={Math.round(size)}
+                        aria-valuemin={col.minSize}
+                        aria-valuemax={col.maxSize}
+                        tabIndex={0}
+                        className={`hg-resizer${drag?.column === col.id ? " is-resizing" : ""}`}
+                        onPointerDown={(event) => {
+                          if (!event.isPrimary || event.button !== 0) return;
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                          setDrag({ column: col.id, pointer: event.pointerId, origin: event.clientX - size });
+                        }}
+                        onPointerMove={(event) => {
+                          if (drag?.pointer === event.pointerId && drag.column === col.id) resize(col, event.clientX - drag.origin);
+                        }}
+                        onLostPointerCapture={() => setDrag(null)}
+                        onDoubleClick={() => resetSize(col.id)}
+                        onKeyDown={(e) => {
+                          const step = e.shiftKey ? 32 : 20;
+                          if (e.key === "ArrowRight") {
+                            e.preventDefault();
+                            resize(col, size + step);
+                          } else if (e.key === "ArrowLeft") {
+                            e.preventDefault();
+                            resize(col, size - step);
+                          } else if (e.key === "Home") {
+                            e.preventDefault();
+                            resetSize(col.id);
+                          }
+                        }}
+                      />
+                    </th>
                   );
-                }
-
-                const extraCls = rowClassName ? rowClassName(row.original) : "";
-                return (
-                  <tr key={row.id} className={`hg-data-row${extraCls ? ` ${extraCls}` : ""}`}>
-                    {row.getVisibleCells().map((cell) => {
-                      const colLabel =
-                        typeof cell.column.columnDef.header === "string"
-                          ? cell.column.columnDef.header
-                          : cell.column.id;
-                      return (
-                        <td
-                          key={cell.id}
-                          style={{ width: `${cell.column.getSize()}px` }}
-                          className={`hg-td hg-col-${cell.column.id}`}
-                          data-label={colLabel}
-                        >
-                          {cell.getIsPlaceholder() ? null : <table.FlexRender cell={cell} />}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
+                })}
+              </tr>
+            </thead>
+            <tbody>{body}</tbody>
           </table>
         </div>
       )}

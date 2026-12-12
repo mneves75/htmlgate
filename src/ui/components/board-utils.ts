@@ -1,34 +1,16 @@
-import {
-  columnGroupingFeature,
-  columnResizingFeature,
-  columnSizingFeature,
-  columnVisibilityFeature,
-  createExpandedRowModel,
-  createGroupedRowModel,
-  rowExpandingFeature,
-  rowPaginationFeature,
-  rowSortingFeature,
-  tableFeatures,
-} from "@tanstack/react-table";
-
-export const boardFeatures = tableFeatures({
-  columnSizingFeature,
-  columnResizingFeature,
-  columnVisibilityFeature,
-  columnGroupingFeature,
-  rowExpandingFeature,
-  rowSortingFeature,
-  rowPaginationFeature,
-  groupedRowModel: createGroupedRowModel(),
-  expandedRowModel: createExpandedRowModel(),
-});
-
 export const PAGE_SIZE_ITEMS = [
   { value: "10", label: "10" },
   { value: "25", label: "25" },
   { value: "50", label: "50" },
   { value: "100", label: "100" },
 ];
+
+/** Server-side sort for a board; null means the board's default order. */
+export type BoardSort = { id: string; desc: boolean } | null;
+
+export function sortParams(sort: BoardSort, fallback: string): { sortBy: string; sortDir: "asc" | "desc" } {
+  return sort ? { sortBy: sort.id, sortDir: sort.desc ? "desc" : "asc" } : { sortBy: fallback, sortDir: "desc" };
+}
 
 export function formatTagFilterParam(key: string, value: string): string {
   return `${key}=${value}`;

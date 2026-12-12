@@ -16,7 +16,9 @@ pnpm run typecheck
 pnpm run test
 ```
 
-The full gate is `pnpm run check` (typecheck then tests). Changes to the gate, headers, tokens or limits also need `pnpm run mutate`; changes to a page, route or store read also need `pnpm run bench`.
+The full gate is `pnpm run check` (asset parity, lint, formal models, typecheck, oracles and integration tests). Changes to the gate, headers, tokens or limits also need `pnpm run mutate`; changes to a page, route or store read also need `pnpm run bench`.
+
+For layout or transfer changes, use system Chrome and `pnpm run bench --cold`. It uses local fixtures and records shifts after interaction.
 
 ## Pull requests
 

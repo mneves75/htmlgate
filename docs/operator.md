@@ -267,6 +267,8 @@ To inspect tracked vs actual D1/R2 state in read-only mode (including CAS `blobs
 
 ## Speed
 
+Use `pnpm run bench --cold` for a local Chrome trace at 375 and 1280 CSS pixels. This mode refuses live targets, uses synthetic data, and prints one JSON record per navigation. The wire totals include HTTP headers and bodies. They exclude transport overhead. The regular benchmark still measures warm p95 load times.
+
 Live benchmarks (`pnpm run bench --live <instance-url>`) accept HTTPS, or HTTP only at `localhost`, `127.0.0.1` or `[::1]`. URLs with credentials, a path, query or fragment are rejected before using `HTMLGATE_TOKEN`. Authenticated benchmark and smoke requests do not follow redirects. Each tool soft-deletes only the valid slugs returned for its own fixtures; a failed visibility check still triggers cleanup, and an unsuccessful DELETE fails the run. A benchmark's speed verdict is valid only after cleanup succeeds; smoke reports cleanup alongside its other checks. Benchmark navigation data must include finite, ordered timestamps, a completed load event and a valid HTTP status; incomplete or malformed data fails the run before a speed verdict.
 
 Smoke accepts a sign-in redirect only to an HTTPS `<team>.cloudflareaccess.com` hostname, without credentials or a non-default port. Text in a URL path or query cannot establish that it is Access. Each smoke request, including reading its response body, has a 10-second deadline; a stalled endpoint fails its check and cleanup is still attempted.

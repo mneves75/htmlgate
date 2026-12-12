@@ -127,7 +127,7 @@ async function wranglerDev(extra: string[], state: string): Promise<{ base: stri
       reap();
       throw startError ?? new Error(`wrangler dev did not start:\n${log}`);
     }
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 50));
   }
   // The state is throwaway: left behind, a day of test and mutation runs filled the disk (8,000+ folders, 13 GiB).
   const clean = () => cleanState(state);
@@ -222,7 +222,7 @@ function requestedTestNeeds(): { cli: boolean; certs: boolean; instance: boolean
     const src = readFileSync(file, "utf8");
     const usesReviewerHelpers = /from\s+["']\.\/reviewer-helpers["']/.test(src);
     const helpers = helperNeeds(src);
-    if (usesReviewerHelpers || helpers.instance || /inject\(\s*["'](?:base|state)["']\s*\)/.test(src)) instance = true;
+    if (usesReviewerHelpers || helpers.instance || /inject\(\s*["']instances["']\s*\)/.test(src)) instance = true;
     if (instance || /inject\(\s*["'](?:teamUrl|privateJwk)["']\s*\)/.test(src)) certs = true;
     if (helpers.cli || /packages\/cli\/dist|cli-(?:brew|release-tags|site|metadata|config)|reviewer-beta10-cli/.test(src) || /cli/.test(file)) cli = true;
   }
@@ -236,31 +236,38 @@ export default async function setup(project: TestProject) {
     execFileSync(join(process.cwd(), "node_modules/.bin/tsc"), ["-p", "packages/cli"], { stdio: "pipe" });
   }
   const certs = needs.certs ? await startCerts() : null;
-  const instance = needs.instance && certs
-    ? await startInstance(settings(certs.teamUrl)).catch(async (error: unknown) => {
-      await certs.close();
-      throw error;
-    })
-    : null;
-  if (instance) {
-    project.provide("base", instance.base);
-    project.provide("state", instance.state);
+  const instances: Instance[] = [];
+  async function stop() {
+    try { await Promise.all(instances.map((instance) => instance.stop())); }
+    finally { await certs?.close(); }
   }
   if (certs) {
     project.provide("teamUrl", certs.teamUrl);
     project.provide("privateJwk", JSON.stringify(certs.priv));
+    if (needs.instance) {
+      // Pool slots run one file at a time. Separate stores prevent cross-file races.
+      const vars = settings(certs.teamUrl);
+      const starts = await Promise.allSettled(Array.from({ length: project.config.maxWorkers }, () => startInstance(vars)));
+      for (const result of starts) if (result.status === "fulfilled") instances.push(result.value);
+      const failed = starts.find((result) => result.status === "rejected");
+      if (failed) {
+        await stop();
+        throw failed.reason;
+      }
+      // Only the pristine template is shared. Every extra Instance checks the migration manifest and copies it.
+      if (processD1Template) project.config.env = { ...project.config.env, HTMLGATE_D1_TEMPLATE_DIR: processD1Template.dir };
+    }
   }
+  project.provide("instances", instances.map(({ base, state }) => ({ base, state })));
   return async () => {
-    try { await instance?.stop(); } finally { await certs?.close(); }
+    await stop();
     if (process.env.HTMLGATE_MUTATION_TEARDOWN) writeFileSync(process.env.HTMLGATE_MUTATION_TEARDOWN, "complete");
   };
 }
 
 declare module "vitest" {
   export interface ProvidedContext {
-    base: string;
-    /** The shared Instance's local D1 and R2 directory. */
-    state: string;
+    instances: Pick<Instance, "base" | "state">[];
     teamUrl: string;
     privateJwk: string;
   }

@@ -126,7 +126,7 @@ test("installer mutation controls cannot be made conditional on release tags", (
   expect(mutator).not.toContain('"test/cli-release-tags.test.ts"');
 });
 
-test("shards partition all mutations disjointly and cover 100% of MUTATIONS", async () => {
+test.each([4, 6])("%i shards partition all mutations disjointly and cover 100%% of MUTATIONS", async (total) => {
   const full = await mutationRun("assertion", { argv: [] });
   expect(full.exit).toBe(0);
   const expectedNames = [...full.lines.matchAll(/^CAUGHT\s+(.+?) \(test\/[^)]+\):/gm)].map((m) => m[1]!);
@@ -134,10 +134,10 @@ test("shards partition all mutations disjointly and cover 100% of MUTATIONS", as
   expect(new Set(expectedNames).size).toBe(expectedNames.length);
 
   const seen: string[] = [];
-  for (let i = 1; i <= 6; i++) {
-    const r = await mutationRun("assertion", { argv: ["--shard", `${i}/6`] });
-    expect(r.exit, `shard ${i}/6`).toBe(0);
-    expect(r.lines).toContain(`Shard ${i}/6:`);
+  for (let i = 1; i <= total; i++) {
+    const r = await mutationRun("assertion", { argv: ["--shard", `${i}/${total}`] });
+    expect(r.exit, `shard ${i}/${total}`).toBe(0);
+    expect(r.lines).toContain(`Shard ${i}/${total}:`);
     const names = [...r.lines.matchAll(/^CAUGHT\s+(.+?) \(test\/[^)]+\):/gm)].map((m) => m[1]!);
     expect(names.length).toBeGreaterThan(0);
     seen.push(...names);

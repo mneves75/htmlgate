@@ -6,21 +6,17 @@ import { inject } from "vitest";
 import { importJWK, SignJWT } from "jose";
 import { AUD, AUTHOR } from "./global-setup";
 
-function optionalInject(key: "base" | "state" | "teamUrl" | "privateJwk"): string | undefined {
-  try {
-    return inject(key);
-  } catch {
-    return undefined;
-  }
-}
+const instances = inject("instances");
+const instance = instances[Number(process.env.VITEST_POOL_ID) - 1];
+if (instances.length && !instance) throw new Error(`No test Instance for pool slot ${process.env.VITEST_POOL_ID}`);
 
 function requireInject(key: "base" | "state" | "teamUrl" | "privateJwk"): string {
-  const value = optionalInject(key);
+  const value = key === "base" || key === "state" ? instance?.[key] : inject(key);
   if (value === undefined) throw new Error(`Missing Vitest context "${key}" (global-setup skipped starting the test Instance/certs).`);
   return value;
 }
 
-export const base = optionalInject("base") as string;
+export const base = instance?.base as string;
 let keyPromise: ReturnType<typeof importJWK> | undefined;
 function signingKey() {
   return (keyPromise ??= importJWK(JSON.parse(requireInject("privateJwk")), "RS256"));

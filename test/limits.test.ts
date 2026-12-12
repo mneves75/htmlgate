@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { inject } from "vitest";
 import { AUTHOR, settings, startInstance, type Instance } from "./global-setup";
-import { api, asPerson, mintToken, page } from "./helpers";
+import { api, asPerson, base, mintToken, page } from "./helpers";
 
 const teamUrl = inject("teamUrl");
 const extra: Instance[] = [];
@@ -107,7 +107,7 @@ describe("request bodies", () => {
       });
       const started = Date.now();
       try {
-        const r = await fetch(`${inject("base")}/api/shares`, {
+        const r = await fetch(`${base}/api/shares`, {
           // connection: close keeps the cut socket out of fetch's pool, where a later request would hit EPIPE.
           method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", connection: "close" }, body, duplex: "half",
         } as RequestInit);

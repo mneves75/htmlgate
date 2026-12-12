@@ -46,7 +46,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .scratch/ci-tools
-          key: ${{ runner.os }}-ci-tools-12.9.1-${{ hashFiles('.nvmrc') }}
+          key: ${{ runner.os }}-ci-tools-12.29.0-${{ hashFiles('.nvmrc') }}
       - id: cache-deps
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -60,11 +60,11 @@ jobs:
       - name: Install exact tools and frozen dependencies
         run: |
           if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
-            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1
+            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.29.0
           fi
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
           .scratch/ci-tools/node_modules/.bin/pnpm install --frozen-lockfile --prefer-offline
-          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep -q .; then
+          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep . >/dev/null; then
             node_modules/.bin/agent-browser install
           fi
           python3 -I -c 'import pty; print("Python PTY available")'
@@ -128,14 +128,15 @@ jobs:
           retention-days: 7
 
   mutate:
-    name: mutate (${{ matrix.shard }}/6)
+    name: mutate (${{ matrix.shard }}/4)
     if: ${{ inputs.mode != 'benchmark' }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        # Four shards plus checks fit the five simultaneous macOS runners.
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         shell: bash
@@ -156,7 +157,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .scratch/ci-tools
-          key: ${{ runner.os }}-ci-tools-12.9.1-${{ hashFiles('.nvmrc') }}
+          key: ${{ runner.os }}-ci-tools-12.29.0-${{ hashFiles('.nvmrc') }}
       - id: cache-deps
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -170,11 +171,11 @@ jobs:
       - name: Install exact tools and frozen dependencies
         run: |
           if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
-            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.9.1
+            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.29.0
           fi
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
           .scratch/ci-tools/node_modules/.bin/pnpm install --frozen-lockfile --prefer-offline
-          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep -q .; then
+          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep . >/dev/null; then
             node_modules/.bin/agent-browser install
           fi
           python3 -I -c 'import pty; print("Python PTY available")'
@@ -191,10 +192,10 @@ jobs:
             node_modules/.bin/agent-browser --version
             python3 --version
           } | tee .scratch/ci-evidence/tools.log
-      - name: Mutation gate shard ${{ matrix.shard }}/6
+      - name: Mutation gate shard ${{ matrix.shard }}/4
         run: |
           set -o pipefail
-          pnpm run mutate -- --shard "${{ matrix.shard }}/6" 2>&1 | tee ".scratch/ci-evidence/mutate-shard-${{ matrix.shard }}.log"
+          pnpm run mutate -- --shard "${{ matrix.shard }}/4" 2>&1 | tee ".scratch/ci-evidence/mutate-shard-${{ matrix.shard }}.log"
       - name: Confirm source restoration
         if: ${{ !cancelled() }}
         run: |

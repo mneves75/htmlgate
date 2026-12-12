@@ -5,16 +5,35 @@ allowBuilds:
 # A dependency version must be a week old before pnpm installs it: most poisoned releases are pulled within days.
 # For an urgent fix, name the package under minimumReleaseAgeExclude.
 minimumReleaseAge: 10080
+# Version-scoped exceptions for the 0.7.0 dependency refresh.
 minimumReleaseAgeExclude:
-  - everystate@0.4.3
-  - "@ui-sdk/core@0.1.0-beta.24"
-  - "@ui-sdk/react@0.1.0-beta.24"
-  - "@tanstack/oracles@0.0.1"
-overrides:
-  # miniflare pins 0.35.4; 0.35.5 fixes a librsvg vulnerability (CVE-2026-96889). Drop this once Wrangler moves past it.
-  miniflare>sharp: 0.35.5
-  # miniflare pins 7.29.1; 7.30.1 fixes eight undici advisories (4 high). Wrangler 4.156.0 carries it but is younger
-  # than minimumReleaseAge; drop this once Wrangler is bumped past it.
-  miniflare>undici: 7.30.1
-  # Both Miniflare versions pin ws below the fix for GHSA-37g9-w4hg-h9qr.
-  miniflare>ws: 8.23.0
+  - "@cloudflare/build-output-utils@1.0.2"
+  - "@cloudflare/config@1.1.1"
+  - "@cloudflare/runtime-types@1.0.3"
+  - "@cloudflare/workerd-darwin-64@1.20261208.1"
+  - "@cloudflare/workerd-darwin-arm64@1.20261208.1"
+  - "@cloudflare/workerd-linux-64@1.20261208.1"
+  - "@cloudflare/workerd-linux-arm64@1.20261208.1"
+  - "@cloudflare/workerd-windows-64@1.20261208.1"
+  - "@cloudflare/workers-types@5.20261208.1"
+  - "@cloudflare/workers-types@5.20261210.1"
+  - "@cloudflare/workers-utils@0.64.0"
+  - "@rolldown/pluginutils@1.1.2"
+  - "@tanstack/oracles@0.0.7"
+  - "@tanstack/query-core@5.108.7"
+  - "@tanstack/react-query@5.108.7"
+  - "@types/node@26.6.12"
+  - "@ui-sdk/core@0.1.0-beta.25"
+  - "@ui-sdk/react@0.1.0-beta.25"
+  - "cf@1.1.0"
+  - "everystate@0.4.9"
+  - "form-data@4.0.7"
+  - "jose@6.3.1"
+  - "miniflare@5.20261208.1"
+  - "playwright-core@1.66.0"
+  - "postcss@8.5.35"
+  - "preact@11.3.0"
+  - "tinyexec@1.5.1"
+  - "vite@8.4.2"
+  - "workerd@1.20261208.1"
+  - "wrangler@4.173.1"

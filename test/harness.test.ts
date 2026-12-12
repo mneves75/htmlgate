@@ -3,6 +3,16 @@
 import { existsSync } from "node:fs";
 import { inject, test, expect } from "vitest";
 import { settings, startInstance, startSite } from "./global-setup";
+import { base } from "./helpers";
+
+test("each concurrent pool slot has its own endpoint and writable state", () => {
+  const slots = inject("instances");
+  expect(slots[Number(process.env.VITEST_POOL_ID) - 1]?.base).toBe(base);
+  expect(new Set(slots.map((slot) => slot.base)).size).toBe(slots.length);
+  expect(new Set(slots.map((slot) => slot.state)).size).toBe(slots.length);
+  expect(process.env.HTMLGATE_D1_TEMPLATE_DIR).toBeTruthy();
+  for (const slot of slots) expect(slot.state).not.toBe(process.env.HTMLGATE_D1_TEMPLATE_DIR);
+});
 
 test("stopping an Instance removes its local state directory", async () => {
   const inst = await startInstance(settings(inject("teamUrl")));

@@ -119,24 +119,27 @@ describe("request bodies", () => {
 
 describe("the write rate limit", () => {
   test("a token gets 429 with Retry-After after 60 changes in a minute, and reads still work", { timeout: 60_000 }, async () => {
-    const call = api(await mintToken("busy"));
-    const { json: d } = await call("POST", "/api/shares", { html: page("0"), title: "busy" });
-    // The limiter counts a rolling minute, so the burst has to finish inside it. Sent one at a time, 70 writes can each
-    // take most of a second on a loaded host (a full suite runs several Instances at once), the earliest age out of the
-    // window, and a working limiter reads as no limit at all. Four at a time keeps the burst inside the window without
-    // changing what is asserted: the same token, the same 60-change limit, and the first 429 must carry Retry-After.
-    let limited: Awaited<ReturnType<typeof call>> | undefined;
-    for (let i = 1; i <= 70 && !limited; i += 4) {
-      const answers = await Promise.all(Array.from({ length: Math.min(4, 71 - i) }, (_, k) =>
-        call("PATCH", `/api/shares/${d.slug}`, { title: "busy " + (i + k) })));
-      for (const r of answers) {
-        if (r.status === 429) { limited = r; break; }
-        expect(r.status).toBe(200);
+    // Miniflare resets its bucket at each wall-clock minute. Only a burst that
+    // actually straddles that boundary needs a fresh token and another window.
+    const minute = () => Math.floor(Date.now() / 60_000);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const call = api(await mintToken("busy"));
+      const start = minute();
+      const created = await call("POST", "/api/shares", { html: page("0"), title: "busy" });
+      expect(created.status).toBe(201);
+      const path = `/api/shares/${created.json.slug}`;
+      for (let i = 1; i < 60; i += 4) {
+        const answers = await Promise.all(Array.from({ length: Math.min(4, 60 - i) }, (_, k) =>
+          call("PATCH", path, { title: "busy " + (i + k) })));
+        for (const answer of answers) expect(answer.status).toBe(200);
       }
+      const limited = await call("PATCH", path, { title: "write 61" });
+      if (limited.status === 200 && minute() !== start && attempt === 0) continue;
+      expect(limited.status).toBe(429);
+      expect(limited.json.error.code).toBe("rate_limited");
+      expect(limited.headers.get("retry-after")).toBe("60");
+      expect((await call("GET", path)).status).toBe(200);
+      return;
     }
-    expect(limited, "no 429 within 70 writes").toBeDefined();
-    expect(limited!.json.error.code).toBe("rate_limited");
-    expect(limited!.headers.get("retry-after")).toBe("60");
-    expect((await call("GET", `/api/shares/${d.slug}`)).status).toBe(200);
   });
 });

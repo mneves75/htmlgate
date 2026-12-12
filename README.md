@@ -216,6 +216,7 @@ pnpm run lint          # 9 AST invariant rules plus version/release-date sync (`
 pnpm run verify:model  # 14 bounded TLA+ models and 63 negative controls
 pnpm run storage:inventory -- --config instance.json  # read-only D1 vs R2 orphan/discrepancy scan
 pnpm run mutate        # requires an assertion to catch each violation; runner failures are BROKEN
+pnpm run bench --cold --extra # supplemental states and flows
 pnpm run bench --cold  # local system Chrome, disabled cache, slow network, layout and byte measurements
 pnpm run bench         # every page's load time in headless Chrome, the landing's included; fails at 50 ms p95
 HTMLGATE_TOKEN=hg_... pnpm run bench --live https://<instance-host>   # the same for a deployed Instance's public pages

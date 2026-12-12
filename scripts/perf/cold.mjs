@@ -50,6 +50,21 @@ async function interact(page, name) {
     await phase("save");
     await page.locator(".hg-settings-form button[type=submit]").click();
     await page.locator(".hg-notice-ok").waitFor();
+  } else if (name === "version picker") {
+    await phase("versions");
+    await page.locator("details.versions summary").click();
+    await page.locator("details.versions li:nth-child(2)").waitFor();
+  } else if (name === "confirm") {
+    await page.locator(".settings-danger button[type=submit]").click();
+    await page.locator("#erase-check").waitFor();
+  } else if (name === "invalid erase") {
+    await page.locator("#erase-share").fill("invalid");
+    await page.locator('form.create[action="/erase"] button').click();
+    await page.locator('[role="alert"]').waitFor();
+  } else if (name === "new token") {
+    await page.locator("#name").fill("sample");
+    await page.locator('form.create[action="/tokens"] button').click();
+    await page.locator("#new-token").waitFor();
   } else if (name.startsWith("landing")) {
     await phase("faq");
     const question = page.locator("details:not(.film-picker) summary").first();
@@ -76,6 +91,7 @@ export async function cold(base, pages, headers) {
           offline: false, latency: 150, downloadThroughput: 200000, uploadThroughput: 93750,
         });
         await page.addInitScript(observe);
+        if (name.startsWith("print ")) await page.addInitScript(() => { window.print = () => {}; });
         const requests = [];
         page.on("requestfinished", request => requests.push(request.sizes()));
         const response = await page.goto(base + path);
@@ -92,12 +108,17 @@ export async function cold(base, pages, headers) {
           received: sum.received + r.responseHeadersSize + r.responseBodySize,
         }), { sent: 0, received: 0 });
         const wire = await sizes();
+        const original = await page.evaluate(() => window.probe.shifts);
         try {
           await interact(page, name);
         } catch (error) {
           errors.push(error.message.split("\n")[0]);
         }
         const shifts = await page.evaluate(() => window.probe.shifts);
+        if (page.url() !== base + path) {
+          shifts.forEach(s => s.phase = "response");
+          shifts.unshift(...original);
+        }
         console.log(JSON.stringify({ name, width, ...load, wire, total: await sizes(), shifts, errors }));
         await page.close();
         if (errors.length || load.overflow || shifts.some(s => !s.input && s.value > 0)) process.exitCode = 1;

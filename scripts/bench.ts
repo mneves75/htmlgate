@@ -6,7 +6,7 @@ import { importJWK, SignJWT } from "jose";
 import { writeZip } from "../packages/cli/src/zip.ts";
 import { SLUG } from "../src/ids.ts";
 import { HOME_SHARES } from "../src/pages.ts";
-import { AUD, AUTHOR, settings, startCerts, startInstance, startSite } from "../test/global-setup.ts";
+import { AUD, AUTHOR, VIEWER, settings, startCerts, startInstance, startSite } from "../test/global-setup.ts";
 
 const run = promisify(execFile);
 const BIN = join(process.cwd(), "node_modules/.bin/agent-browser");
@@ -150,6 +150,7 @@ async function measure(base: string, pages: [string, string, number][], headers:
 
 async function local(): Promise<number> {
   const over = await instancePages();
+  if (process.argv.includes("--extra")) return over;
   const site = await startSite();
   try {
     return over + (await measure(site.base, LANDING, {}, "the landing under wrangler dev --local"));
@@ -164,9 +165,20 @@ async function instancePages(): Promise<number> {
   try {
     const key = await importJWK(certs.priv, "RS256");
     const now = Math.floor(Date.now() / 1000);
-    const jwt = await new SignJWT({ email: AUTHOR, type: "app" }).setProtectedHeader({ alg: "RS256", kid: "test-key" })
+    const identity = (email: string) => new SignJWT({ email, type: "app" }).setProtectedHeader({ alg: "RS256", kid: "test-key" })
       .setIssuer(certs.teamUrl).setAudience([AUD]).setIssuedAt(now).setNotBefore(now - 5).setExpirationTime(now + 3600).sign(key);
     const base = instance.base;
+    const jwt = await identity(AUTHOR);
+    const extra = process.argv.includes("--extra");
+    const headers = { "cf-access-jwt-assertion": jwt };
+    if (extra) {
+      await measure(base, [
+        ["empty home", "/", 200], ["empty metrics", "/metrics", 200], ["empty tokens", "/tokens", 200],
+      ], headers, "local");
+      await measure(base, [
+        ["reader home", "/", 200], ["reader denied", "/tokens", 404],
+      ], { "cf-access-jwt-assertion": await identity(VIEWER) }, "local");
+    }
     const page = await send(`${base}/tokens`, {
       method: "POST",
       redirect: "manual",
@@ -179,6 +191,26 @@ async function instancePages(): Promise<number> {
     const open = await publish(base, token, true);
     const site = await publishSite(base, token, true);
     const gatedSite = await publishSite(base, token, false);
+    if (extra) {
+      const update = await send(`${base}/api/shares/${gated}`, {
+        method: "PUT", redirect: "manual",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ html: sampleShare(), title: "Revised report" }),
+      });
+      if (!update.ok) throw Error(`version fixture: HTTP ${update.status}`);
+      return await measure(base, [
+        ["short board", "/", 200],
+        ["print public", `/p/${open}/pdf`, 200],
+        ["print gated", `/s/${gated}/pdf`, 200],
+        ["print public site", `/p/${site}/pdf`, 200],
+        ["print gated site", `/s/${gatedSite}/pdf`, 200],
+        ["public site viewer", `/p/${site}`, 200],
+        ["version picker", `/s/${gated}`, 200],
+        ["confirm", `/shares/${gated}/settings`, 200],
+        ["invalid erase", "/", 200],
+        ["new token", "/tokens", 200],
+      ], headers, "local");
+    }
     for (let i = 0; i < HOME_SHARES - 4; i++) await publish(base, token, false);
     return await measure(base, [
       ["home", "/", 200],
@@ -192,7 +224,7 @@ async function instancePages(): Promise<number> {
       ["site (public, index and stylesheet)", `/p/${site}/1/`, 200],
       ["site (gated, viewer and stylesheet)", `/s/${gatedSite}`, 200],
       ["not found", "/s/AAAAAAAAAAAA", 404],
-    ], { "cf-access-jwt-assertion": jwt }, "wrangler dev --local");
+    ], headers, "wrangler dev --local");
   } finally {
     await instance.stop();
     await certs.close();
@@ -232,6 +264,7 @@ async function live(url: string): Promise<number> {
 
 async function main() {
   try {
+    if (process.argv.includes("--extra") && !process.argv.includes("--cold")) throw Error("--extra requires --cold");
     if (process.argv.includes("--cold") && (SITE || LIVE)) throw Error("--cold uses local fixtures only");
     const site = SITE && parseOrigin(SITE, "--site");
     const over = LIVE ? await live(LIVE) : site ? await measure(site, LANDING, {}, site) : await local();

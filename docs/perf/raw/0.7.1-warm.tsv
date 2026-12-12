@@ -1,0 +1,53 @@
+commit	page	status	ttfb_p50_ms	load_p50_ms	load_p95_ms	peak_load	budget_ms
+acf3ef8	home	200	8.8	32.2	37.7	688.8	50
+acf3ef8	tokens	200	7.5	21.5	46.5	688.8	50
+acf3ef8	share settings	200	7.8	21.0	26.1	688.8	50
+acf3ef8	metrics	200	12.3	36.4	76.5	688.8	50
+acf3ef8	viewer (gated, with its frame)	200	9.0	43.8	77.5	688.8	50
+acf3ef8	raw (gated)	200	10.1	81.0	116.4	688.8	50
+acf3ef8	viewer (public, with its frame)	200	14.8	102.3	460.0	688.8	50
+acf3ef8	raw (public)	200	9.0	139.5	390.0	688.8	50
+acf3ef8	site (public, index and stylesheet)	200	9.8	109.3	184.1	688.8	50
+acf3ef8	site (gated, viewer and stylesheet)	200	8.4	55.1	85.9	688.8	50
+acf3ef8	not found	404	8.8	86.0	272.5	688.8	50
+acf3ef8	landing (pt-BR)	200	2.3	11.2	23.1	688.8	50
+acf3ef8	landing (en-US)	200	2.1	14.0	19.0	688.8	50
+0d50673	home	200	8.5	35.9	56.5	114.9	50
+0d50673	tokens	200	8.1	25.1	40.2	114.9	50
+0d50673	share settings	200	8.9	27.9	58.8	114.9	50
+0d50673	metrics	200	9.0	31.3	45.9	114.9	50
+0d50673	viewer (gated, with its frame)	200	8.5	49.8	67.8	114.9	50
+0d50673	raw (gated)	200	8.8	73.4	81.8	114.9	50
+0d50673	viewer (public, with its frame)	200	7.8	46.8	64.1	114.9	50
+0d50673	raw (public)	200	10.6	28.1	90.8	114.9	50
+0d50673	site (public, index and stylesheet)	200	8.6	104.4	169.0	114.9	50
+0d50673	site (gated, viewer and stylesheet)	200	8.3	54.7	100.0	114.9	50
+0d50673	not found	404	6.9	18.3	111.0	114.9	50
+0d50673	landing (pt-BR)	200	1.6	9.5	16.0	114.9	50
+0d50673	landing (en-US)	200	1.7	12.2	23.3	114.9	50
+7603d1d	home	200	8.3	30.2	43.6	83.0	50
+7603d1d	tokens	200	7.1	20.2	28.9	83.0	50
+7603d1d	share settings	200	7.2	19.0	27.0	83.0	50
+7603d1d	metrics	200	8.3	29.5	46.9	83.0	50
+7603d1d	viewer (gated, with its frame)	200	7.8	43.7	67.4	83.0	50
+7603d1d	raw (gated)	200	7.6	71.4	81.6	83.0	50
+7603d1d	viewer (public, with its frame)	200	6.9	36.1	48.5	83.0	50
+7603d1d	raw (public)	200	7.6	15.8	66.1	83.0	50
+7603d1d	site (public, index and stylesheet)	200	8.1	99.1	126.6	83.0	50
+7603d1d	site (gated, viewer and stylesheet)	200	7.5	47.0	65.5	83.0	50
+7603d1d	not found	404	6.4	15.7	143.9	83.0	50
+7603d1d	landing (pt-BR)	200	1.4	9.6	11.4	83.0	50
+7603d1d	landing (en-US)	200	1.3	8.6	10.1	83.0	50
+1e4973d	home	200	7.2	26.5	36.7	41.1	50
+1e4973d	tokens	200	5.9	16.6	18.5	41.1	50
+1e4973d	share settings	200	5.5	14.2	18.5	41.1	50
+1e4973d	metrics	200	6.4	22.0	24.5	41.1	50
+1e4973d	viewer (gated, with its frame)	200	6.2	30.4	35.7	41.1	50
+1e4973d	raw (gated)	200	8.7	64.1	79.7	41.1	50
+1e4973d	viewer (public, with its frame)	200	6.5	30.5	35.1	41.1	50
+1e4973d	raw (public)	200	6.6	13.6	59.7	41.1	50
+1e4973d	site (public, index and stylesheet)	200	7.1	28.1	106.6	41.1	50
+1e4973d	site (gated, viewer and stylesheet)	200	8.6	54.3	75.9	41.1	50
+1e4973d	not found	404	7.8	27.5	106.5	41.1	50
+1e4973d	landing (pt-BR)	200	1.5	10.0	13.9	41.1	50
+1e4973d	landing (en-US)	200	1.4	9.3	11.6	41.1	50

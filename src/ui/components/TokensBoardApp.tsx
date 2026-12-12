@@ -2,10 +2,10 @@ import { useRequest } from "../use-request";
 import { useCallback, useMemo, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { UiPopover } from "./PopupPrimitives";
-import { fetchUiTokens, type TokensFetchParams } from "../api";
+import { fetchUiTokens } from "../api";
 import { BOARD_STRINGS } from "../board-i18n";
 import type { UiLanguage, UiToken, UiTokensResponse } from "../types";
-import { formatBoardTime, sortParams, type BoardSort } from "./board-utils";
+import { formatBoardTime, boardQuery, type BoardSort } from "./board-utils";
 import {
   BoardTimeCell,
   BoardView,
@@ -54,20 +54,8 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
   }, []);
   useDebouncedSearch(searchInput, 180, handleDebouncedSearch);
 
-  const sortSpec = useMemo(() => sortParams(sort, "created_at"), [sort]);
-  const queryParams: TokensFetchParams = useMemo(
-    () => ({
-      page: pagination.pageIndex + 1,
-      pageSize: pagination.pageSize,
-      q: debouncedSearch,
-      status: statusFilter,
-      sortBy: sortSpec.sortBy,
-      sortDir: sortSpec.sortDir,
-    }),
-    [pagination.pageIndex, pagination.pageSize, debouncedSearch, statusFilter, sortSpec],
-  );
-
-  const query = useRequest(queryParams, fetchUiTokens, initial);
+  const key = boardQuery(pagination, debouncedSearch, sort, { status: statusFilter });
+  const query = useRequest(key, fetchUiTokens, initial);
   const data = query.data;
 
   const statusItems = useMemo(

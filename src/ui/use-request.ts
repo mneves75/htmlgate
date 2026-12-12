@@ -5,8 +5,7 @@ const FRESH_MS = 15_000;
 const CACHE_PAGES = 16;
 
 // The first page is embedded by the Worker. Each board owns its cache until navigation.
-export function useRequest<P, T>(params: P, load: (params: P, signal: AbortSignal) => Promise<T>, initial: T) {
-  const key = JSON.stringify(params);
+export function useRequest<T>(key: string, load: (query: string, signal: AbortSignal) => Promise<T>, initial: T) {
   const [cache] = useState(() => new Map([[key, { data: initial, at: Date.now() }]]));
   const [result, setResult] = useState<Result<T>>({ data: initial, phase: "ready" });
   const [retry, setRetry] = useState(0);
@@ -26,7 +25,7 @@ export function useRequest<P, T>(params: P, load: (params: P, signal: AbortSigna
       controller = new AbortController();
       timer = setTimeout(() => controller.abort(), 15_000);
       try {
-        const data = await load(params, controller.signal);
+        const data = await load(key, controller.signal);
         if (!active) return;
         clearTimeout(timer);
         cache.delete(key);

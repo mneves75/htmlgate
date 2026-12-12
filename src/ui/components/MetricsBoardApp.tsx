@@ -1,14 +1,14 @@
 import { useRequest } from "../use-request";
 import { useCallback, useMemo, useState } from "react";
 import type { ShareVisibility } from "../../share-visibility";
-import { fetchUiShares, type SharesFetchParams } from "../api";
+import { fetchUiShares } from "../api";
 import { BOARD_STRINGS } from "../board-i18n";
 import type { UiLanguage, UiShare, UiSharesResponse } from "../types";
 import {
   formatTagDisplay,
   formatTagFilterParam,
   primaryTagOf,
-  sortParams,
+  boardQuery,
   type BoardSort,
 } from "./board-utils";
 import {
@@ -57,21 +57,8 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
   }, []);
   useDebouncedSearch(searchInput, 180, handleDebouncedSearch);
 
-  const sortSpec = useMemo(() => sortParams(sort, "updated_at"), [sort]);
-  const queryParams: SharesFetchParams = useMemo(
-    () => ({
-      page: pagination.pageIndex + 1,
-      pageSize: pagination.pageSize,
-      q: debouncedSearch,
-      visibility: visibilityFilter,
-      tags: selectedTags,
-      sortBy: sortSpec.sortBy,
-      sortDir: sortSpec.sortDir,
-    }),
-    [pagination.pageIndex, pagination.pageSize, debouncedSearch, visibilityFilter, selectedTags, sortSpec],
-  );
-
-  const query = useRequest(queryParams, fetchUiShares, initial);
+  const key = boardQuery(pagination, debouncedSearch, sort, { visibility: visibilityFilter, tags: selectedTags });
+  const query = useRequest(key, fetchUiShares, initial);
   const data = query.data;
 
   const tagItems = useMemo(() => {

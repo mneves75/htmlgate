@@ -1,14 +1,14 @@
 import { useRequest } from "../use-request";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ShareVisibility } from "../../share-visibility";
-import { fetchUiShares, type SharesFetchParams } from "../api";
+import { fetchUiShares } from "../api";
 import { BOARD_STRINGS } from "../board-i18n";
 import type { UiLanguage, UiShare, UiSharesResponse } from "../types";
 import {
   formatTagDisplay,
   formatTagFilterParam,
   primaryTagOf,
-  sortParams,
+  boardQuery,
   type BoardSort,
 } from "./board-utils";
 import {
@@ -50,23 +50,9 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
   }, []);
   useDebouncedSearch(searchText, 160, handleDebouncedSearch);
 
-  const { sortBy, sortDir } = useMemo(() => sortParams(sort, "updated_at"), [sort]);
-
-  const fetchParams: SharesFetchParams = useMemo(
-    () => ({
-      page: pagination.pageIndex + 1,
-      pageSize: pagination.pageSize,
-      q: debouncedSearch.slice(0, 200),
-      visibility: visibilityFilter,
-      tags: selectedTags.slice(0, 10),
-      sortBy,
-      sortDir,
-    }),
-    [pagination.pageIndex, pagination.pageSize, debouncedSearch, visibilityFilter, selectedTags, sortBy, sortDir],
-  );
-
   const [tagLimitHit, setTagLimitHit] = useState(false);
-  const query = useRequest(fetchParams, fetchUiShares, initial);
+  const key = boardQuery(pagination, debouncedSearch, sort, { visibility: visibilityFilter, tags: selectedTags });
+  const query = useRequest(key, fetchUiShares, initial);
   const data = query.data;
 
   useEffect(() => {

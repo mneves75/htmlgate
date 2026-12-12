@@ -57,6 +57,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = await res.text();
     expect(body).toContain("data-htmlgate-print");
+    expect(body).not.toContain('rel="expect"');
     expect(body).toContain("window.print()");
     expect(body).toContain(`var s = "</body>";</script><p>Tail</p><style data-htmlgate-print>`);
     expect(body.endsWith("</body></html>")).toBe(true);
@@ -85,6 +86,17 @@ describe("header HTML-to-PDF export for all Share content", () => {
     const fragPdf = await i.call(`/s/${frag.json.slug}/pdf`, { as: AUTHOR });
     expect(fragPdf.status).toBe(200);
     expect(await fragPdf.text()).toContain("window.print()");
+  });
+
+  test("only the single-page print view waits for streamed table rows before first paint", async () => {
+    const i = await startInstance({ ALLOWLIST: VIEWER });
+    const html = '<!doctype html><html><head><title>Report</title></head><body><TABLE><tr><td>1</td></tr></TABLE></body></html>';
+    const created = await i.api("POST", "/api/shares", { html, title: "Report" });
+    const path = `/s/${created.json.slug}`;
+    const print = await (await i.call(path + "/pdf", { as: VIEWER })).text();
+    expect(print).toContain('<head><link rel="expect" href="#htmlgate-print-ready" blocking="render">');
+    expect(print.indexOf('id="htmlgate-print-ready"')).toBeGreaterThan(print.indexOf("</TABLE>"));
+    expect(await (await i.call(path + "/raw", { as: VIEWER })).text()).toBe(html);
   });
 
   test("multi-file sites export PDF directly at /(s|p)/:slug/pdf with <base href> so no ticket enters the top-level URL", async () => {

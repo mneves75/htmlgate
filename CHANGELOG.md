@@ -12,6 +12,7 @@ All notable changes to htmlgate. The format follows [Keep a Changelog](https://k
 
 ### Fixed
 
+- Single-page print exports with tables now let supporting browsers wait for all rows before painting, preventing columns from shifting as wider data arrives. Raw downloads and author styles are unchanged.
 - A failed board refresh offers Retry in the status line without moving the pager. Streamed erase responses keep the visibility badge in place. The viewer reserves toolbar space before the last actions arrive.
 
 ### Added

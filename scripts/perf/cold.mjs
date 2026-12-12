@@ -50,6 +50,61 @@ async function interact(page, name) {
     await phase("save");
     await page.locator(".hg-settings-form button[type=submit]").click();
     await page.locator(".hg-notice-ok").waitFor();
+  } else if (name === "failed read") {
+    const pagerTop = () => page.locator(".hg-pager").evaluate(el => el.getBoundingClientRect().top);
+    const search = page.locator("input[type=search]").first();
+    const before = await pagerTop();
+    let attempts = 0;
+    await page.route("**/ui/api/shares?*", route => ++attempts <= 2
+      ? route.fulfill({ status: 503, json: { error: { message: "Unavailable" } } })
+      : route.continue());
+    await phase("failed read");
+    await search.fill("Revised report");
+    const retry = page.locator(".hg-query-error button");
+    await retry.waitFor();
+    const failed = await pagerTop();
+    await phase("manual retry");
+    await retry.click();
+    await page.locator(".hg-data-row:only-child").waitFor();
+    if (attempts !== 3 || before !== failed || before !== await pagerTop()) throw Error("Retry changed pager position or attempt count");
+  } else if (name.startsWith("viewer (")) {
+    const stable = await page.locator(".bar .meta").evaluate(meta => {
+      const trailing = [...meta.children].slice(3);
+      const full = meta.getBoundingClientRect().left;
+      trailing.forEach(el => el.remove());
+      const partial = meta.getBoundingClientRect().left;
+      meta.append(...trailing);
+      return full === partial;
+    });
+    if (!stable) throw Error("Viewer toolbar moved when its actions arrived");
+    return;
+  } else if (name === "version picker") {
+    await phase("versions");
+    await page.locator("details.versions summary").click();
+    await page.locator("details.versions li:nth-child(2)").waitFor();
+  } else if (name === "confirm") {
+    await page.locator(".settings-danger button[type=submit]").click();
+    await page.locator("#erase-check").waitFor();
+  } else if (name === "invalid erase") {
+    await page.locator("#erase-share").fill("invalid");
+    await page.locator('form.create[action="/erase"] button').click();
+    await page.locator('[role="alert"]').waitFor();
+    // Recreate a network chunk boundary just before the Settings link without painting the partial row.
+    const stable = await page.locator(".row").first().evaluate(row => {
+      const badge = row.querySelector(".c-state");
+      const link = row.querySelector('.c-share a[href$="/settings"]');
+      const full = badge.getBoundingClientRect().top;
+      const parent = link.parentElement;
+      link.remove();
+      const partial = badge.getBoundingClientRect().top;
+      parent.append(link);
+      return full === partial;
+    });
+    if (!stable) throw Error("Share status moved when the Settings link arrived");
+  } else if (name === "new token") {
+    await page.locator("#name").fill("sample");
+    await page.locator('form.create[action="/tokens"] button').click();
+    await page.locator("#new-token").waitFor();
   } else if (name.startsWith("landing")) {
     await phase("faq");
     const question = page.locator("details:not(.film-picker) summary").first();
@@ -76,6 +131,7 @@ export async function cold(base, pages, headers) {
           offline: false, latency: 150, downloadThroughput: 200000, uploadThroughput: 93750,
         });
         await page.addInitScript(observe);
+        if (name.startsWith("print ")) await page.addInitScript(() => { window.print = () => {}; });
         const requests = [];
         page.on("requestfinished", request => requests.push(request.sizes()));
         const response = await page.goto(base + path);
@@ -92,12 +148,17 @@ export async function cold(base, pages, headers) {
           received: sum.received + r.responseHeadersSize + r.responseBodySize,
         }), { sent: 0, received: 0 });
         const wire = await sizes();
+        const original = await page.evaluate(() => window.probe.shifts);
         try {
           await interact(page, name);
         } catch (error) {
           errors.push(error.message.split("\n")[0]);
         }
         const shifts = await page.evaluate(() => window.probe.shifts);
+        if (page.url() !== base + path) {
+          shifts.forEach(s => s.phase = "response");
+          shifts.unshift(...original);
+        }
         console.log(JSON.stringify({ name, width, ...load, wire, total: await sizes(), shifts, errors }));
         await page.close();
         if (errors.length || load.overflow || shifts.some(s => !s.input && s.value > 0)) process.exitCode = 1;

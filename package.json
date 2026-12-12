@@ -1,6 +1,6 @@
 {
   "name": "htmlgate",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "license": "MIT",
   "description": "Self-deployed, private-by-default HTML hosting for agents, on your own Cloudflare account.",
@@ -37,8 +37,6 @@
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261210.1",
     "@tanstack/oracles": "0.0.7",
-    "@tanstack/react-query": "5.108.7",
-    "@tanstack/react-table": "9.3.1",
     "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

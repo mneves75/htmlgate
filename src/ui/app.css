@@ -1,7 +1,7 @@
 @layer ui-sdk;
 
 /* Interactive Author UI stylesheet: extends htmlgate's Departures design tokens
-   for TanStack Table + TanStack Query + ui-sdk components. */
+   for the author boards and UI SDK components. */
 
 .ui-ico {
   width: 1rem;
@@ -358,27 +358,9 @@
 .hg-checkbox {
   width: 1.125rem;
   height: 1.125rem;
-  min-height: 1.125rem;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1.5px solid var(--field);
-  border-radius: 3px;
-  background: var(--ground);
-  color: var(--signal-ink);
+  margin: 0;
+  accent-color: var(--signal);
   cursor: pointer;
-}
-
-.hg-checkbox[data-checked] {
-  background: var(--signal);
-  border-color: var(--signal);
-}
-
-.hg-checkbox-ind {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .hg-reset-widths {
@@ -512,7 +494,7 @@
   font-size: 0.75rem;
 }
 
-/* Departure Board TanStack Table */
+/* Departure board */
 .hg-table-wrap {
   background: var(--board);
   color: var(--board-ink);
@@ -1146,11 +1128,15 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
 }
 
 .hg-query-error {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
+  color: var(--danger);
+}
+
+/* The retry target extends into the gap above and below the status line. */
+.hg-query-error button {
+  min-height: 2.75rem;
+  margin-block: -0.6875rem;
+  padding: 0 0.5rem;
+  font-size: inherit;
 }
 
 .hg-zero {

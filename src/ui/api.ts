@@ -11,16 +11,6 @@ export class UiApiError extends Error {
   }
 }
 
-export interface SharesFetchParams {
-  page: number;
-  pageSize: number;
-  q: string;
-  visibility: "all" | ShareVisibility;
-  tags: string[];
-  sortBy: string;
-  sortDir: "asc" | "desc";
-}
-
 function parseErrorPayload(raw: unknown): { code: string; message: string } {
   if (typeof raw === "object" && raw !== null && "error" in raw) {
     const err = (raw as { error: unknown }).error;
@@ -51,48 +41,22 @@ async function readJsonResponse<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-export async function fetchUiShares(params: SharesFetchParams): Promise<UiSharesResponse> {
-  const qs = new URLSearchParams();
-  qs.set("page", String(params.page));
-  qs.set("pageSize", String(params.pageSize));
-  if (params.q.trim()) qs.set("q", params.q.trim().slice(0, 200));
-  if (params.visibility !== "all") qs.set("visibility", params.visibility);
-  qs.set("sortBy", params.sortBy);
-  qs.set("sortDir", params.sortDir);
-  for (const tag of params.tags.slice(0, 10)) qs.append("tag", tag);
-
-  const res = await fetch(`/ui/api/shares?${qs.toString()}`, {
+export async function fetchUiShares(query: string, signal: AbortSignal): Promise<UiSharesResponse> {
+  const res = await fetch(`/ui/api/shares?${query}`, {
     method: "GET",
     headers: { accept: "application/json" },
     redirect: "manual",
-    signal: AbortSignal.timeout(15_000),
+    signal,
   });
   return readJsonResponse<UiSharesResponse>(res);
 }
 
-export interface TokensFetchParams {
-  page: number;
-  pageSize: number;
-  q: string;
-  status: "all" | "active" | "revoked" | "expired";
-  sortBy: string;
-  sortDir: "asc" | "desc";
-}
-
-export async function fetchUiTokens(params: TokensFetchParams): Promise<UiTokensResponse> {
-  const qs = new URLSearchParams();
-  qs.set("page", String(params.page));
-  qs.set("pageSize", String(params.pageSize));
-  if (params.q.trim()) qs.set("q", params.q.trim().slice(0, 200));
-  if (params.status !== "all") qs.set("status", params.status);
-  qs.set("sortBy", params.sortBy);
-  qs.set("sortDir", params.sortDir);
-
-  const res = await fetch(`/ui/api/tokens?${qs.toString()}`, {
+export async function fetchUiTokens(query: string, signal: AbortSignal): Promise<UiTokensResponse> {
+  const res = await fetch(`/ui/api/tokens?${query}`, {
     method: "GET",
     headers: { accept: "application/json" },
     redirect: "manual",
-    signal: AbortSignal.timeout(15_000),
+    signal,
   });
   return readJsonResponse<UiTokensResponse>(res);
 }

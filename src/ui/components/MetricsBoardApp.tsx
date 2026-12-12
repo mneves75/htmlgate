@@ -1,48 +1,28 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import {
-  createColumnHelper,
-  useTable,
-  type ColumnSizingState,
-  type ColumnVisibilityState,
-  type ExpandedState,
-  type GroupingState,
-  type PaginationState,
-  type SortingState,
-} from "@tanstack/react-table";
+import { useRequest } from "../use-request";
 import { useCallback, useMemo, useState } from "react";
 import type { ShareVisibility } from "../../share-visibility";
-import { fetchUiShares, type SharesFetchParams } from "../api";
+import { fetchUiShares } from "../api";
 import { BOARD_STRINGS } from "../board-i18n";
 import type { UiLanguage, UiShare, UiSharesResponse } from "../types";
 import {
-  boardFeatures,
   formatTagDisplay,
   formatTagFilterParam,
   primaryTagOf,
+  boardQuery,
+  type BoardSort,
 } from "./board-utils";
-import { BoardTimeCell, BoardView, useDebouncedSearch, VisibilityBadge } from "./BoardView";
+import {
+  BoardTimeCell,
+  BoardView,
+  useDebouncedSearch,
+  VisibilityBadge,
+  type BoardColumn,
+  type BoardExpanded,
+  type ColumnSizing,
+} from "./BoardView";
 import { TagFilterBar } from "./TagFilterBar";
 
-const columnHelper = createColumnHelper<typeof boardFeatures, UiShare>();
-const EMPTY_ROWS: UiShare[] = [];
-
 type MetricsGroupMode = "none" | "visibility" | "primaryTag" | "activity";
-
-function mapSortColumn(sorting: SortingState): { sortBy: string; sortDir: "asc" | "desc" } {
-  const first = sorting[0];
-  if (!first) return { sortBy: "updated_at", sortDir: "desc" };
-  const dir = first.desc ? "desc" : "asc";
-  if (
-    first.id === "title" ||
-    first.id === "visibility" ||
-    first.id === "views_recent" ||
-    first.id === "views_total" ||
-    first.id === "updated_at"
-  ) {
-    return { sortBy: first.id, sortDir: dir };
-  }
-  return { sortBy: "updated_at", sortDir: dir };
-}
 
 interface MetricsBoardAppProps {
   lang: UiLanguage;
@@ -59,17 +39,13 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [tagFilterNotice, setTagFilterNotice] = useState<string | null>(null);
   const [groupMode, setGroupMode] = useState<MetricsGroupMode>("none");
-  const [sorting, setSorting] = useState<SortingState>([{ id: "updated_at", desc: true }]);
-  const [pagination, setPagination] = useState<PaginationState>({
+  const [sort, setSort] = useState<BoardSort>({ id: "updated_at", desc: true });
+  const [pagination, setPagination] = useState({
     pageIndex: 0,
     pageSize: initial.pagination.pageSize || 25,
   });
-  const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({
-    primaryTag: false,
-    activity: false,
-  });
-  const [columnSizing, setColumnSizing] = useState<ColumnSizingState>({});
-  const [expanded, setExpanded] = useState<ExpandedState>(true);
+  const [columnSizing, setColumnSizing] = useState<ColumnSizing>({});
+  const [expanded, setExpanded] = useState<BoardExpanded>(true);
 
   const handleDebouncedSearch = useCallback((next: string) => {
     setDebouncedSearch((prev) => {
@@ -81,39 +57,9 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
   }, []);
   useDebouncedSearch(searchInput, 180, handleDebouncedSearch);
 
-  const sortSpec = useMemo(() => mapSortColumn(sorting), [sorting]);
-  const queryParams: SharesFetchParams = useMemo(
-    () => ({
-      page: pagination.pageIndex + 1,
-      pageSize: pagination.pageSize,
-      q: debouncedSearch,
-      visibility: visibilityFilter,
-      tags: selectedTags,
-      sortBy: sortSpec.sortBy,
-      sortDir: sortSpec.sortDir,
-    }),
-    [pagination.pageIndex, pagination.pageSize, debouncedSearch, visibilityFilter, selectedTags, sortSpec],
-  );
-
-  const isInitialQuery =
-    queryParams.page === 1 &&
-    queryParams.pageSize === initial.pagination.pageSize &&
-    queryParams.q.trim() === "" &&
-    queryParams.visibility === "all" &&
-    queryParams.tags.length === 0 &&
-    queryParams.sortBy === "updated_at" &&
-    queryParams.sortDir === "desc";
-
-  const query = useQuery({
-    queryKey: ["ui-metrics", queryParams],
-    queryFn: () => fetchUiShares(queryParams),
-    placeholderData: keepPreviousData,
-    initialData: isInitialQuery ? initial : undefined,
-    staleTime: 15_000,
-  });
-
-  const data = query.data ?? initial;
-  const rowsData = data.shares.length > 0 ? data.shares : EMPTY_ROWS;
+  const key = boardQuery(pagination, debouncedSearch, sort, { visibility: visibilityFilter, tags: selectedTags });
+  const query = useRequest(key, fetchUiShares, initial);
+  const data = query.data;
 
   const tagItems = useMemo(() => {
     const seen = new Set<string>();
@@ -160,11 +106,6 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
     [t, m],
   );
 
-  const grouping: GroupingState = useMemo(
-    () => (groupMode === "none" ? [] : [groupMode]),
-    [groupMode],
-  );
-
   const toggleTagPill = useCallback((key: string, value: string) => {
     const param = formatTagFilterParam(key, value);
     setSelectedTags((prev) => {
@@ -182,179 +123,94 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
     setPagination((p) => ({ ...p, pageIndex: 0 }));
   }, [t.tagFilterLimit]);
 
-  const columns = useMemo(
-    () =>
-      columnHelper.columns([
-        columnHelper.accessor("title", {
-          id: "title",
-          header: t.colShare,
-          size: 270,
-          minSize: 180,
-          maxSize: 520,
-          enableHiding: false,
-          cell: (info) => {
-            const s = info.row.original;
-            return (
-              <div className="hg-cell-share">
-                <a className="hg-share-title" href={`/s/${s.slug}`}>
-                  {s.title}
-                </a>
-                <div className="hg-share-sub">
-                  <span className="flap hg-slug-flap">{s.slug}</span>
-                </div>
-              </div>
-            );
-          },
-        }),
-        columnHelper.accessor("visibility", {
-          id: "visibility",
-          header: t.colStatus,
-          size: 118,
-          minSize: 96,
-          maxSize: 180,
-          cell: (info) => {
-            const vis = info.getValue();
-            return <VisibilityBadge visibility={vis} label={t.visibility[vis]} />;
-          },
-        }),
-        columnHelper.accessor((row) => primaryTagOf(row.tags, t.untagged), {
-          id: "primaryTag",
-          header: t.groupTag,
-          size: 130,
-          enableSorting: false,
-          enableHiding: false,
-          cell: (info) => <span>{info.getValue()}</span>,
-        }),
-        columnHelper.accessor((row) => (row.views_recent > 0 ? m.activityViewed : m.activityQuiet), {
-          id: "activity",
-          header: m.groupActivity,
-          size: 150,
-          enableSorting: false,
-          enableHiding: false,
-          cell: (info) => <span>{info.getValue()}</span>,
-        }),
-        columnHelper.accessor("tags", {
-          id: "tags",
-          header: t.colTags,
-          size: 200,
-          minSize: 120,
-          maxSize: 380,
-          enableSorting: false,
-          cell: (info) => {
-            const entries = Object.entries(info.getValue());
-            if (entries.length === 0) return <span className="hg-by-cell">—</span>;
-            return (
-              <div className="hg-row-tags-inline">
-                {entries.map(([k, v]) => {
-                  const param = formatTagFilterParam(k, v);
-                  const active = selectedTags.includes(param);
-                  const label = formatTagDisplay(k, v);
-                  return (
-                    <button
-                      key={param}
-                      type="button"
-                      className={`hg-row-tag${active ? " is-active" : ""}`}
-                      aria-pressed={active}
-                      aria-label={t.filterByTag(label)}
-                      onClick={() => toggleTagPill(k, v)}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          },
-        }),
-        columnHelper.accessor("views_recent", {
-          id: "views_recent",
-          header: t.colViews,
-          size: 108,
-          minSize: 88,
-          maxSize: 160,
-          cell: (info) => {
-            const val = info.getValue();
-            return <span className={`hg-views-num${val === 0 ? " hg-zero" : ""}`}>{val}</span>;
-          },
-        }),
-        columnHelper.accessor("views_total", {
-          id: "views_total",
-          header: t.colTotalViews,
-          size: 108,
-          minSize: 88,
-          maxSize: 160,
-          cell: (info) => {
-            const val = info.getValue();
-            return <span className={`hg-views-num${val === 0 ? " hg-zero" : ""}`}>{val}</span>;
-          },
-        }),
-        columnHelper.accessor("updated_at", {
-          id: "updated_at",
-          header: t.colUpdated,
-          size: 144,
-          minSize: 112,
-          maxSize: 220,
-          cell: (info) => <BoardTimeCell ms={info.getValue()} />,
-        }),
-        columnHelper.display({
-          id: "actions",
-          header: t.colActions,
-          size: 168,
-          minSize: 132,
-          maxSize: 230,
-          enableSorting: false,
-          enableHiding: false,
-          cell: (info) => {
-            const s = info.row.original;
-            return (
-              <div className="hg-row-actions">
-                <a className="hg-settings-link" href={`/s/${s.slug}`}>
-                  {t.openShare}
-                </a>
-                <a
-                  className="hg-settings-link"
-                  href={`/shares/${s.slug}/settings`}
-                  aria-label={`${t.settingsLink} · ${s.title}`}
-                >
-                  {t.settingsLink}
-                </a>
-              </div>
-            );
-          },
-        }),
-      ]),
-    [t, m, selectedTags, toggleTagPill],
+  const columns = useMemo<BoardColumn<UiShare>[]>(
+    () => [
+      {
+        id: "title", header: t.colShare, size: 270, minSize: 180, maxSize: 520, sort: "asc", fixed: true,
+        cell: (s) => (
+          <div className="hg-cell-share">
+            <a className="hg-share-title" href={`/s/${s.slug}`}>
+              {s.title}
+            </a>
+            <div className="hg-share-sub">
+              <span className="flap hg-slug-flap">{s.slug}</span>
+            </div>
+          </div>
+        ),
+      },
+      {
+        id: "visibility", header: t.colStatus, size: 118, minSize: 96, maxSize: 180, sort: "asc",
+        cell: (s) => <VisibilityBadge visibility={s.visibility} label={t.visibility[s.visibility]} />,
+      },
+      {
+        id: "tags", header: t.colTags, size: 200, minSize: 120, maxSize: 380,
+        cell: (s) => {
+          const entries = Object.entries(s.tags);
+          if (entries.length === 0) return <span className="hg-by-cell">—</span>;
+          return (
+            <div className="hg-row-tags-inline">
+              {entries.map(([k, v]) => {
+                const param = formatTagFilterParam(k, v);
+                const active = selectedTags.includes(param);
+                const label = formatTagDisplay(k, v);
+                return (
+                  <button
+                    key={param}
+                    type="button"
+                    className={`hg-row-tag${active ? " is-active" : ""}`}
+                    aria-pressed={active}
+                    aria-label={t.filterByTag(label)}
+                    onClick={() => toggleTagPill(k, v)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        },
+      },
+      {
+        id: "views_recent", header: t.colViews, size: 108, minSize: 88, maxSize: 160, sort: "desc",
+        cell: (s) => <span className={`hg-views-num${s.views_recent === 0 ? " hg-zero" : ""}`}>{s.views_recent}</span>,
+      },
+      {
+        id: "views_total", header: t.colTotalViews, size: 108, minSize: 88, maxSize: 160, sort: "desc",
+        cell: (s) => <span className={`hg-views-num${s.views_total === 0 ? " hg-zero" : ""}`}>{s.views_total}</span>,
+      },
+      {
+        id: "updated_at", header: t.colUpdated, size: 144, minSize: 112, maxSize: 220, sort: "desc",
+        cell: (s) => <BoardTimeCell ms={s.updated_at} />,
+      },
+      {
+        id: "actions", header: t.colActions, size: 168, minSize: 132, maxSize: 230, fixed: true,
+        cell: (s) => (
+          <div className="hg-row-actions">
+            <a className="hg-settings-link" href={`/s/${s.slug}`}>
+              {t.openShare}
+            </a>
+            <a
+              className="hg-settings-link"
+              href={`/shares/${s.slug}/settings`}
+              aria-label={`${t.settingsLink} · ${s.title}`}
+            >
+              {t.settingsLink}
+            </a>
+          </div>
+        ),
+      },
+    ],
+    [t, selectedTags, toggleTagPill],
   );
 
-  const table = useTable({
-    features: boardFeatures,
-    data: rowsData,
-    columns,
-    getRowId: (row) => row.slug,
-    manualPagination: true,
-    manualSorting: true,
-    autoResetExpanded: false,
-    rowCount: data.filteredTotal,
-    columnResizeMode: "onChange",
-    enableColumnResizing: true,
-    enableMultiSort: false,
-    state: {
-      sorting,
-      pagination,
-      columnVisibility,
-      columnSizing,
-      grouping,
-      expanded,
-    },
-    onSortingChange: (updater) => {
-      setSorting((prev) => (typeof updater === "function" ? updater(prev) : updater));
-      setPagination((p) => ({ ...p, pageIndex: 0 }));
-    },
-    onPaginationChange: setPagination,
-    onColumnVisibilityChange: setColumnVisibility,
-    onColumnSizingChange: setColumnSizing,
-    onExpandedChange: setExpanded,
-  });
+  const groupBy =
+    groupMode === "visibility"
+      ? (s: UiShare) => t.visibility[s.visibility]
+      : groupMode === "primaryTag"
+        ? (s: UiShare) => primaryTagOf(s.tags, t.untagged)
+        : groupMode === "activity"
+          ? (s: UiShare) => (s.views_recent > 0 ? m.activityViewed : m.activityQuiet)
+          : null;
 
   const hasActiveFilters =
     searchInput.trim() !== "" ||
@@ -371,21 +227,12 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
     setTagFilterNotice(null);
     setGroupMode("none");
     setColumnSizing({});
-    setSorting([{ id: "updated_at", desc: true }]);
+    setSort({ id: "updated_at", desc: true });
     setPagination((p) => ({ ...p, pageIndex: 0 }));
   };
 
   const rangeStart = data.filteredTotal === 0 ? 0 : pagination.pageIndex * pagination.pageSize + 1;
   const rangeEnd = Math.min(data.filteredTotal, (pagination.pageIndex + 1) * pagination.pageSize);
-  const toggleableColumns = table.getAllLeafColumns().filter((col) => col.getCanHide());
-
-  const renderGroupHeading = (colId: string, rawValue: unknown): string => {
-    if (colId === "visibility") {
-      const vis = String(rawValue) as ShareVisibility;
-      return t.visibility[vis] ?? String(rawValue);
-    }
-    return String(rawValue ?? t.untagged);
-  };
 
   return (
     <BoardView
@@ -412,7 +259,17 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
           setExpanded(true);
         }
       }}
-      toggleableColumns={toggleableColumns}
+      groupBy={groupBy}
+      expanded={expanded}
+      setExpanded={setExpanded}
+      columns={columns}
+      rows={data.shares}
+      rowId={(s) => s.slug}
+      sort={sort}
+      onSortChange={(next) => {
+        setSort(next);
+        setPagination((p) => ({ ...p, pageIndex: 0 }));
+      }}
       columnSizing={columnSizing}
       setColumnSizing={setColumnSizing}
       hasActiveFilters={hasActiveFilters}
@@ -433,17 +290,13 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
         />
       )}
       isError={query.isError}
-      errorText={m.loadError}
-      onRetry={() => void query.refetch()}
+      onRetry={query.retry}
       showingRangeText={t.showingRange(rangeStart, rangeEnd, data.filteredTotal)}
       isFetching={query.isFetching}
-      rowCount={rowsData.length}
       emptyTitle={m.emptyFilteredTitle}
       emptyLead={m.emptyFilteredLead}
       captionId="hg-metrics-caption"
       captionText={m.boardCaption}
-      table={table}
-      labelForGroupValue={renderGroupHeading}
       groupCountText={t.groupCount}
       pageSize={pagination.pageSize}
       pageIndex={pagination.pageIndex}

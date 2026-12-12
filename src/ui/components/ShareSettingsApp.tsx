@@ -1,8 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Field, FieldLabel } from "@ui-sdk/react/field";
-import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import type { ShareVisibility } from "../../share-visibility";
 import { fetchUiShareSettings, saveUiShareSettings, UiApiError, type ShareSettingsPatch } from "../api";
 import { SETTINGS_STRINGS } from "../settings-i18n";
@@ -30,39 +27,31 @@ interface ShareSettingsAppProps {
 
 export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAppProps) {
   const dict = SETTINGS_STRINGS[lang];
-  const queryClient = useQueryClient();
 
-  const settingsQuery = useQuery({
-    queryKey: ["share-settings", initial.slug],
-    queryFn: () => fetchUiShareSettings(initial.slug),
-    initialData: () => ({ ...initial, tags: cloneTagMap(initial.tags) }),
-    structuralSharing: false,
-    staleTime: 30_000,
-  });
-
-  const saved = settingsQuery.data;
-  // Snapshot the exact revision and values the Author is editing; never advance base.revision on a
-  // background refetch while any field is dirty or in conflict.
+  // The page renders the saved settings; they are read again only when the Author asks for the latest.
+  const [suggestedTags, setSuggestedTags] = useState(initial.suggestedTags);
+  // Snapshot the exact revision and values the Author is editing; base moves only on a save or on
+  // "Reload latest", never underneath an edit.
   const [base, setBase] = useState<{
     visibility: ShareVisibility;
     emails: string[];
     tags: Record<string, string>;
     revision: string;
   }>(() => ({
-    visibility: saved.visibility,
-    emails: saved.emails,
-    tags: cloneTagMap(saved.tags),
-    revision: saved.revision,
+    visibility: initial.visibility,
+    emails: initial.emails,
+    tags: cloneTagMap(initial.tags),
+    revision: initial.revision,
   }));
-  const [visibility, setVisibility] = useState<ShareVisibility>(saved.visibility);
-  const [emails, setEmails] = useState<string[]>(saved.emails);
+  const [visibility, setVisibility] = useState<ShareVisibility>(initial.visibility);
+  const [emails, setEmails] = useState<string[]>(initial.emails);
   const [emailDraft, setEmailDraft] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);
-  const [tags, setTags] = useState<Record<string, string>>(() => cloneTagMap(saved.tags));
+  const [tags, setTags] = useState<Record<string, string>>(() => cloneTagMap(initial.tags));
   const [tagDraft, setTagDraft] = useState("");
   const [tagError, setTagError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(initialNote === "conflict");
-  const [reloading, setReloading] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "saving" | "reloading">("idle");
   const [banner, setBanner] = useState<{ kind: "status" | "error"; text: string } | null>(() => {
     if (!initialNote) return null;
     if (initialNote === "saved") return { kind: "status", text: dict.saved };
@@ -78,33 +67,18 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
     emailDraft.trim() !== "" ||
     tagDraft.trim() !== "";
 
-  useEffect(() => {
-    if (dirty || conflict || saved.revision === base.revision) return;
-    const nextTags = cloneTagMap(saved.tags);
-    setBase({ visibility: saved.visibility, emails: saved.emails, tags: nextTags, revision: saved.revision });
-    setVisibility(saved.visibility);
-    setEmails(saved.emails);
-    setTags(nextTags);
-  }, [saved.revision, saved.visibility, saved.emails, saved.tags, base.revision, dirty, conflict]);
-
-  const mutation = useMutation({
-    mutationFn: (payload: ShareSettingsPatch) => saveUiShareSettings(initial.slug, payload),
-    onSuccess: (next) => {
+  const save = async (payload: ShareSettingsPatch) => {
+    setPhase("saving");
+    try {
+      const next = await saveUiShareSettings(initial.slug, payload);
       const nextTags = cloneTagMap(next.tags);
-      queryClient.setQueryData<UiShareSettingsData>(["share-settings", initial.slug], (prev) =>
-        prev
-          ? { ...prev, visibility: next.visibility, emails: next.emails, tags: nextTags, revision: next.revision }
-          : { ...initial, visibility: next.visibility, emails: next.emails, tags: nextTags, revision: next.revision },
-      );
-      void queryClient.invalidateQueries({ queryKey: ["ui-shares"] });
       setBase({ visibility: next.visibility, emails: next.emails, tags: nextTags, revision: next.revision });
       setVisibility(next.visibility);
       setEmails(next.emails);
       setTags(nextTags);
       setConflict(false);
       setBanner({ kind: "status", text: dict.saved });
-    },
-    onError: (err) => {
+    } catch (err) {
       if (err instanceof UiApiError) {
         if (err.code === "session_expired") {
           setBanner({ kind: "error", text: dict.sessionExpired });
@@ -121,24 +95,23 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
         }
       }
       setBanner({ kind: "error", text: dict.saveError });
-    },
-  });
+    } finally {
+      setPhase("idle");
+    }
+  };
 
-  const busy = mutation.isPending || reloading;
+  const busy = phase !== "idle";
 
   const handleReloadLatest = async () => {
-    if (busy || settingsQuery.isFetching) return;
-    setReloading(true);
+    if (busy) return;
+    setPhase("reloading");
     try {
-      const res = await settingsQuery.refetch();
-      if (!res.isSuccess || res.isError || !res.data) {
-        setBanner({ kind: "error", text: dict.saveError });
-        return;
-      }
-      const nextTags = cloneTagMap(res.data.tags);
-      setBase({ visibility: res.data.visibility, emails: res.data.emails, tags: nextTags, revision: res.data.revision });
-      setVisibility(res.data.visibility);
-      setEmails(res.data.emails);
+      const latest = await fetchUiShareSettings(initial.slug);
+      const nextTags = cloneTagMap(latest.tags);
+      setSuggestedTags(latest.suggestedTags);
+      setBase({ visibility: latest.visibility, emails: latest.emails, tags: nextTags, revision: latest.revision });
+      setVisibility(latest.visibility);
+      setEmails(latest.emails);
       setTags(nextTags);
       setEmailDraft("");
       setTagDraft("");
@@ -146,8 +119,10 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
       setTagError(null);
       setConflict(false);
       setBanner(null);
+    } catch {
+      setBanner({ kind: "error", text: dict.saveError });
     } finally {
-      setReloading(false);
+      setPhase("idle");
     }
   };
 
@@ -195,7 +170,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
       patch.expectedRevision = base.revision;
     }
 
-    mutation.mutate(patch);
+    void save(patch);
   };
 
   return (
@@ -210,7 +185,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
             <Button
               type="button"
               className="hg-btn-secondary"
-              disabled={busy || settingsQuery.isFetching}
+              disabled={busy}
               onClick={() => void handleReloadLatest()}
             >
               {dict.reloadLatest}
@@ -219,29 +194,26 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
         </div>
       ) : null}
 
-      <Field className="hg-field">
-        <FieldLabel className="hg-field-label">{dict.accessLegend}</FieldLabel>
-        <RadioGroup
-          name="visibility"
-          className="hg-mode-grid"
-          disabled={busy}
-          value={visibility}
-          onValueChange={(value) => {
-            if (value === "private" || value === "restricted" || value === "gated" || value === "public") {
-              setVisibility(value);
-              setBanner(null);
-            }
-          }}
-        >
+      <fieldset className="hg-field" disabled={busy}>
+        <legend className="hg-field-label">{dict.accessLegend}</legend>
+        <div className="hg-mode-grid">
           {MODES.map((mode) => {
             const copy = dict.modes[mode];
             const isPublic = mode === "public";
             return (
               <label key={mode} className={`hg-mode-card${isPublic ? " is-public" : ""}`}>
                 <span className="hg-mode-top">
-                  <Radio value={mode} className="hg-radio">
-                    <RadioIndicator className="hg-radio-dot" />
-                  </Radio>
+                  <input
+                    type="radio"
+                    name="visibility"
+                    className="hg-radio"
+                    value={mode}
+                    checked={visibility === mode}
+                    onChange={() => {
+                      setVisibility(mode);
+                      setBanner(null);
+                    }}
+                  />
                   <span className={`state state-${isPublic ? "public" : "gated"} hg-mode-badge`}>
                     {copy.title}
                   </span>
@@ -250,8 +222,8 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
               </label>
             );
           })}
-        </RadioGroup>
-      </Field>
+        </div>
+      </fieldset>
 
       <div className={`hg-section-block${visibility === "restricted" ? " is-emphasized" : ""}`}>
         <EmailInput
@@ -281,7 +253,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
           onDraftChange={setTagDraft}
           error={tagError}
           onErrorChange={setTagError}
-          suggestedTags={saved.suggestedTags}
+          suggestedTags={suggestedTags}
           dict={dict}
           disabled={busy}
         />
@@ -294,7 +266,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
           disabled={busy}
           pendingAnnouncement={dict.saving}
         >
-          {mutation.isPending ? dict.saving : dict.save}
+          {phase === "saving" ? dict.saving : dict.save}
         </Button>
         <span role="status" className={banner?.kind === "status" ? "hg-notice-ok" : "hg-dirty-indicator"}>
           {banner?.kind === "status" ? banner.text : dirty && !busy ? dict.unsavedChanges : ""}

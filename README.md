@@ -213,9 +213,10 @@ dependency for the legacy JavaScript compiler API.
 pnpm run build:ui      # bundle `src/ui/` into content-hashed immutable assets (`--check` verifies parity)
 pnpm run check         # UI asset parity, AST lint, bounded TLA+ checks, typecheck, and end-to-end tests through `wrangler dev`, including the htmlgate CLI
 pnpm run lint          # 9 AST invariant rules plus version/release-date sync (`pnpm run version:sync <ver> [YYYY-MM-DD] && pnpm run cli:formula`)
-pnpm run verify:model  # 13 bounded TLA+ models and 60 negative controls
+pnpm run verify:model  # 14 bounded TLA+ models and 63 negative controls
 pnpm run storage:inventory -- --config instance.json  # read-only D1 vs R2 orphan/discrepancy scan
 pnpm run mutate        # requires an assertion to catch each violation; runner failures are BROKEN
+pnpm run bench --cold --extra # supplemental states and flows
 pnpm run bench --cold  # local system Chrome, disabled cache, slow network, layout and byte measurements
 pnpm run bench         # every page's load time in headless Chrome, the landing's included; fails at 50 ms p95
 HTMLGATE_TOKEN=hg_... pnpm run bench --live https://<instance-host>   # the same for a deployed Instance's public pages
@@ -223,9 +224,9 @@ HTMLGATE_TOKEN=hg_... pnpm run smoke https://<instance-host>   # live checks on 
 node scripts/perf/edge.mjs --base https://<host> --paths /   # time to first byte from here; see docs/perf/
 ```
 
-The release workflow runs the integration checks and four mutation shards. Each Vitest pool slot gets its own local Worker, D1 database and R2 store. See the [model coverage map](docs/model-coverage.md) and [browser measurements](docs/perf/0.7.0.md).
+The release workflow runs the integration checks and four mutation shards. Each Vitest pool slot gets its own local Worker, D1 database and R2 store. See the [model coverage map](docs/model-coverage.md) and [browser measurements](docs/perf/0.7.1.md).
 
-The Author UI uses UI SDK and TanStack with Preact compat. Edit the source under `src/ui/`, then run `pnpm run build:ui` to refresh the checked-in assets.
+The Author UI uses UI SDK with Preact compat. The Worker filters, sorts and pages each board. The browser reuses the embedded page, cancels superseded reads and retains up to 16 pages in memory for 15 seconds each. Edit the source under `src/ui/`, then run `pnpm run build:ui` to refresh the checked-in assets.
 
 ## Licence
 

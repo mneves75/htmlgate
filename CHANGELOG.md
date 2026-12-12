@@ -2,6 +2,23 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.1] - 2026-12-12
+
+### Changed
+
+- Shares, Metrics and Tokens now render the Worker’s page directly. One typed table handles grouping, resizing and column visibility. Native checkboxes and radio buttons replace custom controls for simple choices. UI SDK still supplies inputs, fields, buttons and pagination.
+- Boards reuse the embedded response, cancel superseded reads, retry a failed request once and keep the last successful page visible. Settings reloads now require an explicit action so a reconnect cannot overwrite edits. Both pages drop the query runtime and the boards drop the table runtime.
+- See the [measurements and shift log](docs/perf/0.7.1.md) for the slow-network comparison with 0.6.2 and 0.7.0.
+
+### Fixed
+
+- Single-page print exports with tables now let supporting browsers wait for all rows before painting, preventing columns from shifting as wider data arrives. Raw downloads and author styles are unchanged.
+- A failed board refresh offers Retry in the status line without moving the pager. Streamed erase responses keep the visibility badge in place. The viewer reserves toolbar space before the last actions arrive.
+
+### Added
+
+- A bounded request model checks stale replies and retry outcomes. Generated queries exercise the browser and Worker together with 128 cases. A browser regression test covers superseded searches.
+
 ## [0.7.0] - 2026-12-12
 
 ### Changed

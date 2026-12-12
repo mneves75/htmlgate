@@ -1,10 +1,10 @@
 # State machines and regression coverage
 
-Run `pnpm run verify:model` to check every configured invariant with [Everystate](https://github.com/mattzcarey/everystate) and require each deliberately faulty model to violate its named invariant. Run `pnpm exec vitest run test/formal-verification.test.ts test/bug-properties.test.ts test/bug-properties-extended.test.ts` to exercise the corresponding code and historical input families.
+Run `pnpm run verify:model` to check every configured invariant with [Everystate](https://github.com/mattzcarey/everystate) and require each deliberately faulty model to violate its named invariant. Run `pnpm exec vitest run test/formal-verification.test.ts test/bug-properties.test.ts test/bug-properties-extended.test.ts test/board-properties.test.ts` to exercise the corresponding code and historical input families.
 
 ## What the checks establish
 
-The 13 specifications in [formal/tla](../formal/tla) have 68 configured invariant checks. Each `.cfg` selects the bounds and checks for its `.tla`. The 60 negative controls in [verify.ts](../formal/verify.ts) include both historical regressions and hypothetical mistakes. A replay establishes that a model detects the specified mistake. It does not establish that an implementation is equivalent to the model.
+The 14 specifications in [formal/tla](../formal/tla) have 72 configured invariant checks. Each `.cfg` selects the bounds and checks for its `.tla`. The 63 negative controls in [verify.ts](../formal/verify.ts) include both historical regressions and hypothetical mistakes. A replay establishes that a model detects the specified mistake. It does not establish that an implementation is equivalent to the model.
 
 The checker explores finite reachable states with deadlock detection disabled. Several flows end at a response with no next action. These checks establish bounded safety. They do not prove liveness, arbitrary concurrency or performance. Source checks cover selected code paths. Browser tests, SQLite tests and generated requests exercise additional behavior.
 
@@ -23,8 +23,11 @@ The checker explores finite reachable states with deadlock detection disabled. S
 | ViewerExport | Pick route and reader → serve or reject | Viewer, file and print routes retain distinct rendering rules |
 | SetupOwnership | Verify storage → migrate → bootstrap closed → configure → serve | Serving requires verified resources and prerequisites |
 | UiAssetDelivery | Check validators → not modified, headers only or body | A matching validator gives 304. Only an unmatched GET returns the asset body |
+| BoardRequest | Choose a page → reuse or load → settle, retry once or fail. A new choice supersedes any pending request | Late success and failure cannot replace the current result. Failure preserves the last successful page |
 
-Examples of bounds include two Share slugs and one retained version in StoreLifecycle, two sessions with five revision values in ShareSettingsConcurrency, and at most two entity tags in UiAssetDelivery. The last model starts after asset lookup. Its four member classes represent a current strong tag, a current weak tag, an unrelated tag and a tag containing a quoted comma and wildcard. Both methods and all 22 input lists per method also run against the Worker. Twenty longer seeded lists per method extend the executable checks. The model treats a quoted tag as one symbol. The Worker tests exercise the parser.
+BoardRequest explores up to three successive choices, including cache hits and canceled reads that can still finish. It checks the display and request phases in 51 states. It abstracts away cache age, abort delivery and elapsed time. The browser test in `test/ui-app.test.ts` holds a response while changing the selection. The generated cases in `test/board-properties.test.ts` round-trip queries through the Worker parsers.
+
+Examples of bounds include two Share slugs and one retained version in StoreLifecycle, two sessions with five revision values in ShareSettingsConcurrency, and at most two entity tags in UiAssetDelivery. UiAssetDelivery starts after asset lookup. Its four member classes represent a current strong tag, a current weak tag, an unrelated tag and a tag containing a quoted comma and wildcard. Both methods and all 22 input lists per method also run against the Worker. Twenty longer seeded lists per method extend the executable checks. The model treats a quoted tag as one symbol. The Worker tests exercise the parser.
 
 ## Fix history through 3c5153f
 
@@ -43,4 +46,4 @@ Examples of bounds include two Share slugs and one retained version in StoreLife
 | Social, crawler and copy | be3b779 ae3b6c3 d6794f6 af7ec85 8209a59 | Social and landing fixtures. Editorial statements require review |
 | Checks, packaging and release | 6b985f3 6933525 886815a 176a596 f325ae8 d05b46c 1b401b3 6966d09 d079ba1 9a03d4f c392438 6f6db9a 97b945d bf23f70 59f7517 c66b143 a2a2ffc | Typecheck, mutation partition tests, lint, packaging and release tests. No complete model of CI or package installation |
 
-Other unmodeled flows include query cancellation and retries, unsaved editor drafts during a refetch, overlay focus restoration, Worker cache purge retries and deployment rollback. These remain outside the bounded proof.
+Other unmodeled flows include timed cache eviction, unsaved editor drafts during navigation, overlay focus restoration, Worker cache purge retries and deployment rollback. These remain outside the bounded proof.

@@ -34,7 +34,8 @@ export type ModelName =
   | "ShareSettingsConcurrency"
   | "TokenScopeEnforcement"
   | "CasBlobLifecycle"
-  | "UiAssetDelivery";
+  | "UiAssetDelivery"
+  | "BoardRequest";
 
 export type StoreBugVariant =
   | "none"
@@ -143,7 +144,10 @@ export type AnyBugVariant =
   | "split-quoted-comma"
   | "ignore-weak"
   | "first-only"
-  | "head-sends-body";
+  | "head-sends-body"
+  | "late-success"
+  | "late-error"
+  | "discard-on-failure";
 
 export interface Violation {
   invariant: string;
@@ -182,6 +186,7 @@ export const ALL_MODELS: readonly ModelName[] = [
   "TokenScopeEnforcement",
   "CasBlobLifecycle",
   "UiAssetDelivery",
+  "BoardRequest",
 ];
 
 export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
@@ -289,6 +294,9 @@ export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; e
   { model: "UiAssetDelivery", bug: "ignore-weak", expectedInvariant: "MatchingRequestRevalidates", source: "control: require a strong tag" },
   { model: "UiAssetDelivery", bug: "first-only", expectedInvariant: "MatchingRequestRevalidates", source: "control: ignore later validators" },
   { model: "UiAssetDelivery", bug: "head-sends-body", expectedInvariant: "HeadNeverSendsBody", source: "control: respond to HEAD as GET" },
+  { model: "BoardRequest", bug: "late-success", expectedInvariant: "KeepLastSuccess", source: "control: canceled search replaces a newer result" },
+  { model: "BoardRequest", bug: "late-error", expectedInvariant: "LoadingTracksLatest", source: "control: canceled failure ends the current search" },
+  { model: "BoardRequest", bug: "discard-on-failure", expectedInvariant: "KeepLastSuccess", source: "control: failed request restores the initial page" },
 ];
 
 function parseEverystateOutput(model: ModelName, variant: AnyBugVariant, output: string, ok: boolean): CheckResult {

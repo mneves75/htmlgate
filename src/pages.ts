@@ -595,7 +595,8 @@ body.viewer { display: flex; flex-direction: column; height: 100dvh; overflow: h
 .bar .brand { min-height: 2rem; }
 .bar h1 { unicode-bidi: isolate; font-size: .9375rem; line-height: 1.35; font-weight: 650; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 @media (max-width: 40rem) { .bar h1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; } }
-.bar .meta { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .9rem; font-size: .8125rem; color: var(--board-dim); }
+/* Size the toolbar before the last links arrive in a streamed response. */
+.bar .meta { display: flex; flex: 3 1 48rem; min-width: 0; flex-wrap: wrap; align-items: center; gap: .35rem .9rem; font-size: .8125rem; color: var(--board-dim); }
 details.versions { position: relative; }
 details.versions summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: .45rem; min-height: 1.75rem; padding: .1rem .55rem; border: 1px solid var(--board-rule); border-radius: var(--radius); color: var(--board-ink); font-family: var(--mono); font-size: .8125rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 details.versions summary::-webkit-details-marker { display: none; }

@@ -67,6 +67,17 @@ async function interact(page, name) {
     await retry.click();
     await page.locator(".hg-data-row:only-child").waitFor();
     if (attempts !== 3 || before !== failed || before !== await pagerTop()) throw Error("Retry changed pager position or attempt count");
+  } else if (name.startsWith("viewer (")) {
+    const stable = await page.locator(".bar .meta").evaluate(meta => {
+      const trailing = [...meta.children].slice(3);
+      const full = meta.getBoundingClientRect().left;
+      trailing.forEach(el => el.remove());
+      const partial = meta.getBoundingClientRect().left;
+      meta.append(...trailing);
+      return full === partial;
+    });
+    if (!stable) throw Error("Viewer toolbar moved when its actions arrived");
+    return;
   } else if (name === "version picker") {
     await phase("versions");
     await page.locator("details.versions summary").click();

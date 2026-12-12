@@ -1,6 +1,7 @@
 // The public landing (site/), served by its own Worker under `wrangler dev`, separate from every Instance:
 // the Access application gates an Instance's Worker on every hostname, so the landing never lives there.
 import { execFile } from "node:child_process";
+import { stat } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -63,6 +64,31 @@ beforeAll(async () => {
 afterAll(() => site?.stop());
 
 describe("pages", () => {
+  test.each(PAGES)("$path keeps the film gallery within its cold-transfer budget", async ({ path }) => {
+    const { body } = await hit(path);
+    const films = [...body.matchAll(/<video\b([^>]+)><source src="([^"]+)"/g)];
+    expect(films).toHaveLength(2);
+    let posters = 0;
+    let movies = 0;
+    for (const [, attributes, source] of films) {
+      expect(attributes).toContain('preload="none"');
+      expect(attributes).toContain('width="1920" height="1080"');
+      const poster = /poster="([^"]+)"/.exec(attributes!)?.[1];
+      expect(poster).toBeTruthy();
+      for (const [asset, type] of [[poster!, "image/"], [source!, "video/mp4"]] as const) {
+        const response = await fetch(new URL(asset, base), { method: "HEAD" });
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toContain(type);
+        const { size: bytes } = await stat(join("site/public", asset));
+        expect(bytes).toBeGreaterThan(0);
+        if (asset === poster) posters += bytes;
+        else movies += bytes;
+      }
+    }
+    expect(posters).toBeLessThanOrEqual(26_000);
+    expect(movies).toBeLessThanOrEqual(5_600_000);
+  });
+
   test.each(PAGES)("$path gives Twitterbot a localized large-image card and a public JPEG in its initial HTML", async (p) => {
     const userAgent = "Twitterbot/1.0";
     const r = await hit(p.path, { host: "htmlgate.com", userAgent });

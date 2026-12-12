@@ -15,6 +15,7 @@ import { CLEANUP_BATCH, Store, type ShareReader } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "./ticket";
 import { handleUiApi } from "./ui-api";
 import { UI_ASSETS } from "./ui/generated-assets";
+import { decideUiAssetResponse } from "./state-machines";
 import { decodeCasEntry, decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
 
 async function html(status: number, page: PageResult | Promise<PageResult>): Promise<Response> {
@@ -397,11 +398,9 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
         "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
         etag: asset.etag,
       };
-      const inm = req.headers.get("if-none-match");
-      if (inm && matchesIfNoneMatch(inm, asset.etag)) {
-        return notModified(headers);
-      }
-      return text(200, req.method === "HEAD" ? "" : asset.body, asset.contentType, headers);
+      const phase = decideUiAssetResponse(req.method, req.headers.get("if-none-match"), asset.etag);
+      if (phase === "not-modified") return notModified(headers);
+      return text(200, phase === "body" ? asset.body : "", asset.contentType, headers);
     }
   }
 
@@ -825,27 +824,4 @@ async function serveTicketRaw(env: Env, cfg: Config, sealed: string, ctx?: Execu
   if (!version || version.kind !== "page") return notFound(cfg.language);
   const body = await readCachedBody(ctx, cfg, store, t.slug, { key: version.body_key, contentType: "text/html; charset=utf-8" });
   return body === null ? notFound(cfg.language) : stream(body, "text/html; charset=utf-8", frameHeaders(RAW_HEADERS, cfg));
-}
-
-/** RFC 9110 §13.1.2 If-None-Match: match unquoted `*` or quote-aware `etag` / `W/etag` list members. */
-function matchesIfNoneMatch(header: string, etag: string): boolean {
-  const trimmed = header.trim();
-  if (trimmed === "*") return true;
-  let i = 0;
-  while (i < trimmed.length) {
-    while (i < trimmed.length && (trimmed[i] === " " || trimmed[i] === "\t" || trimmed[i] === ",")) i++;
-    if (i >= trimmed.length) break;
-    if (trimmed.startsWith("W/", i)) i += 2;
-    if (trimmed[i] !== '"') return false;
-    const start = i;
-    i++;
-    while (i < trimmed.length && trimmed[i] !== '"') i++;
-    if (i >= trimmed.length) return false;
-    const candidate = trimmed.slice(start, i + 1);
-    i++;
-    if (candidate === etag) return true;
-    while (i < trimmed.length && (trimmed[i] === " " || trimmed[i] === "\t")) i++;
-    if (i < trimmed.length && trimmed[i] !== ",") return false;
-  }
-  return false;
 }

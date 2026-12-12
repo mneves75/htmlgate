@@ -1,7 +1,6 @@
-// Property-based tests turning every historical bug class ever fixed in htmlgate
-// into deterministic generative invariants (zero external PBT dependencies; seeded xorshift32).
+// Deterministic generative regressions. See docs/model-coverage.md for scope.
 import { createHash } from "node:crypto";
-import { describe, expect, test } from "vitest";
+import { afterAll, describe, expect, test } from "vitest";
 import { readConfig, type Env } from "../src/config";
 import { readCapped, readCappedBytes } from "../src/http";
 import { SLUG, TOKEN } from "../src/ids";
@@ -13,6 +12,8 @@ import { checkToken, instanceOrigin } from "../packages/cli/src/config";
 import { parseExpires, parseMetadata } from "../packages/cli/src/files";
 import { writeZip } from "../packages/cli/src/zip";
 import { fakeEnv } from "./fake-env";
+import { AUTHOR, PAGE, startInstance, stopAccess } from "./reviewer-beta10-harness";
+import { UI_ASSETS } from "../src/ui/generated-assets";
 
 /** Deterministic PRNG (xorshift32) so failures are 100% reproducible with seed. */
 function prng(seed: number) {
@@ -51,7 +52,61 @@ const BASE_ENV = (overrides: Partial<Env> = {}): Env => ({
   ...overrides,
 });
 
-describe("property tests for all historical htmlgate bug classes", () => {
+describe("property tests for historical htmlgate bug classes", () => {
+  afterAll(stopAccess);
+
+  test("UiAssetDelivery (1bd3d39): only an entire validator can suppress a GET or HEAD", async () => {
+    const { call } = await startInstance();
+    const rng = prng(0x51a0_0009);
+    const assets = Object.entries(UI_ASSETS);
+    expect(assets.length).toBeGreaterThan(0);
+    for (const method of ["GET", "HEAD"]) {
+      // Exhaust the model's 22 inputs per method, then vary longer lists and whitespace.
+      const members = ["strong", "weak", "other", "quoted-star"];
+      const lists = [[], ["*"], ...members.map(a => [a]), ...members.flatMap(a => members.map(b => [a, b]))];
+      for (let i = 0; i < 20; i++) lists.push(Array.from({ length: rng.int(3, 12) }, () => rng.pick(members)));
+      for (const list of lists) {
+        const [path, asset] = rng.pick(assets);
+        const validators = list.map(tag => {
+          if (tag === "*") return "*";
+          if (tag === "strong") return asset.etag;
+          if (tag === "weak") return `W/${asset.etag}`;
+          const opaque = tag === "quoted-star" ? "previous,*,version" : rng.str("abc,01234", 0, 9);
+          return `${rng.pick(["", "W/"])}"${opaque}"`;
+        });
+        const header = validators.join(rng.pick([",", ", ", " \t,\t", ",,"]));
+        const res = await call(path, { as: AUTHOR, method, headers: header ? { "if-none-match": header } : {} });
+        const match = list.some(tag => tag === "*" || tag === "strong" || tag === "weak");
+        expect(res.status, header).toBe(match ? 304 : 200);
+        expect(res.headers.get("etag")).toBe(asset.etag);
+        expect(await res.text(), header).toBe(match || method === "HEAD" ? "" : asset.body);
+      }
+    }
+  });
+
+  test("legacy explicit expiries (b70d49d): an omitted date can shorten but never extend a deadline", async () => {
+    const rng = prng(0x51a0_000a);
+    const day = 86_400_000;
+    const inst = await startInstance({ MAX_EXPIRY_DAYS: "1" });
+    const created = await inst.api("POST", "/api/shares", { html: PAGE, title: "Expiry" });
+    expect(created.status).toBe(201);
+    const { slug } = created.json;
+    const setExpiry = inst.fake.sqlite.prepare("UPDATE shares SET expires_at = ?, expiry_set = 1 WHERE slug = ?");
+    for (const method of ["PUT", "PATCH"]) {
+      for (const cap of [1, rng.int(2, 90), 3650]) {
+        inst.env.MAX_EXPIRY_DAYS = String(cap);
+        for (const offset of [null, -rng.int(1, day - 1), -1, 0, 1, rng.int(2, day)]) {
+          const before = Date.now() + cap * day;
+          const previous = offset === null ? null : before + offset;
+          setExpiry.run(previous, slug);
+          const res = await inst.api(method, `/api/shares/${slug}`, method === "PUT" ? { html: PAGE } : { title: "Edit" });
+          expect(res.status).toBe(200);
+          expect(res.json.expires_at).toBeGreaterThanOrEqual(Math.min(previous ?? Infinity, before));
+          expect(res.json.expires_at).toBeLessThanOrEqual(Math.min(previous ?? Infinity, Date.now() + cap * day));
+        }
+      }
+    }
+  });
   test("email folding (834271a, 2515131, d14c69f): ASCII case folds identically; non-ASCII confusables never match ASCII", () => {
     const rng = prng(0x51a0_0001);
     const letters = "abcdefghijklmnopqrstuvwxyz";
@@ -387,6 +442,7 @@ describe("property tests for all historical htmlgate bug classes", () => {
         expect(p.csp).toContain("default-src 'none'");
       }
       expect(pages[1]!.body).toContain(`sandbox="${SHARE_SANDBOX}"`);
+      expect(pages[1]!.body).toContain('<meta name="color-scheme" content="light dark">');
     }
   });
 

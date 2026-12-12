@@ -200,6 +200,7 @@ async function instancePages(): Promise<number> {
       if (!update.ok) throw Error(`version fixture: HTTP ${update.status}`);
       return await measure(base, [
         ["short board", "/", 200],
+        ["failed read", "/", 200],
         ["print public", `/p/${open}/pdf`, 200],
         ["print gated", `/s/${gated}/pdf`, 200],
         ["print public site", `/p/${site}/pdf`, 200],

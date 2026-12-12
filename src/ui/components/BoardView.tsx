@@ -113,7 +113,6 @@ export interface BoardViewProps<T> {
   onResetAll: () => void;
   tagFilterSlot?: ReactNode;
   isError: boolean;
-  errorText: string;
   onRetry: () => void;
   showingRangeText: string;
   isFetching: boolean;
@@ -160,7 +159,6 @@ export function BoardView<T>({
   onResetAll,
   tagFilterSlot,
   isError,
-  errorText,
   onRetry,
   showingRangeText,
   isFetching,
@@ -357,18 +355,16 @@ export function BoardView<T>({
       </search>
 
       {isError ? (
-        <div className="notice err hg-query-error" role="alert">
-          <p>{errorText}</p>
-          <Button type="button" className="hg-btn-secondary" onClick={onRetry}>
-            {t.retry}
-          </Button>
+        <div className="hg-board-status hg-query-error" role="alert">
+          <span>{t.loadError}</span>
+          <Button type="button" onClick={onRetry}>{t.retry}</Button>
         </div>
-      ) : null}
-
-      <div className="hg-board-status" role="status" aria-live="polite">
-        <span>{showingRangeText}</span>
-        {isFetching ? <span className="hg-fetching">{t.loading}</span> : null}
-      </div>
+      ) : (
+        <div className="hg-board-status" role="status">
+          <span>{showingRangeText}</span>
+          {isFetching ? <span className="hg-fetching">{t.loading}</span> : null}
+        </div>
+      )}
 
       <div className="hg-pager">
         <div className="hg-pager-size">

@@ -1128,11 +1128,15 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes {
 }
 
 .hg-query-error {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
+  color: var(--danger);
+}
+
+/* The retry target extends into the gap above and below the status line. */
+.hg-query-error button {
+  min-height: 2.75rem;
+  margin-block: -0.6875rem;
+  padding: 0 0.5rem;
+  font-size: inherit;
 }
 
 .hg-zero {

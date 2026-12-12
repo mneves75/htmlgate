@@ -277,7 +277,6 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
         />
       )}
       isError={query.isError}
-      errorText={t.loadError}
       onRetry={query.retry}
       showingRangeText={t.showingRange(rangeStart, rangeEnd, data.filteredTotal)}
       isFetching={query.isFetching}

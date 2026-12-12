@@ -50,6 +50,23 @@ async function interact(page, name) {
     await phase("save");
     await page.locator(".hg-settings-form button[type=submit]").click();
     await page.locator(".hg-notice-ok").waitFor();
+  } else if (name === "failed read") {
+    const pagerTop = () => page.locator(".hg-pager").evaluate(el => el.getBoundingClientRect().top);
+    const search = page.locator("input[type=search]").first();
+    const before = await pagerTop();
+    let attempts = 0;
+    await page.route("**/ui/api/shares?*", route => ++attempts <= 2
+      ? route.fulfill({ status: 503, json: { error: { message: "Unavailable" } } })
+      : route.continue());
+    await phase("failed read");
+    await search.fill("Revised report");
+    const retry = page.locator(".hg-query-error button");
+    await retry.waitFor();
+    const failed = await pagerTop();
+    await phase("manual retry");
+    await retry.click();
+    await page.locator(".hg-data-row:only-child").waitFor();
+    if (attempts !== 3 || before !== failed || before !== await pagerTop()) throw Error("Retry changed pager position or attempt count");
   } else if (name === "version picker") {
     await phase("versions");
     await page.locator("details.versions summary").click();

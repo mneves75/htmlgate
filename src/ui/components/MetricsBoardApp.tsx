@@ -290,7 +290,6 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
         />
       )}
       isError={query.isError}
-      errorText={m.loadError}
       onRetry={query.retry}
       showingRangeText={t.showingRange(rangeStart, rangeEnd, data.filteredTotal)}
       isFetching={query.isFetching}

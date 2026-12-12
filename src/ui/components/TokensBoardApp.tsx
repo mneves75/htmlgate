@@ -226,7 +226,6 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
       hasActiveFilters={hasActiveFilters}
       onResetAll={resetAll}
       isError={query.isError}
-      errorText={tk.loadError}
       onRetry={query.retry}
       showingRangeText={tk.showingRange(rangeStart, rangeEnd, data.filteredTotal)}
       isFetching={query.isFetching}

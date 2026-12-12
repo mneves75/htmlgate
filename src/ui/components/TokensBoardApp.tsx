@@ -1,4 +1,3 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   createColumnHelper,
   useTable,
@@ -17,6 +16,7 @@ import { BOARD_STRINGS } from "../board-i18n";
 import type { UiLanguage, UiToken, UiTokensResponse } from "../types";
 import { boardFeatures, formatBoardTime } from "./board-utils";
 import { BoardTimeCell, BoardView, useDebouncedSearch } from "./BoardView";
+import { useRequest } from "../use-request";
 
 const columnHelper = createColumnHelper<typeof boardFeatures, UiToken>();
 const EMPTY_ROWS: UiToken[] = [];
@@ -84,23 +84,8 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
     [pagination.pageIndex, pagination.pageSize, debouncedSearch, statusFilter, sortSpec],
   );
 
-  const isInitialQuery =
-    queryParams.page === 1 &&
-    queryParams.pageSize === initial.pagination.pageSize &&
-    queryParams.q.trim() === "" &&
-    queryParams.status === "all" &&
-    queryParams.sortBy === "created_at" &&
-    queryParams.sortDir === "desc";
-
-  const query = useQuery({
-    queryKey: ["ui-tokens", queryParams],
-    queryFn: () => fetchUiTokens(queryParams),
-    placeholderData: keepPreviousData,
-    initialData: isInitialQuery ? initial : undefined,
-    staleTime: 15_000,
-  });
-
-  const data = query.data ?? initial;
+  const query = useRequest(queryParams, fetchUiTokens, initial);
+  const data = query.data;
   const rowsData = data.tokens.length > 0 ? data.tokens : EMPTY_ROWS;
 
   const statusItems = useMemo(
@@ -335,7 +320,7 @@ export function TokensBoardApp({ lang, initial }: TokensBoardAppProps) {
       onResetAll={resetAll}
       isError={query.isError}
       errorText={tk.loadError}
-      onRetry={() => void query.refetch()}
+      onRetry={query.retry}
       showingRangeText={tk.showingRange(rangeStart, rangeEnd, data.filteredTotal)}
       isFetching={query.isFetching}
       rowCount={rowsData.length}

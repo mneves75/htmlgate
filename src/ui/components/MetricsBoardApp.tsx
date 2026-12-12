@@ -1,4 +1,3 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   createColumnHelper,
   useTable,
@@ -22,6 +21,7 @@ import {
 } from "./board-utils";
 import { BoardTimeCell, BoardView, useDebouncedSearch, VisibilityBadge } from "./BoardView";
 import { TagFilterBar } from "./TagFilterBar";
+import { useRequest } from "../use-request";
 
 const columnHelper = createColumnHelper<typeof boardFeatures, UiShare>();
 const EMPTY_ROWS: UiShare[] = [];
@@ -95,24 +95,8 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
     [pagination.pageIndex, pagination.pageSize, debouncedSearch, visibilityFilter, selectedTags, sortSpec],
   );
 
-  const isInitialQuery =
-    queryParams.page === 1 &&
-    queryParams.pageSize === initial.pagination.pageSize &&
-    queryParams.q.trim() === "" &&
-    queryParams.visibility === "all" &&
-    queryParams.tags.length === 0 &&
-    queryParams.sortBy === "updated_at" &&
-    queryParams.sortDir === "desc";
-
-  const query = useQuery({
-    queryKey: ["ui-metrics", queryParams],
-    queryFn: () => fetchUiShares(queryParams),
-    placeholderData: keepPreviousData,
-    initialData: isInitialQuery ? initial : undefined,
-    staleTime: 15_000,
-  });
-
-  const data = query.data ?? initial;
+  const query = useRequest(queryParams, fetchUiShares, initial);
+  const data = query.data;
   const rowsData = data.shares.length > 0 ? data.shares : EMPTY_ROWS;
 
   const tagItems = useMemo(() => {
@@ -434,7 +418,7 @@ export function MetricsBoardApp({ lang, initial }: MetricsBoardAppProps) {
       )}
       isError={query.isError}
       errorText={m.loadError}
-      onRetry={() => void query.refetch()}
+      onRetry={query.retry}
       showingRangeText={t.showingRange(rangeStart, rangeEnd, data.filteredTotal)}
       isFetching={query.isFetching}
       rowCount={rowsData.length}

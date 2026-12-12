@@ -51,7 +51,7 @@ async function readJsonResponse<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-export async function fetchUiShares(params: SharesFetchParams): Promise<UiSharesResponse> {
+export async function fetchUiShares(params: SharesFetchParams, signal: AbortSignal): Promise<UiSharesResponse> {
   const qs = new URLSearchParams();
   qs.set("page", String(params.page));
   qs.set("pageSize", String(params.pageSize));
@@ -65,7 +65,7 @@ export async function fetchUiShares(params: SharesFetchParams): Promise<UiShares
     method: "GET",
     headers: { accept: "application/json" },
     redirect: "manual",
-    signal: AbortSignal.timeout(15_000),
+    signal,
   });
   return readJsonResponse<UiSharesResponse>(res);
 }
@@ -79,7 +79,7 @@ export interface TokensFetchParams {
   sortDir: "asc" | "desc";
 }
 
-export async function fetchUiTokens(params: TokensFetchParams): Promise<UiTokensResponse> {
+export async function fetchUiTokens(params: TokensFetchParams, signal: AbortSignal): Promise<UiTokensResponse> {
   const qs = new URLSearchParams();
   qs.set("page", String(params.page));
   qs.set("pageSize", String(params.pageSize));
@@ -92,7 +92,7 @@ export async function fetchUiTokens(params: TokensFetchParams): Promise<UiTokens
     method: "GET",
     headers: { accept: "application/json" },
     redirect: "manual",
-    signal: AbortSignal.timeout(15_000),
+    signal,
   });
   return readJsonResponse<UiTokensResponse>(res);
 }

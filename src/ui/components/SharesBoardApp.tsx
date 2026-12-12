@@ -1,4 +1,3 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   createColumnHelper,
   useTable,
@@ -22,6 +21,7 @@ import {
 } from "./board-utils";
 import { BoardTimeCell, BoardView, useDebouncedSearch, VisibilityBadge } from "./BoardView";
 import { TagFilterBar } from "./TagFilterBar";
+import { useRequest } from "../use-request";
 
 const columnHelper = createColumnHelper<typeof boardFeatures, UiShare>();
 const EMPTY_ROWS: UiShare[] = [];
@@ -74,15 +74,6 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
 
   const { sortBy, sortDir } = useMemo(() => mapSortColumn(sorting), [sorting]);
 
-  const isInitialRequest =
-    pagination.pageIndex === Math.max(0, initial.pagination.page - 1) &&
-    pagination.pageSize === initial.pagination.pageSize &&
-    debouncedSearch.trim() === "" &&
-    visibilityFilter === "all" &&
-    selectedTags.length === 0 &&
-    sortBy === "updated_at" &&
-    sortDir === "desc";
-
   const fetchParams: SharesFetchParams = useMemo(
     () => ({
       page: pagination.pageIndex + 1,
@@ -96,23 +87,10 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
     [pagination.pageIndex, pagination.pageSize, debouncedSearch, visibilityFilter, selectedTags, sortBy, sortDir],
   );
 
-  const query = useQuery({
-    queryKey: ["ui-shares", fetchParams],
-    queryFn: () => fetchUiShares(fetchParams),
-    initialData: isInitialRequest ? initial : undefined,
-    placeholderData: keepPreviousData,
-    structuralSharing: false,
-    staleTime: 15_000,
-  });
-
-  const [lastGoodData, setLastGoodData] = useState<UiSharesResponse>(initial);
+  const query = useRequest(fetchParams, fetchUiShares, initial);
   const [tagLimitHit, setTagLimitHit] = useState(false);
 
-  useEffect(() => {
-    if (query.data) setLastGoodData(query.data);
-  }, [query.data]);
-
-  const data = query.data ?? lastGoodData;
+  const data = query.data;
   const rows = data.shares.length > 0 ? data.shares : EMPTY_ROWS;
 
   useEffect(() => {
@@ -415,7 +393,7 @@ export function SharesBoardApp({ lang, initial }: SharesBoardAppProps) {
       )}
       isError={query.isError}
       errorText={t.loadError}
-      onRetry={() => void query.refetch()}
+      onRetry={query.retry}
       showingRangeText={t.showingRange(rangeStart, rangeEnd, data.filteredTotal)}
       isFetching={query.isFetching}
       rowCount={rows.length}

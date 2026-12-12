@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { BootPayload } from "./types";
 
 export function readBootPayload(): BootPayload | null {
@@ -19,9 +18,6 @@ export function readBootPayload(): BootPayload | null {
 export function mountApp(id: string, content: ReactNode) {
   const target = document.getElementById(`htmlgate-${id}-root`);
   if (!target) return;
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
-  });
-  createRoot(target).render(<QueryClientProvider client={client}>{content}</QueryClientProvider>);
+  createRoot(target).render(content);
   target.dataset.uiMounted = "true";
 }

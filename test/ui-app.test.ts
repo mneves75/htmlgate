@@ -1,5 +1,5 @@
 // End-to-end verification of the redesigned Author app (/ and /shares/:slug/settings):
-// TanStack Table v9 + TanStack Query v5 + ui-sdk, plus Author-only /ui/api/* trust boundaries.
+// UI SDK and server-paginated boards, plus Author-only /ui/api/* trust boundaries.
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -278,7 +278,33 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await ab("close").catch(() => {});
   });
 
-  test("Author home mounts TanStack Table + Query with pagination, tag filter, grouping, column resizing, and version+date", async () => {
+  test("a superseded search stops downloading and cannot replace the latest result", async () => {
+    await ab("open", `${base}/`);
+    await ab("wait", "--fn", "document.querySelector('.hg-data-row') !== null");
+    // Deliberately finish an obsolete response even after the browser cancels it.
+    await ab("eval", `(() => {
+      const original = window.fetch;
+      window.fetch = (url, init) => {
+        if (new URL(url, location.href).searchParams.get('q') !== 'held') return original(url, init);
+        window.heldSignal = init.signal;
+        return new Promise(resolve => {
+          window.releaseHeld = () => resolve(Response.json({
+            shares: [], allTags: [], filteredTotal: 0, total: 0, publicTotal: 0,
+            pagination: { page: 1, pageSize: 50, totalPages: 1 }
+          }));
+        });
+      };
+    })()`);
+    await ab("find", "label", "Filter shares", "fill", "held");
+    await ab("wait", "--fn", "typeof window.releaseHeld === 'function'");
+    await ab("find", "label", "Filter shares", "fill", "Browser Table Share 01");
+    await ab("wait", "--fn", "document.querySelectorAll('.hg-data-row').length === 1");
+    expect(await ab("eval", "window.heldSignal.aborted")).toBe("true");
+    await ab("eval", "window.releaseHeld(); new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+    expect(await ab("get", "text", ".hg-share-title")).toContain("Browser Table Share 01");
+  });
+
+  test("Author home mounts the board with pagination, tag filter, grouping, column resizing, and version+date", async () => {
     await ab("open", `${base}/`);
     await ab("wait", "--fn", `document.getElementById('htmlgate-shares-root')?.dataset.uiMounted === 'true'`);
     await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length > 0`);
@@ -288,7 +314,7 @@ describe("Redesigned Author UI in a real headless browser", () => {
     expect(footText).toContain(`htmlgate ${VERSION}`);
     expect(footText).toContain(RELEASE_DATE);
 
-    // Search filter narrows rows via TanStack Query
+    // Search filter narrows rows on the server
     await ab("find", "label", "Filter shares", "fill", "Browser Table Share");
     await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 12`);
 
@@ -414,7 +440,7 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await ab("wait", "--text", "urgent");
     await ab("wait", "--text", "marcus");
 
-    // Save via TanStack Query mutation
+    // Save via PATCH
     await ab("find", "role", "button", "click", "--name", "Save settings");
     await ab("wait", "--text", "Settings saved.");
 
@@ -475,7 +501,7 @@ describe("Redesigned Author UI in a real headless browser", () => {
     expect(await ab("eval", `Boolean(document.querySelector('input[value="private"]')?.checked)`)).toBe("true");
   }, 120_000);
 
-  test("Metrics page mounts TanStack Table + Query with pagination, tag filter, grouping, sorting, column resizing, and zero axe violations", async () => {
+  test("Metrics page mounts the board with pagination, tag filter, grouping, sorting, column resizing, and zero axe violations", async () => {
     await ab("set", "viewport", "1280", "900");
     await ab("set", "media", "light");
     await ab("open", `${base}/metrics`);
@@ -534,7 +560,7 @@ describe("Redesigned Author UI in a real headless browser", () => {
     expect(parsedOverflow.sw).toBeLessThanOrEqual(parsedOverflow.iw);
   }, 120_000);
 
-  test("Tokens page mounts TanStack Table + Query with search, status filter, grouping, column resizing, revoke popover, and zero axe violations", async () => {
+  test("Tokens page mounts the board with search, status filter, grouping, column resizing, revoke popover, and zero axe violations", async () => {
     // Ensure a dedicated token we can search and revoke via the redesigned UI
     await mintToken("ui-table-revoke-target");
     await ab("set", "viewport", "1280", "900");

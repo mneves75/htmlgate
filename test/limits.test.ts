@@ -1,9 +1,8 @@
 // Failing closed, the storage cap and the write rate limit. Decisions: #13, #14.
-import { request } from "node:http";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { inject } from "vitest";
 import { AUTHOR, settings, startInstance, type Instance } from "./global-setup";
-import { api, asPerson, base, mintToken, page } from "./helpers";
+import { api, asPerson, mintToken, openPost, page } from "./helpers";
 
 const teamUrl = inject("teamUrl");
 const extra: Instance[] = [];
@@ -92,26 +91,10 @@ describe("the storage cap", () => {
 describe("request bodies", () => {
   test("a body that never ends is refused once it passes the cap, without waiting for its end", { timeout: 60_000 }, async () => {
     const token = await mintToken("endless");
-    // Leave the chunked upload open at exactly one byte over the JSON limit.
-    // Continuing to write after the refusal races the dev proxy closing the socket.
     const overLimit = 6 * 2 * 1024 * 1024 + 64 * 1024 + 1;
-    const response = await new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
-      const req = request(`${base}/api/shares`, {
-        method: "POST", agent: false, signal: AbortSignal.timeout(15_000),
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      }, (res) => {
-        let body = "";
-        res.setEncoding("utf8");
-        res.on("data", chunk => { body += chunk; });
-        res.on("error", reject);
-        res.on("end", () => {
-          resolve({ status: res.statusCode, body });
-          req.destroy();
-        });
-      });
-      req.on("error", reject);
-      req.write(Buffer.alloc(overLimit, "x"));
-    });
+    const response = await openPost("/api/shares", {
+      authorization: `Bearer ${token}`, "content-type": "application/json",
+    }, Buffer.alloc(overLimit, "x"));
     expect(response.status, response.body).toBe(413);
     expect(JSON.parse(response.body).error.code).toBe("html_too_large");
   });

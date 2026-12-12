@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { generateKeyPair } from "jose";
 import { AUTHOR, VIEWER } from "./global-setup";
-import { accessJwt, api, asPerson, base, mintToken, page } from "./helpers";
+import { accessJwt, api, asPerson, base, mintToken, openPost, page } from "./helpers";
 
 const SANDBOX = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'";
 let call: ReturnType<typeof api>;
@@ -298,33 +298,10 @@ describe("pages for people", () => {
       expect(big.status).toBe(413);
       expect(big.body).not.toMatch(/hg_[A-Za-z0-9]{40}/);
     }
-    let answered = false;
-    let sent = 0;
-    const chunk = new TextEncoder().encode("a".repeat(64 * 1024));
-    const body = new ReadableStream<Uint8Array>({
-      pull(c) {
-        if (answered || sent >= 64 * 1024 * 1024) return c.close();
-        sent += chunk.length;
-        c.enqueue(chunk);
-      },
-    });
-    const started = Date.now();
-    // The same cut can end this request, while it is sent or while its answer is read. Then the refusal is the
-    // cut itself: it must still come at once, and the token count below must not have moved.
-    try {
-      const r = await fetch(`${base}/tokens`, await asPerson(AUTHOR, { method: "POST", headers, body, duplex: "half" } as RequestInit));
-      answered = true;
-      // As with the API: the Worker answers 413; Wrangler's dev proxy sometimes reports that early answer as a 500.
-      const text = await r.text();
-      if (r.status === 500) expect(text).toMatch(/^Error: Network connection lost\./);
-      else expect(r.status).toBe(413);
-    } catch (e) {
-      if (!(e instanceof TypeError)) throw e;
-      expect(String((e as { cause?: { code?: unknown } }).cause?.code)).toMatch(/^(EPIPE|ECONNRESET|UND_ERR_SOCKET)$/);
-    } finally {
-      answered = true;
-    }
-    expect(Date.now() - started).toBeLessThan(15_000);
+    const author = await asPerson(AUTHOR, { headers });
+    const response = await openPost("/tokens", author.headers, Buffer.from("name=" + "a".repeat(4092)));
+    expect(response.status).toBe(413);
+    expect(response.body).not.toMatch(/hg_[A-Za-z0-9]{40}/);
     expect((await call("GET", "/api/tokens")).json.data.length).toBe(before);
   });
 

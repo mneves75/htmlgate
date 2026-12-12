@@ -277,26 +277,27 @@ describe("login verifies first and writes safely", () => {
 describe("the hidden prompt", () => {
   const python = (() => { try { execFileSync("python3", ["-I", "-c", "import pty"]); return true; } catch { return false; } })();
   const driver = `
-import os, pty, select, sys, time
+import os, pty, sys, termios, time
 mode, cli, node, home, url, tok = sys.argv[1:7]
 pid, fd = pty.fork()
 if pid == 0:
     os.chdir(home); os.execve(node, [node, cli, "login", url], {"PATH": os.environ["PATH"], "HOME": home})
+# The CLI can print other messages before switching the terminal to raw mode.
 out = b""
-def drain(t):
-    global out
-    end = time.time() + t
-    while time.time() < end:
-        r, _, _ = select.select([fd], [], [], 0.2)
-        if r:
-            try: out += os.read(fd, 4096)
-            except OSError: return
-drain(1.5)
-os.write(fd, (tok + "\\r").encode() if mode == "ok" else tok[:8].encode())
-if mode != "ok": time.sleep(0.3); os.write(fd, b"\\x03")
-drain(2)
+while b"Token: " not in out:
+    chunk = os.read(fd, 4096)
+    if not chunk: raise RuntimeError("CLI exited before prompting")
+    out += chunk
+while termios.tcgetattr(fd)[3] & (termios.ECHO | termios.ICANON):
+    time.sleep(0.005)
+os.write(fd, (tok + "\\r").encode() if mode == "ok" else tok[:8].encode() + b"\\x03")
+while True:
+    try: chunk = os.read(fd, 4096)
+    except OSError: break
+    if not chunk: break
+    out += chunk
 _, st = os.waitpid(pid, 0)
-print(os.WEXITSTATUS(st)); sys.stdout.write(out.decode(errors="replace"))
+print(os.waitstatus_to_exitcode(st)); sys.stdout.write(out.decode(errors="replace"))
 `;
   test.skipIf(!python)("a terminal gets a prompt that does not echo the token; the token is verified and saved; Ctrl-C saves nothing and exits 130", async () => {
     const s = await serve(emptyList);

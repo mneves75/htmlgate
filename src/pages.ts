@@ -853,13 +853,13 @@ ${header(v, "metrics")}
 <p class="lead">${t.metricsLead}</p>
 </div>
 ${rows
-    ? `<div id="htmlgate-metrics-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar${ssrTagCls}" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${ssrStatus}</span></div>` : ""}
+    ? `<div id="htmlgate-metrics-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar${ssrTagCls}" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${ssrStatus}</span></div>\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>` : ""}
 <div class="metrics${useApp ? " hg-ssr-metrics" : ""}">
 <div class="metrics-head" aria-hidden="true"><span>${t.metricsShare}</span><span class="m-views">${t.metricsViews}</span><span class="m-total">${t.metricsTotal}</span><span></span></div>
 <ol class="rows">
 ${rows}
 </ol>
-</div>${useApp ? `\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>\n</div>` : ""}
+</div>${useApp ? `\n</div>` : ""}
 </div>`
     : `<section class="panel quiet"><div class="empty">
 <h2>${t.metricsEmpty}</h2>
@@ -992,13 +992,13 @@ ${header(v, "home")}
   const ssrHomeStatus = t.showingRange(1, Math.min(list.shares.length, HOME_SHARES, list.total), list.total);
   const ssrHomeTagCls = (list.allTags?.length ?? 0) > 0 ? " has-tags" : "";
   const board = rows
-    ? `<div id="htmlgate-shares-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar${ssrHomeTagCls}" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${ssrHomeStatus}</span></div>` : ""}
+    ? `<div id="htmlgate-shares-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar${ssrHomeTagCls}" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${ssrHomeStatus}</span></div>\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>` : ""}
 <div class="board${useApp ? " hg-ssr-board" : ""}">
 <div class="board-head" aria-hidden="true"><span>${t.status}</span><span>${t.share}</span><span>${t.version}</span><span>${t.metricsViews}</span><span>${t.updated}</span><span>${t.by}</span></div>
 <ol class="rows" aria-label="${t.boardLabel}">
 ${rows}
 </ol>
-</div>${list.total > list.shares.length ? `\n<p class="hint">${t.truncated(list.shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : ""}${useApp ? `\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>\n</div>` : ""}
+</div>${list.total > list.shares.length ? `\n<p class="hint">${t.truncated(list.shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : ""}${useApp ? `\n</div>` : ""}
 </div>`
     : "";
   const bootScript = useApp
@@ -1213,11 +1213,11 @@ ${created ? `<div class="pass reveal" role="status">
 <section class="list" aria-labelledby="yours">
 <h2 id="yours">${t.yours}</h2>
 ${items
-    ? `<div id="htmlgate-tokens-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${t.showingRange(1, Math.min(tokens.length, HOME_SHARES), tokens.length)}</span></div>` : ""}
+    ? `<div id="htmlgate-tokens-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${t.showingRange(1, Math.min(tokens.length, HOME_SHARES), tokens.length)}</span></div>\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>` : ""}
 <div class="list-head" aria-hidden="true"><span>${t.name}</span><span>${t.createdLabel}</span><span>${t.lastUsed}</span><span>${t.state}</span><span></span></div>
 <ul class="tokens">
 ${items}
-</ul>${useApp ? `\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>\n</div>` : ""}
+</ul>${useApp ? `\n</div>` : ""}
 </div>`
     : `<p class="empty">${t.noTokens}</p>`}
 </section>${bootScript}

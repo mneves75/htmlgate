@@ -31,8 +31,33 @@
 }
 
 .hg-notice-ok {
-  border-color: var(--field);
-  background: var(--sunken);
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.hg-text-btn:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.hg-save-btn {
+  min-inline-size: 10rem;
+}
+
+.hg-field-error,
+.hg-empty-inline,
+.hg-chip-list {
+  min-block-size: 2rem;
+  align-content: center;
+}
+
+.hg-settings-actions [role="status"] {
+  min-block-size: 1.5rem;
+}
+
+@media (max-width: 32rem) {
+  .hg-settings-actions [role="status"] { flex-basis: 100%; }
+  .hg-field-error, .hg-empty-inline, .hg-chip-list { min-block-size: 3rem; }
 }
 
 .hg-field {
@@ -99,6 +124,7 @@
 }
 
 .hg-field-error {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 0.875rem;
   font-weight: 600;
@@ -316,7 +342,7 @@
 
 .hg-chip-list {
   list-style: none;
-  margin: 0.25rem 0 0;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-wrap: wrap;

@@ -477,10 +477,6 @@
   min-block-size: 7.598rem;
 }
 
-.hg-ssr-pager {
-  min-block-size: 2.5rem;
-}
-
 .hg-ssr-board .board-head {
   padding-block: 0.625rem;
 }
@@ -530,6 +526,7 @@
 }
 
 .hg-empty-board {
+  min-block-size: 16rem;
   background: var(--board);
   color: var(--board-ink);
   border: 1px solid var(--board-edge);

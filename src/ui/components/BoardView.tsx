@@ -278,6 +278,58 @@ export function BoardView<TData extends RowData>({
         {isFetching ? <span className="hg-fetching">{t.loading}</span> : null}
       </div>
 
+      <div className="hg-pager">
+        <div className="hg-pager-size">
+          <span className="hg-pager-label">{t.rowsPerPage}</span>
+          <UiSelect
+            items={PAGE_SIZE_ITEMS}
+            value={String(pageSize)}
+            ariaLabel={t.rowsPerPage}
+            triggerClassName="hg-select-trigger hg-size-trigger"
+            onValueChange={(val) => {
+              const size = Number(val);
+              if (Number.isFinite(size) && size > 0) onPageSizeChange(size);
+            }}
+          />
+        </div>
+
+        <Pagination
+          aria-label={paginationLabel}
+          total={Math.max(1, filteredTotal)}
+          pageSize={pageSize}
+          page={pageIndex + 1}
+          onPageChange={(nextPage) => onPageChange(Math.max(0, nextPage - 1))}
+        >
+          <PaginationList className="hg-pagination-list">
+            {({ items }) => (
+              <>
+                <PaginationItem>
+                  <PaginationPrevious className="hg-page-btn" aria-label={t.prevPage}>
+                    <ChevronLeftIcon />
+                    <span className="hg-page-step-text">{t.prevPage}</span>
+                  </PaginationPrevious>
+                </PaginationItem>
+                {items.map((item) => (
+                  <PaginationItem key={item}>
+                    {typeof item === "number" ? (
+                      <PaginationLink className="hg-page-btn hg-page-num" page={item} />
+                    ) : (
+                      <PaginationEllipsis className="hg-page-ellipsis" />
+                    )}
+                  </PaginationItem>
+                ))}
+                <PaginationItem>
+                  <PaginationNext className="hg-page-btn" aria-label={t.nextPage}>
+                    <span className="hg-page-step-text">{t.nextPage}</span>
+                    <ChevronRightIcon />
+                  </PaginationNext>
+                </PaginationItem>
+              </>
+            )}
+          </PaginationList>
+        </Pagination>
+      </div>
+
       {rowCount === 0 ? (
         <section className="board hg-empty-board">
           <div className="empty">
@@ -433,58 +485,6 @@ export function BoardView<TData extends RowData>({
           </table>
         </div>
       )}
-
-      <div className="hg-pager">
-        <div className="hg-pager-size">
-          <span className="hg-pager-label">{t.rowsPerPage}</span>
-          <UiSelect
-            items={PAGE_SIZE_ITEMS}
-            value={String(pageSize)}
-            ariaLabel={t.rowsPerPage}
-            triggerClassName="hg-select-trigger hg-size-trigger"
-            onValueChange={(val) => {
-              const size = Number(val);
-              if (Number.isFinite(size) && size > 0) onPageSizeChange(size);
-            }}
-          />
-        </div>
-
-        <Pagination
-          aria-label={paginationLabel}
-          total={Math.max(1, filteredTotal)}
-          pageSize={pageSize}
-          page={pageIndex + 1}
-          onPageChange={(nextPage) => onPageChange(Math.max(0, nextPage - 1))}
-        >
-          <PaginationList className="hg-pagination-list">
-            {({ items }) => (
-              <>
-                <PaginationItem>
-                  <PaginationPrevious className="hg-page-btn" aria-label={t.prevPage}>
-                    <ChevronLeftIcon />
-                    <span className="hg-page-step-text">{t.prevPage}</span>
-                  </PaginationPrevious>
-                </PaginationItem>
-                {items.map((item) => (
-                  <PaginationItem key={item}>
-                    {typeof item === "number" ? (
-                      <PaginationLink className="hg-page-btn hg-page-num" page={item} />
-                    ) : (
-                      <PaginationEllipsis className="hg-page-ellipsis" />
-                    )}
-                  </PaginationItem>
-                ))}
-                <PaginationItem>
-                  <PaginationNext className="hg-page-btn" aria-label={t.nextPage}>
-                    <span className="hg-page-step-text">{t.nextPage}</span>
-                    <ChevronRightIcon />
-                  </PaginationNext>
-                </PaginationItem>
-              </>
-            )}
-          </PaginationList>
-        </Pagination>
-      </div>
     </div>
   );
 }

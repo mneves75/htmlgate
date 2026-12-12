@@ -31,13 +31,13 @@ class Htmlgate < Formula
   end
 
   resource "types-node" do
-    url "https://registry.npmjs.org/@types/node/-/node-24.19.0.tgz"
-    sha256 "fd501fe34c262aa03bdff545d80c58f4ae3084fc426a5ae9e9448fe7a725e9cd"
+    url "https://registry.npmjs.org/@types/node/-/node-26.6.12.tgz"
+    sha256 "6f95258fb2191ed1bd8b5c4e5408e90493e21d33458e14223328612bb2dd7cc2"
   end
 
   resource "undici-types" do
-    url "https://registry.npmjs.org/undici-types/-/undici-types-7.24.6.tgz"
-    sha256 "2abf595a86b87dd22951218848ec4ad89c018db0e656716dc04b8b2f9290a0f4"
+    url "https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz"
+    sha256 "3a587851ccbf1021b20eac8a38eb819d7e2a1ab77aa477cb24cae5473a3e78c6"
   end
 
   def install

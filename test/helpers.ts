@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
+import { request } from "node:http";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { inject } from "vitest";
@@ -17,6 +18,28 @@ function requireInject(key: "base" | "state" | "teamUrl" | "privateJwk"): string
 }
 
 export const base = instance?.base as string;
+
+/** Keep a chunked POST open without racing the dev proxy by writing after the refusal. */
+export function openPost(path: string, headers: HeadersInit, prefix: Buffer) {
+  return new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+    const req = request(base + path, {
+      method: "POST", agent: false, signal: AbortSignal.timeout(15_000),
+      headers: Object.fromEntries(new Headers(headers)),
+    }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", chunk => { body += chunk; });
+      res.on("error", reject);
+      res.on("end", () => {
+        resolve({ status: res.statusCode, body });
+        req.destroy();
+      });
+    });
+    req.on("error", reject);
+    req.write(prefix);
+  });
+}
+
 let keyPromise: ReturnType<typeof importJWK> | undefined;
 function signingKey() {
   return (keyPromise ??= importJWK(JSON.parse(requireInject("privateJwk")), "RS256"));

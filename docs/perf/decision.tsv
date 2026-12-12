@@ -1,0 +1,12 @@
+experiment	metric	baseline	candidate	decision	notes
+dependencies only	JS gzip bytes (boards + settings)	247266	252011	reject alone	retain upgrades with lighter renderer
+Preact compatibility	JS gzip bytes (boards + settings)	252011	130707	keep	unchanged React-facing component APIs
+esnext	JS gzip bytes (boards + settings)	130707	130707	reject	same size
+split modules	boards gzip bytes	74396	76842	reject	entry and common chunk alone cost more
+split modules	settings gzip bytes	56311	60588	reject	entry and common chunk alone cost more
+shared boot and layout	JS gzip bytes (boards + settings)	130707	130628	keep	one boot path
+fallback and input geometry	unexpected shifts over 32 navigations	5	0	keep	separate user-driven reflow in raw log
+cold navigation	HTTP bytes both ways	1379566	914021	keep	32 synthetic navigations including headers
+author navigation	median load ms	1049	773	keep	8 synthetic navigations
+native Everystate	seconds	24.33	5.86	keep	same 12 specifications and 56 controls
+local warm p95	pages at or above 50 ms	4	10	inconclusive	both runs above host load threshold

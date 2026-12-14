@@ -1,5 +1,33 @@
 # Results
 
+## 0.8.0 publishing and page loads
+
+The [0.7.1 measurements](0.7.1.md) describe the browser baseline. The [historical regression inventory](../historical-regressions.json) links the fixes to the tests that exercise them.
+
+The following measurements use the real 0.7.1 and 0.8.0 CLI against a synthetic local server. Byte counts cover HTTP bodies. Warm timings are medians of eleven runs with 12 ms of simulated latency per response. To reproduce, run `pnpm run build:cli && node scripts/perf/cas-wire.mjs cfabaf2`.
+
+| Site upload | Requests | Bytes sent | Bytes received | Median elapsed |
+| --- | ---: | ---: | ---: | ---: |
+| Four files, unchanged | 2 → 2 | 789 → 555 | 153 → 161 | 30.4 → 28.1 ms |
+| 1,000 files, unchanged | 5 → 2 | 185,085 → 83,258 | 195 → 161 | 70.0 → 31.9 ms |
+| 1,000 files, one changed | 6 → 3 | 185,106 → 83,279 | 367 → 270 | 86.6 → 45.3 ms |
+| 1,000 new files | 1,005 → 1,002 | 205,975 → 104,148 | 173,191 → 110,050 | Unmeasured |
+
+Availability checks pack binary digests into one batch above 250 unique files. A compatible Worker can answer with missing positions, and the CLI compresses a Site manifest when doing so saves bytes. First-time uploads still send each missing file. On the older Worker, the CLI can retry a format rejection on the read-only availability check.
+
+## 0.8.0 film transfer
+
+The English and Portuguese galleries use the same assets. These figures count the full response bodies when a visitor opens the gallery and watches both films. The closed gallery made zero media requests in Chromium.
+
+| Body | Baseline `3c5153f` | Candidate `54431a1` | Reduction |
+| --- | ---: | ---: | ---: |
+| Two posters | 64,266 B | 23,974 B | 62.7% |
+| Two complete films | 11,641,228 B | 5,494,557 B | 52.8% |
+
+The posters use WebP. Social cards retain their original JPEGs. The revised H.264 encodes retain the source dimensions, all 463 and 2,817 frames, and bit-identical AAC packets. Mean full-frame VMAF was 95.39 for the short film and 95.92 for the longer film. Playback started in mobile and desktop Chromium. The gallery test checks the assets served by both localized pages with `pnpm exec vitest run test/site.test.ts -t 'film gallery'`.
+
+## Earlier baselines
+
 Same harness as BASELINE.md (`scripts/perf/roundtrips.ts` for counters; `scripts/perf/edge.mjs` for live timings).
 
 ## v0.2.0 Hillclimb optimization pass (2026-11-29 / 2026-11-30)

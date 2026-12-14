@@ -2,6 +2,25 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-14
+
+### Changed
+
+- Directory uploads negotiate a compact hash check and compressed manifest. Republishing 1,000 unchanged files used two requests and 83,258 request-body bytes, down from five and 185,085. Older Instances retain JSON and ZIP support. See the [measurements](docs/perf/RESULTS.md).
+- The bilingual gallery uses WebP posters and smaller H.264 films. Both films together transfer 5.49 MB, down from 11.64 MB, with the original audio and frame counts.
+- Release validation caches the pnpm store and browser separately, pins Node 26.15.0 and keeps four mutation shards alongside the checks job.
+
+### Fixed
+
+- The viewer title stays on the first row when late toolbar actions wrap onto another line.
+- Remote storage inventory reads the pagination metadata emitted by `cf` and refuses incomplete or cyclic listings.
+- ZIP verification and compressed manifest decoding feed the decoder at most 1 KiB per write so the consumer can stop processing as it counts output.
+
+### Added
+
+- The Worker uses the API write state machine directly. A new inventory model and three additional negative controls bring the bounded checks to 15 models and 66 controls.
+- The [regression inventory](docs/historical-regressions.json) links historical corrections to properties, targeted tests and explicit exclusions.
+
 ## [0.7.1] - 2026-12-12
 
 ### Changed

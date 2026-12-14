@@ -215,6 +215,8 @@ Setup creates no paired backup of D1 and R2. Cloudflare's [D1 Time Travel](https
 
 ### Read-only D1/R2 inventory
 
+Use `pnpm run storage:inventory --config instance.json --json` to reconcile object keys. The scanner reads pagination metadata from the pinned `cf` command and stops with an error if a listing lacks a terminal page or repeats a cursor. Discard partial results and retry the complete scan after resolving the error.
+
 Run with writers and scheduled cleanup stopped so the two inventories describe a stable state. In the intended Instance's D1, read `SELECT body_key, size FROM versions ORDER BY body_key` and `SELECT body_key, size, due_at FROM trash ORDER BY body_key` with `pnpm exec wrangler d1 execute <name>-db --remote --config .instance/<name>.wrangler.jsonc --json --command "<SELECT>"`. For large results, page by the last `body_key` in each table. List bucket object metadata with `cf r2 objects list --bucket-name <name>-bodies`. Follow each returned cursor with `--cursor` until the listing is complete. Use the same account for both and keep object keys and inventory output private.
 
 Compare by key. Every Version should have an R2 object of its recorded size. A `trash` row can represent an upload reservation or a deletion in progress, so its object can be absent. An object with no Version or trash row is untracked. The aggregate storage report cannot detect any of these discrepancies.

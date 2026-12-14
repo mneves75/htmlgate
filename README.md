@@ -5,7 +5,7 @@ Agent-first HTML hosting that you run in your own Cloudflare account. A Publishe
 ## How it works
 
 - **Metadata in D1, bodies in R2.** Each page Version or legacy site ZIP is one private R2 object; content-addressed directory sites (`site_cas`) deduplicate immutable SHA-256 blobs under an author-scoped R2 prefix (`blobs/<sha256(author)>/...`) so unchanged assets upload once across Versions. Every read goes through the Worker, so the gate and the sandbox apply. Bodies that leave the 20-Version window (or reach 0 references) are queued for deletion. Scheduled cleanup also removes expired Shares' bodies when enabled.
-- **A Share can be a site.** Publish a zip or a folder with an `index.html` at its top, and the Share opens there; its pages load their CSS, scripts, images and data by relative links. Directories default to incremental CAS delta sync (`--zip` opts into single-archive zips). Each file is verified against its declared size and SHA-256 checksum (or ZIP CRC-32), and served from R2 with one ranged read.
+- **A Share can be a site.** Publish a zip or a folder with an `index.html` at its top, and the Share opens there; its pages load their CSS, scripts, images and data by relative links. Directories default to incremental CAS delta sync (`--zip` opts into single-archive zips). The CLI checks up to 1,000 distinct file digests together and compresses the manifest when the Instance supports it and compression saves bytes. Each file is verified against its declared size and SHA-256 checksum (or ZIP CRC-32), and served from R2 with one ranged read.
 - **Every Share expires.** 30 days after its latest publish by default (`expiryDays` in `instance.json`; 0 means never). A Publisher can set a date, or never, and that date then stays — unless the Operator configures `maxExpiryDays` (1 to 3650), which caps every Share's expiry, refuses `never`, and shortens any existing longer expiry on subsequent `PUT` or `PATCH` writes without `expires_at`. From its expiry a Share answers as missing everywhere. The hourly cleanup deletes its bodies when scheduled cleanup is enabled.
 - **One Instance per person.** You deploy your own copy, an Instance, into your own Cloudflare account. Nobody else holds your credentials.
 - **Every Share starts gated.** Only people on the Instance Allowlist can open it after signing in through Cloudflare Access, unless `defaultVisibility` is set to `"private"` in `instance.json` (which starts newly published Shares as Author-only). Making a Share public opens all its retained Versions, including earlier Gated drafts, and later Versions stay public until you gate the Share again. To publish only the intended Version, publish it as a fresh Share first. Gating takes effect on the next request. Copies that people already downloaded can remain with them.
@@ -213,7 +213,7 @@ dependency for the legacy JavaScript compiler API.
 pnpm run build:ui      # bundle `src/ui/` into content-hashed immutable assets (`--check` verifies parity)
 pnpm run check         # UI asset parity, AST lint, bounded TLA+ checks, typecheck, and end-to-end tests through `wrangler dev`, including the htmlgate CLI
 pnpm run lint          # 9 AST invariant rules plus version/release-date sync (`pnpm run version:sync <ver> [YYYY-MM-DD] && pnpm run cli:formula`)
-pnpm run verify:model  # 14 bounded TLA+ models and 63 negative controls
+pnpm run verify:model  # 15 bounded TLA+ models and 66 negative controls
 pnpm run storage:inventory -- --config instance.json  # read-only D1 vs R2 orphan/discrepancy scan
 pnpm run mutate        # requires an assertion to catch each violation; runner failures are BROKEN
 pnpm run bench --cold --extra # supplemental states and flows
@@ -224,7 +224,7 @@ HTMLGATE_TOKEN=hg_... pnpm run smoke https://<instance-host>   # live checks on 
 node scripts/perf/edge.mjs --base https://<host> --paths /   # time to first byte from here; see docs/perf/
 ```
 
-The release workflow runs the integration checks and four mutation shards. Each Vitest pool slot gets its own local Worker, D1 database and R2 store. See the [model coverage map](docs/model-coverage.md) and [browser measurements](docs/perf/0.7.1.md).
+The release workflow runs the integration checks and four mutation shards. Each Vitest pool slot gets its own local Worker, D1 database and R2 store. See the [model coverage map](docs/model-coverage.md), [regression inventory](docs/historical-regressions.json) and [transfer measurements](docs/perf/RESULTS.md).
 
 The Author UI uses UI SDK with Preact compat. The Worker filters, sorts and pages each board. The browser reuses the embedded page, cancels superseded reads and retains up to 16 pages in memory for 15 seconds each. Edit the source under `src/ui/`, then run `pnpm run build:ui` to refresh the checked-in assets.
 

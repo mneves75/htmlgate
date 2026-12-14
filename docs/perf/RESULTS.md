@@ -4,7 +4,7 @@
 
 The [0.7.1 measurements](0.7.1.md) describe the browser baseline. The [historical regression inventory](../historical-regressions.json) links the fixes to the tests that exercise them.
 
-The following measurements use the real 0.7.1 and 0.8.0 CLI against a synthetic local server. Byte counts cover HTTP bodies. Warm timings are medians of eleven runs with 12 ms of simulated latency per response. To reproduce, run `pnpm run build:cli && node scripts/perf/cas-wire.mjs cfabaf2`.
+The upload benchmark calls the CLI HTTP client (`InstanceApi.replace`) from 0.7.1 and 0.8.0 against a synthetic local server. It prepares the files and digests in memory, excluding process startup, directory traversal and hashing. The older API module uses the current connection helpers. Byte counts cover HTTP bodies. Warm timings are medians of eleven runs with 12 ms of simulated latency per response. To reproduce, run `pnpm run build:cli && node scripts/perf/cas-wire.mjs cfabaf2`.
 
 | Site upload | Requests | Bytes sent | Bytes received | Median elapsed |
 | --- | ---: | ---: | ---: | ---: |

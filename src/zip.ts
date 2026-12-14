@@ -401,6 +401,20 @@ function cancelBatchReader(reader: ReadableStreamDefaultReader<Uint8Array>): voi
   void reader.cancel().catch(() => {});
 }
 
+// Each decoder write may expand in memory before the caller can check the output count.
+// Feed one small slice per pull so cancellation also stops work on the remaining input.
+export function inflateUpload(bytes: Uint8Array, format: "deflate-raw" | "gzip"): ReadableStream<Uint8Array> {
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const chunk = bytes.subarray(offset, offset + 1024);
+      if (chunk.length) controller.enqueue(chunk);
+      offset += chunk.length;
+      if (offset === bytes.length) controller.close();
+    },
+  }).pipeThrough(new DecompressionStream(format));
+}
+
 async function verifyBytes(
   stored: Uint8Array,
   e: SiteEntry,
@@ -412,8 +426,7 @@ async function verifyBytes(
   let sum = 0xffffffff;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    const body = new Blob([stored]).stream();
-    reader = (e.method === 8 ? body.pipeThrough(new DecompressionStream("deflate-raw")) : body).getReader();
+    reader = inflateUpload(stored, "deflate-raw").getReader();
     if (!registerZipReader(batch, reader)) {
       await reader.cancel().catch(() => {});
       return;

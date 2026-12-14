@@ -4,7 +4,7 @@ Run `pnpm run verify:model` to check every configured invariant with [Everystate
 
 ## What the checks establish
 
-The 14 specifications in [formal/tla](../formal/tla) have 72 configured invariant checks. Each `.cfg` selects the bounds and checks for its `.tla`. The 63 negative controls in [verify.ts](../formal/verify.ts) include both historical regressions and hypothetical mistakes. A replay establishes that a model detects the specified mistake. It does not establish that an implementation is equivalent to the model.
+The 15 specifications in [formal/tla](../formal/tla) have 75 configured invariant checks. Each `.cfg` selects the bounds and checks for its `.tla`. The 66 negative controls in [verify.ts](../formal/verify.ts) include both historical regressions and hypothetical mistakes. A replay establishes that a model detects the specified mistake. It does not establish that an implementation is equivalent to the model.
 
 The checker explores finite reachable states with deadlock detection disabled. Several flows end at a response with no next action. These checks establish bounded safety. They do not prove liveness, arbitrary concurrency or performance. Source checks cover selected code paths. Browser tests, SQLite tests and generated requests exercise additional behavior.
 
@@ -14,7 +14,8 @@ The checker explores finite reachable states with deadlock detection disabled. S
 | CasBlobLifecycle | Lease → commit → clone → drop references → collect | No referenced blob disappears and leases survive unrelated decrements |
 | EraseSweepLifecycle | Enqueue → attempt → clear or back off → retry | A failed sweep retains work and permits other due work |
 | ZipInflateAbort | Register readers → read → finish or abort → release | No leaked lock or lost error |
-| ApiWriteLifecycle | Check limit → route → recheck failures → respond | A failed recheck cannot silently succeed. Cleanup follows executed routes |
+| InventoryPagination | Read a page → finish, advance or refuse incomplete data | A report needs a terminal page. Each continuation cursor must be new. The model has two cursor values and 12 reachable states |
+| ApiWriteLifecycle | Check limit → route → recheck failures → respond | A failed recheck cannot silently succeed. Cleanup follows executed routes. Successful and unauthorized responses finish without another lookup |
 | RevokeAllContainment | Start write, mint or erase → revoke → finish | Pre-revocation operations cannot commit past the fence |
 | TokenScopeEnforcement | Issue → restrict → evaluate → expire or revoke | Restrictions cannot widen across the modeled chain |
 | TicketAccess | Check ticket or public path → serve, redirect or reject | File delivery requires a live Share and valid audience |
@@ -28,6 +29,8 @@ The checker explores finite reachable states with deadlock detection disabled. S
 BoardRequest explores up to three successive choices, including cache hits and canceled reads that can still finish. It checks the display and request phases in 51 states. It abstracts away cache age, abort delivery and elapsed time. The browser test in `test/ui-app.test.ts` holds a response while changing the selection. The generated cases in `test/board-properties.test.ts` round-trip queries through the Worker parsers.
 
 Examples of bounds include two Share slugs and one retained version in StoreLifecycle, two sessions with five revision values in ShareSettingsConcurrency, and at most two entity tags in UiAssetDelivery. UiAssetDelivery starts after asset lookup. Its four member classes represent a current strong tag, a current weak tag, an unrelated tag and a tag containing a quoted comma and wildcard. Both methods and all 22 input lists per method also run against the Worker. Twenty longer seeded lists per method extend the executable checks. The model treats a quoted tag as one symbol. The Worker tests exercise the parser.
+
+The [regression inventory](historical-regressions.json) maps the 91 non-merge commits with fix-prefixed titles through `ec112e5` to checks or explicit exclusions. The following table retains the earlier baseline for comparison.
 
 ## Fix history through 3c5153f
 

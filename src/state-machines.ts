@@ -42,21 +42,17 @@ export type RouteOutcome<TResponse> =
   | { kind: "ok_2xx"; response: TResponse }
   | { kind: "unauthorized_401"; response: TResponse }
   | { kind: "non_ok_response"; response: TResponse }
-  | { kind: "http_error"; status: number; code: string; message: string }
   | { kind: "unexpected_error"; error: unknown };
 
 export type PendingWriteFailure<TResponse> =
   | { kind: "missing_binding" }
   | { kind: "rate_limited" }
-  | { kind: "non_ok_response"; response: TResponse }
-  | { kind: "http_error"; status: number; code: string; message: string }
-  | { kind: "unexpected_error"; error: unknown };
+  | Extract<RouteOutcome<TResponse>, { kind: "non_ok_response" | "unexpected_error" }>;
 
 export type ApiWriteDecision<TResponse> =
   | { kind: "return_response"; response: TResponse }
   | { kind: "fail_503_misconfigured" }
   | { kind: "fail_429_rate_limited" }
-  | { kind: "fail_http_error"; status: number; code: string; message: string }
   | { kind: "fail_401_revoked" }
   | { kind: "fail_503_recheck_busy" }
   | { kind: "rethrow"; error: unknown };
@@ -102,8 +98,6 @@ function resolveLiveFailure<TResponse>(pending: PendingWriteFailure<TResponse>):
       return { kind: "fail_429_rate_limited" };
     case "non_ok_response":
       return { kind: "return_response", response: pending.response };
-    case "http_error":
-      return { kind: "fail_http_error", status: pending.status, code: pending.code, message: pending.message };
     case "unexpected_error":
       return { kind: "rethrow", error: pending.error };
   }

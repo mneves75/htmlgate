@@ -590,7 +590,7 @@ details.token-scope summary { display: flex; align-items: center; min-height: 2.
 const VIEWER_CSS = `
 body.viewer { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
 .bar { --focus: var(--signal); display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; padding: max(.4rem, env(safe-area-inset-top)) max(clamp(.75rem, 3vw, 1.25rem), env(safe-area-inset-right)) .4rem max(clamp(.75rem, 3vw, 1.25rem), env(safe-area-inset-left)); background: var(--board); color: var(--board-ink); border-bottom: 1px solid var(--board-edge); }
-.bar .title { display: flex; align-items: center; gap: .6rem; min-width: 0; flex: 1 1 18rem; }
+.bar .title { align-self: flex-start; display: flex; align-items: center; gap: .6rem; min-width: 0; flex: 1 1 18rem; }
 .brand { display: flex; align-items: center; gap: .55rem; min-height: 2.75rem; color: inherit; text-decoration: none; font-weight: 750; letter-spacing: -.01em; }
 .bar .brand { min-height: 2rem; }
 .bar h1 { unicode-bidi: isolate; font-size: .9375rem; line-height: 1.35; font-weight: 650; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

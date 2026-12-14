@@ -1,0 +1,243 @@
+{
+  "baseline": "ec112e5ee05c7e3bc39ca19104b092ec30520788",
+  "firstPublicCommit": "02902cc",
+  "changelog": "CHANGELOG.md",
+  "scope": "Public Git history and changelog through the film merge after 0.7.1. Each fix-prefixed non-merge commit is listed under one or more contracts or an exclusion. Hardening and earlier release entries add contracts when they identify an observable correction. A family can have both generated and example evidence for different aspects.",
+  "evidence": {
+    "propertyTests": "A generated or deterministic input matrix checks an invariant against the currently executable code. The listed property need not cover every subcase in the family.",
+    "caseTitles": "Existing test declarations whose exact titles identify an input or transition matrix in the listed property files.",
+    "regressionTests": "Targeted examples or integration checks run with pnpm test and accept the listed files as arguments.",
+    "oracles": "Cross-implementation and bounded-domain checks run with pnpm run test:oracles.",
+    "models": "State-space exploration and abstract replay variants run with pnpm run verify:model. Model evidence does not establish that every production route conforms.",
+    "checks": "Additional commands that check an aspect of a family, including compatibility and performance."
+  },
+  "families": [
+    {
+      "contract": "Progressive rendering, filtering, retry and printing keep visible controls and table geometry stable across mobile and desktop widths",
+      "commits": ["62c3b2e", "1e4973d", "7603d1d", "f050825", "6537cd1", "ea4af8d"],
+      "regressionTests": ["test/pdf-export.test.ts", "test/ui-app.test.ts"],
+      "checks": ["pnpm run bench --cold", "pnpm run bench --cold --extra"],
+      "models": ["BoardRequest"],
+      "note": "The browser matrix checks overflow and unexpected movement. The model checks request ordering, not pixel geometry."
+    },
+    {
+      "contract": "Author control theme changes keep foreground and background synchronized; framed Shares receive the reader color scheme",
+      "commits": ["3c5153f", "e891cd0", "546ce06"],
+      "propertyTests": ["test/historical-theme-properties.test.ts"],
+      "regressionTests": ["test/browser.test.ts"]
+    },
+    {
+      "contract": "Landing boards, command and frames fit at responsive breakpoints in both languages",
+      "commits": ["e352ae8", "d1af6b9"],
+      "propertyTests": ["test/site.test.ts"]
+    },
+    {
+      "contract": "Portaled Author controls preserve focus and scroll; the toolbar skips hidden controls",
+      "commits": ["131ac6c", "1bd3d39", "7f61200"],
+      "propertyTests": ["test/ui-app.test.ts"],
+      "caseTitles": ["Author home mounts the board with pagination, tag filter, grouping, column resizing, and version+date"],
+      "note": "The browser test enumerates Tab, Shift+Tab and Escape exits for Group by, checks the Columns forward boundary against the unportaled tab order, and checks focus plus scroll stability after a row-count change."
+    },
+    {
+      "contract": "Author assets are own routes and use weak, quote-aware conditional requests",
+      "commits": ["131ac6c", "1bd3d39"],
+      "propertyTests": ["test/historical-worker-properties.test.ts"],
+      "regressionTests": ["test/ui-app.test.ts"]
+    },
+    {
+      "contract": "Restricted and legacy token digests are separate; roles, expiration, delegation and Public writes respect scope at read and commit",
+      "commits": ["2d247ef", "2aa7818"],
+      "propertyTests": ["test/historical-boundary-properties.test.ts"],
+      "regressionTests": ["test/token-scopes.test.ts", "test/store-tokens.test.ts", "test/capability-tokens.test.ts"],
+      "models": ["TokenScopeEnforcement"],
+      "note": "Generated issuance and lookup use distinct synthetic digests for each allowed scope shape. Delegation, revoked or expired request timing, and Public write checks have targeted and model evidence."
+    },
+    {
+      "contract": "Content-addressed blob ownership, grants, idempotent publish, key resolution and conditional writes retain the right references",
+      "commits": ["2aa7818"],
+      "propertyTests": ["test/historical-worker-properties.test.ts"],
+      "regressionTests": ["test/cas-blobs.test.ts", "test/named-keys-and-etag.test.ts", "test/raw-html-and-inventory.test.ts"],
+      "models": ["CasBlobLifecycle"],
+      "note": "The generated case matrix covers conditional writes on the slug and named-key entry points. Blob grant and reference behavior has integration and model evidence."
+    },
+    {
+      "contract": "Content-domain routing and cache placement preserve authentication, frame policy and body invalidation",
+      "commits": ["2d247ef", "2aa7818"],
+      "propertyTests": ["test/historical-boundary-properties.test.ts"],
+      "regressionTests": ["test/content-domain-and-cache.test.ts", "test/operator.test.ts"],
+      "note": "Generated count boundaries, duplicate tags and middle-batch failures exercise cache invalidation. Host and frame routing, the cache toggle, and access before cache lookup have separate integration coverage."
+    },
+    {
+      "contract": "Invalid Instance policy fails closed and an implicit content or metadata update clamps a legacy expiry without lengthening it",
+      "commits": ["b70d49d"],
+      "propertyTests": ["test/historical-worker-properties.test.ts"],
+      "regressionTests": ["test/config.test.ts", "test/instance-policy.test.ts"]
+    },
+    {
+      "contract": "Mutation shard allocation stays bounded for very large totals and partitions the selected anchors; reports require genuine test outcomes",
+      "commits": ["6b985f3", "18065f7", "7674f75"],
+      "releases": ["0.1.0"],
+      "propertyTests": ["test/historical-shard-properties.test.ts"],
+      "regressionTests": ["test/mutation-gate.test.ts", "test/mutation-reporter.test.ts", "test/reviewer-launch-audit-mutate.test.ts"]
+    },
+    {
+      "contract": "Static gates enforce exact dependency pins, valid CSS and HTML constraints, source and Git checks, and consistent release and schema data",
+      "commits": ["01e05e8", "a3a1c16", "88d063e", "f7463fe", "6933525", "1b401b3", "6966d09", "9a03d4f", "c392438"],
+      "propertyTests": ["test/lint.test.ts"],
+      "caseTitles": ["ci-and-hygiene-invariants catches .nvmrc/workflow/gitignore drift", "no-unfocusable-scroll-region catches overflow-x: auto containers missing tabIndex={0} including escaped Unicode classes"],
+      "regressionTests": ["test/lint.test.ts", "test/share-term.test.ts", "test/store-share-upgrade.test.ts", "test/version.test.ts"],
+      "checks": ["pnpm run lint", "pnpm run typecheck"]
+    },
+    {
+      "contract": "Access changes require a fresh revision, conflicts preserve persisted settings and tags-only edits preserve the audience",
+      "commits": ["f044238", "9263641", "a9e5dc7", "2982c6d"],
+      "propertyTests": ["test/historical-worker-properties.test.ts"],
+      "regressionTests": ["test/share-settings.test.ts", "test/share-settings-ui.test.ts", "test/concurrent-fields.test.ts", "test/security-28point.test.ts"],
+      "oracles": ["test/store-settings.oracle.ts"],
+      "models": ["ShareSettingsConcurrency"]
+    },
+    {
+      "contract": "Share access and display distinguish each visibility, retain allowed recipients across edits, and preserve native Node loading",
+      "commits": ["886815a", "abe5b2b", "0bbec89", "043f691", "0ed0673"],
+      "propertyTests": ["test/historical-worker-properties.test.ts"],
+      "regressionTests": ["test/share-settings.test.ts", "test/share-settings-ui.test.ts", "test/store-share-upgrade.test.ts", "test/viewer.test.ts"],
+      "models": ["AudienceLifecycle"],
+      "checks": ["pnpm run bench"]
+    },
+    {
+      "contract": "Filtering, pagination, bounded settings input, metadata shape and key-value tags retain exact semantics",
+      "commits": ["f044238", "2982c6d", "010c35f", "e836545"],
+      "releases": ["0.1.0", "0.5.0"],
+      "propertyTests": ["test/bug-properties.test.ts", "test/bug-properties-extended.test.ts", "test/security-28point.test.ts"],
+      "regressionTests": ["test/cli-metadata.test.ts", "test/ui-app.test.ts", "test/limits.test.ts", "test/store-list.test.ts"],
+      "oracles": ["test/store-settings.oracle.ts"]
+    },
+    {
+      "contract": "PDF export preserves print headers, resolves links relative to the Share and inserts its base at the correct boundary",
+      "commits": ["e502b99", "c1173be", "18065f7", "6d5b9ee", "1a933a1", "5278866"],
+      "propertyTests": ["test/bug-properties-extended.test.ts"],
+      "regressionTests": ["test/pdf-export.test.ts", "test/roundtrips.test.ts"],
+      "models": ["ViewerExport"]
+    },
+    {
+      "contract": "ZIP operations bound stream reads and folder scans, validate file indexes and preserve ordinary round trips",
+      "commits": ["786f0a6", "70bddeb", "1a933a1", "5278866", "dcbf814", "e8bee77"],
+      "releases": ["0.1.0", "0.1.23"],
+      "propertyTests": ["test/bug-properties.test.ts"],
+      "regressionTests": ["test/cli-site.test.ts", "test/zip.test.ts", "test/limits.test.ts"],
+      "oracles": ["test/zip-site.oracle.ts"],
+      "models": ["ZipInflateAbort"]
+    },
+    {
+      "contract": "Setup gates the intended domains, validates account and worker ownership, preserves storage privacy and keeps staging cleanup disabled",
+      "commits": ["2aa7818", "6933525", "da00d10", "9a0a5ff", "7c53132", "6f6db9a", "c5e4d21", "0bc2621"],
+      "releases": ["0.1.0", "0.1.16", "0.1.20", "0.1.22", "0.1.26"],
+      "propertyTests": ["test/bug-properties-extended.test.ts"],
+      "regressionTests": ["test/operator.test.ts", "test/setup-ownership.test.ts", "test/reviewer-release-tools.test.ts"],
+      "models": ["SetupOwnership"]
+    },
+    {
+      "contract": "Access identity normalizes ASCII consistently, requires audience and sign-in time, and validates tickets within their intended context",
+      "commits": ["665282e", "d14c69f", "2515131", "834271a", "add0338", "dcbf814", "e8bee77"],
+      "propertyTests": ["test/bug-properties.test.ts", "test/bug-properties-extended.test.ts"],
+      "regressionTests": ["test/config.test.ts", "test/viewer.test.ts", "test/store-tokens.test.ts"],
+      "oracles": ["test/ticket-http.oracle.ts"],
+      "models": ["TicketAccess"]
+    },
+    {
+      "contract": "Sign-in and write revocation fences preserve row state, status precedence and commit authority across races",
+      "commits": ["9263641", "5278866", "c5e4d21", "4087f39", "665282e", "d14c69f", "2515131", "dc36650", "f9127d9", "16f6c76", "51738d2", "36b3be3", "cd6a57e", "dc3ada7", "ddcf5e4", "3c2519c", "e76024d", "17a60d6", "e747fbf", "fa76afb"],
+      "propertyTests": ["test/bug-properties-extended.test.ts"],
+      "regressionTests": ["test/revoke-in-flight.test.ts", "test/token-revoke-all.test.ts", "test/roundtrips.test.ts", "test/erase.test.ts"],
+      "models": ["RevokeAllContainment", "ApiWriteLifecycle"]
+    },
+    {
+      "contract": "Erasure, expiry and storage accounting preserve ledger identity, space quotas and bounded retries",
+      "commits": ["e15c1d7", "d792a48", "c739524", "1a933a1", "5278866", "add0338", "e8bee77", "17a60d6", "e747fbf"],
+      "propertyTests": ["test/bug-properties.test.ts", "test/bug-properties-extended.test.ts"],
+      "regressionTests": ["test/erase.test.ts", "test/store-expiry.test.ts", "test/storage-cost.test.ts", "test/reviewer-ledger.test.ts"],
+      "models": ["StoreLifecycle", "EraseSweepLifecycle"]
+    },
+    {
+      "contract": "Public cards and crawler routes respect visibility and keep route-specific hardening headers",
+      "commits": ["be3b779", "ae3b6c3", "d6794f6"],
+      "releases": ["0.1.11", "0.1.12", "0.1.13", "0.1.14"],
+      "propertyTests": ["test/historical-worker-properties.test.ts"],
+      "regressionTests": ["test/social.test.ts", "test/operator.test.ts", "test/reviewer-release-tools.test.ts"]
+    },
+    {
+      "contract": "Metrics count only live Shares within the network rate limit and show visible, labeled values at mobile widths",
+      "commits": ["e0b7503", "f16ea8f", "b46fab1", "17a60d6", "e747fbf"],
+      "releases": ["0.1.7", "0.1.8", "0.1.9", "0.1.10"],
+      "propertyTests": ["test/bug-properties-extended.test.ts"],
+      "regressionTests": ["test/browser.test.ts", "test/metrics.test.ts", "test/views-limit.test.ts"]
+    },
+    {
+      "contract": "CLI remote addresses and presentation preserve configured targets, bounded memory and safe terminal output",
+      "commits": ["e8bee77", "5017a9e", "9e6df7a", "531d7cd"],
+      "propertyTests": ["test/bug-properties.test.ts", "test/bug-properties-extended.test.ts"],
+      "regressionTests": ["test/cli-config.test.ts", "test/cli-safety.test.ts", "test/reviewer-cli.test.ts"]
+    },
+    {
+      "contract": "Release archives and installed CLI bytes match the formula, including the documented Homebrew launcher rewrite",
+      "commits": ["1b401b3", "6966d09", "d079ba1", "97b945d", "bf23f70", "59f7517", "a2a2ffc", "7c6af63"],
+      "releases": ["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4"],
+      "propertyTests": ["test/cli-brew.test.ts"],
+      "caseTitles": ["the archive is byte-identical under the packaging process's umask %s", "a %s source input makes an existing archive stale", "a stale installed %s fails despite a matching product version", "a stale keg-root metafile %s fails despite a matching product version"],
+      "regressionTests": ["test/cli-brew.test.ts", "test/cli-release-tags.test.ts"],
+      "note": "Archive reconstruction and installed-file comparisons run locally against fixtures. Formula receipt interpretation and PATH resolution use targeted installer checks."
+    },
+    {
+      "contract": "Help, privacy notices, language and navigation describe the supported product behavior",
+      "commits": ["e352ae8", "6933525", "0bbec89", "8209a59", "add0338", "dcbf814", "af7ec85"],
+      "propertyTests": ["test/historical-boundary-properties.test.ts", "test/site.test.ts"],
+      "caseTitles": ["$path omits the owner-only app.htmlgate.com sign-in button and links nowhere unexpected on htmlgate.com", "$path is the $lang privacy notice, with its canonical URL, both alternates and the contact address"],
+      "regressionTests": ["test/site.test.ts", "test/language.test.ts", "test/operator.test.ts"],
+      "note": "The role/page/language and bilingual site matrices cover route, language, landmarks and contact/link contracts. Editorial accuracy and historical policy wording require source and document inspection."
+    },
+    {
+      "contract": "Bench and smoke bound remote response handling, honor budget overrides and contain diagnostic output",
+      "commits": ["c739524", "d079ba1", "c66b143", "a2a2ffc"],
+      "releases": ["0.1.0", "0.1.1"],
+      "propertyTests": ["test/reviewer-release-tools.test.ts"],
+      "caseTitles": ["benchmark accepts %s and deletes its fixture", "benchmark refuses %s navigation data before any speed verdict", "smoke bounds %s and still completes cleanup"],
+      "regressionTests": ["test/perf-edge.test.ts", "test/reviewer-release-tools.test.ts", "test/roundtrips.test.ts"],
+      "checks": ["pnpm run bench"]
+    },
+    {
+      "contract": "SSR styling and PDF controls meet accessibility checks; erase confirmation remains script-free",
+      "commits": ["9263641", "70bddeb", "18065f7"],
+      "propertyTests": ["test/historical-boundary-properties.test.ts", "test/browser.test.ts"],
+      "caseTitles": ["%s: home, tokens, a new token, the viewer and not-found pass axe for WCAG 2.2 AA"],
+      "regressionTests": ["test/a11y.test.ts", "test/browser.test.ts", "test/ui-app.test.ts"]
+    },
+    {
+      "contract": "Canonical public site routing retains strict response headers, and a hosted Share retains framing isolation",
+      "commits": ["e8bee77"],
+      "propertyTests": ["test/bug-properties.test.ts", "test/bug-properties-extended.test.ts"],
+      "regressionTests": ["test/site.test.ts", "test/viewer.test.ts"]
+    }
+  ],
+  "excluded": [
+    {
+      "commits": ["f325ae8", "97823b7", "66376f6"],
+      "reason": "Upstream dependency repair. Version policy and dependency audit check the installed versions. No regression payload is included."
+    },
+    {
+      "commits": ["176a596"],
+      "reason": "Worker type declaration only. The typecheck covers this compatibility constraint."
+    },
+    {
+      "commits": ["eb6214c", "d05b46c", "fb8d882", "b2a4bac", "ed86444", "312cf64"],
+      "reason": "Test selection, timeout, test determinism, or tooling import compatibility. Test and bench entry points exercise the tooling, with no targeted property test for these historical changes."
+    },
+    {
+      "commits": ["2ac2cef", "f84ba75"],
+      "reason": "Commits introducing regression suites. The underlying corrections are mapped under their own contracts."
+    },
+    {
+      "releases": ["0.1.0"],
+      "reason": "The first public snapshot already includes its fixes. Earlier revisions, upstream Chrome-driver defects and production-only conditions cannot be verified from the reachable commits."
+    }
+  ]
+}

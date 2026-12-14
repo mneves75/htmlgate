@@ -8,7 +8,7 @@ EXTENDS Naturals
 \* for every outcome other than ok_2xx and 401.
 
 CONSTANTS
-  BugVariant  \* "none" | "skip-recheck-on-429" | "skip-recheck-on-throw" | "fail-open-on-recheck-error" | "recheck-skipped-on-404" | "skip-empty-trash-on-throw"
+  BugVariant
 
 VARIABLES
   phase,                 \* "authenticated" | "check_write_limit" | "execute_route" | "post_write_token_recheck" | "completed"
@@ -90,8 +90,12 @@ ExecuteRoute(outcome) ==
   /\ emptyTrashScheduled' = IF BugVariant = "skip-empty-trash-on-throw" /\ outcome = "unexpected_error" THEN FALSE ELSE TRUE
   /\ pendingOutcome' = outcome
   /\ IF outcome \in {"ok_2xx", "401"} THEN
-       /\ phase' = "completed"
-       /\ finalOutcome' = outcome
+       /\ IF BugVariant = "recheck-on-exempt-response" THEN
+            /\ phase' = "post_write_token_recheck"
+            /\ UNCHANGED finalOutcome
+          ELSE
+            /\ phase' = "completed"
+            /\ finalOutcome' = outcome
      ELSE IF (BugVariant = "recheck-skipped-on-404" /\ outcome = "404") THEN
        /\ phase' = "completed"
        /\ finalOutcome' = "404"
@@ -136,5 +140,9 @@ RecheckFailureAlwaysFailsClosed503 ==
 
 EmptyTrashAlwaysScheduledWhenRouteRan ==
   routeRan => emptyTrashScheduled
+
+ExemptRouteResponseCompletesImmediately ==
+  (routeRan /\ pendingOutcome \in {"ok_2xx", "401"}) =>
+    (phase = "completed" /\ finalOutcome = pendingOutcome)
 
 ====

@@ -8,18 +8,12 @@ import { CliError } from "../packages/cli/src/errors";
 import { loadPublishable, parseExpires } from "../packages/cli/src/files";
 import { writeZip } from "../packages/cli/src/zip";
 import { readSite } from "../src/zip";
+import { writeFiles } from "./fixtures/write-files";
 
 const root = mkdtempSync(join(tmpdir(), "htmlgate-cli-site-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function folder(name: string, files: Record<string, string>): string {
-  const dir = join(root, name);
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(join(dir, path, ".."), { recursive: true });
-    writeFileSync(join(dir, path), text);
-  }
-  return dir;
-}
+const folder = (name: string, files: Record<string, string>) => writeFiles(join(root, name), files);
 
 async function refusal(path: string): Promise<CliError> {
   const e = await loadPublishable(path).then(() => null, (x: unknown) => x);

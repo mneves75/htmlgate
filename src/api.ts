@@ -1,13 +1,15 @@
 import { purgeShareCache } from "./cache";
 import { parseCapabilityHeader, verifyCapabilityChain, type TokenScope } from "./capability";
 import type { Config, Env } from "./config";
-import { bytes, contentTypeFor, fail, HttpError, json, noContent, readCapped, readCappedBytes, readStreamBytes, stream } from "./http";
+import { bytes, contentTypeFor, fail, HttpError, json, noContent, readCapped, readCappedBytes, readStreamBytes, readStreamText, stream } from "./http";
 import { EMAIL, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids";
 import { shareVisibility } from "./share-visibility";
 import { KEEP_VERSIONS, Store, type Body, type EffectiveToken, type Expiry, type ShareRow, type TokenLookup, type TokenRow, type VersionMetaRow } from "./store";
 import type { ShareSettings } from "./share-settings";
+import { classifyRouteResponse, initialApiWriteState, transitionApiWrite, type RouteOutcome, type WriteLimitOutcome } from "./state-machines";
 import {
   encodeIndex,
+  inflateUpload,
   listIndex,
   readSite,
   SITE_LIMITS,
@@ -30,6 +32,8 @@ const MAX_FIELDS_BYTES = 64 * 1024;
 const MAX_PROVENANCE_BYTES = 1024;
 const MAX_META_HEADER_BYTES = 8192;
 const MAX_CAS_MANIFEST_STRUCT = 10_000;
+const MAX_GZIP_CAS_BYTES = 4 * 1024 * 1024;
+const COMPACT_CAS_HEADER = "x-htmlgate-compact-cas";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_EXPIRY_MS = 60 * 1000;
 const MAX_EXPIRY_MS = 3650 * DAY_MS;
@@ -172,32 +176,56 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
     }
   }
 
-  let answer: Response | undefined;
-  let error: unknown;
+  let state = transitionApiWrite(initialApiWriteState<Response>(), { type: "begin_write" });
+  let limit: WriteLimitOutcome;
   try {
-    if (!env.WRITE_LIMIT) answer = fail(503, "server_misconfigured", "This Instance is missing its write limit. The Operator must run setup.");
-    else if (!(await env.WRITE_LIMIT.limit({ key: token.id })).success) answer = fail(429, "rate_limited", "Too many changes from this token. Wait a minute.", { "retry-after": "60" });
-    else {
+    if (!env.WRITE_LIMIT) limit = { kind: "missing_binding" };
+    else if ((await env.WRITE_LIMIT.limit({ key: token.id })).success) limit = { kind: "allowed" };
+    else limit = { kind: "rate_limited" };
+  } catch (error) {
+    limit = { kind: "limit_threw", error };
+  }
+  state = transitionApiWrite(state, { type: "write_limit_checked", result: limit });
+  if (state.phase === "execute_route") {
+    let result: RouteOutcome<Response>;
+    try {
+      let response: Response;
       try {
-        answer = await route(req, store, cfg, effectiveToken, url, parts, prefetched, ctx);
+        response = await route(req, store, cfg, effectiveToken, url, parts, prefetched, ctx);
       } finally {
         ctx.waitUntil(store.emptyTrash().catch((e) => console.error("trash", e)));
       }
+      result = { kind: classifyRouteResponse(response), response };
+    } catch (error) {
+      if (error instanceof HttpError) {
+        const response = fail(error.status, error.code, error.message);
+        result = { kind: classifyRouteResponse(response), response };
+      } else {
+        result = { kind: "unexpected_error", error };
+      }
     }
-  } catch (e) {
-    if (e instanceof HttpError) answer = fail(e.status, e.code, e.message);
-    else error = e;
+    state = transitionApiWrite(state, { type: "route_completed", result, emptyTrashScheduled: true });
   }
   // Each write decides at commit whether its token is live. A write that did not land answers 401 if the token is now
   // revoked or expired, whatever else went wrong, so an invalid token learns nothing else; if that check fails, 503.
-  if (answer?.ok !== true && answer?.status !== 401) {
+  if (state.phase === "post_write_token_recheck") {
     const dbLive = await store.tokenLive(token.id).catch(() => null);
     const live = dbLive === null ? null : dbLive && (effectiveToken.expiresAt === null || effectiveToken.expiresAt > Date.now());
-    if (live === null) return fail(503, "busy", "The Instance could not check this token. Try again.");
-    if (!live) return fail(401, "unauthorized", "This token was revoked.");
+    state = transitionApiWrite(state, { type: "token_rechecked", live });
   }
-  if (answer) return answer;
-  throw error;
+  if (state.phase !== "completed") throw new Error(`Incomplete ApiWriteLifecycle: ${state.phase}`);
+  const decision = state.decision;
+  switch (decision.kind) {
+    case "return_response": return decision.response;
+    case "fail_503_misconfigured": return fail(503, "server_misconfigured", "This Instance is missing its write limit. The Operator must run setup.");
+    case "fail_429_rate_limited": return fail(429, "rate_limited", "Too many changes from this token. Wait a minute.", { "retry-after": "60" });
+    case "fail_401_revoked": return fail(401, "unauthorized", "This token was revoked.");
+    case "fail_503_recheck_busy": return fail(503, "busy", "The Instance could not check this token. Try again.");
+    case "rethrow": {
+      if (decision.error instanceof HttpError) return fail(decision.error.status, decision.error.code, decision.error.message);
+      throw decision.error;
+    }
+  }
 }
 
 async function routeShareMember(
@@ -531,6 +559,10 @@ async function readBody(req: Request, fieldsOnly = false, maxStruct = MAX_JSON_S
       ? new HttpError(413, "body_too_large", `This request is at most ${MAX_FIELDS_BYTES} bytes.`)
       : new HttpError(413, "html_too_large", `A Share is at most ${MAX_HTML_BYTES} bytes.`);
   }
+  return parseJsonBody(raw, fieldsOnly, maxStruct);
+}
+
+function parseJsonBody(raw: string, fieldsOnly: boolean, maxStruct: number): Record<string, unknown> {
   checkJsonShape(raw, maxStruct);
   let body: unknown;
   try {
@@ -544,6 +576,23 @@ async function readBody(req: Request, fieldsOnly = false, maxStruct = MAX_JSON_S
     checkJsonShape(raw, MAX_JSON_STRUCT);
   }
   return rec;
+}
+
+async function readGzipCasManifest(req: Request): Promise<Record<string, unknown>> {
+  const encoded = await readCappedBytes(req, MAX_GZIP_CAS_BYTES);
+  let raw: string | null = null;
+  if (encoded !== null) {
+    try {
+      const stream = inflateUpload(encoded, "gzip");
+      raw = await readStreamText(stream, MAX_GZIP_CAS_BYTES);
+    } catch {
+      throw new HttpError(400, "invalid_json", "The CAS manifest is not valid gzip.");
+    }
+  }
+  if (raw === null) throw new HttpError(413, "body_too_large", "A gzip CAS manifest is at most 4 MiB before and after decoding.");
+  const body = parseJsonBody(raw, false, MAX_CAS_MANIFEST_STRUCT);
+  if (body.kind !== "site_cas") throw new HttpError(400, "invalid_arg", "A gzip CAS manifest requires kind 'site_cas'.");
+  return body;
 }
 
 export function parseSettings(body: Record<string, unknown>): Partial<ShareSettings> {
@@ -630,8 +679,16 @@ async function readPublish(req: Request, url: URL, cfg: Pick<Config, "maxExpiryD
     return { f, body: { body: rawBytes, kind: "page", files: null, size: rawBytes.byteLength } };
   }
   if (type !== "application/zip") {
-    const rawBody = await readBody(req, false, MAX_CAS_MANIFEST_STRUCT);
+    const compact = req.headers.get(COMPACT_CAS_HEADER) === "1";
+    const rawBody = compact && type === "application/gzip"
+      ? await readGzipCasManifest(req)
+      : await readBody(req, false, MAX_CAS_MANIFEST_STRUCT);
     if (rawBody.kind === "site_cas") {
+      if (compact && Array.isArray(rawBody.files)) {
+        rawBody.files = rawBody.files.map((file: unknown) => Array.isArray(file) && file.length === 3
+          ? { path: file[0], sha256: file[1], size: file[2] }
+          : file);
+      }
       const f = parseFields(rawBody, ["kind", "files", "title", "description", "metadata", "expires_at", "provenance"], cfg);
       if (f.files === undefined) throw new HttpError(400, "site_invalid", "files is required for kind 'site_cas'.");
       return { f, casFiles: f.files };
@@ -1027,28 +1084,40 @@ async function zipOf(
 async function checkBlobsRoute(req: Request, store: Store, cfg: Config, token: EffectiveToken): Promise<Response> {
   const raw = await readCapped(req, 128 * 1024);
   if (raw === null) throw new HttpError(413, "body_too_large", "This request is at most 131072 bytes.");
-  checkJsonShape(raw, 2048);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new HttpError(400, "invalid_json", "The body is not valid JSON.");
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new HttpError(400, "invalid_json", "The body must be a JSON object.");
-  }
-  const body = parsed as Record<string, unknown>;
-  if (!Array.isArray(body.hashes) || body.hashes.length === 0 || body.hashes.length > SITE_LIMITS.files) {
-    throw new HttpError(400, "invalid_arg", `hashes must be an array of 1 to ${SITE_LIMITS.files} SHA-256 digests.`);
-  }
+  const body = parseJsonBody(raw, true, 2048);
+  const compact = req.headers.get(COMPACT_CAS_HEADER) === "1";
   const hashes: string[] = [];
-  for (const h of body.hashes) {
-    if (typeof h !== "string" || !SHA256.test(h)) {
-      throw new HttpError(400, "invalid_arg", "Each hash must be a 64-character lowercase hex SHA-256 digest.");
+  if (compact && body.hashes_b64 !== undefined) {
+    const digestBytes = 32;
+    const maxBytes = SITE_LIMITS.files * digestBytes;
+    const packed = body.hashes_b64;
+    const invalid = () => new HttpError(400, "invalid_arg", `hashes_b64 must encode 1 to ${SITE_LIMITS.files} SHA-256 digests in base64, with no hashes field.`);
+    if (body.hashes !== undefined || typeof packed !== "string" || packed.length > 4 * Math.ceil(maxBytes / 3)) throw invalid();
+    let bytes: Uint8Array;
+    try {
+      bytes = Uint8Array.fromBase64(packed);
+    } catch {
+      throw invalid();
     }
-    hashes.push(h);
+    if (bytes.length === 0 || bytes.length > maxBytes || bytes.length % digestBytes !== 0 || bytes.toBase64() !== packed) throw invalid();
+    const hex = bytes.toHex();
+    for (let i = 0; i < hex.length; i += 64) hashes.push(hex.slice(i, i + 64));
+  } else {
+    if (!Array.isArray(body.hashes) || body.hashes.length === 0 || body.hashes.length > SITE_LIMITS.files) {
+      throw new HttpError(400, "invalid_arg", `hashes must be an array of 1 to ${SITE_LIMITS.files} SHA-256 digests.`);
+    }
+    for (const h of body.hashes) {
+      if (typeof h !== "string" || !SHA256.test(h)) {
+        throw new HttpError(400, "invalid_arg", "Each hash must be a 64-character lowercase hex SHA-256 digest.");
+      }
+      hashes.push(h);
+    }
   }
   const missing = await store.checkBlobs(cfg.author, hashes, token);
+  if (compact) {
+    const remaining = new Set(missing);
+    return json(200, { missing_indexes: hashes.flatMap((hash, index) => remaining.delete(hash) ? [index] : []) });
+  }
   return json(200, { missing });
 }
 

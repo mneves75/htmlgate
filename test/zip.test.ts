@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
 import { entryStream, readSite, SITE_LIMITS, SiteError, siteRequestPath, type SiteEntry } from "../src/zip";
 
@@ -134,6 +134,31 @@ describe("a site zip that is accepted", () => {
     expect(site.map((e) => e.path).sort()).toEqual(["caf\u00e9.txt", "css/style.css", "data.json", "empty.txt", "img/dot.svg", "index.html"]);
     expect(await served(zip, site.find((e) => e.path === "css/style.css")!)).toBe("p { color: rgb(1, 2, 3); }\n");
     expect(await served(zip, site.find((e) => e.path === "empty.txt")!)).toBe("");
+  });
+
+  test("verification bounds each compressed write before the decoder allocates output", async () => {
+    const Decoder = DecompressionStream;
+    const writes: number[] = [];
+    vi.stubGlobal("DecompressionStream", class {
+      constructor(format: ConstructorParameters<typeof Decoder>[0]) {
+        const input = new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, out) {
+            writes.push(chunk.byteLength);
+            out.enqueue(chunk);
+          },
+        });
+        return { writable: input.writable, readable: input.readable.pipeThrough(new Decoder(format)) };
+      }
+    });
+    try {
+      const data = new Uint8Array(3 * 1024 * 1024);
+      const site = await readSite(rawZip([{ name: "index.html", data }]));
+      expect(site[0]?.size).toBe(data.length);
+      expect(writes.length).toBeGreaterThan(1);
+      expect(Math.max(...writes)).toBeLessThanOrEqual(1024);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   test("the CLI's own zip reads back file by file, deflated or stored", async () => {

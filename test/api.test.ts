@@ -15,6 +15,21 @@ beforeAll(async () => {
 const publish = (over: Record<string, unknown> = {}) =>
   call("POST", "/api/shares", { html: page("hello"), title: "Hello", description: "first", ...over });
 
+test("the Worker decodes a full compact Site digest check in input order", async () => {
+  const digests = Array.from({ length: 1_000 }, (_, i) => {
+    const digest = Buffer.alloc(32, 0xf8);
+    digest.writeUInt32BE(i);
+    return digest;
+  });
+  const response = await fetch(base + "/api/shares/blobs/check", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-htmlgate-compact-cas": "1" },
+    body: JSON.stringify({ hashes_b64: Buffer.concat(digests).toString("base64") }),
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ missing_indexes: digests.map((_, i) => i) });
+});
+
 describe("tokens", () => {
   test("a request without a token is refused with the error envelope", async () => {
     const r = await api(null)("GET", "/api/shares");

@@ -18,6 +18,8 @@ pnpm run test
 
 The full gate is `pnpm run check` (asset parity, lint, formal models, typecheck, oracles and integration tests). Changes to the gate, headers, tokens or limits also need `pnpm run mutate`; changes to a page, route or store read also need `pnpm run bench`.
 
+After changing the directory upload protocol, run `pnpm run build:cli && node scripts/perf/cas-wire.mjs cfabaf2` to compare request and response bodies with the 0.7.1 CLI HTTP client. The benchmark uses a synthetic local server.
+
 For layout or transfer changes, use system Chrome and `pnpm run bench --cold`. It uses local fixtures and records shifts after interaction. Add `--extra` to exercise secondary screens and form submissions. For board changes, run `pnpm exec vitest run test/board-properties.test.ts test/ui-app.test.ts` to exercise query round trips and browser behavior, including delayed replies.
 
 ## Pull requests

@@ -15,6 +15,22 @@ The following measurements use the real 0.7.1 and 0.8.0 CLI against a synthetic 
 
 Availability checks pack binary digests into one batch above 250 unique files. A compatible Worker can answer with missing positions, and the CLI compresses a Site manifest when doing so saves bytes. First-time uploads still send each missing file. On the older Worker, the CLI can retry a format rejection on the read-only availability check.
 
+## 0.8.0 browser verification
+
+[Navigation and interaction totals](raw/0.8.0.tsv) and [all shift events](raw/0.8.0-shifts.tsv) cover 32 core and 32 supplemental loads per trial. Run `pnpm run bench --cold` and `pnpm run bench --cold --extra` in local Chrome. Both use fresh pages at 375 and 1280 px, disabled HTTP cache, 150 ms latency, 200,000 B/s down and 93,750 B/s up. HTTP counts include headers and bodies of completed requests, excluding transport framing. The two final probes ran concurrently. The timing samples are descriptive.
+
+| Core navigations | 0.6.2 | 0.7.1 | 0.8.0 |
+| --- | ---: | ---: | ---: |
+| Sent and received | 1,379,566 B | 668,447 B | 668,539 B |
+| Including interactions | 1,401,164 B | 692,054 B | 692,142 B |
+| Median author load | 1,049 ms | 594.5 ms | 591 ms |
+
+The [earlier traces](0.7.1.md) account for almost all of the 51.5% navigation savings since 0.6.2. The 0.8.0 core sample sent 85,406 B and received 583,133 B. The new media and upload savings are separate workloads. A first publish still pays for every new file.
+
+In the first 0.8.0 run, trailing toolbar actions wrapped and recentered the desktop viewer title by 14.8 px. The title now aligns to the first row. A browser test reproduces partial and complete toolbars even on a fast connection. The final samples at `9ec1f2a` recorded no unexpected shifts, script errors or horizontal overflow. Chrome marked 21 movements as recent input, including 18 FAQ transitions, a Metrics sort and two result replacements on manual retry. The retry check also compares pager coordinates. These events remain in the log.
+
+Application source measured 14,999 lines at 0.6.2, 14,574 at 0.7.1 and 14,680 at 0.8.0. Counts use line breaks in handwritten TS, TSX, CSS, JS, MJS, HTML and SQL files in `src`, `site/src` and `packages/cli/src`, excluding generated assets. The overall reduction was 2.1%. The project gained tests and evidence.
+
 ## 0.8.0 film transfer
 
 The English and Portuguese galleries use the same assets. These figures count the full response bodies when a visitor opens the gallery and watches both films. The closed gallery made zero media requests in Chromium.

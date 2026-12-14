@@ -1515,40 +1515,22 @@ export class Store {
   ): Promise<string[]> {
     const unique = [...new Set(hashes)];
     if (unique.length === 0) return [];
-    const present = new Set<string>();
-    const CHUNK = 85;
-    const chunks: string[][] = [];
-    for (let i = 0; i < unique.length; i += CHUNK) chunks.push(unique.slice(i, i + CHUNK));
+    const requested = JSON.stringify(unique);
     const scopeKey = blobScopeKey(token);
     const scope = effectiveScopePredicate(token, "d.");
-    const queries: Promise<D1Result<{ sha256: string }>>[] = chunks.map((chunk) => {
-      const placeholders = chunk.map(() => "?").join(", ");
-      if (scopeKey !== null) {
-        return this.db
-          .prepare(`SELECT DISTINCT vb.sha256 FROM version_blobs vb JOIN shares d ON d.slug = vb.slug AND d.author = ? AND ${scope.sql} AND ${live("d.")} WHERE vb.sha256 IN (${placeholders})`)
-          .bind(author, ...scope.args, ...chunk)
-          .all<{ sha256: string }>();
-      }
-      return this.db
-        .prepare(`SELECT b.sha256 FROM blobs b WHERE b.author = ? AND (b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND ${BLOB_LEASE})) AND b.sha256 IN (${placeholders})`)
-        .bind(author, ...chunk)
-        .all<{ sha256: string }>();
-    });
-    if (scopeKey !== null) {
-      for (const chunk of chunks) {
-        const placeholders = chunk.map(() => "?").join(", ");
-        queries.push(
-          this.db
-            .prepare(`SELECT g.sha256 FROM blob_grants g JOIN blobs b ON b.author = g.author AND b.sha256 = g.sha256
-              WHERE g.author = ? AND g.scope_key = ? AND g.sha256 IN (${placeholders})
-                AND (b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND ${BLOB_LEASE}))`)
-            .bind(author, scopeKey, ...chunk)
-            .all<{ sha256: string }>(),
-        );
-      }
-    }
-    const results = await Promise.all(queries);
-    for (const r of results) for (const row of r.results) present.add(row.sha256);
+    const liveBlob = `(b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND ${BLOB_LEASE}))`;
+    const query = scopeKey !== null
+      ? this.db.prepare(`WITH requested AS (SELECT value FROM json_each(?))
+          SELECT vb.sha256 FROM version_blobs vb JOIN shares d ON d.slug = vb.slug AND d.author = ? AND ${scope.sql} AND ${live("d.")}
+          WHERE vb.sha256 IN (SELECT value FROM requested)
+          UNION
+          SELECT g.sha256 FROM blob_grants g JOIN blobs b ON b.author = g.author AND b.sha256 = g.sha256
+          WHERE g.author = ? AND g.scope_key = ? AND g.sha256 IN (SELECT value FROM requested) AND ${liveBlob}`)
+        .bind(requested, author, ...scope.args, author, scopeKey)
+      : this.db.prepare(`SELECT b.sha256 FROM blobs b WHERE b.author = ? AND ${liveBlob}
+          AND b.sha256 IN (SELECT value FROM json_each(?))`).bind(author, requested);
+    const { results } = await query.all<{ sha256: string }>();
+    const present = new Set(results.map(({ sha256 }) => sha256));
     return unique.filter((h) => !present.has(h));
   }
 

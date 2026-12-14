@@ -1,6 +1,6 @@
 import { describe, expect, test, afterAll } from "vitest";
 // @ts-expect-error plain JavaScript module
-import { reconcileInventory } from "../scripts/storage-inventory.mjs";
+import { listRemoteR2Objects, reconcileInventory } from "../scripts/storage-inventory.mjs";
 import { MAX_HTML_BYTES } from "../src/api";
 import { startInstance, stopAccess } from "./reviewer-beta10-harness";
 
@@ -107,5 +107,45 @@ describe("raw Content-Type: text/html publishing, provenance, and read-only orph
       orphanBytes: 6144,
       danglingKeys: ["bodies/missing/gone"],
     });
+  });
+});
+
+describe("read-only R2 inventory follows the cf page stream", () => {
+  function page(keys: string[], truncated: boolean, cursor?: string) {
+    return {
+      status: 0,
+      stdout: JSON.stringify(keys.map((key) => ({ key, size: 1 }))),
+      stderr: `result_info: ${JSON.stringify({ is_truncated: truncated, cursor })}\n`,
+    };
+  }
+
+  test("passes the previous cursor to each request and includes the last page in the report", () => {
+    const responses = [page(["first"], true, "cursor-a"), page([], true, "cursor-b"), page(["last"], false)];
+    const cursors: (string | undefined)[] = [];
+    const objects = listRemoteR2Objects({ name: "inventory", r2Jurisdiction: "eu" }, (_command: string, args: string[]) => {
+      expect(args).toContain("--cf-r2-jurisdiction");
+      expect(args).toContain("eu");
+      cursors.push(args.find((arg) => arg.startsWith("--cursor="))?.slice("--cursor=".length));
+      return responses.shift();
+    });
+
+    expect(cursors).toEqual([undefined, "cursor-a", "cursor-b"]);
+    expect(reconcileInventory(["first", "last"], objects)).toMatchObject({ r2Count: 2, danglingKeys: [], orphanObjects: [] });
+  });
+
+  test.each([
+    ["missing cursor", [page(["first"], true)], "missing or repeated cursor"],
+    ["repeated cursor", [page(["first"], true, "cursor-a"), page(["second"], true, "cursor-a")], "missing or repeated cursor"],
+    ["cyclic cursor", [page(["first"], true, "cursor-a"), page(["second"], true, "cursor-b"), page(["third"], true, "cursor-a")], "missing or repeated cursor"],
+    ["missing result_info", [{ ...page(["first"], false), stderr: "" }], "missing pagination metadata"],
+    ["failed request", [{ status: 1, stdout: "", stderr: "list unavailable\n" }], "list unavailable"],
+  ] as const)("refuses to report a partial inventory after a %s", (_name, responses, message) => {
+    const pending = [...responses];
+    let calls = 0;
+    expect(() => listRemoteR2Objects({ name: "inventory" }, () => {
+      calls++;
+      return pending.shift();
+    })).toThrow(message);
+    expect(calls).toBe(responses.length);
   });
 });

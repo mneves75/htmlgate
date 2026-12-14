@@ -189,14 +189,14 @@ describe("formal state-machine verification via everystate TLA+", () => {
     const apiSrc = readFileSync(join(process.cwd(), "src/api.ts"), "utf8");
     expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: apiSrc })).toEqual([]);
 
-    const skipOnThrow = apiSrc.replace("if (answer?.ok !== true && answer?.status !== 401)", "if (answer && !answer.ok && answer.status !== 401)");
-    expect(skipOnThrow).not.toBe(apiSrc);
-    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: skipOnThrow }))
-      .toEqual([expect.objectContaining({ model: "ApiWriteLifecycle", detectedVariant: "skip-recheck-on-throw" })]);
+    const skipRecheck = apiSrc.replace('if (state.phase === "post_write_token_recheck")', 'if (state.phase === "post_write_token_recheck" && false)');
+    expect(skipRecheck).not.toBe(apiSrc);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: skipRecheck }))
+      .toEqual([expect.objectContaining({ model: "ApiWriteLifecycle", detectedVariant: "skip-recheck-on-429" })]);
 
-    const failOpen = apiSrc.replace('if (live === null) return fail(503, "busy", "The Instance could not check this token. Try again.");', "");
-    expect(failOpen).not.toBe(apiSrc);
-    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: failOpen }))
+    const ignoreLiveness = apiSrc.replace('{ type: "token_rechecked", live }', '{ type: "token_rechecked", live: true }');
+    expect(ignoreLiveness).not.toBe(apiSrc);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: ignoreLiveness }))
       .toEqual([expect.objectContaining({ model: "ApiWriteLifecycle", detectedVariant: "fail-open-on-recheck-error" })]);
 
     const noFinallyTrash = apiSrc.replace("ctx.waitUntil(store.emptyTrash().catch((e) => console.error(\"trash\", e)));", "void 0;");
@@ -208,6 +208,19 @@ describe("formal state-machine verification via everystate TLA+", () => {
     expect(detachedTrash).not.toBe(apiSrc);
     expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { api: detachedTrash }))
       .toEqual([expect.objectContaining({ model: "ApiWriteLifecycle", detectedVariant: "skip-empty-trash-on-throw" })]);
+  });
+
+  test("code-to-model conformance requires a terminal inventory page and rejects cursor cycles", () => {
+    const storeSrc = readFileSync(join(process.cwd(), "src/store.ts"), "utf8");
+    const tokenSrc = readFileSync(join(process.cwd(), "scripts/token.mjs"), "utf8");
+    const inventory = readFileSync(join(process.cwd(), "scripts/storage-inventory.mjs"), "utf8");
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { inventory })).toEqual([]);
+    const prematureReturn = inventory.replace('typeof info?.is_truncated !== "boolean"', "false");
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { inventory: prematureReturn }))
+      .toEqual([expect.objectContaining({ model: "InventoryPagination", detectedVariant: "finish-incomplete-page" })]);
+    const cursorCycle = inventory.replace("cursors.has(next)", "next === cursor");
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { inventory: cursorCycle }))
+      .toEqual([expect.objectContaining({ model: "InventoryPagination", detectedVariant: "follow-repeated-cursor" })]);
   });
 
   test("code-to-model conformance rejects src/store.ts regressions on EraseSweepLifecycle", () => {

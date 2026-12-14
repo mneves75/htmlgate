@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { writeFiles } from "./fixtures/write-files";
 import { AUTHOR, startInstance, stopAccess, type Instance } from "./reviewer-beta10-harness";
 
 const run = promisify(execFile);
@@ -47,14 +48,7 @@ async function cli(args: string[], over: { token?: string | null; cwd?: string }
   });
 }
 
-function folder(name: string, files: Record<string, string>): string {
-  const dir = join(work, name);
-  for (const [p, text] of Object.entries(files)) {
-    mkdirSync(join(dir, p, ".."), { recursive: true });
-    writeFileSync(join(dir, p), text);
-  }
-  return dir;
-}
+const folder = (name: string, files: Record<string, string>) => writeFiles(join(work, name), files);
 const SITE = { "index.html": '<!doctype html><title>s</title><link rel="stylesheet" href="a.css">', "a.css": "p{}\n".repeat(100), "img/x.txt": "x" };
 
 describe("publishing with the CLI", () => {

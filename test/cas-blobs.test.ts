@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { afterAll, describe, expect, test } from "vitest";
 import { attenuateCapability, mintCapabilityRoot, sealCapabilityPop } from "../src/capability";
 import { sha256Hex, sha256HexBytes } from "../src/ids";
@@ -359,21 +360,106 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     });
     expect(thousandCheck.status).toBe(200);
     expect(((await thousandCheck.json()) as { missing: string[] }).missing).toHaveLength(1000);
+    const compactCheck = await inst.call("/api/shares/blobs/check", {
+      method: "POST",
+      headers: { authorization: `Bearer ${inst.token}`, "content-type": "application/json", "x-htmlgate-compact-cas": "1" },
+      body: JSON.stringify({ hashes: [thousand[0], secretSha, thousand[1], thousand[0]] }),
+    });
+    expect(compactCheck.status).toBe(200);
+    expect(await compactCheck.json()).toEqual({ missing_indexes: [0, 2] });
+    const packedHashes = Buffer.concat([thousand[0]!, secretSha, thousand[1]!, thousand[0]!].map((hash) => Buffer.from(hash, "hex"))).toString("base64");
+    const packedCheck = await inst.call("/api/shares/blobs/check", {
+      method: "POST",
+      headers: { authorization: `Bearer ${inst.token}`, "content-type": "application/json", "x-htmlgate-compact-cas": "1" },
+      body: JSON.stringify({ hashes_b64: packedHashes }),
+    });
+    expect(packedCheck.status).toBe(200);
+    expect(await packedCheck.json()).toEqual({ missing_indexes: [0, 2] });
+    for (const body of [
+      { hashes_b64: "YQ==" },
+      { hashes_b64: packedHashes, hashes: [secretSha] },
+      { hashes_b64: Buffer.alloc(32 * 1001).toString("base64") },
+    ]) {
+      expect((await inst.call("/api/shares/blobs/check", {
+        method: "POST",
+        headers: { authorization: `Bearer ${inst.token}`, "content-type": "application/json", "x-htmlgate-compact-cas": "1" },
+        body: JSON.stringify(body),
+      })).status).toBe(400);
+    }
+    const compactPath = `/api/shares/${diffBase.json.slug}`;
+    const compactHeaders = { authorization: `Bearer ${inst.token}`, "content-type": "application/gzip", "x-htmlgate-compact-cas": "1" };
+    const compactManifest = JSON.stringify({ kind: "site_cas", files: [["index.html", secretSha, secretBytes.byteLength]] });
+    const manifestLimit = 4 * 1024 * 1024;
+    const compressedVersion = await inst.call(compactPath, {
+      method: "PUT",
+      headers: { ...compactHeaders, "if-match": `"${diffBase.json.slug}-v2"` },
+      body: gzipSync(compactManifest.padEnd(manifestLimit)),
+    });
+    expect(compressedVersion.status).toBe(200);
+    expect(await compressedVersion.json()).toMatchObject({ latest_version: 3 });
+    const invalidGzip = await inst.call(compactPath, {
+      method: "PUT",
+      headers: compactHeaders,
+      body: "plain text",
+    });
+    expect(invalidGzip.status).toBe(400);
+    expect(await invalidGzip.json()).toMatchObject({ error: { code: "invalid_json" } });
+    const inflatedOverflow = await inst.call(compactPath, {
+      method: "PUT",
+      headers: compactHeaders,
+      body: gzipSync(compactManifest.padEnd(manifestLimit + 1)),
+    });
+    expect(inflatedOverflow.status).toBe(413);
+    let cancelled = false;
+    const oversizedBody = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array(manifestLimit + 1)); },
+      cancel() { cancelled = true; },
+    });
+    const encodedOverflow = await inst.call(compactPath, {
+      method: "PUT",
+      headers: compactHeaders,
+      body: oversizedBody,
+      duplex: "half",
+    } as RequestInit);
+    expect(encodedOverflow.status).toBe(413);
+    expect(cancelled).toBe(true);
+    expect((await inst.api("GET", compactPath)).json.latest_version).toBe(3);
 
-    // InstanceApi batches >250 hashes in /blobs/check and retries 429 Retry-After on blob PUT + manifest POST
+    // InstanceApi checks a full site in one request and retries 429 on blob PUT and manifest POST.
     const checkCalls: number[] = [];
+    let packedChecks = 0;
+    const commitFiles: unknown[] = [];
     let blobPutCalls = 0;
     let commitCalls = 0;
+    let rejectLargeChecks = false;
+    let malformedPackedReply = false;
     const server = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c) => chunks.push(c));
       req.on("end", () => {
         const pathname = new URL(req.url!, "http://127.0.0.1").pathname;
         if (req.method === "POST" && pathname === "/api/shares/blobs/check") {
-          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { hashes: string[] };
-          checkCalls.push(parsed.hashes.length);
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { hashes?: string[]; hashes_b64?: string };
+          if (parsed.hashes_b64 !== undefined) {
+            packedChecks++;
+            if (malformedPackedReply) {
+              res.writeHead(200, { "content-type": "application/json" });
+              res.end(JSON.stringify({ missing_indexes: [0, 0] }));
+              return;
+            }
+            res.writeHead(400, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: { code: "invalid_arg", message: "hashes must be an array of 1 to 1000 SHA-256 digests." } }));
+            return;
+          }
+          const hashes = parsed.hashes!;
+          checkCalls.push(hashes.length);
+          if (rejectLargeChecks && hashes.length > 250) {
+            res.writeHead(413, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: { code: "body_too_large", message: "Too many hashes" } }));
+            return;
+          }
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ missing: parsed.hashes.slice(0, 1) }));
+          res.end(JSON.stringify({ missing: hashes.slice(0, 1) }));
           return;
         }
         if (req.method === "PUT" && pathname.startsWith("/api/shares/blobs/")) {
@@ -389,6 +475,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
         }
         if (req.method === "POST" && pathname === "/api/shares") {
           commitCalls++;
+          commitFiles.push(JSON.parse(Buffer.concat(chunks).toString("utf8")).files[0]);
           if (commitCalls === 1) {
             res.writeHead(429, { "retry-after": "0", "content-type": "application/json" });
             res.end(JSON.stringify({ error: { code: "rate_limited", message: "slow down" } }));
@@ -423,16 +510,35 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
       };
       const api = new InstanceApi(`http://127.0.0.1:${port}`, rootCap.token);
       const casFiles = await Promise.all(
-        Array.from({ length: 300 }, async (_, idx) => {
+        Array.from({ length: 1000 }, async (_, idx) => {
           const data = new TextEncoder().encode(`file-${idx}`);
           return { path: `f-${idx}.txt`, data, sha256: await sha256HexBytes(data), size: data.byteLength };
         }),
       );
       const published = await api.publish({ kind: "site_cas", files: casFiles }, { title: "Batched" });
       expect(published.slug).toBe("Batch1234567");
-      expect(checkCalls).toEqual([250, 50]);
-      expect(blobPutCalls).toBe(3); // 2 missing blobs, 1 retried 429
+      expect(packedChecks).toBe(1);
+      expect(checkCalls).toEqual([1000]);
+      expect(blobPutCalls).toBe(2); // 1 missing blob, 1 retried 429
       expect(commitCalls).toBe(2); // 1 retried 429 + 1 success
+      expect(commitFiles[1]).toEqual({ path: casFiles[0]!.path, sha256: casFiles[0]!.sha256, size: casFiles[0]!.size });
+
+      rejectLargeChecks = true;
+      await api.publish({ kind: "site_cas", files: casFiles }, { title: "Legacy capped check" });
+      expect(packedChecks).toBe(2);
+      expect(checkCalls.slice(1)).toEqual([1000, 250, 250, 250, 250]);
+      expect(blobPutCalls).toBe(6);
+      expect(commitCalls).toBe(3);
+
+      await api.publish({ kind: "site_cas", files: casFiles.slice(0, 4) }, { title: "Small site" });
+      expect(packedChecks).toBe(2);
+      expect(checkCalls.at(-1)).toBe(4);
+
+      malformedPackedReply = true;
+      await expect(api.publish({ kind: "site_cas", files: casFiles }, { title: "Malformed check" })).rejects.toMatchObject({ code: "bad_response" });
+      expect(packedChecks).toBe(3);
+      expect(checkCalls.at(-1)).toBe(4);
+      expect(commitCalls).toBe(4);
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }

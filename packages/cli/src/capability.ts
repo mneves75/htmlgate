@@ -1,4 +1,5 @@
 import { webcrypto } from "node:crypto";
+import { TextEncoder } from "node:util";
 import { CliError } from "./errors.js";
 
 export type CapRole = "full" | "publisher" | "slug_writer";

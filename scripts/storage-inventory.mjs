@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { bodiesBucket, cf, generatedConfig, readInstance } from "./setup.mjs";
+import { bodiesBucket, generatedConfig, readInstance } from "./setup.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
+const CF = join(ROOT, "node_modules/.bin/cf");
 
 /**
  * Pure reconciliation between live/pending D1 object keys and R2 bucket objects.
@@ -86,21 +87,36 @@ function listLocalR2Objects(persistTo) {
   return objects;
 }
 
-function listRemoteR2Objects(inst) {
-  const bucket = bodiesBucket(inst);
+export function listRemoteR2Objects(inst, run = spawnSync) {
+  const base = ["r2", "objects", "list", "--bucket-name", bodiesBucket(inst), "--per-page", "1000"];
+  if (inst.r2Jurisdiction) base.push("--cf-r2-jurisdiction", inst.r2Jurisdiction);
   const objects = [];
+  const cursors = new Set();
   let cursor;
   for (;;) {
-    const args = ["r2", "objects", "list", "--bucket-name", bucket, "--per-page", "1000", ...(cursor ? ["--cursor", cursor] : [])];
-    if (inst.r2Jurisdiction) args.push("--cf-r2-jurisdiction", inst.r2Jurisdiction);
-    const page = cf(...args);
-    const batch = Array.isArray(page?.objects) ? page.objects : Array.isArray(page?.result) ? page.result : [];
-    for (const o of batch) objects.push({ key: String(o.key), size: Number(o.size ?? 0) });
-    const next = page?.truncated && page?.cursor ? String(page.cursor) : undefined;
-    if (!next || next === cursor) break;
+    const args = cursor === undefined ? base : [...base, `--cursor=${cursor}`];
+    const { error, status, stdout, stderr } = run(CF, args, { cwd: ROOT, encoding: "utf8", env: { ...process.env, CI: "1" } });
+    if (status !== 0) throw new Error(`R2 inventory listing failed: ${error?.message ?? (stderr?.trim() || `exit status ${status}`)}`);
+    // cf prints the object array on stdout and the API's result_info on stderr.
+    const pagination = /^result_info: (.+)$/m.exec(stderr);
+    const info = pagination ? JSON.parse(pagination[1]) : null;
+    if (typeof info?.is_truncated !== "boolean") throw new Error("R2 inventory is missing pagination metadata.");
+    const batch = JSON.parse(stdout);
+    if (!Array.isArray(batch)) throw new Error("R2 inventory returned an invalid object list.");
+    for (const object of batch) {
+      if (typeof object?.key !== "string" || !Number.isSafeInteger(object.size) || object.size < 0) {
+        throw new Error("R2 inventory returned invalid object metadata.");
+      }
+      objects.push({ key: object.key, size: object.size });
+    }
+    if (!info.is_truncated) return objects;
+    const next = info.cursor;
+    if (typeof next !== "string" || next.length === 0 || cursors.has(next)) {
+      throw new Error("R2 inventory returned a missing or repeated cursor.");
+    }
+    cursors.add(next);
     cursor = next;
   }
-  return objects;
 }
 
 function main() {

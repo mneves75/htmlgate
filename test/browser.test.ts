@@ -200,6 +200,22 @@ describe("the pages work by keyboard and touch", () => {
       await settle(KB);
       // A custom property only the page's own stylesheet sets: a blocked stylesheet leaves it empty.
       expect(await abIn(KB, "eval", "getComputedStyle(document.documentElement).getPropertyValue('--signal').trim().length > 0"), path).toBe("true");
+      if (path.startsWith("/s/")) {
+        // Reproduce a streamed toolbar even if the whole response arrived in one packet.
+        expect(await abIn(KB, "eval", `(() => {
+          const title = document.querySelector(".bar .title");
+          const meta = document.querySelector(".bar .meta");
+          const actions = [...meta.children];
+          meta.replaceChildren(actions[0]);
+          const top = title.getBoundingClientRect().top;
+          const height = meta.offsetHeight;
+          meta.replaceChildren(...actions);
+          for (const link of meta.querySelectorAll(".open")) meta.append(link.cloneNode(true));
+          const stable = meta.offsetHeight > height && title.getBoundingClientRect().top === top;
+          meta.replaceChildren(...actions);
+          return stable;
+        })()`), "streamed links must not recenter the title").toBe("true");
+      }
       await abIn(KB, "press", "Tab");
       expect(await abIn(KB, "eval", "document.activeElement.classList.contains('skip')"), `${path}: first Tab`).toBe("true");
       // The shown skip link must not cover another control (axe target-size).

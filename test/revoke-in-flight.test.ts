@@ -48,6 +48,21 @@ async function freshToken() {
 }
 
 describe("a write in flight when its token is revoked", () => {
+  test("only a failed write performs the post-write token lookup", async () => {
+    const instance = await startInstance();
+    let postWriteLookups = 0;
+    instance.fake.hooks.failFirst = (sql) => {
+      if (sql.startsWith("SELECT 1 AS n FROM tokens")) postWriteLookups++;
+      return false;
+    };
+
+    expect((await instance.api("POST", "/api/shares", { html: PAGE, title: "kept" })).status).toBe(201);
+    expect(postWriteLookups).toBe(0);
+    const refused = await instance.api("PATCH", "/api/shares/Missing00000", {});
+    expect(refused.status).toBe(400);
+    expect(postWriteLookups).toBe(1);
+  });
+
   test("publishing a new Share is refused and leaves no Share behind", async () => {
     const before = (await i.api("GET", "/api/shares")).json.pagination.total as number;
     const { token, revoke } = await freshToken();

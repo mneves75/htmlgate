@@ -1,7 +1,6 @@
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const MAX_UNBIASED_BYTE = 256 - (256 % ALPHABET.length);
 const ENC = new TextEncoder();
-const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
 function randomAlnum(length: number): string {
   let out = "";
@@ -14,13 +13,13 @@ function randomAlnum(length: number): string {
 }
 
 export function randomHex(bytes: number): string {
-  return toHex(crypto.getRandomValues(new Uint8Array(bytes)));
+  return crypto.getRandomValues(new Uint8Array(bytes)).toHex();
 }
 
 export async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
   const buf = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(buf).set(bytes);
-  return toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", buf)));
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", buf)).toHex();
 }
 
 export async function sha256Hex(value: string): Promise<string> {

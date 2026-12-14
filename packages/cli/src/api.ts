@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { sealCapabilityPop } from "./capability.js";
 import { CliError, exitCodeFor } from "./errors.js";
 import type { Content } from "./files.js";
@@ -7,6 +8,9 @@ import { writeZip } from "./zip.js";
 const TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const MAX_META_HEADER_BYTES = 8192;
+const COMPACT_CAS_HEADERS = { "x-htmlgate-compact-cas": "1" };
+const LEGACY_CHECK_BATCH = 250;
+const LEGACY_CHECK_MESSAGE = "hashes must be an array of 1 to 1000 SHA-256 digests.";
 const DEC = new TextDecoder();
 const STATUS_CODES: Record<number, string> = { 401: "unauthorized", 403: "forbidden", 404: "not_found", 412: "precondition_failed", 413: "html_too_large", 429: "rate_limited" };
 
@@ -219,28 +223,60 @@ export class InstanceApi {
     return raw.toString("base64url");
   }
 
-  private async prepareCasManifest(content: Extract<Content, { kind: "site_cas" }>, fields: Fields): Promise<Record<string, unknown> | Uint8Array> {
+  private async prepareCasManifest(content: Extract<Content, { kind: "site_cas" }>, fields: Fields): Promise<{ manifest: Obj; compact: boolean } | Uint8Array> {
     const uniqueByHash = new Map<string, Uint8Array>();
     for (const f of content.files) {
       if (!uniqueByHash.has(f.sha256)) uniqueByHash.set(f.sha256, f.data);
     }
     const hashes = [...uniqueByHash.keys()];
-    const CHECK_BATCH = 250;
     const missingSet = new Set<string>();
-    try {
-      for (let i = 0; i < hashes.length; i += CHECK_BATCH) {
-        const chunk = hashes.slice(i, i + CHECK_BATCH);
-        const checkRes = await this.call("POST", "/api/shares/blobs/check", { hashes: chunk }, false, {}, true);
-        if (!isObj(checkRes) || !Array.isArray(checkRes.missing) || !checkRes.missing.every((h) => typeof h === "string")) {
-          throw badShape("blob check response");
+    let compact = false;
+    const check = async (batch: string[], packed?: string) => {
+      const body = packed === undefined ? { hashes: batch } : { hashes_b64: packed };
+      const checkRes = await this.call("POST", "/api/shares/blobs/check", body, false, COMPACT_CAS_HEADERS, true);
+      if (!isObj(checkRes)) throw badShape("blob check response");
+      const { missing, missing_indexes: indexes } = checkRes;
+      compact = indexes !== undefined;
+      if (compact) {
+        if (!Array.isArray(indexes) || missing !== undefined) throw badShape("blob check response");
+        let previous = -1;
+        for (const index of indexes) {
+          if (!isNonNegInt(index) || index <= previous || index >= batch.length) throw badShape("blob check response");
+          missingSet.add(batch[index]!);
+          previous = index;
         }
-        for (const h of checkRes.missing) missingSet.add(h);
+      } else if (packed === undefined && Array.isArray(missing) && missing.every((h) => typeof h === "string")) {
+        for (const h of missing) missingSet.add(h);
+      } else {
+        throw badShape("blob check response");
       }
-    } catch (e) {
-      if (e instanceof CliError && e.code === "not_found") {
-        return writeZip(content.files.map((f) => ({ path: f.path, data: f.data })));
+    };
+    let mode: "packed" | "json" | "batched" = hashes.length > LEGACY_CHECK_BATCH ? "packed" : "json";
+    for (;;) {
+      try {
+        if (mode === "batched") {
+          for (let i = 0; i < hashes.length; i += LEGACY_CHECK_BATCH) {
+            await check(hashes.slice(i, i + LEGACY_CHECK_BATCH));
+          }
+        } else {
+          const packed = mode === "packed"
+            ? Buffer.concat(hashes.map((hash) => Buffer.from(hash, "hex"))).toString("base64")
+            : undefined;
+          await check(hashes, packed);
+        }
+        break;
+      } catch (e) {
+        if (!(e instanceof CliError)) throw e;
+        // Negotiate only on the read-only check. Never retry a publish to guess its format.
+        if (e.code === "not_found") return writeZip(content.files.map(({ path, data }) => ({ path, data })));
+        if (mode === "packed" && e.details?.status === 400 && e.code === "invalid_arg" && e.message === LEGACY_CHECK_MESSAGE) {
+          mode = "json";
+        } else if (mode !== "batched" && hashes.length > LEGACY_CHECK_BATCH && e.details?.status === 413) {
+          mode = "batched";
+        } else {
+          throw e;
+        }
       }
-      throw e;
     }
     const missing = [...missingSet];
     const CONCURRENCY = 4;
@@ -253,11 +289,14 @@ export class InstanceApi {
         }),
       );
     }
-    return {
+    const manifest = {
       kind: "site_cas",
-      files: content.files.map((f) => ({ path: f.path, sha256: f.sha256, size: f.size })),
+      files: compact
+        ? content.files.map((f) => [f.path, f.sha256, f.size])
+        : content.files.map((f) => ({ path: f.path, sha256: f.sha256, size: f.size })),
       ...fields,
     };
+    return { manifest, compact };
   }
 
   private async send(method: "POST" | "PUT", path: string, content: Content, fields: Fields, ifMatch?: string): Promise<Share> {
@@ -290,7 +329,16 @@ export class InstanceApi {
       if (prepared instanceof Uint8Array) {
         return this.sendWithStatus(method, path, { kind: "site", zip: prepared }, fields, ifMatch);
       }
-      const r = await this.callWithStatus(method, path, prepared, false, matchHeader, true);
+      let body: Obj | Buffer = prepared.manifest;
+      const headers = { ...matchHeader };
+      if (prepared.compact) {
+        Object.assign(headers, COMPACT_CAS_HEADERS);
+        const raw = Buffer.from(JSON.stringify(prepared.manifest));
+        const gzip = gzipSync(raw, { level: 1 });
+        body = gzip.length < raw.length ? gzip : raw;
+        headers["content-type"] = body === gzip ? "application/gzip" : "application/json";
+      }
+      const r = await this.callWithStatus(method, path, body, false, headers, true);
       return { share: asShare(r.body, this.origin), created: r.status === 201 };
     }
     const qs = new URLSearchParams();

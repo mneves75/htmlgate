@@ -3,7 +3,7 @@
     "target": "es2024",
     "module": "es2022",
     "moduleResolution": "bundler",
-    "lib": ["es2024"],
+    "lib": ["es2024", "esnext.typedarrays"],
     "types": ["@cloudflare/workers-types", "node"],
     "strict": true,
     "noUncheckedIndexedAccess": true,

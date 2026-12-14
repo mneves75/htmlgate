@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -46,25 +46,36 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .scratch/ci-tools
-          key: ${{ runner.os }}-ci-tools-12.29.0-${{ hashFiles('.nvmrc') }}
-      - id: cache-deps
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/Library/pnpm/store
-            ~/.agent-browser/browsers
-            ~/Library/Caches/ms-playwright
-          key: ${{ runner.os }}-pnpm-browser-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-browser-
-      - name: Install exact tools and frozen dependencies
+          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.29.0-${{ hashFiles('.nvmrc') }}
+      - name: Install pinned pnpm
+        id: pnpm
         run: |
           if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
             npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.29.0
           fi
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
-          .scratch/ci-tools/node_modules/.bin/pnpm install --frozen-lockfile --prefer-offline
-          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep . >/dev/null; then
+          echo "store=$(.scratch/ci-tools/node_modules/.bin/pnpm store path)" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-
+      - name: Install frozen dependencies
+        id: dependencies
+        run: |
+          pnpm install --frozen-lockfile --prefer-offline
+          echo "browser=$(node -p 'require("./node_modules/agent-browser/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache agent-browser Chrome
+        id: cache-browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.agent-browser/browsers
+          key: ${{ runner.os }}-${{ runner.arch }}-agent-browser-${{ steps.dependencies.outputs.browser }}
+      - name: Prepare browser and PTY
+        run: |
+          if [ "${{ steps.cache-browser.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep . >/dev/null; then
             node_modules/.bin/agent-browser install
           fi
           python3 -I -c 'import pty; print("Python PTY available")'
@@ -149,7 +160,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -157,25 +168,36 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .scratch/ci-tools
-          key: ${{ runner.os }}-ci-tools-12.29.0-${{ hashFiles('.nvmrc') }}
-      - id: cache-deps
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/Library/pnpm/store
-            ~/.agent-browser/browsers
-            ~/Library/Caches/ms-playwright
-          key: ${{ runner.os }}-pnpm-browser-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-browser-
-      - name: Install exact tools and frozen dependencies
+          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.29.0-${{ hashFiles('.nvmrc') }}
+      - name: Install pinned pnpm
+        id: pnpm
         run: |
           if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
             npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.29.0
           fi
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
-          .scratch/ci-tools/node_modules/.bin/pnpm install --frozen-lockfile --prefer-offline
-          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep . >/dev/null; then
+          echo "store=$(.scratch/ci-tools/node_modules/.bin/pnpm store path)" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-
+      - name: Install frozen dependencies
+        id: dependencies
+        run: |
+          pnpm install --frozen-lockfile --prefer-offline
+          echo "browser=$(node -p 'require("./node_modules/agent-browser/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache agent-browser Chrome
+        id: cache-browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.agent-browser/browsers
+          key: ${{ runner.os }}-${{ runner.arch }}-agent-browser-${{ steps.dependencies.outputs.browser }}
+      - name: Prepare browser and PTY
+        run: |
+          if [ "${{ steps.cache-browser.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep . >/dev/null; then
             node_modules/.bin/agent-browser install
           fi
           python3 -I -c 'import pty; print("Python PTY available")'

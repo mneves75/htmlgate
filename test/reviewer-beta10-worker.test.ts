@@ -5,11 +5,12 @@
 // real entries (including a large one and an empty one), the hourly cleanup through /__scheduled, and that expiry holds
 // on D1's own SQL clock.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { importTicketKey, sealTicket } from "../src/ticket";
+import { writeFiles } from "./fixtures/write-files";
 import { AUD, VIEWER, TICKET_KEY } from "./global-setup";
 import { api, base, localObjects, localSql, mintToken, page } from "./helpers";
 
@@ -29,10 +30,7 @@ const FILES: Record<string, Buffer> = {
   "empty.txt": Buffer.alloc(0),
 };
 beforeAll(() => {
-  for (const [p, data] of Object.entries(FILES)) {
-    mkdirSync(join(tree, p, ".."), { recursive: true });
-    writeFileSync(join(tree, p), data);
-  }
+  writeFiles(tree, FILES);
 });
 
 async function publish(zip: Uint8Array, query = "title=T") {

@@ -35,7 +35,8 @@ export type ModelName =
   | "TokenScopeEnforcement"
   | "CasBlobLifecycle"
   | "UiAssetDelivery"
-  | "BoardRequest";
+  | "BoardRequest"
+  | "InventoryPagination";
 
 export type StoreBugVariant =
   | "none"
@@ -83,7 +84,8 @@ export type ApiWriteBugVariant =
   | "skip-recheck-on-throw"
   | "fail-open-on-recheck-error"
   | "recheck-skipped-on-404"
-  | "skip-empty-trash-on-throw";
+  | "skip-empty-trash-on-throw"
+  | "recheck-on-exempt-response";
 
 export type EraseSweepBugVariant =
   | "none"
@@ -147,7 +149,9 @@ export type AnyBugVariant =
   | "head-sends-body"
   | "late-success"
   | "late-error"
-  | "discard-on-failure";
+  | "discard-on-failure"
+  | "finish-incomplete-page"
+  | "follow-repeated-cursor";
 
 export interface Violation {
   invariant: string;
@@ -187,6 +191,7 @@ export const ALL_MODELS: readonly ModelName[] = [
   "CasBlobLifecycle",
   "UiAssetDelivery",
   "BoardRequest",
+  "InventoryPagination",
 ];
 
 export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
@@ -281,6 +286,7 @@ export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; e
   ...HISTORICAL_SETUP_BUGS.map((b) => ({ model: "SetupOwnership" as const, ...b })),
   ...HISTORICAL_VIEWER_BUGS.map((b) => ({ model: "ViewerExport" as const, ...b })),
   ...HISTORICAL_API_WRITE_BUGS.map((b) => ({ model: "ApiWriteLifecycle" as const, ...b })),
+  { model: "ApiWriteLifecycle", bug: "recheck-on-exempt-response", expectedInvariant: "ExemptRouteResponseCompletesImmediately", source: "abstract control: an extra token lookup after a successful write or a route's 401" },
   ...HISTORICAL_ERASE_SWEEP_BUGS.map((b) => ({ model: "EraseSweepLifecycle" as const, ...b })),
   ...HISTORICAL_ZIP_INFLATE_BUGS.map((b) => ({ model: "ZipInflateAbort" as const, ...b })),
   { model: "AudienceLifecycle", bug: "skip-current-audience", expectedInvariant: "TicketUsesCurrentAudience", source: "abstract control: skip the current recipient check" },
@@ -297,6 +303,8 @@ export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; e
   { model: "BoardRequest", bug: "late-success", expectedInvariant: "KeepLastSuccess", source: "control: canceled search replaces a newer result" },
   { model: "BoardRequest", bug: "late-error", expectedInvariant: "LoadingTracksLatest", source: "control: canceled failure ends the current search" },
   { model: "BoardRequest", bug: "discard-on-failure", expectedInvariant: "KeepLastSuccess", source: "control: failed request restores the initial page" },
+  { model: "InventoryPagination", bug: "finish-incomplete-page", expectedInvariant: "ReportRequiresTerminalPage", source: "legacy inventory stopped and returned partial results when pagination metadata or a cursor was missing" },
+  { model: "InventoryPagination", bug: "follow-repeated-cursor", expectedInvariant: "EachContinuationIsFresh", source: "abstract control: follow a cursor already seen earlier in the same scan" },
 ];
 
 function parseEverystateOutput(model: ModelName, variant: AnyBugVariant, output: string, ok: boolean): CheckResult {
@@ -402,12 +410,13 @@ export interface ConformanceSources {
   stateMachines?: string;
   uiApi?: string;
   shareSettings?: string;
+  inventory?: string;
 }
 
 export function detectCodeDeviationsFromSource(
   store: string,
   token: string,
-  extra?: { index?: string; pages?: string; setup?: string; api?: string; zip?: string; stateMachines?: string; uiApi?: string; shareSettings?: string },
+  extra?: Omit<ConformanceSources, "store" | "token">,
 ): ConformanceFinding[] {
   const findings: ConformanceFinding[] = [];
 
@@ -719,17 +728,15 @@ export function detectCodeDeviationsFromSource(
   if (extra?.api) {
     const handleApiBody = extractBody(extra.api, "src/api.ts", "function", "handleApi");
     const apiSf = ts.createSourceFile("src/api.ts", handleApiBody, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-    let writeLimitTryEnd = -1;
     let hasEmptyTrashFinally = false;
+    let recheckBranch = "";
     const visitApi = (node: ts.Node) => {
-      if (ts.isTryStatement(node)) {
-        const text = node.getText(apiSf);
-        if (text.includes("env.WRITE_LIMIT") && writeLimitTryEnd === -1) {
-          writeLimitTryEnd = node.end;
-        }
-        if (node.finallyBlock && text.includes("route(") && /ctx\.waitUntil\(\s*store\.emptyTrash\(\)/.test(node.finallyBlock.getText(apiSf))) {
-          hasEmptyTrashFinally = true;
-        }
+      if (ts.isTryStatement(node) && node.finallyBlock && node.tryBlock.getText(apiSf).includes("route(")
+        && /ctx\.waitUntil\(\s*store\.emptyTrash\(\)/.test(node.finallyBlock.getText(apiSf))) {
+        hasEmptyTrashFinally = true;
+      }
+      if (ts.isIfStatement(node) && /^state\.phase\s*===\s*"post_write_token_recheck"$/.test(node.expression.getText(apiSf))) {
+        recheckBranch = node.thenStatement.getText(apiSf);
       }
       ts.forEachChild(node, visitApi);
     };
@@ -743,36 +750,46 @@ export function detectCodeDeviationsFromSource(
         detail: "handleApi() must schedule store.emptyTrash() in a finally block around route().",
       });
     }
-    const usesStateMachine = handleApiBody.includes("transitionApiWrite");
-    const tokenLiveAt = handleApiBody.indexOf("store.tokenLive(token.id)");
-    const postWritePart = writeLimitTryEnd !== -1 && tokenLiveAt > writeLimitTryEnd ? handleApiBody.slice(writeLimitTryEnd) : "";
-    if (!usesStateMachine && (writeLimitTryEnd === -1 || tokenLiveAt === -1 || tokenLiveAt < writeLimitTryEnd)) {
+    if (!recheckBranch.includes("store.tokenLive(token.id)")
+      || !/state\s*=\s*transitionApiWrite\(state,\s*\{\s*type:\s*"write_limit_checked"/.test(handleApiBody)
+      || !/state\s*=\s*transitionApiWrite\(state,\s*\{\s*type:\s*"route_completed"/.test(handleApiBody)) {
       findings.push({
         codeFile: "src/api.ts",
         symbol: "handleApi",
         model: "ApiWriteLifecycle",
         detectedVariant: "skip-recheck-on-429",
-        detail: "handleApi() must run post-write store.tokenLive(token.id) after the write-limit/route try-catch so 429 and thrown errors are rechecked.",
+        detail: "handleApi() must advance the reducer for both write-limit and route outcomes and run tokenLive in the resulting recheck phase.",
       });
-    } else if (!usesStateMachine) {
-      if (!postWritePart.includes("answer?.ok !== true") || !postWritePart.includes("answer?.status !== 401")) {
-        findings.push({
-          codeFile: "src/api.ts",
-          symbol: "handleApi",
-          model: "ApiWriteLifecycle",
-          detectedVariant: /\bif\s*\(\s*answer\s*&&/.test(postWritePart) ? "skip-recheck-on-throw" : "recheck-skipped-on-404",
-          detail: "handleApi() must recheck tokenLive unless answer?.ok === true or answer?.status === 401 (including when answer is undefined after a throw).",
-        });
-      }
-      if (!/if\s*\(\s*live\s*===\s*null\s*\)\s*return\s+fail\(\s*503/.test(postWritePart) || !/if\s*\(\s*!live\s*\)\s*return\s+fail\(\s*401/.test(postWritePart)) {
-        findings.push({
-          codeFile: "src/api.ts",
-          symbol: "handleApi",
-          model: "ApiWriteLifecycle",
-          detectedVariant: "fail-open-on-recheck-error",
-          detail: "handleApi() must fail closed with 503 when tokenLive throws (live === null) and 401 when !live.",
-        });
-      }
+    } else if (!/state\s*=\s*transitionApiWrite\(state,\s*\{\s*type:\s*"token_rechecked",\s*live\s*\}/.test(recheckBranch)) {
+      findings.push({
+        codeFile: "src/api.ts",
+        symbol: "handleApi",
+        model: "ApiWriteLifecycle",
+        detectedVariant: "fail-open-on-recheck-error",
+        detail: "handleApi() must pass the observed token liveness to the reducer and use its resulting decision.",
+      });
+    }
+  }
+
+  if (extra?.inventory) {
+    const list = extractBody(extra.inventory, "scripts/storage-inventory.mjs", "function", "listRemoteR2Objects");
+    if (!list.includes('typeof info?.is_truncated !== "boolean"') || !list.includes("if (!info.is_truncated) return objects;")) {
+      findings.push({
+        codeFile: "scripts/storage-inventory.mjs",
+        symbol: "listRemoteR2Objects",
+        model: "InventoryPagination",
+        detectedVariant: "finish-incomplete-page",
+        detail: "Remote inventory must report results only after a confirmed terminal page.",
+      });
+    }
+    if (!list.includes("cursors.has(next)") || !list.includes("cursors.add(next)")) {
+      findings.push({
+        codeFile: "scripts/storage-inventory.mjs",
+        symbol: "listRemoteR2Objects",
+        model: "InventoryPagination",
+        detectedVariant: "follow-repeated-cursor",
+        detail: "Remote inventory must detect cursors repeated anywhere in the current listing.",
+      });
     }
   }
 
@@ -938,10 +955,11 @@ export function detectCodeDeviationsFromSource(
   const checkBlobsBlock = extractBody(store, "src/store.ts", "method", "checkBlobs");
   const effectiveScopeBlock = extractBody(store, "src/store.ts", "function", "effectiveScopePredicate");
   const blobScopeBlock = extractBody(store, "src/store.ts", "function", "blobScopeKey");
-  const checkBlobsScoped = checkBlobsBlock.includes("if (scopeKey !== null)")
+  const checkBlobsScoped = /scopeKey\s*!==\s*null\s*\?\s*this\.db\.prepare/.test(checkBlobsBlock)
     && checkBlobsBlock.includes("effectiveScopePredicate(token")
-    && checkBlobsBlock.includes("${scope.sql}")
-    && checkBlobsBlock.includes("g.scope_key = ?")
+    && checkBlobsBlock.includes('AND ${scope.sql} AND ${live("d.")}')
+    && checkBlobsBlock.includes("g.author = ? AND g.scope_key = ?")
+    && checkBlobsBlock.includes(".bind(requested, author, ...scope.args, author, scopeKey)")
     && effectiveScopeBlock.includes("created_by_token_id = ?")
     && effectiveScopeBlock.includes("slug = ?")
     && blobScopeBlock.includes('token.role === "full" && token.shareSlug === null && !token.ownerTokenOnly');
@@ -1000,7 +1018,8 @@ export function detectCodeDeviations(root = ROOT): ConformanceFinding[] {
   const stateMachines = readFileSync(join(root, "src/state-machines.ts"), "utf8");
   const uiApi = readFileSync(join(root, "src/ui-api.ts"), "utf8");
   const shareSettings = readFileSync(join(root, "src/share-settings.ts"), "utf8");
-  return detectCodeDeviationsFromSource(store, token, { index, pages, setup, api, zip, stateMachines, uiApi, shareSettings });
+  const inventory = readFileSync(join(root, "scripts/storage-inventory.mjs"), "utf8");
+  return detectCodeDeviationsFromSource(store, token, { index, pages, setup, api, zip, stateMachines, uiApi, shareSettings, inventory });
 }
 
 export function formatResult(r: CheckResult): string {

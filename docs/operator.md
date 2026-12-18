@@ -119,13 +119,13 @@ For example, with the CLI installed, inject `HTMLGATE_URL` and a scoped `HTMLGAT
 set -eu
 : "${HTMLGATE_URL:?}" "${HTMLGATE_TOKEN:?}" "${SOURCE_COMMIT:?}"
 test -f dist/index.html
-htmlgate publish ./dist --key weekly-report --title "Weekly report" \
+htmlgate publish ./dist --key weekly-report --output json --title "Weekly report" \
   --provenance "{\"commit\":\"${SOURCE_COMMIT}\"}"
 ```
 
-Use a publisher allowed to create Shares. The first run creates a Share. Later runs with the same key update that live Share and preserve its audience. After expiry or deletion, the next publish can create a new URL. For a fixed existing Share, use `--slug <slug>` instead of `--key weekly-report` with a writer scoped to that Share.
+Use a publisher allowed to create Shares. Keep using the same publisher token for that key. A replacement publisher token cannot update a Share created by the old one. The first run creates a Share. Later runs with the same key update that live Share and preserve its audience. After expiry or deletion, the next publish can create a new URL. For a fixed existing Share, use `--slug <slug>` instead of `--key weekly-report` with a writer scoped to that Share.
 
-Verify the returned URL and version. After two directory publishes, run `htmlgate diff <slug> 1 2` to check changed paths. Both versions must use content-addressed storage. Serialize jobs per key and discard duplicate or outdated events before publishing. A repeated publish can add another version.
+Verify the returned JSON fields `url` and `latest_version`. After two directory publishes, run `htmlgate diff <slug> 1 2` to check changed paths. Both versions must use content-addressed storage. Serialize jobs per key and discard duplicate or outdated events before publishing. A repeated publish can add another version.
 
 ## Day to day
 

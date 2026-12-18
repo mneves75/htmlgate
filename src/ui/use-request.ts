@@ -1,4 +1,6 @@
 import { useLayoutEffect, useState } from "react";
+import { UiApiError } from "./api";
+import { expireSession } from "./boot";
 
 type Result<T> = { data: T; phase: "loading" | "ready" | "error" };
 const FRESH_MS = 15_000;
@@ -32,9 +34,14 @@ export function useRequest<T>(key: string, load: (query: string, signal: AbortSi
         cache.set(key, { data, at: Date.now() });
         if (cache.size > CACHE_PAGES) cache.delete(cache.keys().next().value!);
         setResult({ data, phase: "ready" });
-      } catch {
+      } catch (error) {
         if (!active) return;
         clearTimeout(timer);
+        if (error instanceof UiApiError && error.status === 401) {
+          cache.clear();
+          expireSession();
+          return;
+        }
         if (remaining) timer = setTimeout(() => void read(0), 1_000);
         else setResult(prev => ({ data: prev.data, phase: "error" }));
       }

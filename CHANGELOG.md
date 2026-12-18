@@ -2,6 +2,13 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] - 2026-12-18
+
+### Fixed
+
+- Author boards clear cached and visible data when a request signals session expiry and offer a fresh sign-in. Temporary failures still retry once.
+- The [operator guide](docs/operator.md#publish-a-site-from-cloudflare-artifacts) explains automated publishing from Cloudflare Artifacts.
+
 ## [0.8.0] - 2026-12-14
 
 ### Changed

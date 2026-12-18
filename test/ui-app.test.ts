@@ -278,6 +278,29 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await ab("close").catch(() => {});
   });
 
+  test.each([401, 302, 503])("board handles HTTP %i without retaining expired results or breaking transient retries", async (status) => {
+    await ab("open", base + "/");
+    await ab("wait", "--fn", "document.querySelector('.hg-data-row') !== null");
+    await ab("eval", `(() => {
+      const original = window.fetch;
+      window.calls = 0;
+      window.fetch = (...args) => ++window.calls === 1
+        ? Promise.resolve(new Response(null, { status: ${status} }))
+        : original(...args);
+    })()`);
+    await ab("find", "label", "Filter shares", "fill", "Browser Table Share 01");
+    await ab("wait", "--fn", "window.calls > 1 || document.querySelector('#htmlgate-boot') === null");
+    if (status === 503) {
+      await ab("wait", "--fn", "document.querySelectorAll('.hg-data-row').length === 1");
+      expect(await ab("get", "text", ".hg-share-title")).toContain("Browser Table Share 01");
+      return;
+    }
+    expect(await ab("eval", "window.calls")).toBe("1");
+    expect(await ab("eval", "document.querySelector('.hg-data-row, #htmlgate-boot') === null")).toBe("true");
+    await ab("find", "text", "Sign in again", "click");
+    await ab("wait", "--fn", "document.querySelector('.hg-data-row') !== null");
+  }, 30_000);
+
   test("a superseded search stops downloading and cannot replace the latest result", async () => {
     await ab("open", `${base}/`);
     await ab("wait", "--fn", "document.querySelector('.hg-data-row') !== null");

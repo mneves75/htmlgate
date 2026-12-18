@@ -14,10 +14,26 @@ export function readBootPayload(): BootPayload | null {
   }
 }
 
+let root: ReturnType<typeof createRoot> | undefined;
+
+export function expireSession() {
+  root?.unmount();
+  root = undefined;
+  // The server can also render private content outside the mounted board.
+  const link = document.createElement("a");
+  link.href = "/";
+  link.textContent = document.documentElement.lang === "pt-BR"
+    ? "Sessão expirada. Entre novamente."
+    : "Session expired. Sign in again.";
+  document.body.replaceChildren(link);
+  link.focus();
+}
+
 // Module scripts run after parsing, so the server-rendered fallback is already present.
 export function mountApp(id: string, content: ReactNode) {
   const target = document.getElementById(`htmlgate-${id}-root`);
   if (!target) return;
-  createRoot(target).render(content);
+  root = createRoot(target);
+  root.render(content);
   target.dataset.uiMounted = "true";
 }

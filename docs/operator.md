@@ -109,6 +109,24 @@ pnpm run token list --config .instance/production.json
 
 The token command refuses an Instance whose config does not exist yet: run setup for it first.
 
+## Publish a site from Cloudflare Artifacts
+
+Use [Artifacts as a Git remote](https://developers.cloudflare.com/artifacts/api/git-protocol/). In your CI system, trigger a job after a push to the trusted release branch. Check out the exact pushed commit with read access, build in a clean workspace and pass only the resulting static directory and commit ID to a separate publish step. No Artifacts binding is needed on the htmlgate Worker.
+
+For example, with the CLI installed, inject `HTMLGATE_URL` and a scoped `HTMLGATE_TOKEN` from CI secrets **only into the publish step**. Set `SOURCE_COMMIT` from the trusted checkout's `git rev-parse HEAD`. Run outside the source checkout, with the generated site in `dist/`:
+
+```sh
+set -eu
+: "${HTMLGATE_URL:?}" "${HTMLGATE_TOKEN:?}" "${SOURCE_COMMIT:?}"
+test -f dist/index.html
+htmlgate publish ./dist --key weekly-report --title "Weekly report" \
+  --provenance "{\"commit\":\"${SOURCE_COMMIT}\"}"
+```
+
+Use a publisher allowed to create Shares. The first run creates a Share. Later runs with the same key update that live Share and preserve its audience. After expiry or deletion, the next publish can create a new URL. For a fixed existing Share, use `--slug <slug>` instead of `--key weekly-report` with a writer scoped to that Share.
+
+Verify the returned URL and version. After two directory publishes, run `htmlgate diff <slug> 1 2` to check changed paths. Both versions must use content-addressed storage. Serialize jobs per key and discard duplicate or outdated events before publishing. A repeated publish can add another version.
+
 ## Day to day
 
 | Task | How |

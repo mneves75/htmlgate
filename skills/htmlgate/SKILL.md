@@ -5,7 +5,7 @@ description: Publish an HTML page, or a static site from a folder or a zip, as a
 
 # Publishing to htmlgate
 
-htmlgate is the user's own private HTML host on their Cloudflare account. You publish a Share, one HTML page or a static site, and get back a URL. Only people the user named on the Allowlist can open it, after signing in, until the user asks you to make it public. Every Share expires: by default 30 days after its latest publish.
+htmlgate is the user's own private HTML host on their Cloudflare account. You publish a Share, one HTML page or a static site, and get back a URL. By default only people the user named on the Allowlist can open it, after signing in, until the user asks you to make it public. An Instance can instead start new Shares private, open only to the Author. Every Share expires: by default 30 days after its latest publish.
 
 ## Before you publish
 
@@ -26,7 +26,7 @@ htmlgate publish site.zip --title "Report"               # a site from a zip
 htmlgate publish page.html --expires 7d                  # or 12h, 2026-12-31, 2026-12-31T18:00:00Z, never
 ```
 
-The CLI prints the URL. A new Share is gated: its URL is `https://<instance-host>/s/<slug>`. Add `--output json` for a parseable answer; the CLI picks JSON on its own when it detects a coding agent.
+The CLI prints the URL, `https://<instance-host>/s/<slug>`. A new Share starts with the Instance's default visibility: gated (the Allowlist), or private (only the Author) where the Instance is set up that way. `htmlgate settings <slug>` shows which one a Share has. Add `--output json` for a parseable answer; the CLI picks JSON on its own when it detects a coding agent.
 
 ## Other commands
 
@@ -59,4 +59,4 @@ Exit codes: 0 done, 2 not signed in or token refused, 3 forbidden, 4 not found, 
 - A Share runs sandboxed: scripts run, but forms, `alert()` dialogs, downloads, cookies and storage are blocked. Build Shares that need none of them.
 - A Share keeps its latest 20 Versions. Older ones are removed for good.
 - A Share expires on its own, 30 days after its latest publish unless a date was set, and is then gone for good. When the user wants a Share kept, ask whether to set `--expires never` or a date; do not set it on your own.
-- Deleting a Share (`htmlgate delete <slug>`) takes it offline at once. Its data stays in the Instance's storage until it expires, and 0.1 has no command to restore it.
+- Deleting a Share (`htmlgate delete <slug>`) takes it offline at once. Its data stays in the Instance's storage until it expires, and the CLI has no command to restore it.

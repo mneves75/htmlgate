@@ -26,14 +26,15 @@ htmlgate publish site.zip --title "Report"               # a site from a zip
 htmlgate publish page.html --expires 7d                  # or 12h, 2026-12-31, 2026-12-31T18:00:00Z, never
 ```
 
-The CLI prints the URL, `https://<instance-host>/s/<slug>`. A new Share starts with the Instance's default visibility: gated (the Allowlist), or private (only the Author) where the Instance is set up that way. `htmlgate settings <slug>` shows which one a Share has. Add `--output json` for a parseable answer; the CLI picks JSON on its own when it detects a coding agent.
+For a new Share, the CLI prints the URL `https://<instance-host>/s/<slug>`. A new Share starts with the Instance's default visibility: gated (the Allowlist), or private (only the Author) where the Instance is set up that way. `htmlgate settings <slug>` shows which one a Share has. Add `--output json` for a parseable answer; the CLI picks JSON on its own when it detects a coding agent.
 
 ## Other commands
 
 ```sh
 htmlgate public <slug>                   # anyone with the link
-htmlgate gate <slug>                     # gated again, from the next request
-htmlgate clone <slug> --title "Public"   # zero-copy gated fork of an existing Share (or --version <n>)
+htmlgate gate <slug>                     # no longer public: opens to the Allowlist, even if it was private before `public`
+htmlgate settings <slug> --visibility private  # only the Author
+htmlgate clone <slug> --title "Public"   # zero-copy fork of an existing Share, with the Instance's default visibility (or --version <n>)
 htmlgate diff <slug> 1 2                 # compare CAS manifests between Versions
 htmlgate list --public                   # which Shares are public (--metadata k=v filters)
 htmlgate versions <slug>                 # the kept Versions and which token wrote each

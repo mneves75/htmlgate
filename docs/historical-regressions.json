@@ -1,8 +1,8 @@
 {
-  "baseline": "ec112e5ee05c7e3bc39ca19104b092ec30520788",
+  "baseline": "d8ff0a6b1290ed2fc8194e5f4d1e4eaf22320480",
   "firstPublicCommit": "02902cc",
   "changelog": "CHANGELOG.md",
-  "scope": "Public Git history and changelog through the film merge after 0.7.1. Each fix-prefixed non-merge commit is listed under one or more contracts or an exclusion. Hardening and earlier release entries add contracts when they identify an observable correction. A family can have both generated and example evidence for different aspects.",
+  "scope": "Public Git history and changelog through d8ff0a6 (v0.8.1) plus v0.9.0 ShareSettings session-expiry fix. Each fix-prefixed non-merge commit is listed under one or more contracts or an exclusion. Hardening and earlier release entries add contracts when they identify an observable correction. A family can have both generated and example evidence for different aspects.",
   "evidence": {
     "propertyTests": "A generated or deterministic input matrix checks an invariant against the currently executable code. The listed property need not cover every subcase in the family.",
     "caseTitles": "Existing test declarations whose exact titles identify an input or transition matrix in the listed property files.",
@@ -14,11 +14,18 @@
   "families": [
     {
       "contract": "Progressive rendering, filtering, retry and printing keep visible controls and table geometry stable across mobile and desktop widths",
-      "commits": ["62c3b2e", "1e4973d", "7603d1d", "f050825", "6537cd1", "ea4af8d"],
+      "commits": ["62c3b2e", "1e4973d", "7603d1d", "f050825", "6537cd1", "ea4af8d", "9ec1f2a"],
       "regressionTests": ["test/pdf-export.test.ts", "test/ui-app.test.ts"],
       "checks": ["pnpm run bench --cold", "pnpm run bench --cold --extra"],
-      "models": ["BoardRequest"],
+      "models": ["BoardRequest", "InventoryPagination"],
       "note": "The browser matrix checks overflow and unexpected movement. The model checks request ordering, not pixel geometry."
+    },
+    {
+      "contract": "Author boards and Share settings clear cached and visible private data on 401/session_expired without retrying, and distinguish stale_sign_in on reload",
+      "commits": ["45c3df2"],
+      "regressionTests": ["test/ui-app.test.ts", "test/formal-verification.test.ts"],
+      "models": ["BoardRequest", "ShareSettingsClient"],
+      "note": "v0.8.1 (45c3df2) fixed author boards; v0.9.0 fixed ShareSettingsApp save() and handleReloadLatest() after tla-ts reproduced the violation."
     },
     {
       "contract": "Author control theme changes keep foreground and background synchronized; framed Shares receive the reader color scheme",

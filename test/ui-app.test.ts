@@ -524,6 +524,41 @@ describe("Redesigned Author UI in a real headless browser", () => {
     expect(await ab("eval", `Boolean(document.querySelector('input[value="private"]')?.checked)`)).toBe("true");
   }, 120_000);
 
+  test("Share settings clears private recipients and tags when save or reload hits 401/session_expired, and distinguishes stale_sign_in on reload", async () => {
+    const expiredSlug = (await call("POST", "/api/shares", { title: "Settings Expiry Target", html: page("expiry") })).json.slug as string;
+    await call("PATCH", `/api/shares/${expiredSlug}/settings`, { visibility: "restricted", emails: ["secret-recipient@example.test"], tags: { team: "legal" } });
+    await ab("set", "viewport", "1280", "900");
+    await ab("set", "media", "light");
+    await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
+    await ab("open", `${base}/shares/${expiredSlug}/settings`);
+    await ab("wait", "--fn", `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
+    await ab("wait", "--text", "secret-recipient@example.test");
+
+    // 1) save() returns 401/session_expired -> clears private DOM and expires session
+    await ab("eval", `(() => { window.fetch = () => Promise.resolve(new Response(JSON.stringify({ error: { code: "session_expired", message: "expired" } }), { status: 401, headers: { "content-type": "application/json" } })); })()`);
+    await ab("fill", "#settings-tags-input", "newtag");
+    await ab("find", "role", "button", "click", "--name", "Save settings");
+    await ab("wait", "--text", "Session expired. Sign in again.");
+    expect(await ab("eval", `document.body.innerText.includes('secret-recipient@example.test')`)).toBe("false");
+    expect(await ab("eval", `document.body.innerText.includes('legal')`)).toBe("false");
+
+    // 2) handleReloadLatest() returns stale_sign_in -> shows distinct stale error (not generic saveError)
+    await ab("open", `${base}/shares/${expiredSlug}/settings`);
+    await ab("wait", "--fn", `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
+    await ab("eval", `(() => { window.__phase = "conflict"; window.fetch = () => window.__phase === "conflict" ? (window.__phase = "stale", Promise.resolve(new Response(JSON.stringify({ error: { code: "conflict", message: "conflict" } }), { status: 409, headers: { "content-type": "application/json" } }))) : Promise.resolve(new Response(JSON.stringify({ error: { code: "stale_sign_in", message: "stale" } }), { status: 403, headers: { "content-type": "application/json" } })); })()`);
+    await ab("fill", "#settings-tags-input", "edited");
+    await ab("find", "role", "button", "click", "--name", "Save settings");
+    await ab("wait", "--text", "Load latest");
+    await ab("find", "role", "button", "click", "--name", "Load latest");
+    await ab("wait", "--text", "revocation");
+
+    // 3) handleReloadLatest() returns 401/session_expired -> clears private DOM and expires session
+    await ab("eval", `(() => { window.fetch = () => Promise.resolve(new Response(JSON.stringify({ error: { code: "session_expired", message: "expired" } }), { status: 401, headers: { "content-type": "application/json" } })); })()`);
+    await ab("find", "role", "button", "click", "--name", "Load latest");
+    await ab("wait", "--text", "Session expired. Sign in again.");
+    expect(await ab("eval", `document.body.innerText.includes('secret-recipient@example.test')`)).toBe("false");
+  }, 120_000);
+
   test("Metrics page mounts the board with pagination, tag filter, grouping, sorting, column resizing, and zero axe violations", async () => {
     await ab("set", "viewport", "1280", "900");
     await ab("set", "media", "light");

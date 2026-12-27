@@ -36,7 +36,10 @@ export type ModelName =
   | "CasBlobLifecycle"
   | "UiAssetDelivery"
   | "BoardRequest"
-  | "InventoryPagination";
+  | "InventoryPagination"
+  | "ShareSettingsClient"
+  | "BodyCacheLifecycle"
+  | "CasUploadNegotiation";
 
 export type StoreBugVariant =
   | "none"
@@ -150,6 +153,16 @@ export type AnyBugVariant =
   | "late-success"
   | "late-error"
   | "discard-on-failure"
+  | "retry-on-401"
+  | "retain-data-on-401"
+  | "keep-emails-on-401"
+  | "swallow-reload-401"
+  | "swallow-reload-stale"
+  | "cache-before-auth"
+  | "serve-stale-after-erase"
+  | "serve-after-revoke"
+  | "skip-toctou-digest-check"
+  | "publish-with-missing-blob"
   | "finish-incomplete-page"
   | "follow-repeated-cursor";
 
@@ -192,6 +205,9 @@ export const ALL_MODELS: readonly ModelName[] = [
   "UiAssetDelivery",
   "BoardRequest",
   "InventoryPagination",
+  "ShareSettingsClient",
+  "BodyCacheLifecycle",
+  "CasUploadNegotiation",
 ];
 
 export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
@@ -303,6 +319,16 @@ export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; e
   { model: "BoardRequest", bug: "late-success", expectedInvariant: "KeepLastSuccess", source: "control: canceled search replaces a newer result" },
   { model: "BoardRequest", bug: "late-error", expectedInvariant: "LoadingTracksLatest", source: "control: canceled failure ends the current search" },
   { model: "BoardRequest", bug: "discard-on-failure", expectedInvariant: "KeepLastSuccess", source: "control: failed request restores the initial page" },
+  { model: "BoardRequest", bug: "retry-on-401", expectedInvariant: "Auth401NeverRetries", source: "v0.8.1 45c3df2: 401 must expire session without retrying" },
+  { model: "BoardRequest", bug: "retain-data-on-401", expectedInvariant: "ExpiredClearsAndNoRetry", source: "v0.8.1 45c3df2: 401 must clear cached and displayed board data" },
+  { model: "ShareSettingsClient", bug: "keep-emails-on-401", expectedInvariant: "Save401ExpiresSession", source: "v0.9.0 tla-ts counterexample: ShareSettingsApp save() kept private emails/tags on session_expired" },
+  { model: "ShareSettingsClient", bug: "swallow-reload-401", expectedInvariant: "Reload401ExpiresSession", source: "v0.9.0 ShareSettingsApp handleReloadLatest() swallowed session_expired" },
+  { model: "ShareSettingsClient", bug: "swallow-reload-stale", expectedInvariant: "ReloadStaleDistinguished", source: "v0.9.0 ShareSettingsApp handleReloadLatest() swallowed stale_sign_in" },
+  { model: "BodyCacheLifecycle", bug: "cache-before-auth", expectedInvariant: "NeverServesUnauthorized", source: "abstract control: BodyCache lookup before D1 auth check" },
+  { model: "BodyCacheLifecycle", bug: "serve-stale-after-erase", expectedInvariant: "NeverServesStaleOrErased", source: "abstract control: erase must purge BodyCache" },
+  { model: "BodyCacheLifecycle", bug: "serve-after-revoke", expectedInvariant: "NeverServesUnauthorized", source: "abstract control: revoked access must not read BodyCache" },
+  { model: "CasUploadNegotiation", bug: "skip-toctou-digest-check", expectedInvariant: "NeverPublishesUnverified", source: "v0.9.0 lazy CAS upload: must re-verify SHA-256 and size before PUT" },
+  { model: "CasUploadNegotiation", bug: "publish-with-missing-blob", expectedInvariant: "NeverPublishesUnverified", source: "abstract control: manifest publish before missing blob upload completes" },
   { model: "InventoryPagination", bug: "finish-incomplete-page", expectedInvariant: "ReportRequiresTerminalPage", source: "legacy inventory stopped and returned partial results when pagination metadata or a cursor was missing" },
   { model: "InventoryPagination", bug: "follow-repeated-cursor", expectedInvariant: "EachContinuationIsFresh", source: "abstract control: follow a cursor already seen earlier in the same scan" },
 ];
@@ -1053,6 +1079,42 @@ export function runFormalVerification(root = ROOT, { replayBugs = false } = {}) 
   return { ok, deviations, results, replayResults };
 }
 
+export const ALL_TLA_TS_MODELS: readonly string[] = [
+  "ShareSettingsClient.tla.ts",
+  "BoardRequest.tla.ts",
+  "BodyCacheLifecycle.tla.ts",
+  "CasUploadNegotiation.tla.ts",
+];
+
+function runTlaTsChecks(root = ROOT): { ok: boolean; results: { file: string; ok: boolean; summary: string }[] } {
+  const tlaBin = join(root, "node_modules", ".bin", "tla");
+  const dir = join(root, "formal", "tla-ts");
+  const results: { file: string; ok: boolean; summary: string }[] = [];
+  for (const file of ALL_TLA_TS_MODELS) {
+    const full = join(dir, file);
+    try {
+      const stdout = execFileSync(tlaBin, [full], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+      const stats = /(\d+)\s+states generated,\s+(\d+)\s+distinct states found/.exec(stdout);
+      const passed = stdout.includes("Model checking completed. No error has been found.");
+      results.push({
+        file,
+        ok: passed,
+        summary: passed
+          ? `${stats?.[2] ?? "?"} distinct states, ${stats?.[1] ?? "?"} generated, 0 invariant violations.`
+          : stdout.trim().split("\n").slice(-3).join(" | "),
+      });
+    } catch (err: unknown) {
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      results.push({
+        file,
+        ok: false,
+        summary: (`${e.stdout ?? ""}\n${e.stderr ?? ""}`).trim().split("\n").slice(0, 8).join(" | ") || e.message || "tla-ts failed",
+      });
+    }
+  }
+  return { ok: results.every((r) => r.ok), results };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const replayBugs = process.argv.includes("--replay-bugs");
   const { ok, deviations, results, replayResults } = runFormalVerification(ROOT, { replayBugs });
@@ -1070,5 +1132,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(`${caught ? "CAUGHT" : "MISSED"} ${r.model}/${r.variant} -> ${r.violation?.invariant ?? "no violation"} (expected ${exp}, ${r.violation?.trace.length ?? 0} states)`);
     }
   }
-  process.exit(ok ? 0 : 1);
+  const tlaTs = runTlaTsChecks(ROOT);
+  console.log(`\ntla-ts executable TypeScript models (${tlaTs.results.length} files):`);
+  for (const r of tlaTs.results) {
+    console.log(`${r.ok ? "PASS " : "FAIL "} tla-ts/${r.file}: ${r.summary}`);
+  }
+  process.exit(ok && tlaTs.ok ? 0 : 1);
 }

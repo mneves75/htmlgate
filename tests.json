@@ -30,7 +30,7 @@
   "checks": {
     "phase0_baselines": { "status": "done", "coldWireBytesCore32": 669461, "coldWireBytesWithInteractions": 693069 },
     "phase1_deps": { "status": "done", "fastCheckNote": "4.11.1 (latest compatible with @tanstack/oracles@0.0.11 which uses fc.asyncProperty)" },
-    "phase2_formal_and_bugfix": { "status": "pending" },
+    "phase2_formal_and_bugfix": { "status": "done", "everystateModels": 18, "bugReplaysCaught": 76, "tlaTsModels": 4, "bugFix": "ShareSettingsApp save/reload session_expired & stale_sign_in" },
     "phase3_wire_bytes_and_polish": { "status": "pending", "targetCoreBytesMax": 334270 },
     "phase4_memory_warm_and_cccc": { "status": "pending" },
     "phase5_tests_ci_prune": { "status": "pending" },

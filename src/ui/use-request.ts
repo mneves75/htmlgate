@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from "react";
+import { decideBoardRequestFailure } from "../state-machines";
 import { UiApiError } from "./api";
 import { expireSession } from "./boot";
 
@@ -37,12 +38,13 @@ export function useRequest<T>(key: string, load: (query: string, signal: AbortSi
       } catch (error) {
         if (!active) return;
         clearTimeout(timer);
-        if (error instanceof UiApiError && error.status === 401) {
+        const decision = decideBoardRequestFailure(error instanceof UiApiError ? error.status : null, remaining);
+        if (decision === "expire") {
           cache.clear();
           expireSession();
           return;
         }
-        if (remaining) timer = setTimeout(() => void read(0), 1_000);
+        if (decision === "retry") timer = setTimeout(() => void read(0), 1_000);
         else setResult(prev => ({ data: prev.data, phase: "error" }));
       }
     }

@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
 import type { ShareVisibility } from "../../share-visibility";
+import { classifyShareSettingsClientError } from "../../state-machines";
 import { fetchUiShareSettings, saveUiShareSettings, UiApiError, type ShareSettingsPatch } from "../api";
+import { expireSession } from "../boot";
 import { SETTINGS_STRINGS } from "../settings-i18n";
 import type { UiLanguage, UiShareSettingsData } from "../types";
 import { EmailInput, parseEmailInputDraft } from "./EmailInput";
@@ -67,6 +69,40 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
     emailDraft.trim() !== "" ||
     tagDraft.trim() !== "";
 
+  const clearPrivateAndExpire = () => {
+    setSuggestedTags([]);
+    setEmails([]);
+    setTags({});
+    setEmailDraft("");
+    setTagDraft("");
+    setEmailError(null);
+    setTagError(null);
+    setConflict(false);
+    setBanner(null);
+    expireSession();
+  };
+
+  const applyClientError = (err: unknown, op: "save" | "reload") => {
+    const decision = classifyShareSettingsClientError(
+      err instanceof UiApiError ? { status: err.status, code: err.code } : { status: null, code: null },
+      op,
+    );
+    if (decision.kind === "expire_and_clear") {
+      clearPrivateAndExpire();
+      return;
+    }
+    if (decision.kind === "show_stale") {
+      setBanner({ kind: "error", text: dict.staleError });
+      return;
+    }
+    if (decision.kind === "show_conflict") {
+      setConflict(true);
+      setBanner({ kind: "error", text: dict.conflictError });
+      return;
+    }
+    setBanner({ kind: "error", text: dict.saveError });
+  };
+
   const save = async (payload: ShareSettingsPatch) => {
     setPhase("saving");
     try {
@@ -79,22 +115,7 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
       setConflict(false);
       setBanner({ kind: "status", text: dict.saved });
     } catch (err) {
-      if (err instanceof UiApiError) {
-        if (err.code === "session_expired") {
-          setBanner({ kind: "error", text: dict.sessionExpired });
-          return;
-        }
-        if (err.code === "stale_sign_in") {
-          setBanner({ kind: "error", text: dict.staleError });
-          return;
-        }
-        if (err.status === 409 || err.code === "conflict") {
-          setConflict(true);
-          setBanner({ kind: "error", text: dict.conflictError });
-          return;
-        }
-      }
-      setBanner({ kind: "error", text: dict.saveError });
+      applyClientError(err, "save");
     } finally {
       setPhase("idle");
     }
@@ -119,8 +140,8 @@ export function ShareSettingsApp({ lang, initial, initialNote }: ShareSettingsAp
       setTagError(null);
       setConflict(false);
       setBanner(null);
-    } catch {
-      setBanner({ kind: "error", text: dict.saveError });
+    } catch (err) {
+      applyClientError(err, "reload");
     } finally {
       setPhase("idle");
     }

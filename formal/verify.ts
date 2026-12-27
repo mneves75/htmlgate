@@ -1093,7 +1093,7 @@ function runTlaTsChecks(root = ROOT): { ok: boolean; results: { file: string; ok
   for (const file of ALL_TLA_TS_MODELS) {
     const full = join(dir, file);
     try {
-      const stdout = execFileSync(tlaBin, [full], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+      const stdout = execFileSync(tlaBin, ["-workers", "1", full], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
       const stats = /(\d+)\s+states generated,\s+(\d+)\s+distinct states found/.exec(stdout);
       const passed = stdout.includes("Model checking completed. No error has been found.");
       results.push({

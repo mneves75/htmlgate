@@ -438,7 +438,7 @@ export function decideUiAssetResponse(
 }
 
 // ---------------------------------------------------------------------------
-// 5. ShareSettingsClient (src/ui/components/ShareSettingsApp.tsx)
+// 5. ShareSettingsClient (src/ui/share-settings.ts)
 // ---------------------------------------------------------------------------
 
 export type ShareSettingsClientError =
@@ -469,7 +469,7 @@ export function classifyShareSettingsClientError(
 }
 
 // ---------------------------------------------------------------------------
-// 6. BoardRequest (src/ui/use-request.ts)
+// 6. BoardRequest (src/ui/dom.ts)
 // ---------------------------------------------------------------------------
 
 export type BoardRequestOutcome = "ok" | "err" | "auth401";

@@ -117,5 +117,7 @@ const ptBR: typeof en = {
   unsavedChanges: "Alterações não salvas",
 };
 
+export const SETTINGS_EN = en;
+export const SETTINGS_PT = ptBR;
 export const SETTINGS_STRINGS: Record<UiLanguage, typeof en> = { en, "pt-BR": ptBR };
 export type SettingsDict = typeof en;

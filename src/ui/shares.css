@@ -1,0 +1,4 @@
+#htmlgate-shares-root { min-width: 0; max-width: 100%; }
+.hg-ssr-board .board-head { min-block-size: calc(2.5rem + 1px); padding-block: 0.6rem; }
+.hg-ssr-board .c-share { gap: 0.3rem; }
+.hg-ssr-board .c-share-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 0.75rem; }

@@ -25,7 +25,7 @@ const home = async (email: string) => {
 };
 const publish = async (title: string) => (await call("POST", "/api/shares", { html: page(title), title })).json as { slug: string };
 /** The rows of the Shares list, in page order: each row's slug from its link. */
-const rowSlugs = (body: string) => [...body.matchAll(/<li class="row">[\s\S]*?href="\/s\/([A-Za-z0-9]{12})"/g)].map((m) => m[1]);
+const rowSlugs = (body: string) => [...body.matchAll(/<li class="row"[^>]*>[\s\S]*?href="\/s\/([A-Za-z0-9]{12})"/g)].map((m) => m[1]);
 
 describe("with no Shares", () => {
   test("the home teaches the publish commands and lists nothing", async () => {

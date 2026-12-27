@@ -1,34 +1,29 @@
-import { execFile } from "node:child_process";
-import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import type { Browser, Page } from "playwright-core";
+import { launchTestBrowser, waitForExpr } from "./pw";
 import { AUTHOR, PAGE, startInstance, stopAccess, type Instance } from "./reviewer-beta10-harness";
 
-const run = promisify(execFile);
-const browserBin = join(process.cwd(), "node_modules/.bin/agent-browser");
-const session = `htmlgate-historical-theme-${process.pid}`;
 let instance: Instance | undefined;
 let server: Awaited<ReturnType<Instance["listen"]>> | undefined;
+let browser: Browser | undefined;
+let page: Page | undefined;
 let settingsPath: string;
-let headers: string;
-
-async function browser(...args: string[]): Promise<string> {
-  return (await run(browserBin, ["--session", session, ...args], { timeout: 30_000 })).stdout.trim();
-}
 
 beforeAll(async () => {
   instance = await startInstance();
   const created = await instance.api("POST", "/api/shares", { html: PAGE, title: "Theme fixture" });
   expect(created.status).toBe(201);
   settingsPath = `/shares/${created.json.slug}/settings`;
-  headers = JSON.stringify({ "cf-access-jwt-assertion": await instance.jwt(AUTHOR) });
+  const headers = { "cf-access-jwt-assertion": await instance.jwt(AUTHOR) };
   server = await instance.listen();
-  await browser("open", "about:blank");
+  browser = await launchTestBrowser();
+  const context = await browser.newContext({ extraHTTPHeaders: headers, colorScheme: "light" });
+  page = await context.newPage();
 });
 
 afterAll(async () => {
   try {
-    await browser("close");
+    await browser?.close();
   } finally {
     await server?.close();
     instance?.fake.sqlite.close();
@@ -45,32 +40,32 @@ const controls = [
 ];
 
 test.each(controls)("$route $selector switches colors together in both system theme directions", async ({ route, selector, transitions }) => {
-  await browser("set", "media", "light");
-  await browser("set", "headers", headers);
-  await browser("open", server!.url + (route === "settings" ? settingsPath : `/${route}`));
-  await browser("wait", selector);
+  const p = page!;
+  await p.emulateMedia({ colorScheme: "light" });
+  await p.goto(server!.url + (route === "settings" ? settingsPath : `/${route}`));
+  await p.locator(selector).first().waitFor();
 
-  const query = JSON.stringify(selector);
-  const read = async () => JSON.parse(await browser("eval", `(() => {
-    const style = getComputedStyle(document.querySelector(${query}));
+  const read = () => p.evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
     return {
-      color: style.color, background: style.backgroundColor,
-      transitions: style.transitionProperty.split(',').map((name) => name.trim())
+      color: style.color,
+      background: style.backgroundColor,
+      transitions: style.transitionProperty.split(",").map((name) => name.trim()),
     };
-  })()`)) as { color: string; background: string; transitions: string[] };
+  })()`) as Promise<{ color: string; background: string; transitions: string[] }>;
 
   const light = await read();
   expect(light.transitions).toEqual(expect.arrayContaining(transitions));
   for (const property of ["color", "background-color", "all"]) expect(light.transitions).not.toContain(property);
 
-  await browser("set", "media", "dark");
-  await browser("wait", "--fn", `matchMedia('(prefers-color-scheme: dark)').matches`);
+  await p.emulateMedia({ colorScheme: "dark" });
+  await waitForExpr(p, `matchMedia('(prefers-color-scheme: dark)').matches`);
   const dark = await read();
   expect(dark.color).not.toBe(light.color);
   expect(dark.background).not.toBe(light.background);
   expect(dark.transitions).toEqual(light.transitions);
 
-  await browser("set", "media", "light");
-  await browser("wait", "--fn", `matchMedia('(prefers-color-scheme: light)').matches`);
+  await p.emulateMedia({ colorScheme: "light" });
+  await waitForExpr(p, `matchMedia('(prefers-color-scheme: light)').matches`);
   expect(await read()).toEqual(light);
 });

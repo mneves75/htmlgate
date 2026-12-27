@@ -50,7 +50,15 @@
       "warmBench": "inconclusive (host load 10.4-12.5, 10/13 routes < 50ms p95)",
       "affectedTestsPassed": 273
     },
-    "phase5_tests_ci_prune": { "status": "pending" },
+    "phase5_tests_ci_prune": {
+      "status": "done",
+      "baselineDurationSec": 202.26,
+      "singleWorkerBugSec": 418.9,
+      "postSplitDurationSec": 83.74,
+      "speedupVsBaseline": "2.42x",
+      "prunedCount": 0,
+      "pruneNote": "0 skipped, 0 stale framework tests; all 17 non-mutate/non-hist-reg files guard real behavior or standing rules; updated 1 stale ui-sdk comment"
+    },
     "phase6_gates_review_security": { "status": "pending" },
     "phase7_release_and_closeout": { "status": "pending" }
   }

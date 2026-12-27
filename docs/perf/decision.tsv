@@ -19,3 +19,4 @@ settings min-block-size + [hidden] !important + sampleShare min-width:3ch	unexpe
 worker streamStoreZip (100x100KiB)	peakArrayBufDelta MiB	19.55	0.59	keep	33.1x lower peak ArrayBuffer; byte-identical to writeStoreZip
 cli scanFolderFiles (500x~50KiB) + pooled 64KiB HASH_BUF	peakArrayBufDelta MiB	27.40	0.01	keep	2740x lower peak ArrayBuffer; TOCTOU size+sha256 verified before upload
 cccc refactor (Batch 4B/4C/4D)	max cognitive complexity / >30 count	134 (19)	30 (0)	keep	sum 3794->3042; all 356 mutate anchors and 18/76/4 formal checks intact
+vitest inproc/worker split + --exclude arg fix + test/pw.ts	full suite wall seconds (90 files)	202.26	83.74	keep	2.42x vs baseline (5.0x vs 418.9s single-worker); historical-theme 4.45s->0.78s

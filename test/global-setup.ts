@@ -206,7 +206,7 @@ function requestedTestNeeds(): { cli: boolean; certs: boolean; instance: boolean
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a.startsWith("-")) {
-      if (a === "-c" || a === "--config" || a === "-r" || a === "--reporter" || a === "-t" || a === "--testNamePattern") i++;
+      if (a === "-c" || a === "--config" || a === "-r" || a === "--reporter" || a === "-t" || a === "--testNamePattern" || a === "--exclude" || a === "--project" || a === "--outputFile") i++;
       continue;
     }
     if (explicit.length === 0 && (a === "run" || a === "watch" || a === "list")) continue;

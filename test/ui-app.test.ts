@@ -4,6 +4,8 @@ import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import type { Browser, Page } from "playwright-core";
+import { launchTestBrowser, waitForExpr } from "./pw";
 import { AUTHOR, VIEWER } from "./global-setup";
 import { axeViolations } from "./a11y";
 import { accessJwt, api, asPerson, base, localSql, mintToken, page } from "./helpers";
@@ -259,6 +261,9 @@ describe("Redesigned Author UI in a real headless browser", () => {
   let call: ReturnType<typeof api>;
   let targetSlug = "";
 
+  let pwBrowser: Browser | undefined;
+  let pwPage: Page;
+
   beforeAll(async () => {
     call = api(await mintToken("ui-browser-test"));
     for (let i = 0; i < 12; i++) {
@@ -272,59 +277,62 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await ab("open", "about:blank");
     await ab("set", "viewport", "1280", "900");
     await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
+    pwBrowser = await launchTestBrowser();
+    const ctx = await pwBrowser.newContext({ viewport: { width: 1280, height: 900 }, extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
+    pwPage = await ctx.newPage();
   }, 120_000);
 
   afterAll(async () => {
-    await ab("close").catch(() => {});
+    await Promise.all([ab("close").catch(() => {}), pwBrowser?.close().catch(() => {})]);
   });
 
   test.each([401, 302, 503])("board handles HTTP %i without retaining expired results or breaking transient retries", async (status) => {
-    await ab("open", base + "/");
-    await ab("wait", "--fn", "document.querySelector('.hg-data-row') !== null");
-    await ab("eval", `(() => {
+    await pwPage.goto(base + "/");
+    await pwPage.locator(".hg-data-row").first().waitFor();
+    await pwPage.evaluate(`(() => {
       const original = window.fetch;
       window.calls = 0;
       window.fetch = (...args) => ++window.calls === 1
         ? Promise.resolve(new Response(null, { status: ${status} }))
         : original(...args);
     })()`);
-    await ab("find", "label", "Filter shares", "fill", "Browser Table Share 01");
-    await ab("wait", "--fn", "window.calls > 1 || document.querySelector('#htmlgate-boot') === null");
+    await pwPage.getByLabel("Filter shares").fill("Browser Table Share 01");
+    await waitForExpr(pwPage, `window.calls > 1 || document.querySelector('#htmlgate-boot') === null`);
     if (status === 503) {
-      await ab("wait", "--fn", "document.querySelectorAll('.hg-data-row').length === 1");
-      expect(await ab("get", "text", ".hg-share-title")).toContain("Browser Table Share 01");
+      await waitForExpr(pwPage, `document.querySelectorAll('.hg-data-row').length === 1`);
+      expect(await pwPage.locator(".hg-share-title").first().textContent()).toContain("Browser Table Share 01");
       return;
     }
-    expect(await ab("eval", "window.calls")).toBe("1");
-    expect(await ab("eval", "document.querySelector('.hg-data-row, #htmlgate-boot') === null")).toBe("true");
-    await ab("find", "text", "Sign in again", "click");
-    await ab("wait", "--fn", "document.querySelector('.hg-data-row') !== null");
+    expect(await pwPage.evaluate(`window.calls`)).toBe(1);
+    expect(await pwPage.evaluate(`document.querySelector('.hg-data-row, #htmlgate-boot') === null`)).toBe(true);
+    await pwPage.getByText("Sign in again").click();
+    await pwPage.locator(".hg-data-row").first().waitFor();
   }, 30_000);
 
   test("a superseded search stops downloading and cannot replace the latest result", async () => {
-    await ab("open", `${base}/`);
-    await ab("wait", "--fn", "document.querySelector('.hg-data-row') !== null");
+    await pwPage.goto(`${base}/`);
+    await pwPage.locator(".hg-data-row").first().waitFor();
     // Deliberately finish an obsolete response even after the browser cancels it.
-    await ab("eval", `(() => {
+    await pwPage.evaluate(`(() => {
       const original = window.fetch;
       window.fetch = (url, init) => {
-        if (new URL(url, location.href).searchParams.get('q') !== 'held') return original(url, init);
+        if (new URL(String(url), location.href).searchParams.get('q') !== 'held') return original(url, init);
         window.heldSignal = init.signal;
-        return new Promise(resolve => {
+        return new Promise((resolve) => {
           window.releaseHeld = () => resolve(Response.json({
             shares: [], allTags: [], filteredTotal: 0, total: 0, publicTotal: 0,
-            pagination: { page: 1, pageSize: 50, totalPages: 1 }
+            pagination: { page: 1, pageSize: 50, totalPages: 1 },
           }));
         });
       };
     })()`);
-    await ab("find", "label", "Filter shares", "fill", "held");
-    await ab("wait", "--fn", "typeof window.releaseHeld === 'function'");
-    await ab("find", "label", "Filter shares", "fill", "Browser Table Share 01");
-    await ab("wait", "--fn", "document.querySelectorAll('.hg-data-row').length === 1");
-    expect(await ab("eval", "window.heldSignal.aborted")).toBe("true");
-    await ab("eval", "window.releaseHeld(); new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
-    expect(await ab("get", "text", ".hg-share-title")).toContain("Browser Table Share 01");
+    await pwPage.getByLabel("Filter shares").fill("held");
+    await waitForExpr(pwPage, `typeof window.releaseHeld === 'function'`);
+    await pwPage.getByLabel("Filter shares").fill("Browser Table Share 01");
+    await waitForExpr(pwPage, `document.querySelectorAll('.hg-data-row').length === 1`);
+    expect(await pwPage.evaluate(`window.heldSignal.aborted`)).toBe(true);
+    await pwPage.evaluate(`window.releaseHeld(); new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
+    expect(await pwPage.locator(".hg-share-title").first().textContent()).toContain("Browser Table Share 01");
   });
 
   test("Author home mounts the board with pagination, tag filter, grouping, column resizing, and version+date", async () => {
@@ -439,7 +447,7 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await ab("open", `${base}/shares/${targetSlug}/settings`);
     await ab("wait", "--fn", `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
 
-    // Select Restricted mode via ui-sdk Radio card
+    // Select Restricted mode via Radio card
     await ab("click", 'label.hg-mode-card:has([value="restricted"])');
 
     // Reject invalid email with visible inline error
@@ -527,36 +535,32 @@ describe("Redesigned Author UI in a real headless browser", () => {
   test("Share settings clears private recipients and tags when save or reload hits 401/session_expired, and distinguishes stale_sign_in on reload", async () => {
     const expiredSlug = (await call("POST", "/api/shares", { title: "Settings Expiry Target", html: page("expiry") })).json.slug as string;
     await call("PATCH", `/api/shares/${expiredSlug}/settings`, { visibility: "restricted", emails: ["secret-recipient@example.test"], tags: { team: "legal" } });
-    await ab("set", "viewport", "1280", "900");
-    await ab("set", "media", "light");
-    await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
-    await ab("open", `${base}/shares/${expiredSlug}/settings`);
-    await ab("wait", "--fn", `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
-    await ab("wait", "--text", "secret-recipient@example.test");
+    await pwPage.goto(`${base}/shares/${expiredSlug}/settings`);
+    await waitForExpr(pwPage, `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
+    await pwPage.getByText("secret-recipient@example.test").waitFor();
 
     // 1) save() returns 401/session_expired -> clears private DOM and expires session
-    await ab("eval", `(() => { window.fetch = () => Promise.resolve(new Response(JSON.stringify({ error: { code: "session_expired", message: "expired" } }), { status: 401, headers: { "content-type": "application/json" } })); })()`);
-    await ab("fill", "#settings-tags-input", "newtag");
-    await ab("find", "role", "button", "click", "--name", "Save settings");
-    await ab("wait", "--text", "Session expired. Sign in again.");
-    expect(await ab("eval", `document.body.innerText.includes('secret-recipient@example.test')`)).toBe("false");
-    expect(await ab("eval", `document.body.innerText.includes('legal')`)).toBe("false");
+    await pwPage.evaluate(`(() => { window.fetch = () => Promise.resolve(new Response(JSON.stringify({ error: { code: "session_expired", message: "expired" } }), { status: 401, headers: { "content-type": "application/json" } })); })()`);
+    await pwPage.locator("#settings-tags-input").fill("newtag");
+    await pwPage.getByRole("button", { name: "Save settings" }).click();
+    await pwPage.getByText("Session expired. Sign in again.").waitFor();
+    expect(await pwPage.evaluate(`document.body.innerText.includes('secret-recipient@example.test')`)).toBe(false);
+    expect(await pwPage.evaluate(`document.body.innerText.includes('legal')`)).toBe(false);
 
     // 2) handleReloadLatest() returns stale_sign_in -> shows distinct stale error (not generic saveError)
-    await ab("open", `${base}/shares/${expiredSlug}/settings`);
-    await ab("wait", "--fn", `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
-    await ab("eval", `(() => { window.__phase = "conflict"; window.fetch = () => window.__phase === "conflict" ? (window.__phase = "stale", Promise.resolve(new Response(JSON.stringify({ error: { code: "conflict", message: "conflict" } }), { status: 409, headers: { "content-type": "application/json" } }))) : Promise.resolve(new Response(JSON.stringify({ error: { code: "stale_sign_in", message: "stale" } }), { status: 403, headers: { "content-type": "application/json" } })); })()`);
-    await ab("fill", "#settings-tags-input", "edited");
-    await ab("find", "role", "button", "click", "--name", "Save settings");
-    await ab("wait", "--text", "Load latest");
-    await ab("find", "role", "button", "click", "--name", "Load latest");
-    await ab("wait", "--text", "revocation");
+    await pwPage.goto(`${base}/shares/${expiredSlug}/settings`);
+    await waitForExpr(pwPage, `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
+    await pwPage.evaluate(`(() => { window.__phase = "conflict"; window.fetch = () => window.__phase === "conflict" ? (window.__phase = "stale", Promise.resolve(new Response(JSON.stringify({ error: { code: "conflict", message: "conflict" } }), { status: 409, headers: { "content-type": "application/json" } }))) : Promise.resolve(new Response(JSON.stringify({ error: { code: "stale_sign_in", message: "stale" } }), { status: 403, headers: { "content-type": "application/json" } })); })()`);
+    await pwPage.locator("#settings-tags-input").fill("edited");
+    await pwPage.getByRole("button", { name: "Save settings" }).click();
+    await pwPage.getByRole("button", { name: "Load latest" }).click();
+    await pwPage.getByText(/revocation/i).waitFor();
 
     // 3) handleReloadLatest() returns 401/session_expired -> clears private DOM and expires session
-    await ab("eval", `(() => { window.fetch = () => Promise.resolve(new Response(JSON.stringify({ error: { code: "session_expired", message: "expired" } }), { status: 401, headers: { "content-type": "application/json" } })); })()`);
-    await ab("find", "role", "button", "click", "--name", "Load latest");
-    await ab("wait", "--text", "Session expired. Sign in again.");
-    expect(await ab("eval", `document.body.innerText.includes('secret-recipient@example.test')`)).toBe("false");
+    await pwPage.evaluate(`(() => { window.fetch = () => Promise.resolve(new Response(JSON.stringify({ error: { code: "session_expired", message: "expired" } }), { status: 401, headers: { "content-type": "application/json" } })); })()`);
+    await pwPage.getByRole("button", { name: "Load latest" }).click();
+    await pwPage.getByText("Session expired. Sign in again.").waitFor();
+    expect(await pwPage.evaluate(`document.body.innerText.includes('secret-recipient@example.test')`)).toBe(false);
   }, 120_000);
 
   test("Metrics page mounts the board with pagination, tag filter, grouping, sorting, column resizing, and zero axe violations", async () => {

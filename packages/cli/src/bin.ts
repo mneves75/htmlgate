@@ -234,7 +234,7 @@ function parseProvenanceFlag(raw: string | undefined): Record<string, unknown> |
   return obj as Record<string, unknown>;
 }
 
-async function publish(p: Paths, args: string[], v: Values) {
+function parsePublishFlags(args: string[], v: Values) {
   maxArgs(args, 1);
   const file = arg(args, 0, "the HTML file, .zip or folder to publish");
   const slug = str(v.slug);
@@ -250,7 +250,6 @@ async function publish(p: Paths, args: string[], v: Values) {
   }
   if (v.upsert && !hasMeta) throw new CliError("invalid_arg", "--upsert needs at least one --metadata key=value to match on.");
   const rawIfMatch = str(v["if-match"]);
-  const upfrontIfMatch = rawIfMatch !== undefined && slug === undefined && !v.upsert ? parseIfMatchFlag(rawIfMatch) : undefined;
   const provenance = parseProvenanceFlag(str(v.provenance));
   const given = str(v.title)?.trim();
   const description = str(v.description);
@@ -260,6 +259,23 @@ async function publish(p: Paths, args: string[], v: Values) {
     ...(provenance ? { provenance } : {}),
     ...expiresOf(v),
   };
+  return { file, slug, publishKey, metadata, hasMeta, rawIfMatch, given, fields };
+}
+
+async function resolveUpsertTarget(api: InstanceApi, metadata: Record<string, string>): Promise<{ target: string | undefined; matched: boolean }> {
+  const found = await api.listShares({ metadata, pageSize: 10 });
+  if (found.total > 1) {
+    throw new CliError("ambiguous_upsert", `${found.total} Shares match that metadata: ${found.data.map((d) => d.slug).join(", ")}. The CLI will not guess which to update.`, {
+      hint: "Use --slug to name one, or delete the extras.",
+    });
+  }
+  const target = found.data[0]?.slug;
+  return { target, matched: target !== undefined };
+}
+
+async function publish(p: Paths, args: string[], v: Values) {
+  const { file, slug, publishKey, metadata, hasMeta, rawIfMatch, given, fields } = parsePublishFlags(args, v);
+  const upfrontIfMatch = rawIfMatch !== undefined && slug === undefined && !v.upsert ? parseIfMatchFlag(rawIfMatch) : undefined;
   const { filePath, content } = await loadPublishableCas(file, v.zip === true);
   const api = await connect(p);
 
@@ -278,16 +294,7 @@ async function publish(p: Paths, args: string[], v: Values) {
 
   let target = slug;
   let matched: boolean | undefined;
-  if (v.upsert) {
-    const found = await api.listShares({ metadata, pageSize: 10 });
-    if (found.total > 1) {
-      throw new CliError("ambiguous_upsert", `${found.total} Shares match that metadata: ${found.data.map((d) => d.slug).join(", ")}. The CLI will not guess which to update.`, {
-        hint: "Use --slug to name one, or delete the extras.",
-      });
-    }
-    target = found.data[0]?.slug;
-    matched = target !== undefined;
-  }
+  if (v.upsert) ({ target, matched } = await resolveUpsertTarget(api, metadata));
   const ifMatch = parseIfMatchFlag(rawIfMatch, target);
   if (ifMatch !== undefined && !target) {
     throw new CliError("invalid_arg", "--if-match requires --slug, --key, or an existing Share matched by --upsert.");
@@ -384,49 +391,50 @@ function table(cells: string[][], head: string[]): string {
   return [line(head), ...rows.map(line)].join("\n") + "\n";
 }
 
+async function attenuateToken(p: Paths, args: string[], v: Values) {
+  maxArgs(args, 1);
+  const roleRaw = str(v.role);
+  if (roleRaw !== undefined && roleRaw !== "full" && roleRaw !== "publisher" && roleRaw !== "slug_writer") {
+    throw new CliError("invalid_arg", `Invalid --role "${roleRaw}". Use full, publisher, or slug_writer.`);
+  }
+  const role: CapRole | undefined = roleRaw;
+  const slug = str(v.slug);
+  const expiresRaw = str(v.expires);
+  let exp: number | undefined;
+  if (expiresRaw !== undefined) {
+    const parsedExp = parseExpires(expiresRaw, Date.now());
+    if (parsedExp === null) throw new CliError("invalid_arg", "--expires cannot be 'never' when narrowing a capability.");
+    exp = parsedExp;
+  }
+  const maxExpRaw = str(v["max-expiry-days"]);
+  let maxExpiryDays: number | undefined;
+  if (maxExpRaw !== undefined) {
+    if (!/^[1-9][0-9]{0,3}$/.test(maxExpRaw) || Number(maxExpRaw) > 3650) {
+      throw new CliError("invalid_arg", `Invalid --max-expiry-days "${maxExpRaw}". Expected 1 to 3650.`);
+    }
+    maxExpiryDays = Number(maxExpRaw);
+  }
+  const rawParent = str(v.token);
+  const parentToken = rawParent === "-"
+    ? (await readStdin()).trim()
+    : rawParent !== undefined
+      ? rawParent.trim()
+      : (await resolve(p, process.env)).token;
+  const derived = await attenuateCapability(parentToken, {
+    ...(role !== undefined ? { role } : {}),
+    ...(slug !== undefined ? { slug } : {}),
+    ...(exp !== undefined ? { exp } : {}),
+    ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}),
+    ...(v["allow-public-write"] === true ? { allowPublicWrite: true } : {}),
+    ...(v.bearer === true ? { bearer: true } : {}),
+  });
+  const out = { token: derived, kind: v.bearer === true ? "bearer" : "delegatable", ...(role ? { role } : {}), ...(slug ? { slug } : {}), ...(exp !== undefined ? { expires_at: exp } : {}) };
+  process.stdout.write(json ? safeJson(out) + "\n" : derived + "\n");
+}
+
 async function tokens(p: Paths, args: string[], v: Values) {
   const sub = arg(args, 0, "tokens list, tokens revoke <id>, or tokens attenuate");
-  if (sub === "attenuate") {
-    maxArgs(args, 1);
-    const roleRaw = str(v.role);
-    if (roleRaw !== undefined && roleRaw !== "full" && roleRaw !== "publisher" && roleRaw !== "slug_writer") {
-      throw new CliError("invalid_arg", `Invalid --role "${roleRaw}". Use full, publisher, or slug_writer.`);
-    }
-    const role: CapRole | undefined = roleRaw;
-    const slug = str(v.slug);
-    const expiresRaw = str(v.expires);
-    let exp: number | undefined;
-    if (expiresRaw !== undefined) {
-      const parsedExp = parseExpires(expiresRaw, Date.now());
-      if (parsedExp === null) throw new CliError("invalid_arg", "--expires cannot be 'never' when narrowing a capability.");
-      exp = parsedExp;
-    }
-    const maxExpRaw = str(v["max-expiry-days"]);
-    let maxExpiryDays: number | undefined;
-    if (maxExpRaw !== undefined) {
-      if (!/^[1-9][0-9]{0,3}$/.test(maxExpRaw) || Number(maxExpRaw) > 3650) {
-        throw new CliError("invalid_arg", `Invalid --max-expiry-days "${maxExpRaw}". Expected 1 to 3650.`);
-      }
-      maxExpiryDays = Number(maxExpRaw);
-    }
-    const rawParent = str(v.token);
-    const parentToken = rawParent === "-"
-      ? (await readStdin()).trim()
-      : rawParent !== undefined
-        ? rawParent.trim()
-        : (await resolve(p, process.env)).token;
-    const derived = await attenuateCapability(parentToken, {
-      ...(role !== undefined ? { role } : {}),
-      ...(slug !== undefined ? { slug } : {}),
-      ...(exp !== undefined ? { exp } : {}),
-      ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}),
-      ...(v["allow-public-write"] === true ? { allowPublicWrite: true } : {}),
-      ...(v.bearer === true ? { bearer: true } : {}),
-    });
-    const out = { token: derived, kind: v.bearer === true ? "bearer" : "delegatable", ...(role ? { role } : {}), ...(slug ? { slug } : {}), ...(exp !== undefined ? { expires_at: exp } : {}) };
-    process.stdout.write(json ? safeJson(out) + "\n" : derived + "\n");
-    return;
-  }
+  if (sub === "attenuate") return attenuateToken(p, args, v);
   if (sub !== "list" && sub !== "revoke") throw new CliError("invalid_arg", `Unknown tokens command "${sub}". Use list, revoke, or attenuate.`);
   for (const key of ["token", "role", "slug", "expires", "max-expiry-days", "allow-public-write", "bearer"] as const) {
     if (v[key] !== undefined) throw new CliError("invalid_arg", `--${key} only applies to tokens attenuate.`);
@@ -444,6 +452,67 @@ async function tokens(p: Paths, args: string[], v: Values) {
   }
 }
 
+async function runSettings(p: Paths, args: string[], values: Values) {
+  if (args.length > 1) throw new CliError("invalid_arg", "Pass a single Share slug to settings.");
+  const slug = shareSlug(args);
+  const patch: Partial<ShareSettings> = {};
+  if (values.visibility !== undefined) {
+    if (!isVisibility(values.visibility)) throw new CliError("invalid_arg", "--visibility must be private, public, restricted or gated.");
+    patch.visibility = values.visibility;
+  }
+  const tags = replacementMetadata(values);
+  if (tags !== undefined) patch.tags = tags;
+  if (Array.isArray(values.email)) {
+    if (values["clear-emails"]) throw new CliError("invalid_arg", "--email and --clear-emails are mutually exclusive.");
+    if (values.email.some((email) => !email.trim())) throw new CliError("invalid_arg", "--email requires a nonblank value.");
+    patch.emails = values.email;
+  } else if (values["clear-emails"]) {
+    patch.emails = [];
+  }
+  if (patch.visibility === "public" && !json && process.stdin.isTTY && process.stderr.isTTY) process.stderr.write(PUBLIC_SCOPE + "\n");
+  const settings = await (await connect(p)).settings(slug, Object.keys(patch).length ? patch : undefined);
+  return emit(settings, () => `Visibility: ${settings.visibility}\nTags: ${safeJson(settings.tags)}\nEmails: ${safeJson(settings.emails)}\n`);
+}
+
+async function runClone(p: Paths, args: string[], values: Values) {
+  maxArgs(args, 1);
+  const slug = shareSlug(args);
+  const rawVer = str(values.version);
+  if (rawVer !== undefined && !/^[1-9][0-9]{0,8}$/.test(rawVer)) {
+    throw new CliError("invalid_arg", `--version "${rawVer}" must be a positive integer.`);
+  }
+  const meta = parseMetadata(list(values.metadata));
+  const provenance = parseProvenanceFlag(str(values.provenance));
+  const title = str(values.title)?.trim();
+  const description = str(values.description);
+  const d = await (await connect(p)).clone(slug, {
+    ...(rawVer !== undefined ? { version: Number(rawVer) } : {}),
+    ...(title ? { title } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(Object.keys(meta).length ? { metadata: meta } : {}),
+    ...(provenance ? { provenance } : {}),
+    ...expiresOf(values),
+  });
+  return emit({ url: d.url, slug: d.slug, visibility: d.visibility, cloned_from: slug }, () => `${cell(d.url)}\n`);
+}
+
+async function runDiff(p: Paths, args: string[]) {
+  maxArgs(args, 3);
+  const slug = shareSlug(args);
+  const fromRaw = args[1];
+  const toRaw = args[2];
+  if (!fromRaw || !toRaw || !/^[1-9][0-9]{0,8}$/.test(fromRaw) || !/^[1-9][0-9]{0,8}$/.test(toRaw)) {
+    throw new CliError("invalid_arg", "diff takes <slug> <from-version> <to-version>.");
+  }
+  const d = await (await connect(p)).diff(slug, Number(fromRaw), Number(toRaw));
+  return emit(d, () => [
+    ...d.added.map((e) => `+ ${e.path} (${e.size} B)`),
+    ...d.removed.map((e) => `- ${e.path} (${e.size} B)`),
+    ...d.modified.map((e) => `~ ${e.path} (${e.old_size ?? "?"} -> ${e.size} B)`),
+    `unchanged: ${d.unchangedCount}`,
+  ].join("\n") + "\n");
+}
+
 async function main(): Promise<void> {
   const parsed = parse(process.argv.slice(2));
   if (parsed.cmd === "version") return void process.stdout.write(VERSION + "\n");
@@ -457,8 +526,7 @@ async function main(): Promise<void> {
   const p = paths(process.cwd(), process.env);
   const { cmd, args, values } = parsed;
   switch (cmd) {
-    case "login":
-      return login(p, args, values);
+    case "login": return login(p, args, values);
     case "logout": {
       maxArgs(args, 1);
       const origin = args[0] ? instanceOrigin(args[0]) : (await selectInstance(p, process.env)).api_url;
@@ -472,33 +540,10 @@ async function main(): Promise<void> {
       return emit({ api_url: c.api_url, instance_from: c.instanceFrom, token_from: c.tokenFrom },
         () => `Signed in to ${c.api_url} (Instance from ${c.instanceFrom}, token from ${c.tokenFrom}).\n`);
     }
-    case "publish":
-      return publish(p, args, values);
-    case "update":
-      return update(p, args, values);
-    case "list":
-      return listShares(p, args, values);
-    case "settings": {
-      if (args.length > 1) throw new CliError("invalid_arg", "Pass a single Share slug to settings.");
-      const slug = shareSlug(args);
-      const patch: Partial<ShareSettings> = {};
-      if (values.visibility !== undefined) {
-        if (!isVisibility(values.visibility)) throw new CliError("invalid_arg", "--visibility must be private, public, restricted or gated.");
-        patch.visibility = values.visibility;
-      }
-      const tags = replacementMetadata(values);
-      if (tags !== undefined) patch.tags = tags;
-      if (Array.isArray(values.email)) {
-        if (values["clear-emails"]) throw new CliError("invalid_arg", "--email and --clear-emails are mutually exclusive.");
-        if (values.email.some((email) => !email.trim())) throw new CliError("invalid_arg", "--email requires a nonblank value.");
-        patch.emails = values.email;
-      } else if (values["clear-emails"]) {
-        patch.emails = [];
-      }
-      if (patch.visibility === "public" && !json && process.stdin.isTTY && process.stderr.isTTY) process.stderr.write(PUBLIC_SCOPE + "\n");
-      const settings = await (await connect(p)).settings(slug, Object.keys(patch).length ? patch : undefined);
-      return emit(settings, () => `Visibility: ${settings.visibility}\nTags: ${safeJson(settings.tags)}\nEmails: ${safeJson(settings.emails)}\n`);
-    }
+    case "publish": return publish(p, args, values);
+    case "update": return update(p, args, values);
+    case "list": return listShares(p, args, values);
+    case "settings": return runSettings(p, args, values);
     case "url": {
       maxArgs(args, 1);
       const d = await (await connect(p)).getShare(shareSlug(args));
@@ -519,43 +564,8 @@ async function main(): Promise<void> {
       const d = await api.setPublic(slug, cmd === "public");
       return emit({ slug: d.slug, url: d.url, public: d.public }, () => `${d.public ? "public" : "gated"}: ${cell(d.url)}\n`);
     }
-    case "clone": {
-      maxArgs(args, 1);
-      const slug = shareSlug(args);
-      const rawVer = str(values.version);
-      if (rawVer !== undefined && !/^[1-9][0-9]{0,8}$/.test(rawVer)) {
-        throw new CliError("invalid_arg", `--version "${rawVer}" must be a positive integer.`);
-      }
-      const meta = parseMetadata(list(values.metadata));
-      const provenance = parseProvenanceFlag(str(values.provenance));
-      const title = str(values.title)?.trim();
-      const description = str(values.description);
-      const d = await (await connect(p)).clone(slug, {
-        ...(rawVer !== undefined ? { version: Number(rawVer) } : {}),
-        ...(title ? { title } : {}),
-        ...(description !== undefined ? { description } : {}),
-        ...(Object.keys(meta).length ? { metadata: meta } : {}),
-        ...(provenance ? { provenance } : {}),
-        ...expiresOf(values),
-      });
-      return emit({ url: d.url, slug: d.slug, visibility: d.visibility, cloned_from: slug }, () => `${cell(d.url)}\n`);
-    }
-    case "diff": {
-      maxArgs(args, 3);
-      const slug = shareSlug(args);
-      const fromRaw = args[1];
-      const toRaw = args[2];
-      if (!fromRaw || !toRaw || !/^[1-9][0-9]{0,8}$/.test(fromRaw) || !/^[1-9][0-9]{0,8}$/.test(toRaw)) {
-        throw new CliError("invalid_arg", "diff takes <slug> <from-version> <to-version>.");
-      }
-      const d = await (await connect(p)).diff(slug, Number(fromRaw), Number(toRaw));
-      return emit(d, () => [
-        ...d.added.map((e) => `+ ${e.path} (${e.size} B)`),
-        ...d.removed.map((e) => `- ${e.path} (${e.size} B)`),
-        ...d.modified.map((e) => `~ ${e.path} (${e.old_size ?? "?"} -> ${e.size} B)`),
-        `unchanged: ${d.unchangedCount}`,
-      ].join("\n") + "\n");
-    }
+    case "clone": return runClone(p, args, values);
+    case "diff": return runDiff(p, args);
     case "versions": {
       maxArgs(args, 1);
       const all = await (await connect(p)).versions(shareSlug(args));

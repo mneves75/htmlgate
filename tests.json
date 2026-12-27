@@ -41,7 +41,15 @@
       "overflowPx": 0,
       "bundleRawKB": { "sharesEn": 28.9, "metricsEn": 29.2, "tokensEn": 24.7, "settingsEn": 16.9 }
     },
-    "phase4_memory_warm_and_cccc": { "status": "pending" },
+    "phase4_memory_warm_and_cccc": {
+      "status": "done",
+      "workerStreamStoreZipArrayBufMiB": 0.59,
+      "cliScanFolderFilesArrayBufMiB": 0.01,
+      "cccc": { "files": 45, "functions": 665, "cognitiveSum": 3042, "cognitiveMax": 30, "over30": 0, "cyclomaticSum": 3579, "cyclomaticMax": 32 },
+      "locSource": 13796,
+      "warmBench": "inconclusive (host load 10.4-12.5, 10/13 routes < 50ms p95)",
+      "affectedTestsPassed": 273
+    },
     "phase5_tests_ci_prune": { "status": "pending" },
     "phase6_gates_review_security": { "status": "pending" },
     "phase7_release_and_closeout": { "status": "pending" }

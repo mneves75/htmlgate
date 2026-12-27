@@ -16,3 +16,6 @@ zero-framework vanilla TS + split CSS + SSR hydration	Author 8-nav received byte
 zero-framework vanilla TS + split CSS + trimmed site	prod-equivalent br-11 across measured routes	668539	376000	keep (est)	estimated from task-696 exact br-11 deltas vs workerd 4.177 gzip (+92.4 KB on 9 routes)
 zero-spread board-i18n.ts	shares.en.js raw bytes	37888	29594	keep	object spreads blocked esbuild DCE; flat literals restored tree-shaking
 settings min-block-size + [hidden] !important + sampleShare min-width:3ch	unexpected shifts across 64 cold navs (core + extra)	5	0	keep	0 unexpected shifts, 0 overflow, 0 errors across bench --cold and --extra
+worker streamStoreZip (100x100KiB)	peakArrayBufDelta MiB	19.55	0.59	keep	33.1x lower peak ArrayBuffer; byte-identical to writeStoreZip
+cli scanFolderFiles (500x~50KiB) + pooled 64KiB HASH_BUF	peakArrayBufDelta MiB	27.40	0.01	keep	2740x lower peak ArrayBuffer; TOCTOU size+sha256 verified before upload
+cccc refactor (Batch 4B/4C/4D)	max cognitive complexity / >30 count	134 (19)	30 (0)	keep	sum 3794->3042; all 356 mutate anchors and 18/76/4 formal checks intact

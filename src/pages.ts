@@ -648,6 +648,7 @@ export interface PageResult {
   csp: string;
 }
 
+const ENC = new TextEncoder();
 const cssHashes = new Map<string, Promise<string>>();
 const resolvedHashes = new Map<string, string>();
 function hashOf(css: string): string | Promise<string> {
@@ -655,7 +656,7 @@ function hashOf(css: string): string | Promise<string> {
   if (hit !== undefined) return hit;
   let pending = cssHashes.get(css);
   if (!pending) {
-    pending = crypto.subtle.digest("SHA-256", new TextEncoder().encode(css))
+    pending = crypto.subtle.digest("SHA-256", ENC.encode(css))
       .then((d) => {
         const h = btoa(String.fromCharCode(...new Uint8Array(d)));
         resolvedHashes.set(css, h);
@@ -780,9 +781,22 @@ const boardTime = (ms: number) => `<time datetime="${iso(ms)}"><span class="flap
 const state = (lang: Language, visibility: ShareVisibility) =>
   `<span class="state state-${visibility === "public" ? "public" : "gated"}">${STRINGS[lang][visibility]}</span>`;
 
+const notFoundCache = new Map<string, Promise<PageResult>>();
 export function notFoundPage(lang: Language, opts: { signInPath?: string; home?: "author" | "viewer" } = {}): Promise<PageResult> {
-  const t = STRINGS[lang];
   const { signInPath, home } = opts;
+  if (signInPath === undefined) {
+    const key = `${lang}:${home ?? ""}`;
+    const hit = notFoundCache.get(key);
+    if (hit) return hit;
+    const created = renderNotFoundPage(lang, undefined, home);
+    notFoundCache.set(key, created);
+    return created;
+  }
+  return renderNotFoundPage(lang, signInPath, home);
+}
+
+function renderNotFoundPage(lang: Language, signInPath?: string, home?: "author" | "viewer"): Promise<PageResult> {
+  const t = STRINGS[lang];
   return layout(lang, t.notFound, `${skip(lang)}
 <main id="main" class="center">
 <div class="lost">

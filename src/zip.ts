@@ -107,19 +107,17 @@ function checkExtra(view: DataView, start: number, length: number, raw: string):
   }
 }
 
-export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
-  if (zip.length > SITE_LIMITS.zipBytes) throw tooLarge(`A site's zip is at most ${SITE_LIMITS.zipBytes} bytes; this one is ${zip.length}.`);
-  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
-  const u16 = (at: number) => view.getUint16(at, true);
-  const u32 = (at: number) => view.getUint32(at, true);
-  const within = (at: number, length: number) => at >= 0 && length >= 0 && at + length <= zip.length;
+type ZipFound = SiteEntry & { start: number; end: number; isDir: boolean; skip: boolean; crc: number };
 
+function findZipDirectory(
+  zip: Uint8Array,
+  u16: (at: number) => number,
+  u32: (at: number) => number,
+  within: (at: number, length: number) => boolean,
+): { count: number; cdSize: number; cdStart: number } {
   let eocd = -1;
   for (let at = zip.length - 22; at >= Math.max(0, zip.length - 22 - FULL16); at--) {
-    if (u32(at) === EOCD && at + 22 + u16(at + 20) === zip.length) {
-      eocd = at;
-      break;
-    }
+    if (u32(at) === EOCD && at + 22 + u16(at + 20) === zip.length) { eocd = at; break; }
   }
   if (eocd < 0) throw invalid("This is not a zip file.");
   if (eocd >= 20 && u32(eocd - 20) === ZIP64_LOCATOR) throw invalid("ZIP64 archives are not accepted.");
@@ -131,98 +129,112 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
   if (u16(eocd + 8) !== count || !within(cdStart, cdSize) || cdStart + cdSize > eocd) throw invalid("The zip's directory is damaged.");
   if (cdStart + cdSize < eocd) throw invalid("The zip has data between its directory and its end record.");
   if (count > 2 * SITE_LIMITS.files) throw tooLarge(`A site's zip has at most ${2 * SITE_LIMITS.files} entries; this one has ${count}.`);
+  return { count, cdSize, cdStart };
+}
 
-  type Found = SiteEntry & { start: number; end: number; isDir: boolean; skip: boolean; crc: number };
-  const found: Found[] = [];
-  let at = cdStart;
-  for (let i = 0; i < count; i++) {
-    if (!within(at, 46) || u32(at) !== CENTRAL) throw invalid("The zip's directory is damaged.");
-    const flags = u16(at + 8);
-    const method = u16(at + 10);
-    const crc = u32(at + 16);
-    const csize = u32(at + 20);
-    const size = u32(at + 24);
-    const nameLength = u16(at + 28);
-    const extraLength = u16(at + 30);
-    const recordLength = 46 + nameLength + extraLength + u16(at + 32);
-    const diskStart = u16(at + 34);
-    const mode = u32(at + 38) >>> 16;
-    const start = u32(at + 42);
-    if (!within(at, recordLength) || at + recordLength > cdStart + cdSize) throw invalid("The zip's directory is damaged.");
-    const nameBytes = zip.subarray(at + 46, at + 46 + nameLength);
-    const extraStart = at + 46 + nameLength;
-    at += recordLength;
+function decodeZipName(nameBytes: Uint8Array): string {
+  try {
+    return utf8.decode(nameBytes);
+  } catch {
+    throw invalid("A file name in the zip is not UTF-8. Zip it again with a tool that writes UTF-8 names.");
+  }
+}
 
-    let raw: string;
-    try {
-      raw = utf8.decode(nameBytes);
-    } catch {
-      throw invalid("A file name in the zip is not UTF-8. Zip it again with a tool that writes UTF-8 names.");
+function verifyLocalEntry(
+  zip: Uint8Array,
+  view: DataView,
+  u16: (at: number) => number,
+  u32: (at: number) => number,
+  within: (at: number, length: number) => boolean,
+  cdStart: number,
+  spec: { raw: string; nameBytes: Uint8Array; flags: number; method: number; crc: number; csize: number; size: number; start: number },
+): { dataStart: number; entryEnd: number } {
+  const { raw, nameBytes, flags, method, crc, csize, size, start } = spec;
+  if (!within(start, 30) || u32(start) !== LOCAL) throw invalid(`${quoted(raw)} has no local header where the directory says.`);
+  const localFlags = u16(start + 6);
+  const localNameLength = u16(start + 26);
+  const localExtraLength = u16(start + 28);
+  const dataStart = start + 30 + localNameLength + localExtraLength;
+  if (!within(start, 30 + localNameLength + localExtraLength) || dataStart > cdStart) {
+    throw invalid(`${quoted(raw)} runs into the zip's directory.`);
+  }
+  const localName = zip.subarray(start + 30, start + 30 + localNameLength);
+    if (u16(start + 8) !== method || localName.length !== nameBytes.length || !localName.every((b, k) => b === nameBytes[k])) {
+      throw invalid(`${quoted(raw)}: its local header disagrees with the zip's directory.`);
     }
-    if (diskStart !== 0) throw invalid("Zips split across several files are not accepted.");
-    if (csize === FULL32 || size === FULL32 || start === FULL32) throw invalid(`${quoted(raw)} needs ZIP64, which is not accepted.`);
-    if (flags & 0x41) throw invalid(`${quoted(raw)} is encrypted. Zip the site without a password.`);
-    if (method !== 0 && method !== 8) throw invalid(`${quoted(raw)} uses compression method ${method}; only stored and deflate are accepted.`);
-    checkExtra(view, extraStart, extraLength, raw);
+  if ((localFlags & 0x41) !== 0 || localFlags !== flags) {
+    throw invalid(`${quoted(raw)}: its local header disagrees with the zip's directory.`);
+  }
+  const lCrc = u32(start + 14), lCsize = u32(start + 18), lSize = u32(start + 22);
+  const deferred = (flags & 0x08) !== 0;
+  const headerMismatch = deferred
+    ? (lCrc !== 0 && lCrc !== crc) || (lCsize !== 0 && lCsize !== csize) || (lSize !== 0 && lSize !== size)
+    : lCrc !== crc || lCsize !== csize || lSize !== size;
+  if (headerMismatch) throw invalid(`${quoted(raw)}: its local header disagrees with the zip's directory.`);
+  checkExtra(view, start + 30 + localNameLength, localExtraLength, raw);
+  if (dataStart + csize > cdStart) throw invalid(`${quoted(raw)} runs into the zip's directory.`);
+  let entryEnd = dataStart + csize;
+  if (deferred) {
+    const signed = entryEnd + 16 <= cdStart && u32(entryEnd) === DATA_DESC
+      && u32(entryEnd + 4) === crc && u32(entryEnd + 8) === csize && u32(entryEnd + 12) === size;
+    const unsigned = !signed && entryEnd + 12 <= cdStart
+      && u32(entryEnd) === crc && u32(entryEnd + 4) === csize && u32(entryEnd + 8) === size;
+    if (!signed && !unsigned) throw invalid(`${quoted(raw)}: its data descriptor disagrees with the zip's directory.`);
+    entryEnd += signed ? 16 : 12;
+  }
+  return { dataStart, entryEnd };
+}
 
-    const isDir = raw.endsWith("/");
-    // A zip made from "." (macOS tar, `zip -r site.zip ./`) names its entries "./index.html": read them from the top.
-    const name = raw.replace(/^(?:\.\/)+/, "");
-    const topFolder = isDir && name === "";
+function normalizeZipPath(raw: string, mode: number, isDir: boolean): string {
+  // A zip made from "." (macOS tar, `zip -r site.zip ./`) names its entries "./index.html": read them from the top.
+  const name = raw.replace(/^(?:\.\/)+/, "");
+  const topFolder = isDir && name === "";
     if (mode !== 0) {
       const type = mode & S_IFMT;
       if (type === S_IFLNK) throw invalid(`${quoted(raw)} is a symbolic link. A site holds regular files only.`);
       if (type !== S_IFREG && !(type === S_IFDIR && isDir) && type !== 0) throw invalid(`${quoted(raw)} is not a regular file.`);
     }
-    const path = (isDir ? name.slice(0, -1) : name).normalize("NFC");
-    if (!topFolder) checkPath(path, raw, false);
+  const path = (isDir ? name.slice(0, -1) : name).normalize("NFC");
+  if (!topFolder) checkPath(path, raw, false);
+  return path;
+}
 
-    // The local header must agree with the directory on flags, method, name, and (unless bit 3 defers them to a
-    // data descriptor) CRC and sizes, and the file's bytes must end before the directory.
-    if (!within(start, 30) || u32(start) !== LOCAL) throw invalid(`${quoted(raw)} has no local header where the directory says.`);
-    const localFlags = u16(start + 6);
-    const localNameLength = u16(start + 26);
-    const localExtraLength = u16(start + 28);
-    const dataStart = start + 30 + localNameLength + localExtraLength;
-    if (!within(start, 30 + localNameLength + localExtraLength) || dataStart > cdStart) {
-      throw invalid(`${quoted(raw)} runs into the zip's directory.`);
-    }
-    const localName = zip.subarray(start + 30, start + 30 + localNameLength);
-    if (u16(start + 8) !== method || localName.length !== nameBytes.length || !localName.every((b, k) => b === nameBytes[k])) {
-      throw invalid(`${quoted(raw)}: its local header disagrees with the zip's directory.`);
-    }
-    if ((localFlags & 0x41) !== 0 || localFlags !== flags) {
-      throw invalid(`${quoted(raw)}: its local header disagrees with the zip's directory.`);
-    }
-    if ((flags & 0x08) === 0 && (u32(start + 14) !== crc || u32(start + 18) !== csize || u32(start + 22) !== size)) {
-      throw invalid(`${quoted(raw)}: its local header disagrees with the zip's directory.`);
-    }
-    if ((flags & 0x08) !== 0) {
-      const lCrc = u32(start + 14), lCsize = u32(start + 18), lSize = u32(start + 22);
-      if ((lCrc !== 0 && lCrc !== crc) || (lCsize !== 0 && lCsize !== csize) || (lSize !== 0 && lSize !== size)) {
-        throw invalid(`${quoted(raw)}: its local header disagrees with the zip's directory.`);
-      }
-    }
-    checkExtra(view, start + 30 + localNameLength, localExtraLength, raw);
-    if (dataStart + csize > cdStart) throw invalid(`${quoted(raw)} runs into the zip's directory.`);
-    let entryEnd = dataStart + csize;
-    if ((flags & 0x08) !== 0) {
-      const signed = entryEnd + 16 <= cdStart && u32(entryEnd) === DATA_DESC
-        && u32(entryEnd + 4) === crc && u32(entryEnd + 8) === csize && u32(entryEnd + 12) === size;
-      const unsigned = !signed && entryEnd + 12 <= cdStart
-        && u32(entryEnd) === crc && u32(entryEnd + 4) === csize && u32(entryEnd + 8) === size;
-      if (!signed && !unsigned) throw invalid(`${quoted(raw)}: its data descriptor disagrees with the zip's directory.`);
-      entryEnd += signed ? 16 : 12;
-    }
-    if (method === 0 && csize !== size) throw invalid(`${quoted(raw)} is stored, but its two sizes differ.`);
+function parseCentralEntry(
+  zip: Uint8Array,
+  view: DataView,
+  u16: (at: number) => number,
+  u32: (at: number) => number,
+  within: (at: number, length: number) => boolean,
+  at: number,
+  cdStart: number,
+  cdSize: number,
+): { entry: ZipFound; nextAt: number } {
+  if (!within(at, 46) || u32(at) !== CENTRAL) throw invalid("The zip's directory is damaged.");
+  const flags = u16(at + 8), method = u16(at + 10), crc = u32(at + 16);
+  const csize = u32(at + 20), size = u32(at + 24);
+  const nameLength = u16(at + 28), extraLength = u16(at + 30);
+  const recordLength = 46 + nameLength + extraLength + u16(at + 32);
+  const diskStart = u16(at + 34), mode = u32(at + 38) >>> 16, start = u32(at + 42);
+  if (!within(at, recordLength) || at + recordLength > cdStart + cdSize) throw invalid("The zip's directory is damaged.");
+  const nameBytes = zip.subarray(at + 46, at + 46 + nameLength);
+  const raw = decodeZipName(nameBytes);
+  if (diskStart !== 0) throw invalid("Zips split across several files are not accepted.");
+  if (csize === FULL32 || size === FULL32 || start === FULL32) throw invalid(`${quoted(raw)} needs ZIP64, which is not accepted.`);
+    if (flags & 0x41) throw invalid(`${quoted(raw)} is encrypted. Zip the site without a password.`);
+  if (method !== 0 && method !== 8) throw invalid(`${quoted(raw)} uses compression method ${method}; only stored and deflate are accepted.`);
+  checkExtra(view, at + 46 + nameLength, extraLength, raw);
 
-    const segments = path.split("/");
-    const skip = isDir || segments[0] === "__MACOSX" || segments[segments.length - 1] === ".DS_Store";
-    if (isDir && (size !== 0 || (csize !== 0 && !(method === 8 && csize === 2)))) throw invalid(`${quoted(raw)} is a folder with content.`);
-    found.push({ path, offset: dataStart, csize, size, method: method as 0 | 8, start, end: entryEnd, isDir, skip, crc });
-  }
-  if (at !== cdStart + cdSize) throw invalid("The zip's directory is damaged.");
+  const isDir = raw.endsWith("/");
+  const path = normalizeZipPath(raw, mode, isDir);
+  const { dataStart, entryEnd } = verifyLocalEntry(zip, view, u16, u32, within, cdStart, { raw, nameBytes, flags, method, crc, csize, size, start });
+  if (method === 0 && csize !== size) throw invalid(`${quoted(raw)} is stored, but its two sizes differ.`);
+  const segments = path.split("/");
+  const skip = isDir || segments[0] === "__MACOSX" || segments[segments.length - 1] === ".DS_Store";
+  if (isDir && (size !== 0 || (csize !== 0 && !(method === 8 && csize === 2)))) throw invalid(`${quoted(raw)} is a folder with content.`);
+  return { entry: { path, offset: dataStart, csize, size, method: method as 0 | 8, start, end: entryEnd, isDir, skip, crc }, nextAt: at + recordLength };
+}
 
+function checkZipLayoutAndTotals(found: ZipFound[], cdStart: number): void {
   const byStart = [...found].sort((a, b) => a.start - b.start);
   if ((byStart.length === 0 ? cdStart : byStart[0]!.start) !== 0) throw invalid("The zip has data before its first entry.");
   for (let i = 1; i < byStart.length; i++) {
@@ -232,7 +244,6 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
   if (byStart.length > 0 && byStart[byStart.length - 1]!.end < cdStart) {
     throw invalid("The zip has unreferenced data before its directory.");
   }
-
   let total = 0;
   for (const e of found) {
     if (e.isDir) continue;
@@ -240,7 +251,9 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
     total += e.size;
   }
   if (total > SITE_LIMITS.totalBytes) throw tooLarge(`A site holds at most ${SITE_LIMITS.totalBytes} bytes once unzipped; this one holds ${total}.`);
+}
 
+function selectSiteFiles(found: ZipFound[]): ZipFound[] {
   let files = found.filter((e) => !e.skip);
   if (files.length > SITE_LIMITS.files) throw tooLarge(`A site has at most ${SITE_LIMITS.files} files; this one has ${files.length}.`);
   const seen = new Set<string>();
@@ -248,7 +261,6 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
     if (seen.has(e.path)) throw invalid(`${quoted(e.path)} is in the zip twice.`);
     seen.add(e.path);
   }
-
   if (!seen.has("index.html")) {
     const top = files[0]?.path.split("/")[0];
     if (top !== undefined && files.every((e) => e.path.startsWith(top + "/")) && seen.has(top + "/index.html")) {
@@ -257,9 +269,11 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
       throw invalid("A site needs an index.html at the top of the zip.");
     }
   }
-  const finalPaths = assertSiteFileTree(files.map((e) => e.path), "in the zip");
-  void finalPaths;
+  assertSiteFileTree(files.map((e) => e.path), "in the zip");
+  return files;
+}
 
+async function verifyZipEntries(zip: Uint8Array, found: ZipFound[]): Promise<void> {
   // Verify every non-directory entry (including skipped macOS metadata) and any directory carrying compressed bytes.
   const inflates: Found[] = [];
   for (const e of found) {
@@ -277,6 +291,29 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
     const failed = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed) throw failed.reason;
   }
+}
+
+type Found = ZipFound;
+
+export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
+  if (zip.length > SITE_LIMITS.zipBytes) throw tooLarge(`A site's zip is at most ${SITE_LIMITS.zipBytes} bytes; this one is ${zip.length}.`);
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const u16 = (at: number) => view.getUint16(at, true);
+  const u32 = (at: number) => view.getUint32(at, true);
+  const within = (at: number, length: number) => at >= 0 && length >= 0 && at + length <= zip.length;
+  const { count, cdSize, cdStart } = findZipDirectory(zip, u16, u32, within);
+
+  const found: ZipFound[] = [];
+  let at = cdStart;
+  for (let i = 0; i < count; i++) {
+    const parsed = parseCentralEntry(zip, view, u16, u32, within, at, cdStart, cdSize);
+    found.push(parsed.entry);
+    at = parsed.nextAt;
+  }
+  if (at !== cdStart + cdSize) throw invalid("The zip's directory is damaged.");
+  checkZipLayoutAndTotals(found, cdStart);
+  const files = selectSiteFiles(found);
+  await verifyZipEntries(zip, found);
   return files.map(({ path, offset, csize, size, method }) => ({ path, offset, csize, size, method }));
 }
 
@@ -502,63 +539,119 @@ const ZIP_MADE_BY_UNIX = (3 << 8) | 20;
 const ZIP_REGULAR_FILE = (0o100644 << 16) >>> 0;
 const ZIP_DOS_DATE_1980 = (0 << 9) | (1 << 5) | 1;
 
-/** Assembles a deterministic stored (method 0) ZIP archive from CAS entries. */
+function writeLocalHeader(view: DataView, target: Uint8Array, at: number, name: Uint8Array, crc: number, size: number): number {
+  view.setUint32(at, LOCAL, true);
+  view.setUint16(at + 4, 20, true);
+  view.setUint16(at + 6, ZIP_UTF8_FLAG, true);
+  view.setUint16(at + 12, ZIP_DOS_DATE_1980, true);
+  view.setUint32(at + 14, crc, true);
+  view.setUint32(at + 18, size, true);
+  view.setUint32(at + 22, size, true);
+  view.setUint16(at + 26, name.length, true);
+  target.set(name, at + 30);
+  return at + 30 + name.length;
+}
+
+function writeCentralHeader(view: DataView, target: Uint8Array, at: number, name: Uint8Array, crc: number, size: number, localOffset: number): number {
+  view.setUint32(at, CENTRAL, true);
+  view.setUint16(at + 4, ZIP_MADE_BY_UNIX, true);
+  view.setUint16(at + 6, 20, true);
+  view.setUint16(at + 8, ZIP_UTF8_FLAG, true);
+  view.setUint16(at + 14, ZIP_DOS_DATE_1980, true);
+  view.setUint32(at + 16, crc, true);
+  view.setUint32(at + 20, size, true);
+  view.setUint32(at + 24, size, true);
+  view.setUint16(at + 28, name.length, true);
+  view.setUint32(at + 38, ZIP_REGULAR_FILE, true);
+  view.setUint32(at + 42, localOffset, true);
+  target.set(name, at + 46);
+  return at + 46 + name.length;
+}
+
+function writeEocd(view: DataView, at: number, count: number, cdSize: number, cdOffset: number): void {
+  view.setUint32(at, EOCD, true);
+  view.setUint16(at + 8, count, true);
+  view.setUint16(at + 10, count, true);
+  view.setUint32(at + 12, cdSize, true);
+  view.setUint32(at + 16, cdOffset, true);
+}
+
+/** Single-pass deterministic stored (method 0) ZIP assembly from in-memory entries. */
 export function writeStoreZip(files: { path: string; data: Uint8Array }[]): Uint8Array {
-  const locals: Uint8Array[] = [];
-  const centrals: Uint8Array[] = [];
-  let offset = 0;
-  for (const f of files) {
-    const name = enc.encode(f.path);
-    const body = f.data;
+  const names = files.map((f) => enc.encode(f.path));
+  let cdOffset = 0;
+  let cdSize = 0;
+  for (let i = 0; i < files.length; i++) {
+    cdOffset += 30 + names[i]!.length + files[i]!.data.byteLength;
+    cdSize += 46 + names[i]!.length;
+  }
+  const out = new Uint8Array(cdOffset + cdSize + 22);
+  const view = new DataView(out.buffer);
+  let localAt = 0;
+  let centralAt = cdOffset;
+  for (let i = 0; i < files.length; i++) {
+    const body = files[i]!.data;
+    const name = names[i]!;
     const crc = (crc32(0xffffffff, body) ^ 0xffffffff) >>> 0;
-
-    const local = new Uint8Array(30 + name.length + body.length);
-    const lv = new DataView(local.buffer);
-    lv.setUint32(0, LOCAL, true);
-    lv.setUint16(4, 20, true);
-    lv.setUint16(6, ZIP_UTF8_FLAG, true);
-    lv.setUint16(12, ZIP_DOS_DATE_1980, true);
-    lv.setUint32(14, crc, true);
-    lv.setUint32(18, body.length, true);
-    lv.setUint32(22, body.length, true);
-    lv.setUint16(26, name.length, true);
-    local.set(name, 30);
-    local.set(body, 30 + name.length);
-
-    const central = new Uint8Array(46 + name.length);
-    const cv = new DataView(central.buffer);
-    cv.setUint32(0, CENTRAL, true);
-    cv.setUint16(4, ZIP_MADE_BY_UNIX, true);
-    cv.setUint16(6, 20, true);
-    cv.setUint16(8, ZIP_UTF8_FLAG, true);
-    cv.setUint16(14, ZIP_DOS_DATE_1980, true);
-    cv.setUint32(16, crc, true);
-    cv.setUint32(20, body.length, true);
-    cv.setUint32(24, body.length, true);
-    cv.setUint16(28, name.length, true);
-    cv.setUint32(38, ZIP_REGULAR_FILE, true);
-    cv.setUint32(42, offset, true);
-    central.set(name, 46);
-
-    locals.push(local);
-    centrals.push(central);
-    offset += local.length;
+    const offset = localAt;
+    localAt = writeLocalHeader(view, out, localAt, name, crc, body.byteLength);
+    out.set(body, localAt);
+    localAt += body.byteLength;
+    centralAt = writeCentralHeader(view, out, centralAt, name, crc, body.byteLength, offset);
   }
-  const cdSize = centrals.reduce((n, c) => n + c.length, 0);
-  const end = new Uint8Array(22);
-  const ev = new DataView(end.buffer);
-  ev.setUint32(0, EOCD, true);
-  ev.setUint16(8, files.length, true);
-  ev.setUint16(10, files.length, true);
-  ev.setUint32(12, cdSize, true);
-  ev.setUint32(16, offset, true);
-  const out = new Uint8Array(offset + cdSize + end.length);
-  let at = 0;
-  for (const part of [...locals, ...centrals, end]) {
-    out.set(part, at);
-    at += part.length;
-  }
+  writeEocd(view, cdOffset + cdSize, files.length, cdSize, cdOffset);
   return out;
+}
+
+export interface StreamZipEntry {
+  path: string;
+  size: number;
+}
+
+/** Computes exact stored-ZIP Content-Length and streams one entry at a time (O(single file + CD) RAM). */
+export function streamStoreZip<T extends StreamZipEntry>(
+  entries: readonly T[],
+  readEntry: (entry: T) => Promise<Uint8Array | null>,
+): { contentLength: number; stream: ReadableStream<Uint8Array> } {
+  const names = entries.map((e) => enc.encode(e.path));
+  let cdOffset = 0;
+  let cdSize = 0;
+  for (let i = 0; i < entries.length; i++) {
+    cdOffset += 30 + names[i]!.length + entries[i]!.size;
+    cdSize += 46 + names[i]!.length;
+  }
+  const contentLength = cdOffset + cdSize + 22;
+  const central = new Uint8Array(cdSize + 22);
+  const centralView = new DataView(central.buffer);
+  let idx = 0;
+  let localAt = 0;
+  let centralAt = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (idx >= entries.length) {
+        writeEocd(centralView, cdSize, entries.length, cdSize, cdOffset);
+        controller.enqueue(central);
+        controller.close();
+        return;
+      }
+      const entry = entries[idx]!;
+      const name = names[idx]!;
+      idx += 1;
+      const body = await readEntry(entry);
+      if (body === null || body.byteLength !== entry.size) {
+        controller.error(new SiteError("site_invalid", "Stored site entry is missing or changed size."));
+        return;
+      }
+      const crc = (crc32(0xffffffff, body) ^ 0xffffffff) >>> 0;
+      const header = new Uint8Array(30 + name.length);
+      writeLocalHeader(new DataView(header.buffer), header, 0, name, crc, body.byteLength);
+      centralAt = writeCentralHeader(centralView, central, centralAt, name, crc, body.byteLength, localAt);
+      localAt += header.byteLength + body.byteLength;
+      controller.enqueue(header);
+      if (body.byteLength > 0) controller.enqueue(body);
+    },
+  });
+  return { contentLength, stream };
 }
 
 export function entryStream(stored: ReadableStream<Uint8Array>, e: SiteEntry): ReadableStream<Uint8Array> {

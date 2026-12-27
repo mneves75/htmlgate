@@ -5,9 +5,10 @@ import { join, parse, resolve, sep } from "node:path";
 import { CliError } from "./errors.js";
 import { SITE_LIMITS, writeZip, type ZipFile } from "./zip.js";
 
-export interface CasFolderFile {
+export interface CasFolderRef {
   path: string;
-  data: Uint8Array;
+  fullPath: string;
+  shownPath: string;
   sha256: string;
   size: number;
 }
@@ -15,7 +16,7 @@ export interface CasFolderFile {
 export type Content =
   | { kind: "page"; html: string }
   | { kind: "site"; zip: Uint8Array }
-  | { kind: "site_cas"; files: CasFolderFile[] };
+  | { kind: "site_cas"; files: CasFolderRef[] };
 
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_FOLDER_ENTRIES = 4096;
@@ -74,7 +75,7 @@ export async function loadPublishableCas(file: string, forceZip = false): Promis
   const read = await readReal(filePath, file, cap, isZip ? "a site's zip" : "a Share", true);
   if (read === "folder") {
     if (forceZip) return { filePath, content: { kind: "site", zip: await zipFolder(filePath, file) } };
-    return { filePath, content: { kind: "site_cas", files: await readFolderFiles(filePath, file) } };
+    return { filePath, content: { kind: "site_cas", files: await scanFolderFiles(filePath, file) } };
   }
   if (isZip) return { filePath, content: { kind: "site", zip: new Uint8Array(read) } };
   return { filePath, content: { kind: "page", html: DEC.decode(read) } };
@@ -120,8 +121,52 @@ export async function loadPublishable(file: string): Promise<{ filePath: string;
   return loadPublishableCas(file, true);
 }
 
-export async function readFolderFiles(root: string, shown: string): Promise<CasFolderFile[]> {
-  const files: CasFolderFile[] = [];
+const HASH_BUF_SIZE = 64 * 1024;
+const HASH_BUF = Buffer.allocUnsafe(HASH_BUF_SIZE);
+let hashBufInUse = false;
+
+async function hashReal(filePath: string, shown: string, cap: number): Promise<{ sha256: string; size: number }> {
+  const fh = await openReal(filePath).catch((e: unknown) => {
+    if (e instanceof CliError) throw e;
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      throw new CliError("file_not_found", `No such file: ${shown}`, { hint: "Pass an HTML file, a .zip or a folder with an index.html." });
+    }
+    throw new CliError("file_unreadable", `Cannot read ${shown}: ${code === "EACCES" || code === "EPERM" ? "permission denied" : (code ?? "unknown error")}.`, {
+      hint: "Check the file's permissions.",
+    });
+  });
+  const pooled = !hashBufInUse;
+  if (pooled) hashBufInUse = true;
+  const buf = pooled ? HASH_BUF : Buffer.allocUnsafe(HASH_BUF_SIZE);
+  try {
+    const st = await fh.stat();
+    if (st.isDirectory()) throw new CliError("unsafe_path", `${shown} changed into a folder while it was read.`);
+    if (!st.isFile()) throw new CliError("file_not_found", `No such file: ${shown}`);
+    const tooLarge = (size: number | string) => new CliError("file_too_large", `${shown} is ${size} bytes; a site's file is at most ${cap}.`, {
+      hint: "Leave out large media, or publish fewer files.",
+    });
+    if (st.size > cap) throw tooLarge(st.size);
+    const hasher = createHash("sha256");
+    let n = 0;
+    for (;;) {
+      const want = Math.min(buf.length, cap + 1 - n);
+      const { bytesRead } = await fh.read(buf, 0, want, n);
+      if (bytesRead === 0) break;
+      n += bytesRead;
+      if (n > cap) throw tooLarge("more than " + cap);
+      hasher.update(buf.subarray(0, bytesRead));
+    }
+    return { sha256: hasher.digest("hex"), size: n };
+  } finally {
+    if (pooled) hashBufInUse = false;
+    await fh.close();
+  }
+}
+
+/** Streams each file through SHA-256 without retaining file bytes (O(single 64 KiB buffer)). */
+export async function scanFolderFiles(root: string, shown: string): Promise<CasFolderRef[]> {
+  const files: CasFolderRef[] = [];
   let total = 0;
   const tooLarge = (message: string) => new CliError("file_too_large", message, { hint: "Leave out large media, or publish fewer files." });
   let visited = 0;
@@ -151,13 +196,12 @@ export async function readFolderFiles(root: string, shown: string): Promise<CasF
       }
       if (!e.isFile()) throw new CliError("unsafe_path", `${join(shown, path)} is not a regular file.`);
       if (files.length === SITE_LIMITS.files) throw tooLarge(`${shown} has more than ${SITE_LIMITS.files} files; a site has at most ${SITE_LIMITS.files}.`);
-      const data = await readReal(join(dir, e.name), join(shown, path), SITE_LIMITS.fileBytes, "a site's file", false);
-      if (data === "folder") throw new CliError("unsafe_path", `${join(shown, path)} changed into a folder while it was read.`);
-      total += data.length;
+      const fullPath = join(dir, e.name);
+      const shownPath = join(shown, path);
+      const { sha256, size } = await hashReal(fullPath, shownPath, SITE_LIMITS.fileBytes);
+      total += size;
       if (total > SITE_LIMITS.totalBytes) throw tooLarge(`${shown} holds more than ${SITE_LIMITS.totalBytes} bytes; a site holds at most that.`);
-      const copy = new Uint8Array(data);
-      const sha256 = createHash("sha256").update(copy).digest("hex");
-      files.push({ path, data: copy, sha256, size: copy.byteLength });
+      files.push({ path, fullPath, shownPath, sha256, size });
     }
   }
   await walk(root, "");
@@ -167,9 +211,22 @@ export async function readFolderFiles(root: string, shown: string): Promise<CasF
   return files;
 }
 
+/** Re-reads one CAS blob via openReal and rejects any TOCTOU size or SHA-256 mismatch before upload. */
+export async function readVerifiedCasBlob(ref: CasFolderRef): Promise<Uint8Array> {
+  const data = await readReal(ref.fullPath, ref.shownPath, SITE_LIMITS.fileBytes, "a site's file", false);
+  if (data === "folder") throw new CliError("unsafe_path", `${ref.shownPath} changed into a folder before upload.`);
+  const actualSha = createHash("sha256").update(data).digest("hex");
+  if (data.byteLength !== ref.size || actualSha !== ref.sha256) {
+    throw new CliError("file_changed", `${ref.shownPath} changed while publishing. Run publish again.`);
+  }
+  return new Uint8Array(data);
+}
+
 async function zipFolder(root: string, shown: string): Promise<Uint8Array> {
-  const folderFiles = await readFolderFiles(root, shown);
-  const zip = writeZip(folderFiles.map((f): ZipFile => ({ path: f.path, data: f.data })));
+  const refs = await scanFolderFiles(root, shown);
+  const files: ZipFile[] = [];
+  for (const ref of refs) files.push({ path: ref.path, data: await readVerifiedCasBlob(ref) });
+  const zip = writeZip(files);
   if (zip.length > SITE_LIMITS.zipBytes) {
     throw new CliError("file_too_large", `${shown} zips to ${zip.length} bytes; a site's zip is at most ${SITE_LIMITS.zipBytes}.`, {
       hint: "Leave out large media, or publish fewer files.",

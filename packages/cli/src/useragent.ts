@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { arch, platform } from "node:os";
 
-export const VERSION: string = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+declare const __HTMLGATE_AOT_VERSION__: string | undefined;
+
+export const VERSION: string = typeof __HTMLGATE_AOT_VERSION__ === "string"
+  ? __HTMLGATE_AOT_VERSION__
+  : (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 let agentName: string | null = null;
 

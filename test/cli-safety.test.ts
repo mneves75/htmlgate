@@ -521,4 +521,19 @@ describe("CLI response URL, pagination, and argument hardening", () => {
     expect(emptyTitle.code).toBe(0);
     expect(seenBody).toEqual({ title: "" });
   });
+
+  test("readVerifiedCasBlob rejects a file modified between scan and upload with file_changed (exit 7)", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { scanFolderFiles, readVerifiedCasBlob } = await import("../packages/cli/src/files");
+    const { exitCodeFor } = await import("../packages/cli/src/errors");
+    const d = mkdtempSync(join(tmpdir(), "htmlgate-cas-toctou-"));
+    const indexPath = join(d, "index.html");
+    writeFileSync(indexPath, "<!doctype html><p>v1</p>");
+    const scanned = await scanFolderFiles(d, d);
+    expect(scanned).toHaveLength(1);
+    // Same byte length, different content: proves digest check runs, not just size.
+    writeFileSync(indexPath, "<!doctype html><p>v2</p>");
+    await expect(readVerifiedCasBlob(scanned[0]!)).rejects.toMatchObject({ code: "file_changed" });
+    expect(exitCodeFor("file_changed")).toBe(7);
+  });
 });

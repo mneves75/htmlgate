@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "build:cli": "tsc -p packages/cli",
+    "build:cli:aot": "bun build --compile --define \"__HTMLGATE_AOT_VERSION__=$(node -p 'JSON.stringify(require(\"./packages/cli/package.json\").version)')\" packages/cli/src/bin.ts --outfile dist/htmlgate",
     "build:ui": "node scripts/build-ui.mjs",
     "cli:install": "node scripts/cli-install.mjs",
     "cli:formula": "node scripts/cli-formula.mjs",

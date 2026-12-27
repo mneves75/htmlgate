@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 import { describe, expect, test, vi } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
-import { entryStream, readSite, SITE_LIMITS, SiteError, siteRequestPath, type SiteEntry } from "../src/zip";
+import { entryStream, readSite, SITE_LIMITS, SiteError, siteRequestPath, streamStoreZip, writeStoreZip, type SiteEntry } from "../src/zip";
 
 interface Raw {
   name: string | Uint8Array;
@@ -322,5 +322,42 @@ describe("a site zip that is refused", () => {
     await refused(rawZip([INDEX, { name: "a.txt", data: "x", cdExtra: truncatedExtra }]), "site_invalid", "extra header");
     expect((await readSite(rawZip([INDEX, { name: "a.txt", data: "x", cdExtra: benignUtExtra, localExtra: benignUtExtra }]))).map((e) => e.path)).toContain("a.txt");
     await refused(rawZip([INDEX, { name: "safe\u202ehtml.txt", data: "x" }]), "site_invalid", "control character");
+  });
+
+  test("streamStoreZip matches writeStoreZip byte-for-byte with exact contentLength and propagates read errors", async () => {
+    const collect = async (s: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
+      const reader = s.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        total += value.byteLength;
+      }
+      const out = new Uint8Array(total);
+      let at = 0;
+      for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+      return out;
+    };
+    for (const entries of [
+      [],
+      [{ path: "index.html", data: enc.encode("<h1>only</h1>") }],
+      [
+        { path: "index.html", data: enc.encode("<!doctype html><title>t</title>") },
+        { path: "assets/app.js", data: enc.encode("console.log('ok');") },
+      ],
+    ]) {
+      const expected = writeStoreZip(entries);
+      const map = new Map(entries.map((e) => [e.path, e.data]));
+      const meta = entries.map((e) => ({ path: e.path, size: e.data.byteLength }));
+      const streamed = streamStoreZip(meta, async (e) => map.get(e.path) ?? null);
+      expect(streamed.contentLength).toBe(expected.byteLength);
+      expect(await collect(streamed.stream)).toEqual(expected);
+    }
+    const failing = streamStoreZip([{ path: "a.txt", size: 3 }], async () => {
+      throw new Error("boom");
+    });
+    await expect(collect(failing.stream)).rejects.toThrow("boom");
   });
 });

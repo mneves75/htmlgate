@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { expect, test } from "vitest";
 import { boardQuery, formatTagFilterParam, PAGE_SIZE_ITEMS } from "../src/ui/components/board-utils";
 import { parseUiSharesQuery, parseUiTokensQuery } from "../src/ui-api";

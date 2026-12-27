@@ -56,7 +56,7 @@
  * headers are tested in `test/ui-app.test.ts` and `test/share-settings-ui.test.ts`;
  * this oracle models `Store` and settings parsing directly.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import { HttpError } from "../src/http";
 import { parseSettings } from "../src/api";

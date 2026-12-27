@@ -11,22 +11,22 @@ class Htmlgate < Formula
   depends_on "node"
 
   resource "typescript" do
-    url "https://registry.npmjs.org/typescript/-/typescript-7.0.2.tgz"
-    sha256 "da2513f4b95176d6dde8b51aab7afe8a927656c9d277369793f77f7e59371c08"
+    url "https://registry.npmjs.org/typescript/-/typescript-7.1.2.tgz"
+    sha256 "872601793d27fede54afa4842ee90c697f2c7406e08481a67b78ed0e8474a79a"
   end
 
   # TypeScript 7's tsc is a launcher for a native compiler shipped as a platform package.
   on_arm do
     resource "typescript-darwin-arm64" do
-      url "https://registry.npmjs.org/@typescript/typescript-darwin-arm64/-/typescript-darwin-arm64-7.0.2.tgz"
-      sha256 "902e2fe1cf0799198ef902c6b8c310a450fef629a6baba41d45641ef75c04ebd"
+      url "https://registry.npmjs.org/@typescript/typescript-darwin-arm64/-/typescript-darwin-arm64-7.1.2.tgz"
+      sha256 "2b7fe05be9042551561fe37c9e5e9056d2dd44682593e236246a99c45698e673"
     end
   end
 
   on_intel do
     resource "typescript-darwin-x64" do
-      url "https://registry.npmjs.org/@typescript/typescript-darwin-x64/-/typescript-darwin-x64-7.0.2.tgz"
-      sha256 "eba158cb54050f723d5ff781438f33de5640054440bb4f2bd170cfe9bc2eb551"
+      url "https://registry.npmjs.org/@typescript/typescript-darwin-x64/-/typescript-darwin-x64-7.1.2.tgz"
+      sha256 "d1765962e9176fda231636bcf6e7b42ac0db538dcf52f01c93786a6cd27a1c60"
     end
   end
 

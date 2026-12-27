@@ -60,7 +60,7 @@
  * route handler in `src/index.ts`, not by `openTicket`, which only validates
  * structural integrity and `exp > 0`.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { differs, oracleProperty, pass, type Observation } from "@tanstack/oracles";
 import { importTicketKey, isTicketKey, openTicket, sealTicket, type Ticket } from "../src/ticket";
 import { contentTypeFor, readCapped, readCappedBytes, readStreamText } from "../src/http";

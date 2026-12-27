@@ -52,7 +52,7 @@
  * or exact boundary constructions rather than allocating multi-megabyte buffers
  * on every random draw.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import {
   decodeEntry,

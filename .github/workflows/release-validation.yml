@@ -46,12 +46,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .scratch/ci-tools
-          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.29.0-${{ hashFiles('.nvmrc') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.31.0-${{ hashFiles('.nvmrc') }}
       - name: Install pinned pnpm
         id: pnpm
         run: |
           if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
-            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.29.0
+            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.31.0
           fi
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
           echo "store=$(.scratch/ci-tools/node_modules/.bin/pnpm store path)" >> "$GITHUB_OUTPUT"
@@ -59,9 +59,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm.outputs.store }}
-          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-
+            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-
       - name: Install frozen dependencies
         id: dependencies
         run: |
@@ -168,12 +168,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .scratch/ci-tools
-          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.29.0-${{ hashFiles('.nvmrc') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.31.0-${{ hashFiles('.nvmrc') }}
       - name: Install pinned pnpm
         id: pnpm
         run: |
           if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
-            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.29.0
+            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.31.0
           fi
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
           echo "store=$(.scratch/ci-tools/node_modules/.bin/pnpm store path)" >> "$GITHUB_OUTPUT"
@@ -181,9 +181,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm.outputs.store }}
-          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-
+            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-
       - name: Install frozen dependencies
         id: dependencies
         run: |

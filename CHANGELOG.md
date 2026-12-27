@@ -2,6 +2,30 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] - 2026-12-27
+
+### Added
+
+- Four executable `tla-ts` TypeScript state-machine models (`ShareSettingsClient`, `BoardRequest`, `BodyCacheLifecycle`, `CasUploadNegotiation`) and three matching TLA+ models (`18` `everystate` specifications, `76` negative-control bug replays).
+- Opt-in Bun 1.5 AOT CLI compilation target (`pnpm run build:cli:aot`) producing a standalone binary while keeping the Node/Homebrew package as the default distribution.
+- Vitest `inproc` (54 files, up to 8 workers, `test/inproc-setup.ts`) and `worker` (36 files, up to 4 workers, `test/global-setup.ts`) project split, plus a shared persistent `playwright-core` test launcher (`test/pw.ts`) with CSP-safe `waitForExpr`.
+
+### Changed
+
+- Replaced `@ui-sdk/*`, `react`, `react-dom`, and `preact` with a zero-framework vanilla TypeScript Author UI (`shares`, `metrics`, `tokens`, `settings`), split per route and per locale with flat zero-spread locale exports, split CSS, and SSR DOM hydration (`#htmlgate-boot`). Author 8-navigation received bytes dropped from `402,865 B` to `201,193 B` (`-50.1%`) even under `workerd 4.177` gzip; total 32-navigation cold core transfer dropped from `669,461 B` to `469,348 B` (est. `~376 KB` with production `br-11`).
+- Split legal/error landing CSS into `site/public/legal.css` and trimmed `site/public/style.css` (`19,960 B` -> `18,740 B`).
+- Switched Worker CAS ZIP downloads (`zipOf`) to streaming `streamStoreZip` (`peakArrayBufDelta` `19.55 MiB` -> `0.59 MiB`, `33.1x` lower) and CLI directory scanning (`scanFolderFiles`) to streaming SHA-256 with a pooled 64 KiB buffer (`27.40 MiB` -> `0.01 MiB`, `2,740x` lower) plus lazy `readVerifiedCasBlob` re-read with TOCTOU size + SHA-256 verification (`file_changed`, exit code `7`).
+- Reduced maximum `cccc` cognitive complexity from `134` (`19` functions over `30`, sum `3,630` baseline / `3,794` post-UI) to `30` (`0` functions over `30`, sum `3,042`) and trimmed handwritten source LOC from `14,703` to `13,796`.
+- Upgraded toolchain and dependencies: `pnpm@12.31.0`, `typescript@7.1.2` (with synced Homebrew formula SHA-256s), `wrangler@4.177.0`, `cf@1.4.0`, `everystate@0.4.14`, `@cloudflare/workers-types@5.20261223.1`, `@tanstack/oracles@0.0.11`, `agent-browser@0.45.1`, `playwright-core@1.66.1`, `fast-check@4.11.1`, and `tla@0.0.23`.
+- Parallelized independent fast gates (`audit`, `build:ui --check && lint`, `verify:model`, `mutate --check`, `typecheck`, `test:oracles`) inside `.github/workflows/release-validation.yml`. Full 90-file test suite wall time dropped from `202.26s` to `83.74s`–`103.40s`.
+
+### Fixed
+
+- `ShareSettings` now clears private recipients and tags when save or reload hits `401`/`session_expired` without retrying, and distinguishes `stale_sign_in` on reload.
+- Fixed `vitest.config.ts` and `test/global-setup.ts` counting `--exclude <file>` values as requested test files (which previously throttled full runs to `maxWorkers = 1`).
+- Pinned `tla@0.0.23` execution in `formal/verify.ts` to `-workers 1` to avoid an upstream multi-worker transfer error.
+- Fixed mobile horizontal overflow on `/shares/:slug/settings` and `[hidden]` display specificity on toolbar tags, achieving `0` unexpected layout shifts, `0` overflow, and `0` errors across all 64 cold navigations and 42 responsive polish checks.
+
 ## [0.8.1] - 2026-12-18
 
 ### Fixed

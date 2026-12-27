@@ -59,7 +59,22 @@
       "prunedCount": 0,
       "pruneNote": "0 skipped, 0 stale framework tests; all 17 non-mutate/non-hist-reg files guard real behavior or standing rules; updated 1 stale ui-sdk comment"
     },
-    "phase6_gates_review_security": { "status": "pending" },
+    "phase6_gates_review_security": {
+      "status": "in_progress",
+      "version": "0.9.0",
+      "releaseDate": "2026-12-27",
+      "formulaTar": "fbcd40ebcb0371c7eee5865e09326d0455eebcf16de30eae9b536a6b884ef9c0.tar",
+      "coldCore32Workerd4177": 469348,
+      "coldTotalWithInteractions": 493716,
+      "authorRecvBytes": 201193,
+      "coldUnexpectedShifts": 0,
+      "extraUnexpectedShifts": 0,
+      "warmBenchPeakLoad": "8.2/8.7",
+      "warmBenchOver50ms": ["metrics:59.7", "viewer_gated:51.4", "viewer_public:61.0", "site_gated:84.6"],
+      "auditHighPlus": 0,
+      "gitleaksBranch": 0,
+      "gitleaksFullHistorySyntheticFixtures": 9
+    },
     "phase7_release_and_closeout": { "status": "pending" }
   }
 }

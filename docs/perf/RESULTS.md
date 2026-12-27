@@ -1,5 +1,26 @@
 # Results
 
+## 0.9.0 zero-framework UI, streaming memory, and suite speedup
+
+[Navigation and interaction totals](raw/0.9.0.tsv) cover 32 core and 32 supplemental cold navigations under `pnpm run bench --cold` and `pnpm run bench --cold --extra` in local Chrome (375 and 1280 px, cache disabled, 150 ms latency, 200,000 B/s down, 93,750 B/s up).
+
+| Metric | 0.8.1 baseline | 0.9.0 | Change |
+| --- | ---: | ---: | ---: |
+| Cold core 32 navs (`workerd 4.177` gzip) | 669,461 B | 469,348 B | -29.9% (est. `~376 KB` prod `br-11`) |
+| Cold core w/ interactions | 693,069 B | 493,716 B | -28.8% |
+| Author 8-nav received (`workerd 4.177` gzip) | 402,865 B | 201,193 B | -50.1% |
+| Author median load ms | 591 ms (0.8.0) | 807 ms | Local load / gzip overhead |
+| Unexpected shifts (64 cold navs) | 5 (pre-fix) | 0 | 0 overflow, 0 errors |
+| Worker `streamStoreZip` (100×100 KiB) peak ArrayBuf | 19.55 MiB | 0.59 MiB | 33.1x lower |
+| CLI `scanFolderFiles` (500×~50 KiB) peak ArrayBuf | 27.40 MiB | 0.01 MiB | 2,740x lower |
+| `cccc` max cognitive / `>30` count / sum | 134 / 19 / 3,630 | 30 / 0 / 3,042 | -77.6% max |
+| Handwritten source LOC (excl. generated assets) | 14,703 | 13,796 | -6.2% (-907 lines) |
+| Full test suite (90 files) | 202.26 s | 83.74 s / 103.40 s | 2.42x / 1.96x faster |
+
+`wrangler@4.177.0` (`workerd@1.20261217.1`) emits looser gzip than Cloudflare edge Brotli (`+92.4 KB` across 9 measured routes relative to `br-11`), so Responses stay uncompressed for the edge to compress with Brotli. Per-locale, per-route raw bundle sizes are `shares.en.js` 28.9 KB (`pt-BR` 29.0 KB), `metrics.en.js` 29.2 KB (`pt-BR` 29.3 KB), `tokens.en.js` 24.7 KB (`pt-BR` 24.8 KB), and `settings.en.js` 16.9 KB (`pt-BR` 17.2 KB), with split CSS (`15.2–28.3 KB` raw).
+
+Solo warm `pnpm run bench` at peak 1-minute host load `8.2 / 8.7` (just below the `9.0` noisy-host cutoff) showed `ttfb p50` `0.8–7.3 ms`, `load p50` `7.8–32.8 ms`, 9/13 routes under `50 ms` p95, and 4 routes over `50 ms` p95 (`metrics` `59.7 ms`, `viewer gated` `51.4 ms`, `viewer public` `61.0 ms`, `site gated` `84.6 ms`).
+
 ## 0.8.0 publishing and page loads
 
 The [0.7.1 measurements](0.7.1.md) describe the browser baseline. The [historical regression inventory](../historical-regressions.json) links the fixes to the tests that exercise them.

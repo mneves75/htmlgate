@@ -266,9 +266,11 @@ describe("the token page in a real browser", () => {
 
   async function pwCreateToken(name: string): Promise<string> {
     await pwPage.goto(`${base}/tokens`);
+    await waitForExpr(pwPage, "document.getAnimations().length === 0");
     await pwPage.getByLabel("Name").fill(name);
     await pwPage.getByRole("button", { name: "Create token" }).click();
     await pwPage.locator("#new-token").waitFor();
+    await waitForExpr(pwPage, "document.getAnimations().length === 0");
     return (await pwPage.locator("#new-token").textContent())!.trim();
   }
 
@@ -306,6 +308,7 @@ describe("the token page in a real browser", () => {
     const call = api(await pwCreateToken("browser erase"));
     const { json: d } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Bye</h1>", title: "To erase" });
     await pwPage.goto(`${base}/s/${d.slug}`);
+    await waitForExpr(pwPage, "document.getAnimations().length === 0");
     await pwPage.locator("details.confirm summary").click();
     await pwPage.getByText("You cannot undo this in htmlgate.").waitFor();
     await pwPage.getByRole("button", { name: "Erase for good" }).click();

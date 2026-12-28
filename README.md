@@ -24,7 +24,7 @@ Agent-first HTML hosting that you run in your own Cloudflare account. A Publishe
 | `/p/<slug>/<version>/<path>` | anyone | a Public site's files |
 | `/api/*` | Publishers, with a token | the Publisher API |
 | `/`, `/shares/<slug>/settings`, `/tokens` and `/metrics` | signed in; the Shares board, Share settings, tokens and view counts for the Author only | home (searchable, filterable, grouped, paginated, resizable Shares board), Share audience/tags settings, token management, views per Share |
-| `/ui/api/*` and `/assets/app.<hash>.{js,css}` | signed-in Author on the management audience only | Author UI JSON API and content-hashed app bundle |
+| `/ui/api/*` and `/assets/app.<hash>.js` / `.css` | signed-in Author on the management audience only | Author UI JSON API and split per-route, per-locale content-hashed vanilla TypeScript bundles |
 
 ## Requirements
 

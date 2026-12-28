@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
+import type { Browser } from "playwright-core";
+import { launchTestBrowser, waitForExpr } from "./pw";
 import { AUTHOR, VIEWER } from "./global-setup";
 import { axeViolations } from "./a11y";
 import { accessJwt, api, base } from "./helpers";
@@ -231,116 +233,137 @@ describe("the pages work by keyboard and touch", () => {
 });
 
 describe("the viewer passes the reader's colour scheme to the Share", () => {
-  const SCHEME = `${SESSION}-scheme`;
-  afterAll(async () => abIn(SCHEME, "close").catch(() => {}));
-
   // A frame's prefers-color-scheme follows the colour-scheme of its iframe element, not the system: a frame
   // styled `color-scheme: light` reported light to every Share under a dark system (Chromium, 2026-12-10).
   test("a framed Share sees the reader's dark or light preference", async () => {
-    const jwt = JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) });
-    await abIn(SCHEME, "open", "about:blank");
-    await abIn(SCHEME, "set", "headers", jwt);
-    const call = api(await createTokenIn(SCHEME, "scheme"));
-    const html = `<!doctype html><title>t</title><meta name="color-scheme" content="light dark"><p id="s"></p>
+    const browser = await launchTestBrowser();
+    try {
+      const ctx = await browser.newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
+      const page = await ctx.newPage();
+      await page.goto(`${base}/tokens`);
+      await page.getByLabel("Name").fill("scheme");
+      await page.getByRole("button", { name: "Create token" }).click();
+      await page.locator("#new-token").waitFor();
+      const call = api((await page.locator("#new-token").textContent())!.trim());
+      const html = `<!doctype html><title>t</title><meta name="color-scheme" content="light dark"><p id="s"></p>
 <script>document.getElementById("s").textContent = "scheme-" + (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>`;
-    const { json: d } = await call("POST", "/api/shares", { html, title: "Scheme" });
-    for (const scheme of ["dark", "light"]) {
-      await abIn(SCHEME, "set", "media", scheme);
-      // Headers are set after the media, which resets them.
-      await abIn(SCHEME, "set", "headers", jwt);
-      await abIn(SCHEME, "open", `${base}/s/${d.slug}`);
-      // The frame is an opaque origin, out of reach of eval on the viewer; the snapshot reads its text.
-      let seen = "";
-      for (let i = 0; i < 20 && !/scheme-(dark|light)/.test(seen); i++) {
-        await abIn(SCHEME, "wait", "150");
-        seen = await abIn(SCHEME, "snapshot");
+      const { json: d } = await call("POST", "/api/shares", { html, title: "Scheme" });
+      for (const scheme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.goto(`${base}/s/${d.slug}`);
+        const text = await page.frameLocator("#share").locator("#s").textContent();
+        expect(text, scheme).toBe(`scheme-${scheme}`);
       }
-      expect(/scheme-(dark|light)/.exec(seen)?.[0], scheme).toBe(`scheme-${scheme}`);
+    } finally {
+      await browser.close();
     }
   }, 60_000);
 });
 
 describe("the token page in a real browser", () => {
+  let pwBrowser: Browser | undefined;
+  let pwPage: import("playwright-core").Page;
+
+  async function pwCreateToken(name: string): Promise<string> {
+    await pwPage.goto(`${base}/tokens`);
+    await waitForExpr(pwPage, "document.getAnimations().length === 0");
+    await pwPage.getByLabel("Name").fill(name);
+    await pwPage.getByRole("button", { name: "Create token" }).click();
+    await pwPage.locator("#new-token").waitFor();
+    await waitForExpr(pwPage, "document.getAnimations().length === 0");
+    return (await pwPage.locator("#new-token").textContent())!.trim();
+  }
+
+  beforeAll(async () => {
+    pwBrowser = await launchTestBrowser();
+    const ctx = await pwBrowser.newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
+    pwPage = await ctx.newPage();
+  });
+
+  afterAll(async () => {
+    await pwBrowser?.close();
+  });
+
   test("the Author creates a token by submitting the form, and it works on the API", async () => {
-    const token = await createTokenInPage("browser laptop");
+    const token = await pwCreateToken("browser laptop");
     expect(token).toMatch(/^hg_[A-Za-z0-9]{40}$/);
     expect((await api(token)("GET", "/api/shares")).status).toBe(200);
   });
 
   test("the Author revokes a token with its button, and it stops working", async () => {
-    const token = await createTokenInPage("browser revoke");
+    const token = await pwCreateToken("browser revoke");
     // Revoking takes two steps: open the row's Revoke control, then confirm.
-    await ab("click", 'details[data-token-name="browser revoke"] summary');
-    await ab("wait", "--text", "stop working on their next request");
-    await ab("find", "role", "button", "click", "--name", "Revoke browser revoke");
+    await pwPage.locator('details[data-token-name="browser revoke"] summary').click();
+    await pwPage.locator('details[data-token-name="browser revoke"]').getByText("stop working on their next request").waitFor();
+    await pwPage.getByRole("button", { name: "Revoke browser revoke" }).click();
     // After POST /tokens/:id/revoke redirects to GET /tokens, the interactive tokens board renders the revoked row.
-    await ab("wait", "--fn", `!document.querySelector('button[aria-label="Revoke browser revoke"]') && [...document.querySelectorAll('.hg-data-row.is-revoked .hg-token-name')].some((e) => e.textContent.trim() === 'browser revoke')`);
+    await waitForExpr(
+      pwPage,
+      `!document.querySelector('button[aria-label="Revoke browser revoke"]') && [...document.querySelectorAll('.hg-data-row.is-revoked .hg-token-name')].some((e) => e.textContent?.trim() === 'browser revoke')`,
+    );
     expect((await api(token)("GET", "/api/shares")).status).toBe(401);
   });
 
   test("the Author erases a Share from its page, and its link stops working", async () => {
-    const call = api(await createTokenInPage("browser erase"));
+    const call = api(await pwCreateToken("browser erase"));
     const { json: d } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Bye</h1>", title: "To erase" });
-    await ab("open", `${base}/s/${d.slug}`);
-    await settle();
-    await ab("click", "details.confirm summary");
-    await ab("wait", "--text", "You cannot undo this in htmlgate.");
-    await ab("find", "role", "button", "click", "--name", "Erase for good");
-    await ab("wait", "--text", "is no longer available");
-    expect(await ab("get", "text", '[role="status"]')).toContain("Stored files are deleted separately");
-    expect(await ab("get", "url")).toBe(`${base}/?erased=${d.slug}`);
+    await pwPage.goto(`${base}/s/${d.slug}`);
+    await waitForExpr(pwPage, "document.getAnimations().length === 0");
+    await pwPage.locator("details.confirm summary").click();
+    await pwPage.getByText("You cannot undo this in htmlgate.").waitFor();
+    await pwPage.getByRole("button", { name: "Erase for good" }).click();
+    await pwPage.getByText("is no longer available").waitFor();
+    expect(await pwPage.locator('.notice[role="status"]').textContent()).toContain("Stored files are deleted separately");
+    expect(pwPage.url()).toBe(`${base}/?erased=${d.slug}`);
     expect((await call("GET", `/api/shares/${d.slug}`)).status).toBe(404);
   });
 
   test("a form on another site cannot erase a Share, even with the Author's browser", async () => {
-    const call = api(await createTokenInPage("erase-attack-form"));
+    const call = api(await pwCreateToken("erase-attack-form"));
     const { json: d } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Keep</h1>", title: "Keep me" });
-    await ab("open", `${evilUrl}erase/${d.slug}`);
+    await pwPage.goto(`${evilUrl}erase/${d.slug}`);
     // Any answer: refused, the question, or erased; so a missing check fails the assertion below, not this wait.
-    await ab("wait", "--fn", "/Refused|Erase this Share\\?|is no longer available/.test(document.body?.innerText ?? '')");
-    expect(await ab("get", "text", "body")).toContain("Refused");
+    await waitForExpr(pwPage, `/Refused|Erase this Share\\?|is no longer available/.test(document.body?.innerText ?? '')`);
+    expect(await pwPage.locator("body").innerText()).toContain("Refused");
     expect((await call("GET", `/api/shares/${d.slug}`)).status).toBe(200);
   });
 
   test("a Share's own script cannot erase another Share through the Author's browser", async () => {
-    const call = api(await createTokenInPage("erase-attack-share"));
+    const call = api(await pwCreateToken("erase-attack-share"));
     const { json: victim } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Keep</h1>", title: "Victim" });
     const html = `<!doctype html><title>x</title><script>
       fetch("/erase", { method: "POST", credentials: "include", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "share=${victim.slug}&confirm=1" })
         .then(r => r.text()).then(t => { document.title = "fetched " + t.length; }, () => { document.title = "blocked"; });
     </script>`;
     const { json: d } = await call("POST", "/api/shares", { html, title: "attack" });
-    await ab("open", `${base}/s/${d.slug}/raw`);
-    await ab("wait", "--fn", "document.title !== 'x'");
+    await pwPage.goto(`${base}/s/${d.slug}/raw`);
+    await waitForExpr(pwPage, `document.title !== 'x'`);
     expect((await call("GET", `/api/shares/${victim.slug}`)).status).toBe(200);
   });
 
   test("a form on another site cannot create a token, even with the Author's browser", async () => {
-    await ab("open", evilUrl);
+    await pwPage.goto(evilUrl);
     // Wait for either answer, so a token page that accepts the form fails this assertion instead of a wait timeout.
-    await ab("wait", "--fn", "/Refused|Copy it now/.test(document.body?.innerText ?? '')");
-    expect(await ab("get", "text", "body")).toContain("Refused");
-    expect(await ab("get", "count", "#new-token")).toBe("0");
+    await waitForExpr(pwPage, `/Refused|Copy it now/.test(document.body?.innerText ?? '')`);
+    expect(await pwPage.locator("body").innerText()).toContain("Refused");
+    expect(await pwPage.locator("#new-token").count()).toBe(0);
   });
 
   test("a Share's own script cannot create a token through the Viewer's browser", async () => {
-    const call = api(await createTokenInPage("share-attack-setup"));
+    const call = api(await pwCreateToken("share-attack-setup"));
     const before = (await call("GET", "/api/tokens")).json.data.length;
     const html = `<!doctype html><title>x</title><script>
       fetch("/tokens", { method: "POST", credentials: "include", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "name=from-share" })
         .then(r => r.text()).then(t => { document.title = "fetched " + t.length; }, () => { document.title = "blocked"; });
     </script>`;
     const { json: d } = await call("POST", "/api/shares", { html, title: "attack" });
-    await ab("open", `${base}/s/${d.slug}/raw`);
-    await ab("wait", "--fn", "document.title !== 'x'");
+    await pwPage.goto(`${base}/s/${d.slug}/raw`);
+    await waitForExpr(pwPage, `document.title !== 'x'`);
     expect((await call("GET", "/api/tokens")).json.data.length).toBe(before);
   });
 });
 
 describe("a Gated site in a real browser", () => {
-  const SITE_SESSION = `${SESSION}-site`;
-  afterAll(async () => abIn(SITE_SESSION, "close").catch(() => {}));
-
   test("its files load under the viewer's ticket in a session that carries no Access token at all", async () => {
     const files: Record<string, string> = {
       "index.html": `<!doctype html><html lang="en"><title>site</title><link rel="stylesheet" href="css/style.css">
@@ -359,26 +382,38 @@ fetch("data.json").then((r) => r.json()).then((j) => { document.body.dataset.fet
       "docs/index.html": '<!doctype html><title>docs</title><script>parent.postMessage("nested", "*")</script>',
     };
     const zip = writeZip(Object.entries(files).map(([path, text]) => ({ path, data: new TextEncoder().encode(text) })));
-    const token = await createTokenInPage("site");
-    const res = await fetch(`${base}/api/shares?title=Site`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/zip" }, body: zip });
-    const slug = ((await res.json()) as any).slug as string;
+    const browser = await launchTestBrowser();
+    try {
+      const authCtx = await browser.newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
+      const authPage = await authCtx.newPage();
+      await authPage.goto(`${base}/tokens`);
+      await authPage.getByLabel("Name").fill("site");
+      await authPage.getByRole("button", { name: "Create token" }).click();
+      await authPage.locator("#new-token").waitFor();
+      const token = (await authPage.locator("#new-token").textContent())!.trim();
+      const res = await fetch(`${base}/api/shares?title=Site`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/zip" }, body: zip });
+      const slug = ((await res.json()) as any).slug as string;
 
-    // The viewer, as the signed-in Author sees it, frames the site under a ticket.
-    await ab("open", `${base}/s/${slug}`);
-    const src = await ab("get", "attr", "#share", "src");
-    expect(src).toMatch(/^\/f\/[A-Za-z0-9_-]+\/$/);
+      // The viewer, as the signed-in Author sees it, frames the site under a ticket.
+      await authPage.goto(`${base}/s/${slug}`);
+      const src = await authPage.locator("#share").getAttribute("src");
+      expect(src).toMatch(/^\/f\/[A-Za-z0-9_-]+\/$/);
 
-    // A session with no headers at all opens that same address: everything the site loads must come by ticket alone.
-    await abIn(SITE_SESSION, "open", "about:blank");
-    await abIn(SITE_SESSION, "open", base + src);
-    await abIn(SITE_SESSION, "wait", "--fn", "document.body && document.body.dataset.fetched !== undefined && document.body.dataset.module !== undefined");
-    expect(await abIn(SITE_SESSION, "eval", "getComputedStyle(document.getElementById('p')).color")).toContain("rgb(1, 2, 3)");
-    expect(await abIn(SITE_SESSION, "eval", "document.getElementById('img').naturalWidth")).toBe("4");
-    expect(await abIn(SITE_SESSION, "eval", "document.body.dataset.fetched")).toContain("true");
-    expect(await abIn(SITE_SESSION, "eval", "document.body.dataset.module")).toContain("yes");
-    // A frame of the site's own page is refused: its parent is an opaque origin, which frame-ancestors 'self' does not
-    // match. Measured in Chromium on 2026-10-09 and documented as a limit in docs/operator.md.
-    await abIn(SITE_SESSION, "wait", "1500");
-    expect(await abIn(SITE_SESSION, "eval", "document.body.dataset.nested ?? 'no'")).toContain("no");
+      // A context with no headers at all opens that same address: everything the site loads must come by ticket alone.
+      const anonCtx = await browser.newContext();
+      const anonPage = await anonCtx.newPage();
+      await anonPage.goto(base + src!);
+      await waitForExpr(anonPage, `document.body && document.body.dataset.fetched !== undefined && document.body.dataset.module !== undefined`);
+      expect(await anonPage.evaluate(`getComputedStyle(document.getElementById('p')).color`)).toContain("rgb(1, 2, 3)");
+      expect(await anonPage.evaluate(`document.getElementById('img').naturalWidth`)).toBe(4);
+      expect(await anonPage.evaluate(`document.body.dataset.fetched`)).toContain("true");
+      expect(await anonPage.evaluate(`document.body.dataset.module`)).toContain("yes");
+      // A frame of the site's own page is refused: its parent is an opaque origin, which frame-ancestors 'self' does not
+      // match. Measured in Chromium on 2026-10-09 and documented as a limit in docs/operator.md.
+      await anonPage.waitForTimeout(1500);
+      expect(await anonPage.evaluate(`document.body.dataset.nested ?? 'no'`)).toContain("no");
+    } finally {
+      await browser.close();
+    }
   });
 });

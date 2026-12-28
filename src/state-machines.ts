@@ -436,3 +436,75 @@ export function decideUiAssetResponse(
   }
   return method === "HEAD" ? "headers-only" : "body";
 }
+
+// ---------------------------------------------------------------------------
+// 5. ShareSettingsClient (src/ui/share-settings.ts)
+// ---------------------------------------------------------------------------
+
+export type ShareSettingsClientError =
+  | { status: number; code: string }
+  | { status: null; code: null };
+
+export type ShareSettingsClientAction =
+  | { kind: "expire_and_clear" }
+  | { kind: "show_stale" }
+  | { kind: "show_conflict" }
+  | { kind: "show_generic_error" };
+
+/** Classifies save/reload failures so expired sessions always clear private data and stale sign-ins stay distinct. */
+export function classifyShareSettingsClientError(
+  err: ShareSettingsClientError,
+  op: "save" | "reload",
+): ShareSettingsClientAction {
+  if (err.status === 401 || err.code === "session_expired") {
+    return { kind: "expire_and_clear" };
+  }
+  if (err.code === "stale_sign_in") {
+    return { kind: "show_stale" };
+  }
+  if (op === "save" && (err.status === 409 || err.code === "conflict")) {
+    return { kind: "show_conflict" };
+  }
+  return { kind: "show_generic_error" };
+}
+
+// ---------------------------------------------------------------------------
+// 6. BoardRequest (src/ui/dom.ts)
+// ---------------------------------------------------------------------------
+
+export type BoardRequestOutcome = "ok" | "err" | "auth401";
+
+export function decideBoardRequestFailure(
+  status: number | null,
+  remainingRetries: number,
+): "expire" | "retry" | "error" {
+  if (status === 401) return "expire";
+  return remainingRetries > 0 ? "retry" : "error";
+}
+
+// ---------------------------------------------------------------------------
+// 7. BodyCacheLifecycle (src/index.ts & src/cache.ts)
+// ---------------------------------------------------------------------------
+
+export function decideBodyCacheRead(
+  authorized: boolean,
+  live: boolean,
+  cachedVersion: number,
+  currentVersion: number,
+): "deny" | "hit" | "miss" {
+  if (!authorized || !live) return "deny";
+  return cachedVersion > 0 && cachedVersion === currentVersion ? "hit" : "miss";
+}
+
+// ---------------------------------------------------------------------------
+// 8. CasUploadNegotiation (packages/cli/src/api.ts)
+// ---------------------------------------------------------------------------
+
+export function verifyCasUploadBlob(
+  expectedSha256: string,
+  expectedSize: number,
+  actualSha256: string,
+  actualSize: number,
+): boolean {
+  return expectedSize === actualSize && expectedSha256 === actualSha256;
+}

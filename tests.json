@@ -1,204 +1,88 @@
 {
-  "v060Roadmap": {
-    "targetVersion": "0.6.0",
-    "baseCommit": "4ebbcff",
-    "updatedAt": "2026-12-10",
-    "tickets": [
-      {
-        "id": "V060-00",
-        "phase": 0,
-        "title": "Research docs, plans 019-022, and local falsification probes",
-        "passes": true
-      },
-      {
-        "id": "V060-01",
-        "phase": 1,
-        "title": "Scoped tokens (full/publisher/slug_writer, TTL, allow_public_write commit fence, 404 anti-probing)",
-        "passes": true
-      },
-      {
-        "id": "V060-02",
-        "phase": 1,
-        "title": "Offline-attenuatable Ed25519 capability tokens (hgcap1d/p/b, CLI attenuate, TLA+ model, zero D1 wave regression)",
-        "passes": true
-      },
-      {
-        "id": "V060-03",
-        "phase": 2,
-        "title": "Author-scoped CAS on R2 (blobs/check, blob put, site_cas publish, zero-copy clone, version diff, CasBlobLifecycle.tla)",
-        "passes": true
-      },
-      {
-        "id": "V060-04",
-        "phase": 2,
-        "title": "Atomic named-key upsert (by-key), ETag/If-Match 412 cleanup, bounded raw text/html, storage:inventory",
-        "passes": true
-      },
-      {
-        "id": "V060-05",
-        "phase": 3,
-        "title": "Opt-in BodyCache WorkerEntrypoint, creation-time D1/R2 placement hints, and optional contentDomain",
-        "passes": true
-      },
-      {
-        "id": "V060-06",
-        "phase": 4,
-        "title": "Frontend modernization (Author UI + landing) & sequential 5-pass mobile polish (CLS=0)",
-        "passes": true
-      },
-      {
-        "id": "V060-07",
-        "phase": 5,
-        "title": "cccc audit, mneves-prune-tests, improve & cross-model code-review, full check + bench + mutate",
-        "passes": true,
-        "verifiedAt": "2026-12-10",
-        "evidence": {
-          "check": "85/85 files, 1584 passed | 2 skipped (tag-only) in test/cli-release-tags.test.ts; 3/3 oracle suites (223 passed); 12/12 TLA+ models + 56/56 bug replays; 0 lint/typecheck errors",
-          "mutate": "354/354 CAUGHT at 10e08e0..2aa7818 + 356/356 anchors verified + 7/7 targeted remediation mutants CAUGHT (scoped digest, PATCH allow_public_write)",
-          "benchLocal": "peak load 5.9, TTFB p50 0.7-3.7 ms, landing p95 5.0/6.0 ms; site(public) 14.0 ms p50 / 52.9 ms p95 OVER and not-found 10.4 ms p50 / 50.8 ms p95 OVER 50 ms budget (exit 1)"
-        }
-      },
-      {
-        "id": "V060-08",
-        "phase": 6,
-        "title": "v0.6.0 bump, docs/CHANGELOG/formula sync, mneves-security gate, push, Feynman report",
-        "passes": true
-      }
-    ]
+  "baseCommit": "d8ff0a6",
+  "targetVersion": "0.9.0",
+  "baseline": {
+    "buildUiCheck": "pass",
+    "lint": "pass",
+    "verifyModel": { "status": "pass", "models": 15, "bugReplaysCaught": 66, "totalBugReplays": 66 },
+    "typecheck": "pass",
+    "oracles": { "status": "pass", "passed": 223, "total": 223, "durationSec": 1.63 },
+    "unitAndIntegration": { "status": "pass", "files": 90, "tests": 1756, "durationSec": 202.26 },
+    "cccc": {
+      "files": 49,
+      "functions": 963,
+      "parseErrors": 0,
+      "cognitiveSum": 3630,
+      "cognitiveMax": 134,
+      "cognitiveP90": 11,
+      "cognitiveP95": 19,
+      "cyclomaticSum": 4198,
+      "cyclomaticMax": 108
+    },
+    "loc": { "source": 14703, "test": 23378 },
+    "memoryV8": {
+      "workerWriteStoreZip10MB": { "peakHeapDeltaMiB": 0.53, "peakArrayBufDeltaMiB": 19.55, "peakRssDeltaMiB": 26.59 },
+      "cliReadFolderFiles25MB": { "peakHeapDeltaMiB": 1.25, "peakArrayBufDeltaMiB": 27.40, "peakRssDeltaMiB": 25.22 }
+    },
+    "coldWireBytesCore32": 669461,
+    "coldWireBytesCore32Ref080": 668539
   },
-  "shareAudienceCandidate": {
-    "verifiedSource": "b34224c9440de839a96a29fb25e40dd62ac6a32d",
-    "candidateSuite": {
-      "mainPassed": 1503,
-      "formulaPassed": 10,
-      "formulaTagOnlyExcluded": 2
+  "checks": {
+    "phase0_baselines": { "status": "done", "coldWireBytesCore32": 669461, "coldWireBytesWithInteractions": 693069 },
+    "phase1_deps": { "status": "done", "fastCheckNote": "4.11.1 (latest compatible with @tanstack/oracles@0.0.11 which uses fc.asyncProperty)" },
+    "phase2_formal_and_bugfix": { "status": "done", "everystateModels": 18, "bugReplaysCaught": 76, "tlaTsModels": 4, "bugFix": "ShareSettingsApp save/reload session_expired & stale_sign_in" },
+    "phase3_wire_bytes_and_polish": {
+      "status": "done",
+      "coldWireBytesCore32Workerd4177": 468759,
+      "authorRecvBytes": 200584,
+      "authorRecvBaseline": 402865,
+      "prodEquivalentBr11Est": 376000,
+      "unexpectedShiftsCoreAndExtra": 0,
+      "overflowPx": 0,
+      "bundleRawKB": { "sharesEn": 28.9, "metricsEn": 29.2, "tokensEn": 24.7, "settingsEn": 16.9 }
     },
-    "formal": {
-      "models": 9,
-      "negativeControlsCaught": 40,
-      "audienceStates": 168168
+    "phase4_memory_warm_and_cccc": {
+      "status": "done",
+      "workerStreamStoreZipMiB": { "peakHeapDelta": 1.37, "peakArrayBufDelta": 0.59, "peakRssDelta": 8.50, "peakTotal": 64.44 },
+      "cliScanFolderFilesMiB": { "peakHeapDelta": 2.07, "peakArrayBufDelta": 0.01, "peakRssDelta": 2.94, "peakTotal": 69.00 },
+      "memoryCaveat": "Isolated functions under node --expose-gc; CLI covers scanFolderFiles with static 64 KiB HASH_BUF, not full HTTP republish",
+      "cccc": { "files": 45, "functions": 665, "cognitiveSum": 3042, "cognitiveMax": 30, "over30": 0, "cyclomaticSum": 3579, "cyclomaticMax": 32 },
+      "ccccNote": "Phase 4 cap <= 30; distinct from Phase 5 <= 5 filter for skipping trivial new tests",
+      "locSource": 13796,
+      "warmBench": "inconclusive (host load 10.4-12.5, 10/13 routes < 50ms p95)",
+      "affectedTestsPassed": 273
     },
-    "newMutationControls": {
-      "anchorsVerified": 312,
-      "caught": [
-        "a restricted recipient loses access to the Share",
-        "saving Private loses retained recipient settings"
-      ]
+    "phase5_tests_ci_prune": {
+      "status": "done",
+      "baselineDurationSec": 202.26,
+      "singleWorkerBugSec": 418.9,
+      "postSplitDurationSec": 83.74,
+      "speedupVsBaseline": "2.42x",
+      "prunedCount": 0,
+      "pruneNote": "0 skipped, 0 stale framework tests; all 17 non-mutate/non-hist-reg files guard real behavior or standing rules; updated 1 stale ui-sdk comment"
     },
-    "production": "awaiting tagged release checks",
-    "pending": [
-      "tagged release validation",
-      "production smoke"
-    ],
-    "landingFlow": {
-      "baselineCommit": "99031b2",
-      "coldRunsPerCell": 3,
-      "mobilePortugueseBytes": [
-        86180,
-        13728
-      ],
-      "desktopPortugueseBytes": [
-        50729,
-        13728
-      ],
-      "candidateMaxTraceCls": 0,
-      "layoutShiftControl": 0.283236,
-      "accessibleExpandedVideoFlow": "passed both locales at 320, 375 and 1280 CSS pixels in light and dark"
-    }
-  },
-  "version": "0.1.25",
-  "baselineCommit": "d3d5880",
-  "updatedAt": "2026-11-28",
-  "remediations": {
-    "P-15": {
-      "status": "fixed",
-      "commits": [
-        "cd3ed86",
-        "b38ab12",
-        "5b2a48f",
-        "665282e"
-      ],
-      "evidence": "test/revoke-in-flight.test.ts, test/store-tokens.test.ts, test/language.test.ts, formal bug replay"
+    "phase6_gates_review_security": {
+      "status": "in_progress",
+      "version": "0.9.0",
+      "releaseDate": "2026-12-27",
+      "formulaTar": "0579d294e1b320aac0017788773c10305ee6b541f63c31d40a96d9d02b13e8e3.tar",
+      "coldCore32Workerd4177": 469461,
+      "coldCore32Target": 334270,
+      "coldCore32TargetMet": false,
+      "coldTotalWithInteractions": 493846,
+      "authorRecvBytes": 201539,
+      "authorRecvReductionPct": -49.97,
+      "coldUnexpectedShifts": 0,
+      "extraUnexpectedShifts": 0,
+      "loadOverflowPx": 0,
+      "postInteractionOverflowPx": 0,
+      "inputFlaggedShiftsLogged": 6,
+      "warmBenchPriorRun": { "exit": 1, "peakLoad": "8.2/8.7", "verdict": "fail", "over50ms": ["metrics:59.7", "viewer_gated:51.4", "viewer_public:61.0", "site_gated:84.6"] },
+      "warmBenchFinalRun": { "exit": 2, "peakLoad": "12.1/12.9", "verdict": "inconclusive", "over50ms": ["viewer_gated:65.5", "site_public:75.9", "site_gated:71.5"] },
+      "auditHighPlus": 0,
+      "gitleaksBranch": 0,
+      "gitleaksFullHistorySyntheticFixtures": 9
     },
-    "P-16": {
-      "status": "fixed",
-      "commits": [
-        "834271a",
-        "2515131",
-        "d14c69f"
-      ],
-      "evidence": "test/reviewer-identity.test.ts, test/config.test.ts, test/operator.test.ts (setup refuses a non-ASCII capital in a configured email)"
-    },
-    "P-17": {
-      "status": "fixed",
-      "commits": [
-        "dc36650",
-        "2515131",
-        "d14c69f"
-      ],
-      "evidence": "test/setup-ownership.test.ts, test/token-revoke-all.test.ts"
-    }
-  },
-  "gates": {
-    "check": {
-      "status": "pass",
-      "commit": "665282e",
-      "note": "1401/1402; the formal BFS timed out at 97 s at load 340 and passed 23/23 alone; d14c69f passed 1401/1401"
-    },
-    "lint": {
-      "status": "pass"
-    },
-    "typecheck": {
-      "status": "pass"
-    },
-    "verifyModel": {
-      "status": "pass"
-    },
-    "mutateCheck": {
-      "status": "pass",
-      "anchors": 283
-    },
-    "mutateFull": {
-      "status": "pass",
-      "commit": "665282e",
-      "caught": 283,
-      "planted": 283,
-      "where": "local worktree, exit 0, tree clean after"
-    },
-    "securityGate": {
-      "status": "waived",
-      "commit": "665282e",
-      "note": "SEC-02 owner waiver until 2026-11-30; independent acceptance (Codex gpt-6.2-sol) PASS 7/7"
-    },
-    "deploy": {
-      "status": "pass",
-      "commit": "665282e",
-      "workerVersion": "7e55a509",
-      "rollback": "44ceafb2",
-      "migration": "0009_revocations applied",
-      "smoke": "16/16",
-      "toolchain": "node 26.12.1 (.nvmrc), cf 1.0.0-beta.28"
-    },
-    "bench": {
-      "status": "pass",
-      "commit": "1a85fe1",
-      "note": "release-validation run 46084875162 on main (150 ms CI budget); local and --live had no verdict at host load 238 and 124"
-    },
-    "ci": {
-      "status": "pass",
-      "run": 46084875162,
-      "commit": "1a85fe1"
-    },
-    "landing": {
-      "status": "pass",
-      "commit": "1a85fe1",
-      "checks": "htmlgate.com indexable, www redirect, /app redirect"
-    },
-    "cliInstall": {
-      "status": "pass",
-      "version": "0.1.25",
-      "receipt": "verified",
-      "artifacts": "verified"
-    }
+    "phase7_release_and_closeout": { "status": "pending" }
   }
 }

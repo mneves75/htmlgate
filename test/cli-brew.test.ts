@@ -160,7 +160,7 @@ describe("the Homebrew formula", () => {
     expect(source).toContain('homepage "' + cli.homepage + '"');
   });
   test.each([
-    ["typescript", `https://registry.npmjs.org/typescript/-/typescript-${root.devDependencies.typescript}.tgz`, "typescript", "da2513f4b95176d6dde8b51aab7afe8a927656c9d277369793f77f7e59371c08"],
+    ["typescript", `https://registry.npmjs.org/typescript/-/typescript-${root.devDependencies.typescript}.tgz`, "typescript", "872601793d27fede54afa4842ee90c697f2c7406e08481a67b78ed0e8474a79a"],
     ["types-node", `https://registry.npmjs.org/@types/node/-/node-${root.devDependencies["@types/node"]}.tgz`, "@types/node", "6f95258fb2191ed1bd8b5c4e5408e90493e21d33458e14223328612bb2dd7cc2"],
     ["undici-types", `https://registry.npmjs.org/undici-types/-/undici-types-${undiciTypes}.tgz`, "undici-types", "3a587851ccbf1021b20eac8a38eb819d7e2a1ab77aa477cb24cae5473a3e78c6"],
   ])("stages checksum-pinned %s without npm or npx", (name, url, destination, checksum) => {
@@ -177,8 +177,8 @@ describe("the Homebrew formula", () => {
   test("stages the native TypeScript platform package for the build machine", () => {
     const ts = root.devDependencies.typescript;
     for (const [arch, checksum] of [
-      ["arm64", "902e2fe1cf0799198ef902c6b8c310a450fef629a6baba41d45641ef75c04ebd"],
-      ["x64", "eba158cb54050f723d5ff781438f33de5640054440bb4f2bd170cfe9bc2eb551"],
+      ["arm64", "2b7fe05be9042551561fe37c9e5e9056d2dd44682593e236246a99c45698e673"],
+      ["x64", "d1765962e9176fda231636bcf6e7b42ac0db538dcf52f01c93786a6cd27a1c60"],
     ] as const) {
       const block = source.match(new RegExp(`resource "typescript-darwin-${arch}" do\\n([\\s\\S]*?)\\n    end`))?.[1];
       expect(block, arch).toBeDefined();

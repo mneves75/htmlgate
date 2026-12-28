@@ -10,6 +10,7 @@ Planned on `2026-12-10` on `t3/cloudflare-artifacts-improvement-plan` from `4ebb
 | 22 | [Frontend modernization & 5-pass sequential mobile polish](022-frontend-modernization-and-mobile-polish.md) | Implemented | 19 |
 | 23 | [Landing redesign for what v0.6.0 actually ships](023-landing-redesign.md) | Implemented in v0.6.1 | 19, 20, 21 |
 | 24 | [Landing reflow and release verification](024-landing-reflow.md) | Implemented in v0.6.2 | 23 |
+| 25 | [v0.9.0 deep first-principles overhaul](025-v090-deep-overhaul.md) | In progress | 24 |
 
 # beta.10: sites from a zip, expiry, an htmlgate CLI of our own
 

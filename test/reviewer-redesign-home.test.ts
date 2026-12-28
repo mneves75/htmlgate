@@ -17,7 +17,7 @@ const get = async (path: string, email?: string) => {
   const r = await fetch(`${inst.base}${path}`, email ? await asPerson(email, { redirect: "manual" }) : { redirect: "manual" });
   return { status: r.status, headers: r.headers, body: await r.text() };
 };
-const rowSlugs = (body: string) => [...body.matchAll(/<li class="row">[\s\S]*?href="\/s\/([A-Za-z0-9]{12})"/g)].map((m) => m[1]!);
+const rowSlugs = (body: string) => [...body.matchAll(/<li class="row"[^>]*>[\s\S]*?href="\/s\/([A-Za-z0-9]{12})"/g)].map((m) => m[1]!);
 const T0 = 1_800_000_000_000;
 
 beforeAll(async () => {

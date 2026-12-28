@@ -3,7 +3,7 @@ import type { Language } from "./config";
 import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
 import type { TagFacet } from "./store";
-import { UI_CSS_PATH, UI_JS_PATH, UI_SETTINGS_CSS_PATH, UI_SETTINGS_JS_PATH } from "./ui/generated-assets.ts";
+import { UI_ROUTE_ASSETS, type UiRouteKey } from "./ui/generated-assets.ts";
 import { RELEASE_DATE, VERSION } from "./version.ts";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
@@ -648,6 +648,7 @@ export interface PageResult {
   csp: string;
 }
 
+const ENC = new TextEncoder();
 const cssHashes = new Map<string, Promise<string>>();
 const resolvedHashes = new Map<string, string>();
 function hashOf(css: string): string | Promise<string> {
@@ -655,7 +656,7 @@ function hashOf(css: string): string | Promise<string> {
   if (hit !== undefined) return hit;
   let pending = cssHashes.get(css);
   if (!pending) {
-    pending = crypto.subtle.digest("SHA-256", new TextEncoder().encode(css))
+    pending = crypto.subtle.digest("SHA-256", ENC.encode(css))
       .then((d) => {
         const h = btoa(String.fromCharCode(...new Uint8Array(d)));
         resolvedHashes.set(css, h);
@@ -711,18 +712,19 @@ function cardMeta(c: SocialCard): string {
 <meta name="twitter:image:alt" content="${e(c.imageAlt)}">`;
 }
 
-async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; frameOrigin?: string; sandbox?: boolean; card?: SocialCard; app?: boolean | "boards" | "settings" } = {}): Promise<PageResult> {
-  const css = opts.css ?? NOT_FOUND_CSS;
+async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; frameOrigin?: string; sandbox?: boolean; card?: SocialCard; app?: false | UiRouteKey } = {}): Promise<PageResult> {
+  const css = opts.app ? ":root{color-scheme:light dark}" : (opts.css ?? NOT_FOUND_CSS);
   const styleHash = () => hashOf(css);
-  const uiCssPath = opts.app === "settings" ? UI_SETTINGS_CSS_PATH : UI_CSS_PATH;
-  const uiJsPath = opts.app === "settings" ? UI_SETTINGS_JS_PATH : UI_JS_PATH;
+  const uiAssets = opts.app ? UI_ROUTE_ASSETS[opts.app] : undefined;
+  const uiCssPath = uiAssets?.css;
+  const uiJsPath = uiAssets?.js[lang];
   const html = `<!doctype html>
 <html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="robots" content="noindex, nofollow">${opts.app ? '\n<meta property="csp-nonce">' : ""}
+<meta name="robots" content="noindex, nofollow">
 <title>${escapeHtml(title)}</title>${opts.card ? "\n" + cardMeta(opts.card) : ""}
 <style>${css}</style>${opts.app ? `\n<link rel="stylesheet" href="${uiCssPath}">` : ""}
 </head>
@@ -779,9 +781,22 @@ const boardTime = (ms: number) => `<time datetime="${iso(ms)}"><span class="flap
 const state = (lang: Language, visibility: ShareVisibility) =>
   `<span class="state state-${visibility === "public" ? "public" : "gated"}">${STRINGS[lang][visibility]}</span>`;
 
+const notFoundCache = new Map<string, Promise<PageResult>>();
 export function notFoundPage(lang: Language, opts: { signInPath?: string; home?: "author" | "viewer" } = {}): Promise<PageResult> {
-  const t = STRINGS[lang];
   const { signInPath, home } = opts;
+  if (signInPath === undefined) {
+    const key = `${lang}:${home ?? ""}`;
+    const hit = notFoundCache.get(key);
+    if (hit) return hit;
+    const created = renderNotFoundPage(lang, undefined, home);
+    notFoundCache.set(key, created);
+    return created;
+  }
+  return renderNotFoundPage(lang, signInPath, home);
+}
+
+function renderNotFoundPage(lang: Language, signInPath?: string, home?: "author" | "viewer"): Promise<PageResult> {
+  const t = STRINGS[lang];
   return layout(lang, t.notFound, `${skip(lang)}
 <main id="main" class="center">
 <div class="lost">
@@ -806,46 +821,33 @@ export function metricsPage(
   meta?: { total?: number; publicTotal?: number; allTags?: TagFacet[]; interactive?: boolean },
 ): Promise<PageResult> {
   const t = STRINGS[v.lang];
+  const useApp = Boolean(meta?.interactive) && v.isAuthor && shares.length > 0;
   const rows = shares.map((d) => {
     const seen = views.get(d.slug);
+    const vis = shareVisibility(d);
+    const tagsAttr = useApp && d.tags && Object.keys(d.tags).length > 0 ? ` data-t="${escapeHtml(JSON.stringify(d.tags))}"` : "";
+    const metaAttrs = useApp ? ` data-v="${vis}" data-u="${d.updated_at}"${tagsAttr}` : "";
     const count = (value: number, label: string) =>
       `<span class="lbl">${label} </span><span${value === 0 ? ' class="zero"' : ""}>${value}</span>`;
-    return `<li class="metrics-row">
+    return `<li class="metrics-row"${metaAttrs}>
 <span class="m-page"><a href="/s/${d.slug}"><span class="m-title">${escapeHtml(d.title)}</span></a><span class="m-slug">${d.slug}</span></span>
 <span class="m-views">${count(seen?.recent ?? 0, t.metricsViews)}</span>
 <span class="m-total">${count(seen?.total ?? 0, t.metricsTotal)}</span>
 <span class="m-open"><a class="button quiet" href="/s/${d.slug}">${t.metricsOpen}${ARROW}</a></span>
 </li>`;
   }).join("\n");
-  const useApp = Boolean(meta?.interactive) && v.isAuthor && shares.length > 0;
   const total = meta?.total ?? shares.length;
   const publicTotal = meta?.publicTotal ?? shares.filter((d) => d.public === 1).length;
   const ssrStatus = t.showingRange(1, Math.min(shares.length, HOME_SHARES, total), total);
   const ssrTagCls = (meta?.allTags?.length ?? 0) > 0 ? " has-tags" : "";
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
+        // Compact keys keep inline boot HTML minimal: t=total, p=publicTotal, s=pageSize, a=allTags tuples.
         kind: "metrics",
-        lang: v.lang,
-        initial: {
-          shares: shares.slice(0, HOME_SHARES).map((d) => ({
-            slug: d.slug,
-            title: d.title,
-            visibility: shareVisibility(d),
-            tags: d.tags ?? {},
-            updated_at: d.updated_at,
-            views_recent: views.get(d.slug)?.recent ?? 0,
-            views_total: views.get(d.slug)?.total ?? 0,
-          })),
-          total,
-          publicTotal,
-          filteredTotal: total,
-          allTags: meta?.allTags ?? [],
-          pagination: {
-            page: 1,
-            pageSize: HOME_SHARES,
-            totalPages: Math.max(1, Math.ceil(total / HOME_SHARES)),
-          },
-        },
+        t: total,
+        p: publicTotal,
+        s: HOME_SHARES,
+        a: (meta?.allTags ?? []).map((f) => [f.key, f.value, f.count]),
       })}</script>`
     : "";
   return layout(v.lang, `${t.metricsTitle} · htmlgate`, `${skip(v.lang)}
@@ -868,7 +870,7 @@ ${rows}
 <h2>${t.metricsEmpty}</h2>
 <p>${t.metricsEmptyLead}</p>
 </div></section>`}${bootScript}
-</main>`, { css: METRICS_PAGE_CSS, app: useApp });
+</main>`, { css: METRICS_PAGE_CSS, app: useApp ? "metrics" : false });
 }
 
 const SETTINGS = {
@@ -889,9 +891,10 @@ const SETTINGS = {
 } as const;
 
 const SETTINGS_CSS = minifyCss(`${BASE_CSS}${CHROME_CSS}${BUTTON_CSS}${DANGER_BUTTON_CSS}${PANEL_CSS}${FORM_CSS}${STATE_CSS}${TIME_CSS}
-.settings { width: 100%; min-width: 0; max-width: 48rem; display: grid; gap: 1.25rem; }
-.settings-head { display: grid; gap: .45rem; }
-.settings-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; color: var(--muted); font-size: .9375rem; overflow-wrap: anywhere; }
+.settings { width: 100%; min-width: 0; max-width: 48rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+.settings-head { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: .45rem; }
+.settings-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; min-width: 0; color: var(--muted); font-size: .9375rem; overflow-wrap: anywhere; }
+.settings-sub strong { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
 .settings fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .settings legend { font-weight: 650; padding: 0; }
 .settings label { display: flex; align-items: center; gap: .6rem; min-height: 2rem; }
@@ -978,13 +981,15 @@ ${header(v, "home")}
   }
   const useApp = interactive && v.isAuthor && list.shares.length > 0;
   const rows = list.shares.map((d) => {
+    const vis = shareVisibility(d);
     const tagEntries = useApp ? Object.entries(d.tags ?? {}) : [];
     const ssrTags = tagEntries.length > 0
       ? `<div class="hg-row-tags-inline" aria-hidden="true">${tagEntries.map(([k, val]) => `<span class="hg-row-tag">${escapeHtml(val === "" ? k : `${k}: ${val}`)}</span>`).join("")}</div>`
       : "";
+    const rowAttrs = useApp ? ` data-v="${vis}"${tagEntries.length > 0 ? ` data-t="${escapeHtml(JSON.stringify(d.tags))}"` : ""}` : "";
     const slugAndSettings = `<span class="flap">${d.slug}</span>${v.isAuthor ? `<a href="/shares/${d.slug}/settings" aria-label="${SETTINGS[v.lang].link} · ${escapeHtml(d.title)}">${SETTINGS[v.lang].link}</a>` : ""}`;
-    return `<li class="row">
-<span class="c-state">${state(v.lang, shareVisibility(d))}</span>
+    return `<li class="row"${rowAttrs}>
+<span class="c-state">${state(v.lang, vis)}</span>
 <span class="c-share"><a href="/s/${d.slug}">${escapeHtml(d.title)}</a>${useApp ? `<span class="c-share-sub">${slugAndSettings}</span>` : slugAndSettings}${ssrTags}</span>
 <span class="c-ver"><span class="lbl">${t.version} </span><span class="flap">v${d.latest_version}</span></span>
 <span class="c-views"><span class="lbl">${t.metricsViews} </span>${views?.get(d.slug)?.recent ?? 0}</span>
@@ -1006,29 +1011,12 @@ ${rows}
     : "";
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
+        // Compact keys keep inline boot HTML minimal: t=total, p=publicTotal, s=pageSize, a=allTags tuples.
         kind: "home",
-        lang: v.lang,
-        initial: {
-          shares: list.shares.map((d) => ({
-            slug: d.slug,
-            title: d.title,
-            visibility: shareVisibility(d),
-            tags: d.tags ?? {},
-            latest_version: d.latest_version,
-            updated_at: d.updated_at,
-            ...(d.changed_by_name !== null ? { changed_by_name: d.changed_by_name } : {}),
-            views_recent: views?.get(d.slug)?.recent ?? 0,
-          })),
-          total: list.total,
-          publicTotal: list.publicTotal,
-          filteredTotal: list.total,
-          allTags: list.allTags ?? [],
-          pagination: {
-            page: 1,
-            pageSize: HOME_SHARES,
-            totalPages: Math.max(1, Math.ceil(list.total / HOME_SHARES)),
-          },
-        },
+        t: list.total,
+        p: list.publicTotal,
+        s: HOME_SHARES,
+        a: (list.allTags ?? []).map((f) => [f.key, f.value, f.count]),
       })}</script>`
     : "";
   const config = `htmlgate login ${v.origin}`;
@@ -1086,7 +1074,7 @@ ${steps}
 </form>
 </section>
 </div>${bootScript}
-</main>`, { css: HOME_AUTHOR_CSS, app: useApp });
+</main>`, { css: HOME_AUTHOR_CSS, app: useApp ? "shares" : false });
 }
 
 export type TokensPageItem = {
@@ -1132,21 +1120,13 @@ export function tokensPage(
   const activeTotal = normalized.length - revokedTotal - expiredTotal;
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
+        // Compact keys keep inline boot HTML minimal: t=total, a=activeTotal, r=revokedTotal, e=expiredTotal, s=pageSize.
         kind: "tokens",
-        lang: v.lang,
-        initial: {
-          tokens: normalized.slice(0, HOME_SHARES),
-          total: normalized.length,
-          activeTotal,
-          revokedTotal,
-          expiredTotal,
-          filteredTotal: normalized.length,
-          pagination: {
-            page: 1,
-            pageSize: HOME_SHARES,
-            totalPages: Math.max(1, Math.ceil(normalized.length / HOME_SHARES)),
-          },
-        },
+        t: normalized.length,
+        a: activeTotal,
+        r: revokedTotal,
+        e: expiredTotal,
+        s: HOME_SHARES,
       })}</script>`
     : "";
   const items = normalized.map((k) => {
@@ -1170,7 +1150,10 @@ export function tokensPage(
       : isExpired
         ? `${t.expired} ${timeTag(k.expires_at!)}`
         : `<span class="on">${t.active}</span>`;
-    return `<li class="token${live ? "" : " revoked"}">
+    const attrs = useApp
+      ? `${k.role !== "full" ? ` data-r="${k.role}"` : ""}${k.share_slug ? ` data-sl="${escapeHtml(k.share_slug)}"` : ""}${k.attenuatable ? " data-at" : ""}${k.revoked_at !== null ? ` data-rv="${k.revoked_at}"` : ""}${k.expires_at !== null ? ` data-ex="${k.expires_at}"` : ""}`
+      : "";
+    return `<li class="token${live ? "" : " revoked"}"${attrs}>
 <span class="t-name">${name}<span class="id">${k.id}</span><span class="t-meta">${metaParts.join(" · ")}</span></span>
 <span class="t-created"><span class="lbl">${t.createdLabel} </span>${timeTag(k.created_at)}</span>
 <span class="t-used"><span class="lbl">${t.lastUsed} </span>${k.last_used_at === null ? t.never : timeTag(k.last_used_at)}</span>
@@ -1224,7 +1207,7 @@ ${items}
 </div>`
     : `<p class="empty">${t.noTokens}</p>`}
 </section>${bootScript}
-</main>`, { css: TOKENS_PAGE_CSS, app: useApp });
+</main>`, { css: TOKENS_PAGE_CSS, app: useApp ? "tokens" : false });
 }
 
 export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; updated_at: number; expires_at: number | null } & ShareScope, prefix: "s" | "p", shown: number,

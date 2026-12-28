@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { transformSync } from "esbuild";
@@ -15,13 +17,18 @@ const baseJs = transformSync(baseSource, { loader: "ts", format: "esm", target: 
 const { InstanceApi: BaselineApi } = await import(`data:text/javascript;base64,${Buffer.from(baseJs).toString("base64")}`);
 
 const slug = "Abcd1234EFGH";
+const fixtureDir = mkdtempSync(join(tmpdir(), "htmlgate-cas-wire-"));
+mkdirSync(join(fixtureDir, "assets"), { recursive: true });
 const files = Array.from({ length: 1000 }, (_, i) => {
   const path = i === 0 ? "index.html" : `assets/file-${String(i).padStart(4, "0")}.txt`;
   const data = Buffer.from(`Synthetic content ${i}`);
-  return { path, data, sha256: createHash("sha256").update(data).digest("hex"), size: data.length };
+  const fullPath = join(fixtureDir, path);
+  writeFileSync(fullPath, data);
+  return { path, fullPath, shownPath: path, data, sha256: createHash("sha256").update(data).digest("hex"), size: data.length };
 });
 const rows = [];
 
+try {
 for (const [workload, fixture, missing] of [
   ["small unchanged", files.slice(0, 4), new Set()],
   ["unchanged", files, new Set()],
@@ -74,6 +81,9 @@ for (const [workload, fixture, missing] of [
       await new Promise((done) => server.close(done));
     }
   }
+}
+} finally {
+  rmSync(fixtureDir, { recursive: true, force: true });
 }
 
 console.table(rows);

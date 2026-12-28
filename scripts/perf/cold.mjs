@@ -154,14 +154,15 @@ export async function cold(base, pages, headers) {
         } catch (error) {
           errors.push(error.message.split("\n")[0]);
         }
+        const postOverflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         const shifts = await page.evaluate(() => window.probe.shifts);
         if (page.url() !== base + path) {
           shifts.forEach(s => s.phase = "response");
           shifts.unshift(...original);
         }
-        console.log(JSON.stringify({ name, width, ...load, wire, total: await sizes(), shifts, errors }));
+        console.log(JSON.stringify({ name, width, ...load, postOverflow, wire, total: await sizes(), shifts, errors }));
         await page.close();
-        if (errors.length || load.overflow || shifts.some(s => !s.input && s.value > 0)) process.exitCode = 1;
+        if (errors.length || load.overflow || postOverflow || shifts.some(s => !s.input && s.value > 0)) process.exitCode = 1;
       }
     }
   } finally {

@@ -1,17 +1,18 @@
 {
   "name": "htmlgate",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "private": true,
   "license": "MIT",
   "description": "Self-deployed, private-by-default HTML hosting for agents, on your own Cloudflare account.",
   "type": "module",
-  "packageManager": "pnpm@12.29.0",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=26.0.0 <27.0.0"
   },
   "scripts": {
     "dev": "wrangler dev",
     "build:cli": "tsc -p packages/cli",
+    "build:cli:aot": "bun build --compile --aot --define \"__HTMLGATE_AOT_VERSION__=$(node -p 'JSON.stringify(require(\"./packages/cli/package.json\").version)')\" packages/cli/src/bin.ts --outfile dist/htmlgate",
     "build:ui": "node scripts/build-ui.mjs",
     "cli:install": "node scripts/cli-install.mjs",
     "cli:formula": "node scripts/cli-formula.mjs",
@@ -35,25 +36,19 @@
     "jose": "6.3.1"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261210.1",
-    "@tanstack/oracles": "0.0.7",
+    "@cloudflare/workers-types": "5.20261223.1",
+    "@tanstack/oracles": "0.0.11",
     "@types/node": "26.6.12",
-    "@types/react": "19.3.3",
-    "@types/react-dom": "19.3.0",
-    "@ui-sdk/core": "0.1.0-beta.25",
-    "@ui-sdk/react": "0.1.0-beta.25",
-    "agent-browser": "0.45.0",
-    "cf": "1.1.0",
+    "agent-browser": "0.45.1",
+    "cf": "1.4.0",
     "esbuild": "0.28.2",
-    "everystate": "0.4.9",
-    "fast-check": "^4.11.0",
-    "playwright-core": "1.66.0",
-    "preact": "11.3.0",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "typescript": "7.0.2",
+    "everystate": "0.4.14",
+    "fast-check": "4.11.1",
+    "playwright-core": "1.66.1",
+    "tla": "0.0.23",
+    "typescript": "7.1.2",
     "typescript-classic": "npm:typescript@6.0.3",
     "vitest": "5.1.2",
-    "wrangler": "4.173.1"
+    "wrangler": "4.177.0"
   }
 }

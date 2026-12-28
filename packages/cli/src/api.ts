@@ -1,9 +1,8 @@
 import { gzipSync } from "node:zlib";
 import { sealCapabilityPop } from "./capability.js";
 import { CliError, exitCodeFor } from "./errors.js";
-import type { Content } from "./files.js";
+import { readVerifiedCasBlob, zipCasRefs, type CasFolderRef, type Content } from "./files.js";
 import { userAgent } from "./useragent.js";
-import { writeZip } from "./zip.js";
 
 const TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -174,6 +173,32 @@ function httpError(status: number, parsed: unknown): CliError {
   return new CliError(code, message, { details: { status } });
 }
 
+function parseBlobCheckResponse(checkRes: unknown, batch: string[], missingSet: Set<string>): boolean {
+  if (!isObj(checkRes)) throw badShape("blob check response");
+  const { missing, missing_indexes: indexes } = checkRes;
+  if (indexes !== undefined) {
+    if (!Array.isArray(indexes) || missing !== undefined) throw badShape("blob check response");
+    let previous = -1;
+    for (const index of indexes) {
+      if (!isNonNegInt(index) || index <= previous || index >= batch.length) throw badShape("blob check response");
+      missingSet.add(batch[index]!);
+      previous = index;
+    }
+    return true;
+  }
+  if (Array.isArray(missing) && missing.every((h) => typeof h === "string")) {
+    for (const h of missing) missingSet.add(h);
+    return false;
+  }
+  throw badShape("blob check response");
+}
+
+function retryAfterDelayMs(res: Response): number {
+  const raRaw = res.headers.get("retry-after")?.trim() ?? "";
+  const raSec = /^[0-9]+$/.test(raRaw) ? Number(raRaw) : 60;
+  return raSec === 0 ? 0 : Math.min(120, Math.max(1, raSec)) * 1000;
+}
+
 export class InstanceApi {
   constructor(private readonly origin: string, private readonly token: string) {}
 
@@ -223,33 +248,16 @@ export class InstanceApi {
     return raw.toString("base64url");
   }
 
-  private async prepareCasManifest(content: Extract<Content, { kind: "site_cas" }>, fields: Fields): Promise<{ manifest: Obj; compact: boolean } | Uint8Array> {
-    const uniqueByHash = new Map<string, Uint8Array>();
-    for (const f of content.files) {
-      if (!uniqueByHash.has(f.sha256)) uniqueByHash.set(f.sha256, f.data);
-    }
-    const hashes = [...uniqueByHash.keys()];
-    const missingSet = new Set<string>();
+  private async negotiateMissingBlobs(
+    hashes: string[],
+    missingSet: Set<string>,
+  ): Promise<{ ok: true; compact: boolean } | { ok: false }> {
     let compact = false;
     const check = async (batch: string[], packed?: string) => {
       const body = packed === undefined ? { hashes: batch } : { hashes_b64: packed };
       const checkRes = await this.call("POST", "/api/shares/blobs/check", body, false, COMPACT_CAS_HEADERS, true);
-      if (!isObj(checkRes)) throw badShape("blob check response");
-      const { missing, missing_indexes: indexes } = checkRes;
-      compact = indexes !== undefined;
-      if (compact) {
-        if (!Array.isArray(indexes) || missing !== undefined) throw badShape("blob check response");
-        let previous = -1;
-        for (const index of indexes) {
-          if (!isNonNegInt(index) || index <= previous || index >= batch.length) throw badShape("blob check response");
-          missingSet.add(batch[index]!);
-          previous = index;
-        }
-      } else if (packed === undefined && Array.isArray(missing) && missing.every((h) => typeof h === "string")) {
-        for (const h of missing) missingSet.add(h);
-      } else {
-        throw badShape("blob check response");
-      }
+      compact = parseBlobCheckResponse(checkRes, batch, missingSet);
+      if (packed !== undefined && !compact) throw badShape("blob check response");
     };
     let mode: "packed" | "json" | "batched" = hashes.length > LEGACY_CHECK_BATCH ? "packed" : "json";
     for (;;) {
@@ -264,11 +272,11 @@ export class InstanceApi {
             : undefined;
           await check(hashes, packed);
         }
-        break;
+        return { ok: true, compact };
       } catch (e) {
         if (!(e instanceof CliError)) throw e;
         // Negotiate only on the read-only check. Never retry a publish to guess its format.
-        if (e.code === "not_found") return writeZip(content.files.map(({ path, data }) => ({ path, data })));
+        if (e.code === "not_found") return { ok: false };
         if (mode === "packed" && e.details?.status === 400 && e.code === "invalid_arg" && e.message === LEGACY_CHECK_MESSAGE) {
           mode = "json";
         } else if (mode !== "batched" && hashes.length > LEGACY_CHECK_BATCH && e.details?.status === 413) {
@@ -278,69 +286,84 @@ export class InstanceApi {
         }
       }
     }
+  }
+
+  private async prepareCasManifest(content: Extract<Content, { kind: "site_cas" }>, fields: Fields): Promise<{ manifest: Obj; compact: boolean } | Uint8Array> {
+    const uniqueByHash = new Map<string, CasFolderRef>();
+    for (const f of content.files) {
+      if (!uniqueByHash.has(f.sha256)) uniqueByHash.set(f.sha256, f);
+    }
+    const missingSet = new Set<string>();
+    const negotiated = await this.negotiateMissingBlobs([...uniqueByHash.keys()], missingSet);
+    if (!negotiated.ok) return zipCasRefs(content.files, "Site folder");
     const missing = [...missingSet];
     const CONCURRENCY = 4;
     for (let i = 0; i < missing.length; i += CONCURRENCY) {
       await Promise.all(
         missing.slice(i, i + CONCURRENCY).map(async (hash) => {
-          const data = uniqueByHash.get(hash);
-          if (!data) throw new CliError("unknown", `Server requested unknown hash ${hash}.`);
+          const ref = uniqueByHash.get(hash);
+          if (!ref) throw new CliError("unknown", `Server requested unknown hash ${hash}.`);
+          const data = await readVerifiedCasBlob(ref);
           await this.call("PUT", `/api/shares/blobs/${hash}`, data, false, { "content-type": "application/octet-stream" }, true);
         }),
       );
     }
     const manifest = {
       kind: "site_cas",
-      files: compact
+      files: negotiated.compact
         ? content.files.map((f) => [f.path, f.sha256, f.size])
         : content.files.map((f) => ({ path: f.path, sha256: f.sha256, size: f.size })),
       ...fields,
     };
-    return { manifest, compact };
+    return { manifest, compact: negotiated.compact };
   }
 
   private async send(method: "POST" | "PUT", path: string, content: Content, fields: Fields, ifMatch?: string): Promise<Share> {
     return (await this.sendWithStatus(method, path, content, fields, ifMatch)).share;
   }
 
+  private async sendPage(method: "POST" | "PUT", path: string, html: string, fields: Fields, matchHeader: Record<string, string>): Promise<{ share: Share; created: boolean }> {
+    const metaHeader = this.buildMetaHeader(fields);
+    const hasFields = fields.title !== undefined || fields.description !== undefined || fields.metadata !== undefined || fields.expires_at !== undefined || fields.provenance !== undefined;
+    if (metaHeader !== undefined || !hasFields) {
+      try {
+        const r = await this.callWithStatus(method, path, html, false, {
+          "content-type": "text/html; charset=utf-8",
+          ...(metaHeader !== undefined ? { "x-htmlgate-meta": metaHeader } : {}),
+          ...matchHeader,
+        });
+        return { share: asShare(r.body, this.origin), created: r.status === 201 };
+      } catch (e) {
+        // Automatic JSON fallback if speaking to an older server without raw text/html publish.
+        if (!(e instanceof CliError) || (e.details?.status !== 415 && e.code !== "invalid_json")) throw e;
+      }
+    }
+    const r = await this.callWithStatus(method, path, { html, ...fields }, false, matchHeader);
+    return { share: asShare(r.body, this.origin), created: r.status === 201 };
+  }
+
+  private async sendCas(method: "POST" | "PUT", path: string, content: Extract<Content, { kind: "site_cas" }>, fields: Fields, ifMatch: string | undefined, matchHeader: Record<string, string>): Promise<{ share: Share; created: boolean }> {
+    const prepared = await this.prepareCasManifest(content, fields);
+    if (prepared instanceof Uint8Array) {
+      return this.sendWithStatus(method, path, { kind: "site", zip: prepared }, fields, ifMatch);
+    }
+    let body: Obj | Buffer = prepared.manifest;
+    const headers = { ...matchHeader };
+    if (prepared.compact) {
+      Object.assign(headers, COMPACT_CAS_HEADERS);
+      const raw = Buffer.from(JSON.stringify(prepared.manifest));
+      const gzip = gzipSync(raw, { level: 1 });
+      body = gzip.length < raw.length ? gzip : raw;
+      headers["content-type"] = body === gzip ? "application/gzip" : "application/json";
+    }
+    const r = await this.callWithStatus(method, path, body, false, headers, true);
+    return { share: asShare(r.body, this.origin), created: r.status === 201 };
+  }
+
   private async sendWithStatus(method: "POST" | "PUT", path: string, content: Content, fields: Fields, ifMatch?: string): Promise<{ share: Share; created: boolean }> {
     const matchHeader: Record<string, string> = ifMatch !== undefined ? { "if-match": ifMatch } : {};
-    if (content.kind === "page") {
-      const metaHeader = this.buildMetaHeader(fields);
-      const canRaw = metaHeader !== undefined || (fields.title === undefined && fields.description === undefined && fields.metadata === undefined && fields.expires_at === undefined && fields.provenance === undefined);
-      if (canRaw) {
-        try {
-          const r = await this.callWithStatus(method, path, content.html, false, {
-            "content-type": "text/html; charset=utf-8",
-            ...(metaHeader !== undefined ? { "x-htmlgate-meta": metaHeader } : {}),
-            ...matchHeader,
-          });
-          return { share: asShare(r.body, this.origin), created: r.status === 201 };
-        } catch (e) {
-          // Automatic JSON fallback if speaking to an older server without raw text/html publish.
-          if (!(e instanceof CliError) || (e.details?.status !== 415 && e.code !== "invalid_json")) throw e;
-        }
-      }
-      const r = await this.callWithStatus(method, path, { html: content.html, ...fields }, false, matchHeader);
-      return { share: asShare(r.body, this.origin), created: r.status === 201 };
-    }
-    if (content.kind === "site_cas") {
-      const prepared = await this.prepareCasManifest(content, fields);
-      if (prepared instanceof Uint8Array) {
-        return this.sendWithStatus(method, path, { kind: "site", zip: prepared }, fields, ifMatch);
-      }
-      let body: Obj | Buffer = prepared.manifest;
-      const headers = { ...matchHeader };
-      if (prepared.compact) {
-        Object.assign(headers, COMPACT_CAS_HEADERS);
-        const raw = Buffer.from(JSON.stringify(prepared.manifest));
-        const gzip = gzipSync(raw, { level: 1 });
-        body = gzip.length < raw.length ? gzip : raw;
-        headers["content-type"] = body === gzip ? "application/gzip" : "application/json";
-      }
-      const r = await this.callWithStatus(method, path, body, false, headers, true);
-      return { share: asShare(r.body, this.origin), created: r.status === 201 };
-    }
+    if (content.kind === "page") return this.sendPage(method, path, content.html, fields, matchHeader);
+    if (content.kind === "site_cas") return this.sendCas(method, path, content, fields, ifMatch, matchHeader);
     const qs = new URLSearchParams();
     if (fields.title !== undefined) qs.set("title", fields.title);
     if (fields.description !== undefined) qs.set("description", fields.description);
@@ -409,6 +432,30 @@ export class InstanceApi {
     return (await this.callWithStatus(method, path, body, omitServerError, extraHeaders, retryRateLimit)).body;
   }
 
+  private async decodeResponse(res: Response, omitServerError: boolean): Promise<{ status: number; body: unknown }> {
+    if (res.status >= 300 && res.status < 400) {
+      throw new CliError("redirected", `${this.origin} answered with a redirect (HTTP ${res.status}). The CLI does not follow redirects.`, {
+        hint: "Use the Instance's own address. A redirect to a sign-in page means the URL is not the Instance's API.",
+      });
+    }
+    if (res.status === 204) return { status: 204, body: undefined };
+    const text = await readBounded(res, this.origin);
+    let parsed: unknown;
+    try {
+      parsed = (res.headers.get("content-type") ?? "").includes("application/json") ? JSON.parse(text) : undefined;
+    } catch {
+      parsed = undefined;
+    }
+    if (res.status >= 400) {
+      if (omitServerError && (res.status === 400 || res.status === 422)) {
+        throw new CliError("invalid_arg", `The Instance rejected the Share settings (HTTP ${res.status}).`);
+      }
+      throw httpError(res.status, omitServerError ? undefined : parsed);
+    }
+    if (parsed === undefined) throw badShape("JSON");
+    return { status: res.status, body: parsed };
+  }
+
   private async callWithStatus(method: Method, path: string, body?: unknown, omitServerError = false, extraHeaders: Record<string, string> = {}, retryRateLimit = false): Promise<{ status: number; body: unknown }> {
     const rawBytes = body instanceof Uint8Array ? body : undefined;
     const rawString = typeof body === "string" ? body : undefined;
@@ -438,33 +485,11 @@ export class InstanceApi {
       }
       if (res.status === 429 && retryRateLimit && attempt < MAX_RATE_LIMIT_RETRIES) {
         await res.body?.cancel().catch(() => {});
-        const raRaw = res.headers.get("retry-after")?.trim() ?? "";
-        const raSec = /^[0-9]+$/.test(raRaw) ? Number(raRaw) : 60;
-        const delayMs = raSec === 0 ? 0 : Math.min(120, Math.max(1, raSec)) * 1000;
+        const delayMs = retryAfterDelayMs(res);
         if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
         continue;
       }
-      if (res.status >= 300 && res.status < 400) {
-        throw new CliError("redirected", `${this.origin} answered with a redirect (HTTP ${res.status}). The CLI does not follow redirects.`, {
-          hint: "Use the Instance's own address. A redirect to a sign-in page means the URL is not the Instance's API.",
-        });
-      }
-      if (res.status === 204) return { status: 204, body: undefined };
-      const text = await readBounded(res, this.origin);
-      let parsed: unknown;
-      try {
-        parsed = (res.headers.get("content-type") ?? "").includes("application/json") ? JSON.parse(text) : undefined;
-      } catch {
-        parsed = undefined;
-      }
-      if (res.status >= 400) {
-        if (omitServerError && (res.status === 400 || res.status === 422)) {
-          throw new CliError("invalid_arg", `The Instance rejected the Share settings (HTTP ${res.status}).`);
-        }
-        throw httpError(res.status, omitServerError ? undefined : parsed);
-      }
-      if (parsed === undefined) throw badShape("JSON");
-      return { status: res.status, body: parsed };
+      return this.decodeResponse(res, omitServerError);
     }
   }
 }

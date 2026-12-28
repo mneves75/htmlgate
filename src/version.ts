@@ -1,2 +1,2 @@
-export const VERSION = "0.8.1";
-export const RELEASE_DATE = "2026-12-18";
+export const VERSION = "0.9.0";
+export const RELEASE_DATE = "2026-12-27";

@@ -7,105 +7,137 @@ import { build } from "esbuild";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_FILE = join(ROOT, "src/ui/generated-assets.ts");
+const LANGS = ["en", "pt-BR"];
 
 function shortHash(text) {
   return createHash("sha256").update(text, "utf8").digest("hex").slice(0, 12);
 }
 
-async function buildBundle(root, jsEntry, cssEntry) {
-  const [jsResult, cssResult] = await Promise.all([
-    build({
-      entryPoints: [join(root, jsEntry)],
-      bundle: true,
-      minify: true,
-      format: "esm",
-      target: ["es2022", "chrome120", "firefox120", "safari17"],
-      jsx: "automatic",
-      alias: {
-        react: "preact/compat",
-        "react-dom": "preact/compat",
-        "react/jsx-runtime": "preact/jsx-runtime",
-      },
-      define: { "process.env.NODE_ENV": '"production"' },
-      write: false,
-      legalComments: "none",
-      metafile: false,
-    }),
-    build({
-      entryPoints: [join(root, cssEntry)],
-      bundle: true,
-      minify: true,
-      target: ["chrome120", "firefox120", "safari17"],
-      write: false,
-      legalComments: "none",
-    }),
-  ]);
-  const jsText = jsResult.outputFiles[0]?.text ?? "";
-  if (!jsText) throw new Error(`UI JS build (${jsEntry}) produced empty output.`);
-  const cssText = cssResult.outputFiles[0]?.text ?? "";
-  if (!cssText) throw new Error(`UI CSS build (${cssEntry}) produced empty output.`);
-  const jsHash = shortHash(jsText);
-  const cssHash = shortHash(cssText);
-  return {
-    jsHash,
-    cssHash,
-    jsPath: `/assets/app.${jsHash}.js`,
-    cssPath: `/assets/app.${cssHash}.css`,
-    jsText,
-    cssText,
-  };
+function extractCssConst(pagesSrc, name) {
+  const re = new RegExp(`const ${name} = \`([\\s\\S]*?)\`;`);
+  const m = re.exec(pagesSrc);
+  if (!m) throw new Error(`Could not extract CSS constant ${name} from src/pages.ts.`);
+  return m[1];
+}
+
+function extractSettingsExtraCss(pagesSrc) {
+  const m = /const SETTINGS_CSS = minifyCss\(`\$\{BASE_CSS\}[^`\n]*\n([\s\S]*?)`\);/.exec(pagesSrc);
+  if (!m) throw new Error("Could not extract SETTINGS_CSS rules from src/pages.ts.");
+  return m[1];
+}
+
+async function buildJs(root, entry, lang) {
+  const res = await build({
+    entryPoints: [join(root, entry)],
+    bundle: true,
+    minify: true,
+    format: "esm",
+    target: ["es2022", "chrome120", "firefox120", "safari17"],
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      __UI_LANG__: JSON.stringify(lang),
+    },
+    write: false,
+    legalComments: "none",
+  });
+  const text = res.outputFiles[0]?.text ?? "";
+  if (!text) throw new Error(`UI JS build (${entry}, ${lang}) produced empty output.`);
+  const hash = shortHash(text);
+  return { hash, path: `/assets/app.${hash}.js`, text };
+}
+
+async function buildCss(root, ssrCss, files) {
+  const contents = [ssrCss, ...files.map((f) => readFileSync(join(root, f), "utf8"))].join("\n");
+  const res = await build({
+    stdin: { contents, resolveDir: root, loader: "css" },
+    minify: true,
+    target: ["chrome120", "firefox120", "safari17"],
+    write: false,
+    legalComments: "none",
+  });
+  const text = res.outputFiles[0]?.text ?? "";
+  if (!text) throw new Error(`UI CSS build (${files.join(",")}) produced empty output.`);
+  const hash = shortHash(text);
+  return { hash, path: `/assets/app.${hash}.css`, text };
 }
 
 export async function generateUiAssets(root = ROOT) {
-  const [boards, settings] = await Promise.all([
-    buildBundle(root, "src/ui/main-boards.tsx", "src/ui/app.css"),
-    buildBundle(root, "src/ui/main-settings.tsx", "src/ui/settings.css"),
-  ]);
+  const pagesSrc = readFileSync(join(root, "src/pages.ts"), "utf8");
+  const c = (name) => extractCssConst(pagesSrc, name);
+  const base = c("BASE_CSS") + c("CHROME_CSS");
+  const btn = c("BUTTON_CSS");
+  const quietBtn = c("QUIET_BUTTON_CSS");
+  const dangerBtn = c("DANGER_BUTTON_CSS");
+  const panel = c("PANEL_CSS");
+  const form = c("FORM_CSS");
+  const confirm = c("CONFIRM_CSS");
+  const state = c("STATE_CSS");
+  const time = c("TIME_CSS");
+  const rows = c("ROWS_CSS");
 
-  const assets = {
-    [boards.jsPath]: { body: boards.jsText, contentType: "text/javascript; charset=utf-8", etag: `"${boards.jsHash}"` },
-    [boards.cssPath]: { body: boards.cssText, contentType: "text/css; charset=utf-8", etag: `"${boards.cssHash}"` },
-    [settings.jsPath]: { body: settings.jsText, contentType: "text/javascript; charset=utf-8", etag: `"${settings.jsHash}"` },
-    [settings.cssPath]: { body: settings.cssText, contentType: "text/css; charset=utf-8", etag: `"${settings.cssHash}"` },
+  const routes = {
+    shares: {
+      entry: "src/ui/entry-shares.ts",
+      ssrCss: base + btn + quietBtn + dangerBtn + panel + form + state + time + rows + c("HOME_CSS"),
+      cssFiles: ["src/ui/board-base.css", "src/ui/tag-filter.css", "src/ui/shares.css"],
+    },
+    metrics: {
+      entry: "src/ui/entry-metrics.ts",
+      ssrCss: base + btn + quietBtn + panel + state + time + rows + c("METRICS_CSS"),
+      cssFiles: ["src/ui/board-base.css", "src/ui/tag-filter.css", "src/ui/metrics.css"],
+    },
+    tokens: {
+      entry: "src/ui/entry-tokens.ts",
+      ssrCss: base + btn + dangerBtn + panel + form + confirm + state + time + c("TOKENS_CSS"),
+      cssFiles: ["src/ui/board-base.css", "src/ui/tokens.css"],
+    },
+    settings: {
+      entry: "src/ui/entry-settings.ts",
+      ssrCss: base + btn + dangerBtn + panel + form + state + time + extractSettingsExtraCss(pagesSrc),
+      cssFiles: ["src/ui/settings.css"],
+    },
   };
 
-  const generated = [
+  const assets = {};
+  const routeMap = {};
+  const summaryParts = [];
+
+  for (const [name, spec] of Object.entries(routes)) {
+    const [css, ...jsList] = await Promise.all([
+      buildCss(root, spec.ssrCss, spec.cssFiles),
+      ...LANGS.map((lang) => buildJs(root, spec.entry, lang)),
+    ]);
+    assets[css.path] = { body: css.text, contentType: "text/css; charset=utf-8", etag: `"${css.hash}"` };
+    const jsPaths = {};
+    LANGS.forEach((lang, i) => {
+      const built = jsList[i];
+      assets[built.path] = { body: built.text, contentType: "text/javascript; charset=utf-8", etag: `"${built.hash}"` };
+      jsPaths[lang] = built.path;
+      summaryParts.push(`${name}.${lang}.js ${(Buffer.byteLength(built.text) / 1024).toFixed(1)} KB`);
+    });
+    routeMap[name] = { css: css.path, js: jsPaths };
+    summaryParts.push(`${name}.css ${(Buffer.byteLength(css.text) / 1024).toFixed(1)} KB`);
+  }
+
+  const lines = [
     "// Generated by scripts/build-ui.mjs. Do not edit by hand.",
+    'export type UiRouteKey = "shares" | "metrics" | "tokens" | "settings";',
     "export interface UiAsset { body: string; contentType: string; etag: string }",
-    `export const UI_JS_PATH = ${JSON.stringify(boards.jsPath)};`,
-    `export const UI_CSS_PATH = ${JSON.stringify(boards.cssPath)};`,
-    `export const UI_SETTINGS_JS_PATH = ${JSON.stringify(settings.jsPath)};`,
-    `export const UI_SETTINGS_CSS_PATH = ${JSON.stringify(settings.cssPath)};`,
-    `export const UI_JS = ${JSON.stringify(boards.jsText)};`,
-    `export const UI_CSS = ${JSON.stringify(boards.cssText)};`,
-    `export const UI_SETTINGS_JS = ${JSON.stringify(settings.jsText)};`,
-    `export const UI_SETTINGS_CSS = ${JSON.stringify(settings.cssText)};`,
+    `export const UI_ROUTE_ASSETS: Record<UiRouteKey, { css: string; js: Record<"en" | "pt-BR", string> }> = ${JSON.stringify(routeMap, null, 2)};`,
     "export const UI_ASSETS: Record<string, UiAsset> = {",
-    `  [UI_JS_PATH]: { body: UI_JS, contentType: "text/javascript; charset=utf-8", etag: ${JSON.stringify(assets[boards.jsPath].etag)} },`,
-    `  [UI_CSS_PATH]: { body: UI_CSS, contentType: "text/css; charset=utf-8", etag: ${JSON.stringify(assets[boards.cssPath].etag)} },`,
-    `  [UI_SETTINGS_JS_PATH]: { body: UI_SETTINGS_JS, contentType: "text/javascript; charset=utf-8", etag: ${JSON.stringify(assets[settings.jsPath].etag)} },`,
-    `  [UI_SETTINGS_CSS_PATH]: { body: UI_SETTINGS_CSS, contentType: "text/css; charset=utf-8", etag: ${JSON.stringify(assets[settings.cssPath].etag)} },`,
+    ...Object.entries(assets).map(
+      ([path, a]) => `  ${JSON.stringify(path)}: { body: ${JSON.stringify(a.body)}, contentType: ${JSON.stringify(a.contentType)}, etag: ${JSON.stringify(a.etag)} },`,
+    ),
     "};",
     "",
-  ].join("\n");
+  ];
 
-  return {
-    jsPath: boards.jsPath,
-    cssPath: boards.cssPath,
-    jsBytes: Buffer.byteLength(boards.jsText),
-    cssBytes: Buffer.byteLength(boards.cssText),
-    settingsJsPath: settings.jsPath,
-    settingsCssPath: settings.cssPath,
-    settingsJsBytes: Buffer.byteLength(settings.jsText),
-    settingsCssBytes: Buffer.byteLength(settings.cssText),
-    generated,
-  };
+  return { generated: lines.join("\n"), summary: summaryParts.join(", ") };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const checkOnly = process.argv.includes("--check");
   const res = await generateUiAssets(ROOT);
-  const summary = `${res.jsPath} (${(res.jsBytes / 1024).toFixed(1)} KB), ${res.cssPath} (${(res.cssBytes / 1024).toFixed(1)} KB), ${res.settingsJsPath} (${(res.settingsJsBytes / 1024).toFixed(1)} KB), ${res.settingsCssPath} (${(res.settingsCssBytes / 1024).toFixed(1)} KB)`;
   if (checkOnly) {
     let existing = "";
     try {
@@ -118,9 +150,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.error("src/ui/generated-assets.ts is out of date. Run `pnpm run build:ui`.");
       process.exit(1);
     }
-    console.log(`UI assets verified: ${summary}.`);
+    console.log(`UI assets verified: ${res.summary}.`);
   } else {
     writeFileSync(OUT_FILE, res.generated);
-    console.log(`Built UI assets: ${summary}.`);
+    console.log(`Built UI assets: ${res.summary}.`);
   }
 }

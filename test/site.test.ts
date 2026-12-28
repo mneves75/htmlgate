@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { checkAppGated, checkTarget, deployPlan } from "../scripts/site-deploy.mjs";
 import { axeViolations } from "./a11y";
+import { launchTestBrowser, waitForExpr } from "./pw";
 import { startSite } from "./global-setup";
 
 const APP = "https://app.htmlgate.com/";
@@ -367,19 +368,27 @@ describe("in a real browser", () => {
 
   // The page-level scrollWidth check above misses a table that spills out of its own column without
   // reaching the viewport edge, so every board and frame is measured against its container's content box.
-  test.each([320, 375, 480, 481, 704, 705, 768, 1023, 1024, 1100, 1120, 1280, 1440])("at %ipx every board and frame fits inside its column", async (w) => {
-    await ab("open", "about:blank");
-    await ab("set", "viewport", String(w), "900");
-    for (const p of PAGES) {
-      await ab("open", `${base}${p.path}`);
-      await ab("wait", "--fn", "document.readyState === 'complete' && document.getAnimations().length === 0");
-      const spills = await ab("eval", `JSON.stringify([...document.querySelectorAll('.cmd, .board, .verbs, .frame')].flatMap((el) => {
-        const box = el.parentElement, cs = getComputedStyle(box), r = box.getBoundingClientRect();
-        const right = r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
-        const over = Math.round(el.getBoundingClientRect().right - right);
-        return over > 0 ? [el.className + ' +' + over + 'px'] : [];
-      }))`);
-      expect(JSON.parse(JSON.parse(spills)), `${p.path} at ${w}`).toEqual([]);
+  test("at all responsive breakpoints every board and frame fits inside its column", async () => {
+    const widths = [320, 375, 480, 481, 704, 705, 768, 1023, 1024, 1100, 1120, 1280, 1440];
+    const browser = await launchTestBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      for (const w of widths) {
+        await page.setViewportSize({ width: w, height: 900 });
+        for (const p of PAGES) {
+          await page.goto(`${base}${p.path}`, { waitUntil: "load" });
+          await waitForExpr(page, `document.readyState === 'complete' && document.getAnimations().length === 0`);
+          const spills = await page.evaluate(`[...document.querySelectorAll(".cmd, .board, .verbs, .frame")].flatMap((el) => {
+            const box = el.parentElement, cs = getComputedStyle(box), r = box.getBoundingClientRect();
+            const right = r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
+            const over = Math.round(el.getBoundingClientRect().right - right);
+            return over > 0 ? [el.className + " +" + over + "px"] : [];
+          })`) as string[];
+          expect(spills, `${p.path} at ${w}`).toEqual([]);
+        }
+      }
+    } finally {
+      await browser.close();
     }
   }, 120_000);
 });

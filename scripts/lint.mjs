@@ -714,6 +714,25 @@ export function lintSource(relPath, content, opts = {}) {
       report("no-unlocalized-tofixed", lineOf(sf, node.getStart(sf)), "Do not use .toFixed() in src/ui/; format numbers with Intl.NumberFormat(lang, ...) so pt-BR renders localized decimal separators.");
     }
 
+    if (inUiSrc && scrollClasses && scrollClasses.size > 0 && ts.isCallExpression(node)
+      && ts.isIdentifier(node.expression) && node.expression.text === "el"
+      && node.arguments.length >= 2 && ts.isObjectLiteralExpression(node.arguments[1])) {
+      const attrs = node.arguments[1];
+      const clsNode = objectProperty(attrs, "class");
+      const clsText = stringLiteral(clsNode);
+      if (clsText) {
+        let usesScrollClass = false;
+        for (const cls of scrollClasses) {
+          const escaped = cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          if (new RegExp(`(?:^|[ \\t\\n\\r\\f])${escaped}(?:$|[ \\t\\n\\r\\f])`, "u").test(clsText)) usesScrollClass = true;
+        }
+        const hasTabIndex = Boolean(objectProperty(attrs, "tabindex") || objectProperty(attrs, "tabIndex"));
+        if (usesScrollClass && !hasTabIndex) {
+          report("no-unfocusable-scroll-region", lineOf(sf, node.getStart(sf)), "Horizontally scrollable containers in src/ui/ must include tabindex/tabIndex so keyboard users can scroll overflowing columns (WCAG 2.1.1).");
+        }
+      }
+    }
+
     if (inUiSrc && scrollClasses && scrollClasses.size > 0 && (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))) {
       let usesScrollClass = false;
       let hasTabIndex = false;
@@ -742,7 +761,7 @@ export function lintSource(relPath, content, opts = {}) {
         if (isUnicodeMethod && !isAsciiCharLowercaseCall(node, sf)) {
           report("no-unicode-email-fold", lineOf(sf, node.getStart(sf)), "Never apply Unicode-wide trim()/toLowerCase() to sign-in email claims in src/access.ts; trim only [ \\t] and lowercase only [A-Z].");
         }
-      } else if ((relPath === "src/config.ts" || relPath === "src/ui/components/EmailInput.tsx" || relPath === "scripts/setup.mjs")
+      } else if ((relPath === "src/config.ts" || relPath === "src/ui/components/EmailInput.tsx" || relPath === "src/ui/email-tag.ts" || relPath === "scripts/setup.mjs")
         && (method === "toLowerCase" || method === "toLocaleLowerCase")
         && !isAsciiCharLowercaseCall(node, sf)) {
         const recv = node.expression.expression.getText(sf);
@@ -750,7 +769,7 @@ export function lintSource(relPath, content, opts = {}) {
           && recv === "folded"
           && node.parent && ts.isBinaryExpression(node.parent)
           && node.parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken;
-        if (!isSetupRejectionGuard && (/\b(?:email|folded)\b/i.test(recv) || relPath === "src/ui/components/EmailInput.tsx")) {
+        if (!isSetupRejectionGuard && (/\b(?:email|folded)\b/i.test(recv) || relPath === "src/ui/components/EmailInput.tsx" || relPath === "src/ui/email-tag.ts")) {
           report("no-unicode-email-fold", lineOf(sf, node.getStart(sf)), "Lowercase emails only in ASCII A-Z via `.replace(/[A-Z]/g, (c) => c.toLowerCase())`, never Unicode-wide `.toLowerCase()`.");
         }
       }

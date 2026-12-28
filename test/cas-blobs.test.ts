@@ -501,6 +501,9 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
       });
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const batchDir = mkdtempSync(join(tmpdir(), "htmlgate-cas-batch-"));
     try {
       const port = (server.address() as { port: number }).port;
       const { InstanceApi } = (await import(join(process.cwd(), "packages/cli/dist/api.js"))) as {
@@ -512,7 +515,10 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
       const casFiles = await Promise.all(
         Array.from({ length: 1000 }, async (_, idx) => {
           const data = new TextEncoder().encode(`file-${idx}`);
-          return { path: `f-${idx}.txt`, data, sha256: await sha256HexBytes(data), size: data.byteLength };
+          const rel = `f-${idx}.txt`;
+          const fullPath = join(batchDir, rel);
+          writeFileSync(fullPath, data);
+          return { path: rel, fullPath, shownPath: rel, sha256: await sha256HexBytes(data), size: data.byteLength };
         }),
       );
       const published = await api.publish({ kind: "site_cas", files: casFiles }, { title: "Batched" });
@@ -540,6 +546,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
       expect(checkCalls.at(-1)).toBe(4);
       expect(commitCalls).toBe(4);
     } finally {
+      rmSync(batchDir, { recursive: true, force: true });
       await new Promise<void>((r) => server.close(() => r()));
     }
 

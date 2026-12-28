@@ -46,12 +46,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .scratch/ci-tools
-          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.29.0-${{ hashFiles('.nvmrc') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.31.0-${{ hashFiles('.nvmrc') }}
       - name: Install pinned pnpm
         id: pnpm
         run: |
           if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
-            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.29.0
+            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.31.0
           fi
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
           echo "store=$(.scratch/ci-tools/node_modules/.bin/pnpm store path)" >> "$GITHUB_OUTPUT"
@@ -59,9 +59,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm.outputs.store }}
-          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-
+            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-
       - name: Install frozen dependencies
         id: dependencies
         run: |
@@ -92,32 +92,30 @@ jobs:
             node_modules/.bin/agent-browser --version
             python3 --version
           } | tee .scratch/ci-evidence/tools.log
-      - name: No known vulnerability at high severity or above
+      - name: Parallel fast gates (audit, lint, formal, anchors, typecheck, oracles)
         run: |
-          set -o pipefail
-          pnpm audit --audit-level high 2>&1 | tee .scratch/ci-evidence/audit.log
-      - name: Structural lint, UI bundle parity, and version sync
-        run: |
-          set -o pipefail
-          (pnpm run build:ui --check && pnpm run lint) 2>&1 | tee .scratch/ci-evidence/lint.log
-      - name: Formal state-machine verification and bug replays
-        run: |
-          set -o pipefail
-          pnpm run verify:model 2>&1 | tee .scratch/ci-evidence/formal.log
-      - name: Check all mutation anchors
-        run: |
-          set -o pipefail
-          pnpm run mutate --check | tee .scratch/ci-evidence/anchors.log
-      - name: Full typecheck and integration tests (tagged release)
+          set -u
+          rc=0
+          (set -o pipefail; pnpm audit --audit-level high 2>&1 | tee .scratch/ci-evidence/audit.log) & p_audit=$!
+          (set -o pipefail; (pnpm run build:ui --check && pnpm run lint) 2>&1 | tee .scratch/ci-evidence/lint.log) & p_lint=$!
+          (set -o pipefail; pnpm run verify:model 2>&1 | tee .scratch/ci-evidence/formal.log) & p_formal=$!
+          (set -o pipefail; pnpm run mutate --check 2>&1 | tee .scratch/ci-evidence/anchors.log) & p_anchors=$!
+          (set -o pipefail; pnpm typecheck 2>&1 | tee .scratch/ci-evidence/typecheck.log) & p_tc=$!
+          (set -o pipefail; pnpm run test:oracles 2>&1 | tee .scratch/ci-evidence/oracles.log) & p_oracles=$!
+          for pid in "$p_audit" "$p_lint" "$p_formal" "$p_anchors" "$p_tc" "$p_oracles"; do
+            wait "$pid" || rc=1
+          done
+          exit "$rc"
+      - name: Integration tests (tagged release)
         if: ${{ inputs.mode != 'benchmark' && inputs.mode != 'candidate' }}
         run: |
           set -o pipefail
-          (pnpm typecheck && pnpm run test:oracles && pnpm test) 2>&1 | tee .scratch/ci-evidence/check.log
-      - name: Full typecheck and integration tests (untagged candidate)
+          pnpm test 2>&1 | tee .scratch/ci-evidence/check.log
+      - name: Integration tests (untagged candidate)
         if: ${{ inputs.mode == 'candidate' }}
         run: |
           set -o pipefail
-          (pnpm typecheck && pnpm run test:oracles && pnpm exec vitest run --exclude test/cli-release-tags.test.ts && pnpm exec vitest run test/cli-release-tags.test.ts -t "current formula archive|release validation tag policy") 2>&1 | tee .scratch/ci-evidence/check.log
+          (pnpm exec vitest run --exclude test/cli-release-tags.test.ts && pnpm exec vitest run test/cli-release-tags.test.ts -t "current formula archive|release validation tag policy") 2>&1 | tee .scratch/ci-evidence/check.log
       - name: Confirm restoration and rebuild the CLI
         if: ${{ !cancelled() }}
         run: |
@@ -168,12 +166,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .scratch/ci-tools
-          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.29.0-${{ hashFiles('.nvmrc') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.31.0-${{ hashFiles('.nvmrc') }}
       - name: Install pinned pnpm
         id: pnpm
         run: |
           if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
-            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.29.0
+            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.31.0
           fi
           echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
           echo "store=$(.scratch/ci-tools/node_modules/.bin/pnpm store path)" >> "$GITHUB_OUTPUT"
@@ -181,9 +179,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm.outputs.store }}
-          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.29.0-
+            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-
       - name: Install frozen dependencies
         id: dependencies
         run: |

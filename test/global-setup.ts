@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPair, exportJWK } from "jose";
 import type { TestProject } from "vitest/node";
+import { requestedTestFiles } from "./vitest-args.ts";
 
 export const AUD = "test-aud-0123456789abcdef";
 export const AUTHOR = "author@example.com";
@@ -200,20 +201,8 @@ function helperNeeds(src: string): { cli: boolean; instance: boolean } {
 }
 
 function requestedTestNeeds(): { cli: boolean; certs: boolean; instance: boolean } {
-  const args = process.argv.slice(2);
-  if (args.some((a) => a === "--exclude" || a.startsWith("--exclude="))) return { cli: true, certs: true, instance: true };
-  const explicit: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    if (a.startsWith("-")) {
-      if (a === "-c" || a === "--config" || a === "-r" || a === "--reporter" || a === "-t" || a === "--testNamePattern") i++;
-      continue;
-    }
-    if (explicit.length === 0 && (a === "run" || a === "watch" || a === "list")) continue;
-    if (!/\.test\.ts$/.test(a) || !existsSync(a)) return { cli: true, certs: true, instance: true };
-    explicit.push(a);
-  }
-  if (explicit.length === 0) return { cli: true, certs: true, instance: true };
+  const explicit = requestedTestFiles(process.argv.slice(2));
+  if (!explicit || explicit.length === 0) return { cli: true, certs: true, instance: true };
   let cli = false;
   let certs = false;
   let instance = false;

@@ -36,7 +36,10 @@ export type ModelName =
   | "CasBlobLifecycle"
   | "UiAssetDelivery"
   | "BoardRequest"
-  | "InventoryPagination";
+  | "InventoryPagination"
+  | "ShareSettingsClient"
+  | "BodyCacheLifecycle"
+  | "CasUploadNegotiation";
 
 export type StoreBugVariant =
   | "none"
@@ -150,6 +153,16 @@ export type AnyBugVariant =
   | "late-success"
   | "late-error"
   | "discard-on-failure"
+  | "retry-on-401"
+  | "retain-data-on-401"
+  | "keep-emails-on-401"
+  | "swallow-reload-401"
+  | "swallow-reload-stale"
+  | "cache-before-auth"
+  | "serve-stale-after-erase"
+  | "serve-after-revoke"
+  | "skip-toctou-digest-check"
+  | "publish-with-missing-blob"
   | "finish-incomplete-page"
   | "follow-repeated-cursor";
 
@@ -192,6 +205,9 @@ export const ALL_MODELS: readonly ModelName[] = [
   "UiAssetDelivery",
   "BoardRequest",
   "InventoryPagination",
+  "ShareSettingsClient",
+  "BodyCacheLifecycle",
+  "CasUploadNegotiation",
 ];
 
 export const HISTORICAL_STORE_BUGS: readonly { bug: StoreBugVariant; expectedInvariant: string; source: string }[] = [
@@ -303,6 +319,16 @@ export const ALL_BUG_REPLAYS: readonly { model: ModelName; bug: AnyBugVariant; e
   { model: "BoardRequest", bug: "late-success", expectedInvariant: "KeepLastSuccess", source: "control: canceled search replaces a newer result" },
   { model: "BoardRequest", bug: "late-error", expectedInvariant: "LoadingTracksLatest", source: "control: canceled failure ends the current search" },
   { model: "BoardRequest", bug: "discard-on-failure", expectedInvariant: "KeepLastSuccess", source: "control: failed request restores the initial page" },
+  { model: "BoardRequest", bug: "retry-on-401", expectedInvariant: "Auth401NeverRetries", source: "v0.8.1 45c3df2: 401 must expire session without retrying" },
+  { model: "BoardRequest", bug: "retain-data-on-401", expectedInvariant: "ExpiredClearsAndNoRetry", source: "v0.8.1 45c3df2: 401 must clear cached and displayed board data" },
+  { model: "ShareSettingsClient", bug: "keep-emails-on-401", expectedInvariant: "Save401ExpiresSession", source: "v0.9.0 tla-ts counterexample: ShareSettingsApp save() kept private emails/tags on session_expired" },
+  { model: "ShareSettingsClient", bug: "swallow-reload-401", expectedInvariant: "Reload401ExpiresSession", source: "v0.9.0 ShareSettingsApp handleReloadLatest() swallowed session_expired" },
+  { model: "ShareSettingsClient", bug: "swallow-reload-stale", expectedInvariant: "ReloadStaleDistinguished", source: "v0.9.0 ShareSettingsApp handleReloadLatest() swallowed stale_sign_in" },
+  { model: "BodyCacheLifecycle", bug: "cache-before-auth", expectedInvariant: "NeverServesUnauthorized", source: "abstract control: BodyCache lookup before D1 auth check" },
+  { model: "BodyCacheLifecycle", bug: "serve-stale-after-erase", expectedInvariant: "NeverServesStaleOrErased", source: "abstract control: erase must purge BodyCache" },
+  { model: "BodyCacheLifecycle", bug: "serve-after-revoke", expectedInvariant: "NeverServesUnauthorized", source: "abstract control: revoked access must not read BodyCache" },
+  { model: "CasUploadNegotiation", bug: "skip-toctou-digest-check", expectedInvariant: "NeverPublishesUnverified", source: "v0.9.0 lazy CAS upload: must re-verify SHA-256 and size before PUT" },
+  { model: "CasUploadNegotiation", bug: "publish-with-missing-blob", expectedInvariant: "NeverPublishesUnverified", source: "abstract control: manifest publish before missing blob upload completes" },
   { model: "InventoryPagination", bug: "finish-incomplete-page", expectedInvariant: "ReportRequiresTerminalPage", source: "legacy inventory stopped and returned partial results when pagination metadata or a cursor was missing" },
   { model: "InventoryPagination", bug: "follow-repeated-cursor", expectedInvariant: "EachContinuationIsFresh", source: "abstract control: follow a cursor already seen earlier in the same scan" },
 ];
@@ -399,6 +425,44 @@ function extractBody(source: string, fileName: string, kind: "method" | "functio
   return found;
 }
 
+function callStartsInBody(
+  source: string,
+  fileName: string,
+  kind: "method" | "function" | "const",
+  name: string,
+  callee: string,
+): number[] {
+  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, fileName.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS);
+  let target: ts.Node | undefined;
+  const findTarget = (node: ts.Node) => {
+    if (target) return;
+    if (kind === "method" && ts.isMethodDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name) {
+      target = node;
+      return;
+    }
+    if (kind === "function" && ts.isFunctionDeclaration(node) && node.name?.text === name) {
+      target = node;
+      return;
+    }
+    if (kind === "const" && ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name) {
+      target = node;
+      return;
+    }
+    ts.forEachChild(node, findTarget);
+  };
+  findTarget(sf);
+  if (!target) return [];
+  const positions: number[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(sf) === callee) {
+      positions.push(node.getStart(sf));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(target);
+  return positions;
+}
+
 export interface ConformanceSources {
   store: string;
   token: string;
@@ -411,6 +475,9 @@ export interface ConformanceSources {
   uiApi?: string;
   shareSettings?: string;
   inventory?: string;
+  cliFiles?: string;
+  cliApi?: string;
+  cache?: string;
 }
 
 export function detectCodeDeviationsFromSource(
@@ -1004,6 +1071,72 @@ export function detectCodeDeviationsFromSource(
     });
   }
 
+  if (extra?.cliFiles) {
+    const readCasFn = extractBody(extra.cliFiles, "packages/cli/src/files.ts", "function", "readVerifiedCasBlob");
+    if (
+      !readCasFn.includes("data.byteLength !== ref.size || actualSha !== ref.sha256")
+      || !readCasFn.includes('"file_changed"')
+    ) {
+      findings.push({
+        codeFile: "packages/cli/src/files.ts",
+        symbol: "readVerifiedCasBlob",
+        model: "CasUploadNegotiation",
+        detectedVariant: "skip-toctou-digest-check",
+        detail: "readVerifiedCasBlob() must reject any TOCTOU size or SHA-256 mismatch with file_changed.",
+      });
+    }
+  }
+
+  if (extra?.cliApi) {
+    const prepareCasFn = extractBody(extra.cliApi, "packages/cli/src/api.ts", "method", "prepareCasManifest");
+    const verifyAt = prepareCasFn.indexOf("readVerifiedCasBlob(ref)");
+    const putAt = prepareCasFn.indexOf("`/api/shares/blobs/${hash}`");
+    if (verifyAt === -1 || putAt === -1 || verifyAt > putAt || !prepareCasFn.includes("zipCasRefs(")) {
+      findings.push({
+        codeFile: "packages/cli/src/api.ts",
+        symbol: "InstanceApi.prepareCasManifest",
+        model: "CasUploadNegotiation",
+        detectedVariant: "publish-with-missing-blob",
+        detail: "prepareCasManifest() must verify each blob via readVerifiedCasBlob before PUT and fall back through zipCasRefs().",
+      });
+    }
+  }
+
+  if (extra?.index) {
+    const readCachedFn = extractBody(extra.index, "src/index.ts", "function", "readCachedBody");
+    const gateOk = readCachedFn.includes("cfg.bodyCacheEnabled === true");
+    const shareAuthPos = callStartsInBody(extra.index, "src/index.ts", "function", "serveShare", "store.viewableVersion")[0] ?? -1;
+    const shareCachePos = callStartsInBody(extra.index, "src/index.ts", "function", "serveShare", "readCachedBody")[0] ?? -1;
+    const shareAuthBeforeCache = shareAuthPos !== -1 && shareCachePos !== -1 && shareAuthPos < shareCachePos;
+    const siteAuthPos = callStartsInBody(extra.index, "src/index.ts", "function", "serveSiteFile", "store.siteFile")[0] ?? -1;
+    const siteCachePos = callStartsInBody(extra.index, "src/index.ts", "function", "serveSiteFile", "readCachedBody")[0] ?? -1;
+    const siteAuthBeforeCache = siteAuthPos !== -1 && siteCachePos !== -1 && siteAuthPos < siteCachePos;
+    const ticketAuthPos = callStartsInBody(extra.index, "src/index.ts", "function", "serveTicketRaw", "store.viewableVersion")[0] ?? -1;
+    const ticketCachePos = callStartsInBody(extra.index, "src/index.ts", "function", "serveTicketRaw", "readCachedBody")[0] ?? -1;
+    const ticketAuthBeforeCache = ticketAuthPos !== -1 && ticketCachePos !== -1 && ticketAuthPos < ticketCachePos;
+    if (!gateOk || !shareAuthBeforeCache || !siteAuthBeforeCache || !ticketAuthBeforeCache) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "readCachedBody",
+        model: "BodyCacheLifecycle",
+        detectedVariant: "cache-before-auth",
+        detail: "readCachedBody() must stay gated on cfg.bodyCacheEnabled === true and run only after auth/liveness checks.",
+      });
+    }
+    if (
+      callStartsInBody(extra.index, "src/index.ts", "function", "handlePeople", "purgeShareCache").length === 0
+      || callStartsInBody(extra.index, "src/index.ts", "method", "scheduled", "purgeShareCache").length === 0
+    ) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "purgeShareCache",
+        model: "BodyCacheLifecycle",
+        detectedVariant: "serve-stale-after-erase",
+        detail: "src/index.ts must purge BodyCache via live call expressions on share erase and expiration.",
+      });
+    }
+  }
+
   return findings;
 }
 
@@ -1019,7 +1152,10 @@ export function detectCodeDeviations(root = ROOT): ConformanceFinding[] {
   const uiApi = readFileSync(join(root, "src/ui-api.ts"), "utf8");
   const shareSettings = readFileSync(join(root, "src/share-settings.ts"), "utf8");
   const inventory = readFileSync(join(root, "scripts/storage-inventory.mjs"), "utf8");
-  return detectCodeDeviationsFromSource(store, token, { index, pages, setup, api, zip, stateMachines, uiApi, shareSettings, inventory });
+  const cliFiles = readFileSync(join(root, "packages/cli/src/files.ts"), "utf8");
+  const cliApi = readFileSync(join(root, "packages/cli/src/api.ts"), "utf8");
+  const cache = readFileSync(join(root, "src/cache.ts"), "utf8");
+  return detectCodeDeviationsFromSource(store, token, { index, pages, setup, api, zip, stateMachines, uiApi, shareSettings, inventory, cliFiles, cliApi, cache });
 }
 
 export function formatResult(r: CheckResult): string {
@@ -1053,6 +1189,42 @@ export function runFormalVerification(root = ROOT, { replayBugs = false } = {}) 
   return { ok, deviations, results, replayResults };
 }
 
+export const ALL_TLA_TS_MODELS: readonly string[] = [
+  "ShareSettingsClient.tla.ts",
+  "BoardRequest.tla.ts",
+  "BodyCacheLifecycle.tla.ts",
+  "CasUploadNegotiation.tla.ts",
+];
+
+function runTlaTsChecks(root = ROOT): { ok: boolean; results: { file: string; ok: boolean; summary: string }[] } {
+  const tlaBin = join(root, "node_modules", ".bin", "tla");
+  const dir = join(root, "formal", "tla-ts");
+  const results: { file: string; ok: boolean; summary: string }[] = [];
+  for (const file of ALL_TLA_TS_MODELS) {
+    const full = join(dir, file);
+    try {
+      const stdout = execFileSync(tlaBin, ["-workers", "1", full], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+      const stats = /(\d+)\s+states generated,\s+(\d+)\s+distinct states found/.exec(stdout);
+      const passed = stdout.includes("Model checking completed. No error has been found.");
+      results.push({
+        file,
+        ok: passed,
+        summary: passed
+          ? `${stats?.[2] ?? "?"} distinct states, ${stats?.[1] ?? "?"} generated, 0 invariant violations.`
+          : stdout.trim().split("\n").slice(-3).join(" | "),
+      });
+    } catch (err: unknown) {
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      results.push({
+        file,
+        ok: false,
+        summary: (`${e.stdout ?? ""}\n${e.stderr ?? ""}`).trim().split("\n").slice(0, 8).join(" | ") || e.message || "tla-ts failed",
+      });
+    }
+  }
+  return { ok: results.every((r) => r.ok), results };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const replayBugs = process.argv.includes("--replay-bugs");
   const { ok, deviations, results, replayResults } = runFormalVerification(ROOT, { replayBugs });
@@ -1070,5 +1242,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(`${caught ? "CAUGHT" : "MISSED"} ${r.model}/${r.variant} -> ${r.violation?.invariant ?? "no violation"} (expected ${exp}, ${r.violation?.trace.length ?? 0} states)`);
     }
   }
-  process.exit(ok ? 0 : 1);
+  const tlaTs = runTlaTsChecks(ROOT);
+  console.log(`\ntla-ts executable TypeScript models (${tlaTs.results.length} files):`);
+  for (const r of tlaTs.results) {
+    console.log(`${r.ok ? "PASS " : "FAIL "} tla-ts/${r.file}: ${r.summary}`);
+  }
+  process.exit(ok && tlaTs.ok ? 0 : 1);
 }

@@ -1254,13 +1254,7 @@ export class Store {
     return [exists, recent] as const;
   }
 
-  async uiSharesPage(author: string, q: UiSharesQuery): Promise<{
-    total: number;
-    publicTotal: number;
-    filteredTotal: number;
-    shares: UiShareItem[];
-    allTags: TagFacet[];
-  }> {
+  private uiSharesWhere(author: string, q: UiSharesQuery): { where: string; args: (string | number)[] } {
     const clauses = ["d.author = ?", live("d.")];
     const args: (string | number)[] = [author];
     if (q.visibility === "public") clauses.push("d.public = 1");
@@ -1282,16 +1276,30 @@ export class Store {
       clauses.push("(LOWER(d.title) LIKE ? ESCAPE '\\' OR LOWER(d.slug) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.name, '')) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM json_each(d.tags) j WHERE LOWER(j.key) LIKE ? ESCAPE '\\' OR LOWER(CAST(j.value AS TEXT)) LIKE ? ESCAPE '\\'))");
       args.push(escaped, escaped, escaped, escaped, escaped);
     }
+    return { where: clauses.join(" AND "), args };
+  }
+
+  private uiSharesOrderBy(sortBy: UiShareSortBy, sortDir: "asc" | "desc"): string {
+    const dir = sortDir === "asc" ? "ASC" : "DESC";
+    if (sortBy === "created_at") return `d.created_at ${dir}, d.slug ASC`;
+    if (sortBy === "title") return `LOWER(d.title) ${dir}, d.slug ASC`;
+    if (sortBy === "latest_version") return `d.latest_version ${dir}, d.updated_at DESC, d.slug ASC`;
+    if (sortBy === "views_recent") return `views_recent ${dir}, d.updated_at DESC, d.slug ASC`;
+    if (sortBy === "views_total") return `views_total ${dir}, views_recent DESC, d.updated_at DESC, d.slug ASC`;
+    if (sortBy === "visibility") return `CASE WHEN d.public = 1 THEN 3 WHEN d.read_scope IS NULL THEN 2 WHEN d.read_scope = 'restricted' THEN 1 ELSE 0 END ${dir}, d.updated_at DESC, d.slug ASC`;
+    return `d.updated_at ${dir}, d.slug ASC`;
+  }
+
+  async uiSharesPage(author: string, q: UiSharesQuery): Promise<{
+    total: number;
+    publicTotal: number;
+    filteredTotal: number;
+    shares: UiShareItem[];
+    allTags: TagFacet[];
+  }> {
+    const { where: w, args } = this.uiSharesWhere(author, q);
     const { limit, offset } = paginationBounds(q.page, q.pageSize, 100);
-    const w = clauses.join(" AND ");
-    const dir = q.sortDir === "asc" ? "ASC" : "DESC";
-    const orderBy = q.sortBy === "created_at" ? `d.created_at ${dir}, d.slug ASC`
-      : q.sortBy === "title" ? `LOWER(d.title) ${dir}, d.slug ASC`
-      : q.sortBy === "latest_version" ? `d.latest_version ${dir}, d.updated_at DESC, d.slug ASC`
-      : q.sortBy === "views_recent" ? `views_recent ${dir}, d.updated_at DESC, d.slug ASC`
-      : q.sortBy === "views_total" ? `views_total ${dir}, views_recent DESC, d.updated_at DESC, d.slug ASC`
-      : q.sortBy === "visibility" ? `CASE WHEN d.public = 1 THEN 3 WHEN d.read_scope IS NULL THEN 2 WHEN d.read_scope = 'restricted' THEN 1 ELSE 0 END ${dir}, d.updated_at DESC, d.slug ASC`
-      : `d.updated_at ${dir}, d.slug ASC`;
+    const orderBy = this.uiSharesOrderBy(q.sortBy, q.sortDir);
 
     const results = await this.db.batch([
       this.db.prepare(`SELECT

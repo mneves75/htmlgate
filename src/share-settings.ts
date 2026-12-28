@@ -57,6 +57,25 @@ export async function readShareSettingsForm(req: Request): Promise<{
 
 type FormFields = Exclude<Awaited<ReturnType<typeof readShareSettingsForm>>, number>;
 
+type SettingsWriteOutcome = "saved" | "invalid" | "stale" | "conflict" | "missing" | { status: "stale" | "conflict"; current: ShareSettingsRead };
+
+async function applySettingsPost(
+  req: Request,
+  issuedAt: number,
+  write: (fields: FormFields, issuedAt: number) => Promise<SettingsWriteOutcome>,
+): Promise<{ status: number; note: Parameters<typeof shareSettingsPage>[3]; prefetched?: ShareSettingsRead } | "saved" | "missing"> {
+  const form = await readShareSettingsForm(req);
+  if (typeof form === "number") return { status: form, note: form === 413 ? "large" : "invalid" };
+  const result = await write(form, issuedAt);
+  const outcome = typeof result === "string" ? result : result.status;
+  if (outcome === "saved" || outcome === "missing") return outcome;
+  return {
+    status: outcome === "stale" ? 403 : outcome === "conflict" ? 409 : 400,
+    note: outcome,
+    ...(typeof result !== "string" ? { prefetched: result.current } : {}),
+  };
+}
+
 export async function serveShareSettings(
   req: Request,
   visitor: Visitor,
@@ -65,10 +84,7 @@ export async function serveShareSettings(
   sameOrigin: boolean,
   settings: {
     read: () => Promise<ShareSettingsRead | null>;
-    write: (
-      fields: FormFields,
-      issuedAt: number,
-    ) => Promise<"saved" | "invalid" | "stale" | "conflict" | "missing" | { status: "stale" | "conflict"; current: ShareSettingsRead }>;
+    write: (fields: FormFields, issuedAt: number) => Promise<SettingsWriteOutcome>;
   },
 ): Promise<Response> {
   const page = async (status: number, result: ReturnType<typeof shareSettingsPage>) => {
@@ -87,19 +103,12 @@ export async function serveShareSettings(
       status = 403;
       note = "stale";
     } else {
-      const form = await readShareSettingsForm(req);
-      if (typeof form === "number") {
-        status = form;
-        note = form === 413 ? "large" : "invalid";
-      } else {
-        const result = await settings.write(form, issuedAt);
-        const outcome = typeof result === "string" ? result : result.status;
-        if (typeof result !== "string") prefetched = result.current;
-        if (outcome === "saved") return redirect(`/shares/${encodeURIComponent(slug)}/settings?saved=1`);
-        if (outcome === "missing") return missing();
-        status = outcome === "stale" ? 403 : outcome === "conflict" ? 409 : 400;
-        note = outcome;
-      }
+      const post = await applySettingsPost(req, issuedAt, settings.write);
+      if (post === "saved") return redirect(`/shares/${encodeURIComponent(slug)}/settings?saved=1`);
+      if (post === "missing") return missing();
+      status = post.status;
+      note = post.note;
+      prefetched = post.prefetched;
     }
   } else if (new URL(req.url).searchParams.get("saved") === "1") {
     note = "saved";

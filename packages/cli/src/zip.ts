@@ -20,64 +20,59 @@ const DOS_DATE_1980 = (0 << 9) | (1 << 5) | 1;
 const ENC = new TextEncoder();
 
 export function writeZip(files: ZipFile[]): Uint8Array {
-  const locals: Uint8Array[] = [];
-  const centrals: Uint8Array[] = [];
-  let offset = 0;
-  for (const f of files) {
+  const prepared = files.map((f) => {
     const name = ENC.encode(f.path);
     const deflated = deflateRawSync(f.data);
     const method = deflated.length < f.data.length ? 8 : 0;
     const body = method === 8 ? deflated : f.data;
     const crc = crc32(f.data);
-
-    const local = new Uint8Array(30 + name.length + body.length);
-    const lv = new DataView(local.buffer);
-    lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true);
-    lv.setUint16(6, UTF8_NAMES, true);
-    lv.setUint16(8, method, true);
-    lv.setUint16(12, DOS_DATE_1980, true);
-    lv.setUint32(14, crc, true);
-    lv.setUint32(18, body.length, true);
-    lv.setUint32(22, f.data.length, true);
-    lv.setUint16(26, name.length, true);
-    local.set(name, 30);
-    local.set(body, 30 + name.length);
-
-    const central = new Uint8Array(46 + name.length);
-    const cv = new DataView(central.buffer);
-    cv.setUint32(0, 0x02014b50, true);
-    cv.setUint16(4, MADE_BY_UNIX, true);
-    cv.setUint16(6, 20, true);
-    cv.setUint16(8, UTF8_NAMES, true);
-    cv.setUint16(10, method, true);
-    cv.setUint16(14, DOS_DATE_1980, true);
-    cv.setUint32(16, crc, true);
-    cv.setUint32(20, body.length, true);
-    cv.setUint32(24, f.data.length, true);
-    cv.setUint16(28, name.length, true);
-    cv.setUint32(38, REGULAR_FILE, true);
-    cv.setUint32(42, offset, true);
-    central.set(name, 46);
-
-    locals.push(local);
-    centrals.push(central);
-    offset += local.length;
+    return { name, method, body, crc, size: f.data.length };
+  });
+  let cdOffset = 0;
+  let cdSize = 0;
+  for (const e of prepared) {
+    cdOffset += 30 + e.name.length + e.body.length;
+    cdSize += 46 + e.name.length;
   }
-  const cdSize = centrals.reduce((n, c) => n + c.length, 0);
-  const end = new Uint8Array(22);
-  const ev = new DataView(end.buffer);
-  ev.setUint32(0, 0x06054b50, true);
-  ev.setUint16(8, files.length, true);
-  ev.setUint16(10, files.length, true);
-  ev.setUint32(12, cdSize, true);
-  ev.setUint32(16, offset, true);
+  const zip = new Uint8Array(cdOffset + cdSize + 22);
+  const view = new DataView(zip.buffer);
+  let localAt = 0;
+  let centralAt = cdOffset;
+  for (const e of prepared) {
+    const offset = localAt;
+    view.setUint32(localAt, 0x04034b50, true);
+    view.setUint16(localAt + 4, 20, true);
+    view.setUint16(localAt + 6, UTF8_NAMES, true);
+    view.setUint16(localAt + 8, e.method, true);
+    view.setUint16(localAt + 12, DOS_DATE_1980, true);
+    view.setUint32(localAt + 14, e.crc, true);
+    view.setUint32(localAt + 18, e.body.length, true);
+    view.setUint32(localAt + 22, e.size, true);
+    view.setUint16(localAt + 26, e.name.length, true);
+    zip.set(e.name, localAt + 30);
+    zip.set(e.body, localAt + 30 + e.name.length);
+    localAt += 30 + e.name.length + e.body.length;
 
-  const zip = new Uint8Array(offset + cdSize + end.length);
-  let at = 0;
-  for (const part of [...locals, ...centrals, end]) {
-    zip.set(part, at);
-    at += part.length;
+    view.setUint32(centralAt, 0x02014b50, true);
+    view.setUint16(centralAt + 4, MADE_BY_UNIX, true);
+    view.setUint16(centralAt + 6, 20, true);
+    view.setUint16(centralAt + 8, UTF8_NAMES, true);
+    view.setUint16(centralAt + 10, e.method, true);
+    view.setUint16(centralAt + 14, DOS_DATE_1980, true);
+    view.setUint32(centralAt + 16, e.crc, true);
+    view.setUint32(centralAt + 20, e.body.length, true);
+    view.setUint32(centralAt + 24, e.size, true);
+    view.setUint16(centralAt + 28, e.name.length, true);
+    view.setUint32(centralAt + 38, REGULAR_FILE, true);
+    view.setUint32(centralAt + 42, offset, true);
+    zip.set(e.name, centralAt + 46);
+    centralAt += 46 + e.name.length;
   }
+  const endAt = cdOffset + cdSize;
+  view.setUint32(endAt, 0x06054b50, true);
+  view.setUint16(endAt + 8, files.length, true);
+  view.setUint16(endAt + 10, files.length, true);
+  view.setUint32(endAt + 12, cdSize, true);
+  view.setUint32(endAt + 16, cdOffset, true);
   return zip;
 }

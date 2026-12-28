@@ -1,4 +1,5 @@
-@layer ui-sdk;
+/* Interactive Share Settings stylesheet. */
+[hidden] { display: none !important; }
 
 .ui-ico {
   width: 1rem;
@@ -15,6 +16,7 @@
 #htmlgate-settings-root {
   min-width: 0;
   max-width: 100%;
+  min-block-size: 56rem;
 }
 
 @media (min-width: 44rem) {
@@ -25,7 +27,13 @@
 
 .hg-settings-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.hg-settings-form > *,
+.hg-field > * {
   min-width: 0;
   max-width: 100%;
 }
@@ -62,6 +70,7 @@
 
 .hg-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
   min-width: 0;
 }
@@ -93,6 +102,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+.hg-text-btn, .hg-btn-secondary, .hg-chip-remove {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.hg-mode-card {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
 .hg-text-btn {
   font: inherit;
   font-size: 0.8125rem;
@@ -104,10 +123,6 @@
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  touch-action: manipulation;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -149,8 +164,6 @@
   border-radius: 6px;
   background: var(--ground);
   cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -305,10 +318,6 @@
   color: var(--ink);
   cursor: pointer;
   white-space: nowrap;
-  touch-action: manipulation;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -394,10 +403,6 @@
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  touch-action: manipulation;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
 }
 
 @media (hover: hover) and (pointer: fine) {

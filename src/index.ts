@@ -288,75 +288,91 @@ async function renderEraseFailure(
   return html(status, homePage(visitor, recent, note, recent.views));
 }
 
+type TokenCreateInput = {
+  name: string;
+  role: TokenRole;
+  shareSlug: string | null;
+  expiresAt: number | null;
+  maxExpiryDays: number | null;
+  allowPublicWrite: boolean;
+  attenuatable: boolean;
+};
+
+function parseAllowPublicWriteFlag(raw: string | null, role: TokenRole): boolean | null {
+  const flag = raw === null ? "" : raw.trim();
+  if (flag === "" || flag === "auto") return role === "full";
+  if (flag === "1" || flag === "on" || flag === "true") return true;
+  if (flag === "0" || flag === "off" || flag === "false") return false;
+  return null;
+}
+
+function parseTokenCreateInput(params: URLSearchParams, cfg: Config, now: number): TokenCreateInput | "bad-name" | "bad-scope" {
+  const name = (params.get("name") ?? "").trim();
+  if (!name || name.length > 64 || /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u.test(name)) {
+    return "bad-name";
+  }
+  const roleRaw = (params.get("role") ?? "full").trim() || "full";
+  if (!isTokenRole(roleRaw)) return "bad-scope";
+  const role: TokenRole = roleRaw;
+  const rawSlug = (params.get("share_slug") ?? "").trim();
+  if ((role === "slug_writer" && !SLUG.test(rawSlug)) || (role !== "slug_writer" && rawSlug !== "")) return "bad-scope";
+
+  const expiresRaw = (params.get("expires_in") ?? "").trim();
+  let expiresAt: number | null = null;
+  if (expiresRaw !== "") {
+    const ttlMs = parseTokenTtlMs(expiresRaw);
+    if (ttlMs === null) return "bad-scope";
+    expiresAt = now + ttlMs;
+  }
+
+  const maxExpRaw = (params.get("max_expiry_days") ?? "").trim();
+  let maxExpiryDays: number | null = null;
+  if (maxExpRaw !== "") {
+    if (!/^[1-9][0-9]{0,3}$/.test(maxExpRaw)) return "bad-scope";
+    maxExpiryDays = Number(maxExpRaw);
+    if (maxExpiryDays < 1 || maxExpiryDays > 3650 || (cfg.maxExpiryDays !== undefined && maxExpiryDays > cfg.maxExpiryDays)) {
+      return "bad-scope";
+    }
+  }
+
+  const allowPublicWrite = parseAllowPublicWriteFlag(params.get("allow_public_write"), role);
+  if (allowPublicWrite === null) return "bad-scope";
+  const attenuatableFlag = params.get("attenuatable");
+  return {
+    name,
+    role,
+    shareSlug: role === "slug_writer" ? rawSlug : null,
+    expiresAt,
+    maxExpiryDays,
+    allowPublicWrite,
+    attenuatable: attenuatableFlag === "1" || attenuatableFlag === "on" || attenuatableFlag === "true",
+  };
+}
+
 async function handleTokenPost(req: Request, url: URL, path: string, cfg: Config, visitor: Visitor, store: Store, issuedAt: number, lost: () => Promise<Response>): Promise<Response> {
   if (!sameOrigin(req, url)) return html(403, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "refused"));
   if (path === "/tokens") {
     const raw = await readCapped(req, MAX_FORM_BYTES);
     if (raw === null) return html(413, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "too-large"));
-    const params = new URLSearchParams(raw);
-    const name = (params.get("name") ?? "").trim();
-    if (!name || name.length > 64 || /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u.test(name)) {
-      return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-name"));
-    }
-    const roleRaw = (params.get("role") ?? "full").trim() || "full";
-    if (!isTokenRole(roleRaw)) return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
-    const role: TokenRole = roleRaw;
-    const rawSlug = (params.get("share_slug") ?? "").trim();
-    if ((role === "slug_writer" && !SLUG.test(rawSlug)) || (role !== "slug_writer" && rawSlug !== "")) {
-      return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
-    }
-    const expiresRaw = (params.get("expires_in") ?? "").trim();
     const now = Date.now();
-    let expiresAt: number | null = null;
-    if (expiresRaw !== "") {
-      const ttlMs = parseTokenTtlMs(expiresRaw);
-      if (ttlMs === null) return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
-      expiresAt = now + ttlMs;
-    }
-    const maxExpRaw = (params.get("max_expiry_days") ?? "").trim();
-    let maxExpiryDays: number | null = null;
-    if (maxExpRaw !== "") {
-      if (!/^[1-9][0-9]{0,3}$/.test(maxExpRaw)) return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
-      maxExpiryDays = Number(maxExpRaw);
-      if (maxExpiryDays < 1 || maxExpiryDays > 3650 || (cfg.maxExpiryDays !== undefined && maxExpiryDays > cfg.maxExpiryDays)) {
-        return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
-      }
-    }
-    const allowPublicRaw = params.get("allow_public_write");
-    const allowPublicFlag = allowPublicRaw === null ? "" : allowPublicRaw.trim();
-    let allowPublicWrite: boolean;
-    if (allowPublicFlag === "" || allowPublicFlag === "auto") allowPublicWrite = role === "full";
-    else if (allowPublicFlag === "1" || allowPublicFlag === "on" || allowPublicFlag === "true") allowPublicWrite = true;
-    else if (allowPublicFlag === "0" || allowPublicFlag === "off" || allowPublicFlag === "false") allowPublicWrite = false;
-    else return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, "bad-scope"));
-    const attenuatableFlag = params.get("attenuatable");
-    const attenuatable = attenuatableFlag === "1" || attenuatableFlag === "on" || attenuatableFlag === "true";
-
+    const spec = parseTokenCreateInput(new URLSearchParams(raw), cfg, now);
+    if (typeof spec === "string") return html(400, tokensPage(visitor, await store.listTokens(cfg.author), undefined, spec));
     const id = randomHex(6);
-    let token: string;
-    let digest: string;
-    let publicKey: string | null = null;
-    if (attenuatable) {
-      const minted = await mintCapabilityRoot(id);
-      token = minted.token;
-      digest = minted.digest;
-      publicKey = minted.publicKey;
-    } else {
-      token = newToken();
-      digest = await sha256Hex(token);
-    }
+    const minted = spec.attenuatable ? await mintCapabilityRoot(id) : null;
+    const token = minted ? minted.token : newToken();
+    const digest = minted ? minted.digest : await sha256Hex(token);
     const out: { tokens?: Awaited<ReturnType<Store["listTokens"]>> } = {};
-    if (!(await store.createToken(id, cfg.author, name, digest, now, issuedAt, out, {
-      role,
-      expiresAt,
-      shareSlug: role === "slug_writer" ? rawSlug : null,
-      maxExpiryDays,
-      allowPublicWrite,
-      publicKey,
+    if (!(await store.createToken(id, cfg.author, spec.name, digest, now, issuedAt, out, {
+      role: spec.role,
+      expiresAt: spec.expiresAt,
+      shareSlug: spec.shareSlug,
+      maxExpiryDays: spec.maxExpiryDays,
+      allowPublicWrite: spec.allowPublicWrite,
+      publicKey: minted ? minted.publicKey : null,
     }))) {
       return html(403, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), undefined, "stale-sign-in"));
     }
-    return html(200, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), { name, token }));
+    return html(200, tokensPage(visitor, out.tokens ?? await store.listTokens(cfg.author), { name: spec.name, token }));
   }
   const m = /^\/tokens\/([0-9a-f]{12})\/revoke$/.exec(path);
   if (!m) return lost();
@@ -367,6 +383,107 @@ async function handleTokenPost(req: Request, url: URL, path: string, cfg: Config
   return redirect("/tokens");
 }
 
+function serveUiAsset(method: "GET" | "HEAD", req: Request, path: string): Response | null {
+  const asset = Object.hasOwn(UI_ASSETS, path) ? UI_ASSETS[path] : undefined;
+  if (!asset) return null;
+  const headers = {
+    "cache-control": "private, max-age=31536000, immutable",
+    "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+    etag: asset.etag,
+  };
+  const phase = decideUiAssetResponse(method, req.headers.get("if-none-match"), asset.etag);
+  if (phase === "not-modified") return notModified(headers);
+  return text(200, phase === "body" ? asset.body : "", asset.contentType, headers);
+}
+
+async function handleAuthorHomeGet(url: URL, cfg: Config, visitor: Visitor, isAuthor: boolean, store: Store): Promise<Response> {
+  const erased = url.searchParams.get("erased");
+  const asked = isAuthor && erased !== null && SLUG.test(erased);
+  const [target, recent] = asked
+    ? await store.homeWithErased(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29), erased)
+    : [null, await (isAuthor ? store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29)) : null)];
+  return html(200, homePage(visitor, recent, asked && !target ? { erased } : undefined, recent?.views, true));
+}
+
+async function prepareEraseTarget(
+  store: Store,
+  author: string,
+  fields: URLSearchParams,
+  issuedAt: number,
+): Promise<
+  | { status: number; note: HomeNote; recent?: Awaited<ReturnType<Store["recentSharesWithViews"]>> }
+  | { slug: string; title: string; keys: string[]; recent?: Awaited<ReturnType<Store["recentSharesWithViews"]>> }
+> {
+  const slug = shareSlug(fields.get("share") ?? "");
+  const sinceDay = dayFrom(Date.now(), -29);
+  if (slug === null) {
+    const check = await store.eraseStep1(author, "", issuedAt, HOME_SHARES, sinceDay);
+    return { status: check.stale ? 403 : 400, note: { error: check.stale ? "stale-sign-in" : "bad-share" }, recent: check.recent };
+  }
+  if (fields.get("confirm") !== "1") {
+    const check = await store.eraseStep1(author, slug, issuedAt, HOME_SHARES, sinceDay);
+    if (check.stale) return { status: 403, note: { error: "stale-sign-in" }, recent: check.recent };
+    if (!check.target) return { status: 404, note: { error: "no-share" }, recent: check.recent };
+    return { slug, title: check.target.title, keys: [], recent: check.recent };
+  }
+  const pre = await store.erasePreflight(author, slug, issuedAt);
+  if (pre.stale) return { status: 403, note: { error: "stale-sign-in" } };
+  if (!pre.target) return { status: 404, note: { error: "no-share" } };
+  return { slug, title: "", keys: pre.target.keys };
+}
+
+async function serveViewRequest(req: Request, env: Env, ctx: ExecutionContext, cfg: Config, url: URL, slug: string, rawMode: string | undefined, signedIn: Awaited<ReturnType<typeof person>>): Promise<Response> {
+  const viewer = signedIn ?? await guest(req, cfg);
+  const lost = () => notFound(cfg.language, { home: viewer?.email === cfg.author ? "author" : "viewer" });
+  if (!viewer) return lost();
+  const reader = { email: viewer.email, member: signedIn !== null || cfg.allowlist.has(viewer.email) };
+  const mode = shareMode(rawMode);
+  const res = await serveShare(env, cfg, url, "s", slug, mode, reader, signedIn !== null);
+  return res === null ? lost() : counted(req, env, ctx, slug, mode !== "viewer", res);
+}
+
+async function handleAuthorMetrics(cfg: Config, visitor: Visitor, store: Store): Promise<Response> {
+  const recent = await store.recentSharesWithViews(cfg.author, METRICS_SHARES, dayFrom(Date.now(), -29));
+  return html(200, metricsPage(visitor, recent.shares, recent.views, { total: recent.total, publicTotal: recent.publicTotal, allTags: recent.allTags, interactive: true }));
+}
+
+async function handleNonEraseRoute(
+  req: Request,
+  ctx: ExecutionContext,
+  cfg: Config,
+  url: URL,
+  path: string,
+  visitor: Visitor,
+  isAuthor: boolean,
+  store: Store,
+  issuedAt: number,
+  lost: () => Promise<Response>,
+): Promise<Response | null> {
+  if (isAuthor && (req.method === "GET" || req.method === "HEAD")) {
+    const assetRes = serveUiAsset(req.method, req, path);
+    if (assetRes) return assetRes;
+  }
+  if (path.startsWith("/ui/api/")) {
+    if (!isAuthor) return lost();
+    return (await handleUiApi(req, url, cfg.author, issuedAt, sameOrigin(req, url), store, ctx, cfg.bodyCacheEnabled === true)) ?? lost();
+  }
+  const settings = SETTINGS.exec(path);
+  if (settings) return serveSettingsRoute(req, visitor, settings[1]!, issuedAt, url, cfg.author, store, ctx, cfg.bodyCacheEnabled === true);
+  if (path === "/" && req.method === "GET") return handleAuthorHomeGet(url, cfg, visitor, isAuthor, store);
+  if (path === "/metrics") {
+    if (!isAuthor) return lost();
+    if (req.method !== "GET") return lost();
+    return handleAuthorMetrics(cfg, visitor, store);
+  }
+  if (path === "/tokens" || path.startsWith("/tokens/")) {
+    if (!isAuthor) return lost();
+    if (req.method === "GET" && path === "/tokens") return html(200, tokensPage(visitor, await store.listTokens(cfg.author), undefined, undefined, true));
+    if (req.method !== "POST") return lost();
+    return handleTokenPost(req, url, path, cfg, visitor, store, issuedAt, lost);
+  }
+  return null;
+}
+
 async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: Config, url: URL): Promise<Response> {
   const path = url.pathname;
   const view = VIEW.exec(path);
@@ -374,83 +491,26 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
   if (preAuth) return preAuth;
 
   const signedIn = await person(req, cfg);
-  if (view && req.method === "GET") {
-    const viewer = signedIn ?? await guest(req, cfg);
-    const lost = () => notFound(cfg.language, { home: viewer?.email === cfg.author ? "author" : "viewer" });
-    if (!viewer) return lost();
-    const reader = { email: viewer.email, member: signedIn !== null || cfg.allowlist.has(viewer.email) };
-    const mode = shareMode(view[3]);
-    const res = await serveShare(env, cfg, url, "s", view[2]!, mode, reader, signedIn !== null);
-    return res === null ? lost() : counted(req, env, ctx, view[2]!, mode !== "viewer", res);
-  }
+  if (view && req.method === "GET") return serveViewRequest(req, env, ctx, cfg, url, view[2]!, view[3], signedIn);
   if (!signedIn) return notFound(cfg.language, { home: "viewer" });
-  const who = signedIn.email;
-  const isAuthor = who === cfg.author;
-  const visitor: Visitor = { email: who, isAuthor, origin: url.origin, lang: cfg.language };
+  const isAuthor = signedIn.email === cfg.author;
+  const visitor: Visitor = { email: signedIn.email, isAuthor, origin: url.origin, lang: cfg.language };
   const store = new Store(env.DB, env.BODIES);
   const lost = () => notFound(cfg.language, { home: isAuthor ? "author" : "viewer" });
 
-  if (isAuthor && (req.method === "GET" || req.method === "HEAD")) {
-    const asset = Object.hasOwn(UI_ASSETS, path) ? UI_ASSETS[path] : undefined;
-    if (asset) {
-      const headers = {
-        "cache-control": "private, max-age=31536000, immutable",
-        "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
-        etag: asset.etag,
-      };
-      const phase = decideUiAssetResponse(req.method, req.headers.get("if-none-match"), asset.etag);
-      if (phase === "not-modified") return notModified(headers);
-      return text(200, phase === "body" ? asset.body : "", asset.contentType, headers);
-    }
-  }
-
-  if (path.startsWith("/ui/api/")) {
-    if (!isAuthor) return lost();
-    const uiRes = await handleUiApi(req, url, cfg.author, signedIn.issuedAt, sameOrigin(req, url), store, ctx, cfg.bodyCacheEnabled === true);
-    return uiRes ?? lost();
-  }
-
-  const settings = SETTINGS.exec(path);
-  if (settings) return serveSettingsRoute(req, visitor, settings[1]!, signedIn.issuedAt, url, cfg.author, store, ctx, cfg.bodyCacheEnabled === true);
-
-  if (path === "/" && req.method === "GET") {
-    const erased = url.searchParams.get("erased");
-    const asked = isAuthor && erased !== null && SLUG.test(erased);
-    const [target, recent] = asked
-      ? await store.homeWithErased(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29), erased)
-      : [null, await (isAuthor ? store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29)) : null)];
-    return html(200, homePage(visitor, recent, asked && !target ? { erased } : undefined, recent?.views, true));
-  }
-
   if (path === "/erase") {
     if (!isAuthor || req.method !== "POST") return lost();
-    const again = (status: number, note: HomeNote) =>
-      renderEraseFailure(store, cfg.author, visitor, signedIn.issuedAt, status, note, prefetchedRecent);
-    let prefetchedRecent: Awaited<ReturnType<Store["recentSharesWithViews"]>> | undefined;
+    const again = (status: number, note: HomeNote, recent?: Awaited<ReturnType<Store["recentSharesWithViews"]>>) =>
+      renderEraseFailure(store, cfg.author, visitor, signedIn.issuedAt, status, note, recent);
     if (!sameOrigin(req, url)) return again(403, { error: "refused" });
     if (!Number.isFinite(signedIn.issuedAt) || signedIn.issuedAt <= 0) return again(403, { error: "stale-sign-in" });
     const form = await readCapped(req, MAX_FORM_BYTES);
     if (form === null) return again(413, { error: "too-large" });
     const fields = new URLSearchParams(form);
-    const slug = shareSlug(fields.get("share") ?? "");
-    const sinceDay = dayFrom(Date.now(), -29);
-    if (slug === null) {
-      const check = await store.eraseStep1(cfg.author, "", signedIn.issuedAt, HOME_SHARES, sinceDay);
-      prefetchedRecent = check.recent;
-      return again(check.stale ? 403 : 400, { error: check.stale ? "stale-sign-in" : "bad-share" });
-    }
-    if (fields.get("confirm") !== "1") {
-      const check = await store.eraseStep1(cfg.author, slug, signedIn.issuedAt, HOME_SHARES, sinceDay);
-      prefetchedRecent = check.recent;
-      if (check.stale) return again(403, { error: "stale-sign-in" });
-      const target = check.target;
-      if (!target) return again(404, { error: "no-share" });
+    const target = await prepareEraseTarget(store, cfg.author, fields, signedIn.issuedAt);
+    if ("note" in target) return again(target.status, target.note, target.recent);
+    const { slug } = target;
     if (fields.get("confirm") !== "1") return again(200, { confirm: { slug, title: target.title } });
-    }
-    const pre = await store.erasePreflight(cfg.author, slug, signedIn.issuedAt);
-    if (pre.stale) return again(403, { error: "stale-sign-in" });
-    const target = pre.target;
-    if (!target) return again(404, { error: "no-share" });
     const erased = await store.eraseShare(cfg.author, slug, signedIn.issuedAt);
     if (erased === "stale-sign-in") return again(403, { error: "stale-sign-in" });
     if (erased !== "erased") return again(404, { error: "no-share" });
@@ -458,27 +518,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error("erase cleanup", e)));
     return redirect(`/?erased=${slug}`);
   }
-
-  if (path === "/metrics") {
-    if (!isAuthor) return lost();
-    if (req.method !== "GET") return lost();
-    const recent = await store.recentSharesWithViews(cfg.author, METRICS_SHARES, dayFrom(Date.now(), -29));
-    return html(200, metricsPage(visitor, recent.shares, recent.views, {
-      total: recent.total,
-      publicTotal: recent.publicTotal,
-      allTags: recent.allTags,
-      interactive: true,
-    }));
-  }
-
-  if (path === "/tokens" || path.startsWith("/tokens/")) {
-    if (!isAuthor) return lost();
-    if (req.method === "GET" && path === "/tokens") return html(200, tokensPage(visitor, await store.listTokens(cfg.author), undefined, undefined, true));
-    if (req.method !== "POST") return lost();
-    return handleTokenPost(req, url, path, cfg, visitor, store, signedIn.issuedAt, lost);
-  }
-
-  return lost();
+  return (await handleNonEraseRoute(req, ctx, cfg, url, path, visitor, isAuthor, store, signedIn.issuedAt, lost)) ?? lost();
 }
 
 const SHARE_INPUT = /^(?:(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s]+)?\/[sp]\/)?([A-Za-z0-9]{12})(?:\/(?:raw|pdf))?\/?(?:[?#]\S*)?$/;
@@ -545,6 +585,22 @@ function lastMatchIndex(doc: string, re: RegExp): number {
   return last;
 }
 
+function scanTagEnd(doc: string, start: number): number {
+  let quote = "";
+  let cursor = start + 1;
+  while (cursor < doc.length) {
+    const ch = doc[cursor++];
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return cursor;
+    }
+  }
+  return cursor;
+}
+
 function headInsertOffset(doc: string): number {
   const first = doc.search(/[^\t\n\f\r ]/);
   if (first === -1) return 0;
@@ -566,20 +622,10 @@ function headInsertOffset(doc: string): number {
     const prefix = doc.slice(start, start + 9);
     if (HEAD_STOP_RE.test(prefix)) break;
     const head = HEAD_TAG_RE.test(prefix);
-    let quote = "";
-    cursor = start + 1;
-    while (cursor < doc.length) {
-      const ch = doc[cursor++];
-      if (quote) {
-        if (ch === quote) quote = "";
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === ">") {
-        if (head) return cursor;
-        if (start === first && leadingDoctype) fallback = cursor;
-        break;
-      }
-    }
+    cursor = scanTagEnd(doc, start);
+    if (doc[cursor - 1] !== ">") continue;
+    if (head) return cursor;
+    if (start === first && leadingDoctype) fallback = cursor;
   }
   return fallback;
 }
@@ -675,48 +721,41 @@ async function rawFrameUrl(cfg: Config, slug: string, n: number, reader: ShareRe
   return sealed === null ? null : `https://${cfg.contentDomain}/c/${sealed}/raw`;
 }
 
-async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", slug: string, mode: ShareMode, reader: ShareReader | null, instanceSignIn = false): Promise<Response | null> {
-  if (!SLUG.test(slug)) return null;
-  const v = url.searchParams.get("v");
-  if (v !== null && !POSITIVE.test(v)) return null;
-  const store = new Store(env.DB, env.BODIES);
-  const ctx = CTX_BY_URL.get(url);
-  const publicOnly = prefix === "p";
-  if (mode !== "viewer") {
-    const version = await store.viewableVersion(cfg.author, slug, publicOnly, v === null ? null : Number(v), reader ?? undefined);
-    if (!version) return null;
-    if (version.kind === "site" || version.kind === "site_cas") {
-      if (mode === "pdf") {
-        // Serve site PDF directly at /(s|p)/<slug>/pdf in 1 D1 wave with <base href="..."> so the top-level URL
-        // (and any PDF footer/links Chromium prints) stays completely free of bearer tickets.
-        if (version.index_entry === null) return null;
-        const rawBytes = version.kind === "site_cas"
-          ? await (() => {
-            const [r2Key, size] = decodeCasEntry(version.index_entry!);
-            return store.siteBytes({ key: r2Key, size });
-          })()
-          : await store.siteBytes({ key: version.body_key, entry: decodeEntry("index.html", version.index_entry) });
-        if (rawBytes === null) return null;
-        const doc = await readStreamText(rawBytes, SITE_LIMITS.fileBytes);
-        if (doc === null) return null;
-        const baseHref = await siteUrl(cfg, slug, version.n, reader, instanceSignIn, PRINT_TICKET_TTL_MS);
-        return baseHref === null ? null : text(200, withPrintHelper(doc, baseHref), "text/html; charset=utf-8", PRINT_HEADERS);
-      }
-      const to = await siteUrl(cfg, slug, version.n, reader, instanceSignIn);
-      return to === null ? null : redirect(to);
-    }
-    if (mode === "pdf") {
-      const body = await store.body(version.body_key);
-      if (body === null) console.error("missing body", version.body_key);
-      return body === null ? null : text(200, withPrintHelper(body), "text/html; charset=utf-8", PRINT_HEADERS);
-    }
-    const body = await readCachedBody(ctx, cfg, store, slug, { key: version.body_key, contentType: "text/html; charset=utf-8" });
-    if (body === null) console.error("missing body", version.body_key);
-    return body === null ? null : stream(body, "text/html; charset=utf-8", frameHeaders(RAW_HEADERS, cfg));
-  }
-  const found = await store.viewableWithVersions(cfg.author, slug, publicOnly, reader ?? undefined);
+async function loadSitePdfParts(
+  store: Store,
+  cfg: Config,
+  slug: string,
+  version: { n: number; kind: string; body_key: string; index_entry: string | null },
+  reader: ShareReader | null,
+  instanceSignIn: boolean,
+): Promise<{ doc: string; baseHref: string | null } | null> {
+  if (version.index_entry === null) return null;
+  const rawBytes = version.kind === "site_cas"
+    ? await (() => {
+      const [r2Key, size] = decodeCasEntry(version.index_entry!);
+      return store.siteBytes({ key: r2Key, size });
+    })()
+    : await store.siteBytes({ key: version.body_key, entry: decodeEntry("index.html", version.index_entry) });
+  if (rawBytes === null) return null;
+  const doc = await readStreamText(rawBytes, SITE_LIMITS.fileBytes);
+  if (doc === null) return null;
+  const baseHref = await siteUrl(cfg, slug, version.n, reader, instanceSignIn, PRINT_TICKET_TTL_MS);
+  return baseHref === null ? null : { doc, baseHref };
+}
+
+async function serveShareViewer(
+  store: Store,
+  cfg: Config,
+  url: URL,
+  prefix: "s" | "p",
+  slug: string,
+  requestedVersion: number | null,
+  reader: ShareReader | null,
+  instanceSignIn: boolean,
+): Promise<Response | null> {
+  const found = await store.viewableWithVersions(cfg.author, slug, prefix === "p", reader ?? undefined);
   if (!found) return null;
-  const n = v === null ? found.share.latest_version : Number(v);
+  const n = requestedVersion ?? found.share.latest_version;
   if (!found.kept.includes(n)) return null;
   const frameKind = found.kinds.get(n);
   const frame = frameKind === "site" || frameKind === "site_cas"
@@ -726,6 +765,39 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
   const erase = instanceSignIn && reader?.email === cfg.author;
   const contentOrigin = cfg.contentDomain ? `https://${cfg.contentDomain}` : undefined;
   return html(200, viewerPage(cfg.language, found.share, prefix, n, found.kept, found.share.latest_version, frame, erase, url.origin, reader?.email === cfg.author, contentOrigin));
+}
+
+async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", slug: string, mode: ShareMode, reader: ShareReader | null, instanceSignIn = false): Promise<Response | null> {
+  if (!SLUG.test(slug)) return null;
+  const v = url.searchParams.get("v");
+  if (v !== null && !POSITIVE.test(v)) return null;
+  const store = new Store(env.DB, env.BODIES);
+  const requested = v === null ? null : Number(v);
+  if (mode === "viewer") return serveShareViewer(store, cfg, url, prefix, slug, requested, reader, instanceSignIn);
+
+  const version = await store.viewableVersion(cfg.author, slug, prefix === "p", requested, reader ?? undefined);
+  if (!version) return null;
+  const isSite = version.kind === "site" || version.kind === "site_cas";
+  if (isSite && mode === "pdf") {
+    // Serve site PDF directly at /(s|p)/<slug>/pdf in 1 D1 wave with <base href="..."> so the top-level URL
+    // (and any PDF footer/links Chromium prints) stays completely free of bearer tickets.
+    const pdf = await loadSitePdfParts(store, cfg, slug, version, reader, instanceSignIn);
+    if (!pdf) return null;
+    const { doc, baseHref } = pdf;
+    return baseHref === null ? null : text(200, withPrintHelper(doc, baseHref), "text/html; charset=utf-8", PRINT_HEADERS);
+  }
+  if (isSite) {
+    const to = await siteUrl(cfg, slug, version.n, reader, instanceSignIn);
+    return to === null ? null : redirect(to);
+  }
+  if (mode === "pdf") {
+    const body = await store.body(version.body_key);
+    if (body === null) console.error("missing body", version.body_key);
+    return body === null ? null : text(200, withPrintHelper(body), "text/html; charset=utf-8", PRINT_HEADERS);
+  }
+  const body = await readCachedBody(CTX_BY_URL.get(url), cfg, store, slug, { key: version.body_key, contentType: "text/html; charset=utf-8" });
+  if (body === null) console.error("missing body", version.body_key);
+  return body === null ? null : stream(body, "text/html; charset=utf-8", frameHeaders(RAW_HEADERS, cfg));
 }
 
 function counted(req: Request, env: Env, ctx: ExecutionContext, slug: string, raw: boolean, res: Response): Response {

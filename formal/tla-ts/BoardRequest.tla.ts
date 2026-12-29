@@ -4,6 +4,7 @@ let current = 0;
 let outstanding: number[] = [];
 let phase: "ready" | "loading" | "error" | "expired" = "ready";
 let retried = false;
+let seenAuth401 = false;
 let shown = 0;
 let lastGood = 0;
 let cacheSize = 1;
@@ -36,6 +37,7 @@ export function settle(id: 1 | 2 | 3, outcome: "ok" | "err" | "auth401") {
     cacheSize = Math.min(cacheSize + 1, 3);
     return;
   }
+  if (outcome === "auth401") seenAuth401 = true;
   const decision = decideBoardRequestFailure(outcome === "auth401" ? 401 : 503, retried ? 0 : 1);
   if (decision === "expire") {
     outstanding = outstanding.filter((x) => x !== id);
@@ -55,6 +57,9 @@ export function settle(id: 1 | 2 | 3, outcome: "ok" | "err" | "auth401") {
 
 export const expiredClearsStateAndNoRetry = (): boolean =>
   phase !== "expired" || (shown === 0 && cacheSize === 0 && !retried);
+
+export const auth401ExpiresAndNeverRetries = (): boolean =>
+  !seenAuth401 || (phase === "expired" && shown === 0 && cacheSize === 0 && !retried);
 
 export const keepLastSuccessWhenActive = (): boolean =>
   phase === "expired" || shown === lastGood;

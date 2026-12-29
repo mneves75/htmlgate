@@ -29,11 +29,11 @@ The checker explores finite reachable states with deadlock detection disabled. S
 | BodyCacheLifecycle | Auth check → cache lookup/populate → erase/revoke purge | Cache never bypasses auth and never serves stale or erased bodies |
 | CasUploadNegotiation | Scan → check missing → TOCTOU re-read/digest → upload → commit | Never publishes unverified or missing blobs |
 
-BoardRequest explores up to three successive choices, including cache hits and canceled reads that can still finish. It checks the display and request phases in 51 states. It abstracts away cache age, abort delivery and elapsed time. The browser test in `test/ui-app.test.ts` holds a response while changing the selection. The generated cases in `test/board-properties.test.ts` round-trip queries through the Worker parsers.
+BoardRequest explores up to three successive choices, including cache hits and canceled reads that can still finish. It checks the display and request phases in 63 reachable states (204 generated). It abstracts away cache age, abort delivery and elapsed time. The browser tests in `test/ui-app.test.ts` hold a response while changing to both an uncached and a cached selection. The generated cases in `test/board-properties.test.ts` round-trip queries through the Worker parsers. Note that `ShareSettingsClient.tla.ts` and `BoardRequest.tla.ts` invoke the production decision helpers directly, whereas `BodyCacheLifecycle.tla.ts` and `CasUploadNegotiation.tla.ts` model Worker/CLI policies paired with AST conformance checks in `formal/verify.ts` (`readCachedBody`/`purgeShareCache`, `readVerifiedCasBlob`/`prepareCasManifest`).
 
 Examples of bounds include two Share slugs and one retained version in StoreLifecycle, two sessions with five revision values in ShareSettingsConcurrency, and at most two entity tags in UiAssetDelivery. UiAssetDelivery starts after asset lookup. Its four member classes represent a current strong tag, a current weak tag, an unrelated tag and a tag containing a quoted comma and wildcard. Both methods and all 22 input lists per method also run against the Worker. Twenty longer seeded lists per method extend the executable checks. The model treats a quoted tag as one symbol. The Worker tests exercise the parser.
 
-The [regression inventory](historical-regressions.json) maps the 91 non-merge commits with fix-prefixed titles through `ec112e5` to checks or explicit exclusions. The following table retains the earlier baseline for comparison.
+The [regression inventory](historical-regressions.json) maps the 92 non-merge commits with fix-prefixed titles through `d8ff0a6` (v0.8.1) to checks or explicit exclusions. The following table retains the earlier baseline for comparison.
 
 ## Fix history through 3c5153f
 

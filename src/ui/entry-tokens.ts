@@ -19,11 +19,11 @@ function statusOf(item: Pick<UiToken, "revoked_at" | "expires_at">, now = Date.n
 
 interface CompactBoot {
   kind: "tokens";
-  t: number;
-  a: number;
-  r: number;
-  e: number;
-  s: number;
+  t: number; // total
+  a: number; // activeTotal
+  r: number; // revokedTotal
+  e: number; // expiredTotal
+  s: number; // pageSize
 }
 
 function hydrateRows(): UiToken[] {

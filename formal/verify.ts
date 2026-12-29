@@ -437,6 +437,9 @@ export interface ConformanceSources {
   uiApi?: string;
   shareSettings?: string;
   inventory?: string;
+  cliFiles?: string;
+  cliApi?: string;
+  cache?: string;
 }
 
 export function detectCodeDeviationsFromSource(
@@ -1030,6 +1033,66 @@ export function detectCodeDeviationsFromSource(
     });
   }
 
+  if (extra?.cliFiles) {
+    const readCasFn = extractBody(extra.cliFiles, "packages/cli/src/files.ts", "function", "readVerifiedCasBlob");
+    if (
+      !readCasFn.includes("data.byteLength !== ref.size || actualSha !== ref.sha256")
+      || !readCasFn.includes('"file_changed"')
+    ) {
+      findings.push({
+        codeFile: "packages/cli/src/files.ts",
+        symbol: "readVerifiedCasBlob",
+        model: "CasUploadNegotiation",
+        detectedVariant: "skip-toctou-digest-check",
+        detail: "readVerifiedCasBlob() must reject any TOCTOU size or SHA-256 mismatch with file_changed.",
+      });
+    }
+  }
+
+  if (extra?.cliApi) {
+    const prepareCasFn = extractBody(extra.cliApi, "packages/cli/src/api.ts", "method", "prepareCasManifest");
+    const verifyAt = prepareCasFn.indexOf("readVerifiedCasBlob(ref)");
+    const putAt = prepareCasFn.indexOf("`/api/shares/blobs/${hash}`");
+    if (verifyAt === -1 || putAt === -1 || verifyAt > putAt || !prepareCasFn.includes("zipCasRefs(")) {
+      findings.push({
+        codeFile: "packages/cli/src/api.ts",
+        symbol: "InstanceApi.prepareCasManifest",
+        model: "CasUploadNegotiation",
+        detectedVariant: "publish-with-missing-blob",
+        detail: "prepareCasManifest() must verify each blob via readVerifiedCasBlob before PUT and fall back through zipCasRefs().",
+      });
+    }
+  }
+
+  if (extra?.index) {
+    const readCachedFn = extractBody(extra.index, "src/index.ts", "function", "readCachedBody");
+    const serveShareFn = extractBody(extra.index, "src/index.ts", "function", "serveShare");
+    const serveSiteFileFn = extractBody(extra.index, "src/index.ts", "function", "serveSiteFile");
+    const serveTicketRawFn = extractBody(extra.index, "src/index.ts", "function", "serveTicketRaw");
+    const gateOk = readCachedFn.includes("cfg.bodyCacheEnabled === true");
+    const shareAuthBeforeCache = serveShareFn.indexOf("viewableVersion") < serveShareFn.indexOf("readCachedBody(") || serveShareFn.indexOf("readCachedBody(") === -1;
+    const siteAuthBeforeCache = serveSiteFileFn.indexOf("store.siteFile(") !== -1 && serveSiteFileFn.indexOf("store.siteFile(") < serveSiteFileFn.indexOf("readCachedBody(");
+    const ticketAuthBeforeCache = serveTicketRawFn.indexOf("viewableVersion(") !== -1 && serveTicketRawFn.indexOf("viewableVersion(") < serveTicketRawFn.indexOf("readCachedBody(");
+    if (!gateOk || !shareAuthBeforeCache || !siteAuthBeforeCache || !ticketAuthBeforeCache) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "readCachedBody",
+        model: "BodyCacheLifecycle",
+        detectedVariant: "cache-before-auth",
+        detail: "readCachedBody() must stay gated on cfg.bodyCacheEnabled === true and run only after auth/liveness checks.",
+      });
+    }
+    if (!extra.index.includes("purgeShareCache(ctx, slug, cfg.bodyCacheEnabled === true)") || !extra.index.includes("purgeShareCache(ctx, expiredSlugs, trackCache)")) {
+      findings.push({
+        codeFile: "src/index.ts",
+        symbol: "purgeShareCache",
+        model: "BodyCacheLifecycle",
+        detectedVariant: "serve-stale-after-erase",
+        detail: "src/index.ts must purge BodyCache on share erase and expiration.",
+      });
+    }
+  }
+
   return findings;
 }
 
@@ -1045,7 +1108,10 @@ export function detectCodeDeviations(root = ROOT): ConformanceFinding[] {
   const uiApi = readFileSync(join(root, "src/ui-api.ts"), "utf8");
   const shareSettings = readFileSync(join(root, "src/share-settings.ts"), "utf8");
   const inventory = readFileSync(join(root, "scripts/storage-inventory.mjs"), "utf8");
-  return detectCodeDeviationsFromSource(store, token, { index, pages, setup, api, zip, stateMachines, uiApi, shareSettings, inventory });
+  const cliFiles = readFileSync(join(root, "packages/cli/src/files.ts"), "utf8");
+  const cliApi = readFileSync(join(root, "packages/cli/src/api.ts"), "utf8");
+  const cache = readFileSync(join(root, "src/cache.ts"), "utf8");
+  return detectCodeDeviationsFromSource(store, token, { index, pages, setup, api, zip, stateMachines, uiApi, shareSettings, inventory, cliFiles, cliApi, cache });
 }
 
 export function formatResult(r: CheckResult): string {

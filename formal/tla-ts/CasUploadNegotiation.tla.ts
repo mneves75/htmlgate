@@ -3,9 +3,8 @@ import { verifyCasUploadBlob } from "../../src/state-machines.ts";
 let diskChanged = false;
 let checkedDigest: "none" | "v1" = "none";
 let missingUploaded = false;
-let uploadVerified = false;
+let uploadedDigest: "none" | "v1" | "v2" = "none";
 let published = false;
-let publishedMatchesChecked = true;
 
 export function checkBlobs() {
   if (published) return;
@@ -23,14 +22,13 @@ export function uploadMissingBlob() {
   const readSize = diskChanged ? 12 : 10;
   if (!verifyCasUploadBlob(checkedDigest, 10, readDigest, readSize)) return;
   missingUploaded = true;
-  uploadVerified = true;
+  uploadedDigest = readDigest;
 }
 
 export function publishManifest() {
-  if (checkedDigest !== "v1" || !missingUploaded || !uploadVerified) return;
+  if (checkedDigest !== "v1" || !missingUploaded) return;
   published = true;
-  publishedMatchesChecked = !diskChanged || uploadVerified;
 }
 
 export const neverPublishesWithoutVerifiedUpload = (): boolean =>
-  !published || (missingUploaded && uploadVerified && publishedMatchesChecked);
+  !published || (missingUploaded && uploadedDigest === checkedDigest);

@@ -1,25 +1,13 @@
 // Lightweight globalSetup for in-process / pure Vitest tests (no wrangler dev Instances).
 // Preserves CLI build when needed and the HTMLGATE_MUTATION_TEARDOWN contract for scripts/mutate.mjs.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-
-const VALUE_FLAGS = new Set(["-c", "--config", "-r", "--reporter", "-t", "--testNamePattern", "--exclude", "--project", "--outputFile"]);
+import { requestedTestFiles } from "./vitest-args.ts";
 
 function needsCliBuild(): boolean {
-  const args = process.argv.slice(2);
-  const explicit: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    if (a.startsWith("-")) {
-      if (VALUE_FLAGS.has(a)) i++;
-      continue;
-    }
-    if (explicit.length === 0 && (a === "run" || a === "watch" || a === "list")) continue;
-    if (!/\.test\.ts$/.test(a) || !existsSync(a)) return true;
-    explicit.push(a);
-  }
-  if (explicit.length === 0) return true;
+  const explicit = requestedTestFiles(process.argv.slice(2));
+  if (!explicit || explicit.length === 0) return true;
   return explicit.some((file) => {
     if (/cli/.test(file)) return true;
     const src = readFileSync(file, "utf8");

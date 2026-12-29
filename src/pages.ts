@@ -842,6 +842,7 @@ export function metricsPage(
   const ssrTagCls = (meta?.allTags?.length ?? 0) > 0 ? " has-tags" : "";
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
+        // Compact keys keep inline boot HTML minimal: t=total, p=publicTotal, s=pageSize, a=allTags tuples.
         kind: "metrics",
         t: total,
         p: publicTotal,
@@ -1010,6 +1011,7 @@ ${rows}
     : "";
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
+        // Compact keys keep inline boot HTML minimal: t=total, p=publicTotal, s=pageSize, a=allTags tuples.
         kind: "home",
         t: list.total,
         p: list.publicTotal,
@@ -1118,6 +1120,7 @@ export function tokensPage(
   const activeTotal = normalized.length - revokedTotal - expiredTotal;
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
+        // Compact keys keep inline boot HTML minimal: t=total, a=activeTotal, r=revokedTotal, e=expiredTotal, s=pageSize.
         kind: "tokens",
         t: normalized.length,
         a: activeTotal,

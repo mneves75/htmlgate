@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   ALL_BUG_REPLAYS,
   ALL_MODELS,
@@ -27,7 +29,9 @@ import {
   transitionEraseSweep,
   transitionEraseWorkflow,
   transitionShareSettings,
+  verifyCasUploadBlob,
 } from "../src/state-machines";
+import { readVerifiedCasBlob } from "../packages/cli/src/files";
 
 describe("formal state-machine verification via everystate TLA+", () => {
   test("baseline conformance checks and all registered models pass", () => {
@@ -449,5 +453,77 @@ describe("explicit state machines in src/state-machines.ts", () => {
     s = transitionShareSettings(s, { type: "resolve", updated: false, revocationsFound: 1, existingFound: true });
     expect(s).toEqual({ phase: "stale" });
     expect(() => transitionShareSettings(s, { type: "load", found: true, revision: 13 })).toThrow(/Invalid ShareSettingsConcurrency/);
+  });
+
+  test("tla-ts executable models reject deliberately broken decisions (non-vacuous invariants)", async () => {
+    vi.resetModules();
+    vi.doMock("../src/state-machines.ts", async () => {
+      const actual = await vi.importActual<typeof import("../src/state-machines.ts")>("../src/state-machines.ts");
+      return {
+        ...actual,
+        classifyShareSettingsClientError: () => ({ kind: "show_generic" as const }),
+        decideBoardRequestFailure: () => "retry" as const,
+        decideBodyCacheRead: () => "miss" as const,
+        verifyCasUploadBlob: () => true,
+      };
+    });
+    const settingsModel = await import("../formal/tla-ts/ShareSettingsClient.tla.ts");
+    settingsModel.startSave();
+    settingsModel.settleSave("http_401");
+    expect(settingsModel.save401ExpiresSession()).toBe(false);
+    settingsModel.startReload();
+    settingsModel.settleReload("session_expired");
+    expect(settingsModel.reload401ExpiresSession()).toBe(false);
+
+    const boardModel = await import("../formal/tla-ts/BoardRequest.tla.ts");
+    boardModel.choose(false);
+    boardModel.settle(1, "auth401");
+    expect(boardModel.auth401ExpiresAndNeverRetries()).toBe(false);
+
+    const cacheModel = await import("../formal/tla-ts/BodyCacheLifecycle.tla.ts");
+    cacheModel.requestAuth(false);
+    cacheModel.serveFromCache();
+    expect(cacheModel.neverServesUnauthorized()).toBe(false);
+
+    const casModel = await import("../formal/tla-ts/CasUploadNegotiation.tla.ts");
+    casModel.checkBlobs();
+    casModel.mutateDiskMidPublish();
+    casModel.uploadMissingBlob();
+    casModel.publishManifest();
+    expect(casModel.neverPublishesWithoutVerifiedUpload()).toBe(false);
+    vi.doUnmock("../src/state-machines.ts");
+    vi.resetModules();
+  });
+
+  test("verifyCasUploadBlob agrees with readVerifiedCasBlob and AST conformance rejects Worker/CLI regressions", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "htmlgate-cas-agree-"));
+    try {
+      const fullPath = join(dir, "a.txt");
+      const bytes = Buffer.from("hello-cas");
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      writeFileSync(fullPath, bytes);
+      expect(verifyCasUploadBlob(sha256, bytes.length, sha256, bytes.length)).toBe(true);
+      expect(await readVerifiedCasBlob({ path: "a.txt", fullPath, shownPath: "a.txt", sha256, size: bytes.length })).toEqual(new Uint8Array(bytes));
+      expect(verifyCasUploadBlob(sha256, bytes.length + 1, sha256, bytes.length)).toBe(false);
+      await expect(readVerifiedCasBlob({ path: "a.txt", fullPath, shownPath: "a.txt", sha256, size: bytes.length + 1 })).rejects.toMatchObject({ code: "file_changed" });
+      const badSha = "0".repeat(64);
+      expect(verifyCasUploadBlob(badSha, bytes.length, sha256, bytes.length)).toBe(false);
+      await expect(readVerifiedCasBlob({ path: "a.txt", fullPath, shownPath: "a.txt", sha256: badSha, size: bytes.length })).rejects.toMatchObject({ code: "file_changed" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    const storeSrc = readFileSync(join(process.cwd(), "src/store.ts"), "utf8");
+    const tokenSrc = readFileSync(join(process.cwd(), "scripts/token.mjs"), "utf8");
+    const cliFiles = readFileSync(join(process.cwd(), "packages/cli/src/files.ts"), "utf8");
+    const cliApi = readFileSync(join(process.cwd(), "packages/cli/src/api.ts"), "utf8");
+    const index = readFileSync(join(process.cwd(), "src/index.ts"), "utf8");
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { cliFiles, cliApi, index })).toEqual([]);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { cliFiles: cliFiles.replace("actualSha !== ref.sha256", "false") }))
+      .toEqual([expect.objectContaining({ model: "CasUploadNegotiation", detectedVariant: "skip-toctou-digest-check" })]);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { cliApi: cliApi.replace("zipCasRefs(", "writeZip(") }))
+      .toEqual([expect.objectContaining({ model: "CasUploadNegotiation", detectedVariant: "publish-with-missing-blob" })]);
+    expect(detectCodeDeviationsFromSource(storeSrc, tokenSrc, { index: index.replace("cfg.bodyCacheEnabled === true ? (ctx?.exports", "true ? (ctx?.exports") }))
+      .toEqual([expect.objectContaining({ model: "BodyCacheLifecycle", detectedVariant: "cache-before-auth" })]);
   });
 });

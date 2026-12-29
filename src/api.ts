@@ -220,9 +220,12 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
       }
       result = { kind: classifyRouteResponse(response), response };
     } catch (error) {
-      result = error instanceof HttpError
-        ? { kind: classifyRouteResponse(fail(error.status, error.code, error.message)), response: fail(error.status, error.code, error.message) }
-        : { kind: "unexpected_error", error };
+      if (error instanceof HttpError) {
+        const response = fail(error.status, error.code, error.message);
+        result = { kind: classifyRouteResponse(response), response };
+      } else {
+        result = { kind: "unexpected_error", error };
+      }
     }
     state = transitionApiWrite(state, { type: "route_completed", result, emptyTrashScheduled: true });
   }

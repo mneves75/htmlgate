@@ -447,15 +447,14 @@ export function createRequestController<T>(
 
   const run = (key: string, force = false) => {
     lastKey = key;
+    cancel();
+    const mySeq = ++seq;
     const hit = !force ? cache.get(key) : undefined;
     if (hit && Date.now() - hit.at < FRESH_MS) {
-      cancel();
       lastData = hit.data;
       onUpdate({ data: lastData, isFetching: false, isError: false });
       return;
     }
-    cancel();
-    const mySeq = ++seq;
     onUpdate({ data: lastData, isFetching: true, isError: false });
 
     const attempt = async (remaining: number) => {

@@ -1,9 +1,8 @@
 import { gzipSync } from "node:zlib";
 import { sealCapabilityPop } from "./capability.js";
 import { CliError, exitCodeFor } from "./errors.js";
-import { readVerifiedCasBlob, type CasFolderRef, type Content } from "./files.js";
+import { readVerifiedCasBlob, zipCasRefs, type CasFolderRef, type Content } from "./files.js";
 import { userAgent } from "./useragent.js";
-import { writeZip } from "./zip.js";
 
 const TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -296,10 +295,7 @@ export class InstanceApi {
     }
     const missingSet = new Set<string>();
     const negotiated = await this.negotiateMissingBlobs([...uniqueByHash.keys()], missingSet);
-    if (!negotiated.ok) {
-      const fallbackFiles = await Promise.all(content.files.map(async (f) => ({ path: f.path, data: await readVerifiedCasBlob(f) })));
-      return writeZip(fallbackFiles);
-    }
+    if (!negotiated.ok) return zipCasRefs(content.files, "Site folder");
     const missing = [...missingSet];
     const CONCURRENCY = 4;
     for (let i = 0; i < missing.length; i += CONCURRENCY) {

@@ -335,6 +335,34 @@ describe("Redesigned Author UI in a real headless browser", () => {
     expect(await pwPage.locator(".hg-share-title").first().textContent()).toContain("Browser Table Share 01");
   });
 
+  test("a late response cannot replace a cached selection", async () => {
+    await pwPage.goto(`${base}/`);
+    await pwPage.locator(".hg-data-row").first().waitFor();
+    const initialCount = await pwPage.locator(".hg-data-row").count();
+    expect(initialCount).toBeGreaterThan(1);
+    await pwPage.evaluate(`(() => {
+      const original = window.fetch;
+      window.fetch = (url, init) => {
+        if (new URL(String(url), location.href).searchParams.get('q') !== 'held') return original(url, init);
+        window.heldSignal = init.signal;
+        return new Promise((resolve) => {
+          window.releaseHeld = () => resolve(Response.json({
+            shares: [], allTags: [], filteredTotal: 0, total: 0, publicTotal: 0,
+            pagination: { page: 1, pageSize: 50, totalPages: 1 },
+          }));
+        });
+      };
+    })()`);
+    await pwPage.getByLabel("Filter shares").fill("held");
+    await waitForExpr(pwPage, `typeof window.releaseHeld === 'function'`);
+    // Returning to the cached initial query must bump seq so the late held response is ignored.
+    await pwPage.getByLabel("Filter shares").fill("");
+    await waitForExpr(pwPage, `window.heldSignal.aborted === true`);
+    await pwPage.evaluate(`window.releaseHeld(); new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
+    expect(await pwPage.locator(".hg-data-row").count()).toBe(initialCount);
+    expect(await pwPage.locator(".hg-share-title").first().textContent()).toContain("Browser Table Share");
+  });
+
   test("Author home mounts the board with pagination, tag filter, grouping, column resizing, and version+date", async () => {
     await ab("open", `${base}/`);
     await ab("wait", "--fn", `document.getElementById('htmlgate-shares-root')?.dataset.uiMounted === 'true'`);

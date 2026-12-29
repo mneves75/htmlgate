@@ -32,17 +32,16 @@ export function settleSave(outcome: "ok" | "session_expired" | "http_401" | "sta
         : outcome === "conflict"
           ? { status: 409, code: "conflict" }
           : { status: 500, code: "request_failed" };
+  lastAction = outcome === "http_401" || outcome === "session_expired" ? "save_401" : "none";
   const decision = classifyShareSettingsClientError(err, "save");
   if (decision.kind === "expire_and_clear") {
     phase = "expired";
     hasVisiblePrivateData = false;
     errorKind = "session_expired";
-    lastAction = "save_401";
     return;
   }
   phase = "error";
   errorKind = decision.kind === "show_stale" ? "stale_sign_in" : decision.kind === "show_conflict" ? "conflict" : "generic";
-  lastAction = "none";
 }
 
 export function settleReload(outcome: "ok" | "session_expired" | "http_401" | "stale" | "other") {
@@ -60,17 +59,16 @@ export function settleReload(outcome: "ok" | "session_expired" | "http_401" | "s
       : outcome === "stale"
         ? { status: 403, code: "stale_sign_in" }
         : { status: 500, code: "request_failed" };
+  lastAction = outcome === "http_401" || outcome === "session_expired" ? "reload_401" : outcome === "stale" ? "reload_stale" : "none";
   const decision = classifyShareSettingsClientError(err, "reload");
   if (decision.kind === "expire_and_clear") {
     phase = "expired";
     hasVisiblePrivateData = false;
     errorKind = "session_expired";
-    lastAction = "reload_401";
     return;
   }
   phase = "error";
   errorKind = decision.kind === "show_stale" ? "stale_sign_in" : "generic";
-  lastAction = outcome === "stale" ? "reload_stale" : "none";
 }
 
 export const expiredHidesPrivateData = (): boolean =>

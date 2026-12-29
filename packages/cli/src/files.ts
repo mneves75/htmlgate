@@ -222,8 +222,8 @@ export async function readVerifiedCasBlob(ref: CasFolderRef): Promise<Uint8Array
   return new Uint8Array(data);
 }
 
-async function zipFolder(root: string, shown: string): Promise<Uint8Array> {
-  const refs = await scanFolderFiles(root, shown);
+/** Sequentially re-reads and verifies CAS refs, builds a ZIP, and enforces the site archive byte cap. */
+export async function zipCasRefs(refs: CasFolderRef[], shown: string): Promise<Uint8Array> {
   const files: ZipFile[] = [];
   for (const ref of refs) files.push({ path: ref.path, data: await readVerifiedCasBlob(ref) });
   const zip = writeZip(files);
@@ -233,6 +233,10 @@ async function zipFolder(root: string, shown: string): Promise<Uint8Array> {
     });
   }
   return zip;
+}
+
+async function zipFolder(root: string, shown: string): Promise<Uint8Array> {
+  return zipCasRefs(await scanFolderFiles(root, shown), shown);
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

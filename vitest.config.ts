@@ -2,31 +2,7 @@ import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
-
-const VALUE_FLAGS = new Set([
-  "-c",
-  "--config",
-  "-r",
-  "--reporter",
-  "-t",
-  "--testNamePattern",
-  "--exclude",
-  "--project",
-  "--outputFile",
-]);
-
-function requestedTestFiles(argv: string[]): string[] {
-  const files: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    if (arg.startsWith("-")) {
-      if (VALUE_FLAGS.has(arg)) i++;
-      continue;
-    }
-    if (arg.endsWith(".test.ts")) files.push(arg);
-  }
-  return files;
-}
+import { requestedTestFiles } from "./test/vitest-args.ts";
 
 const WORKER_TESTS = [
   "test/api.test.ts",
@@ -68,7 +44,7 @@ const WORKER_TESTS = [
 ];
 
 const WORKER_SET = new Set(WORKER_TESTS);
-const requested = requestedTestFiles(process.argv.slice(2));
+const requested = requestedTestFiles(process.argv.slice(2)) ?? [];
 const requestedWorker = requested.filter((f) => WORKER_SET.has(f.replace(/^\.\//, ""))).length;
 const shim = resolve(dirname(fileURLToPath(import.meta.url)), "test/cloudflare-workers-shim.ts");
 const cpus = availableParallelism();

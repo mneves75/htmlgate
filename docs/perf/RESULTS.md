@@ -2,24 +2,28 @@
 
 ## 0.9.0 zero-framework UI, streaming memory, and suite speedup
 
-[Navigation and interaction totals](raw/0.9.0.tsv) cover 32 core and 32 supplemental cold navigations under `pnpm run bench --cold` and `pnpm run bench --cold --extra` in local Chrome (375 and 1280 px, cache disabled, 150 ms latency, 200,000 B/s down, 93,750 B/s up).
+[Navigation and interaction totals](raw/0.9.0.tsv) and [all 6 shift events](raw/0.9.0-shifts.tsv) cover 32 core and 32 supplemental cold navigations under `pnpm run bench --cold` and `pnpm run bench --cold --extra` in local Chrome (375 and 1280 px, cache disabled, 150 ms latency, 200,000 B/s down, 93,750 B/s up) using the frozen original `sampleShare()` fixture and post-interaction overflow checks.
 
 | Metric | 0.8.1 baseline | 0.9.0 | Change |
 | --- | ---: | ---: | ---: |
-| Cold core 32 navs (`workerd 4.177` gzip) | 669,461 B | 469,348 B | -29.9% (est. `~376 KB` prod `br-11`) |
-| Cold core w/ interactions | 693,069 B | 493,716 B | -28.8% |
-| Author 8-nav received (`workerd 4.177` gzip) | 402,865 B | 201,193 B | -50.1% |
-| Author median load ms | 591 ms (0.8.0) | 807 ms | Local load / gzip overhead |
-| Unexpected shifts (64 cold navs) | 5 (pre-fix) | 0 | 0 overflow, 0 errors |
-| Worker `streamStoreZip` (100×100 KiB) peak ArrayBuf | 19.55 MiB | 0.59 MiB | 33.1x lower |
-| CLI `scanFolderFiles` (500×~50 KiB) peak ArrayBuf | 27.40 MiB | 0.01 MiB | 2,740x lower |
+| Cold core 32 navs (`workerd 4.177` gzip) | 669,461 B | 469,461 B | -29.9% (misses `<= 334,270 B` target; est. `~376 KB` prod `br-11`) |
+| Cold core w/ interactions | 693,069 B | 493,846 B | -28.7% |
+| Author 8-nav received (`workerd 4.177` gzip) | 402,865 B | 201,539 B | -50.0% (`-49.97%`) |
+| Author median load ms | 591 ms (0.8.0) | 794.5 ms | Local load / gzip overhead |
+| Unexpected shifts / load & post-interaction overflow (64 cold navs) | 5 (pre-fix) | 0 | 0 load overflow, 0 post-interaction overflow, 0 errors (6 input-flagged shifts in raw log) |
+| Worker `streamStoreZip` (100×100 KiB) heap / ArrayBuf / RSS Δ / peak RSS | 0.53 / 19.55 / 26.59 / 93.72 MiB | 1.37 / 0.59 / 8.50 / 64.44 MiB | 33.1x lower ArrayBuf Δ, 3.1x lower RSS Δ, 1.45x lower peak RSS |
+| CLI `scanFolderFiles` (500×~50 KiB) heap / ArrayBuf / RSS Δ / peak RSS | 1.25 / 27.40 / 25.22 / 120.48 MiB | 2.07 / 0.01 / 2.94 / 69.00 MiB | 2,740x lower ArrayBuf Δ, 8.6x lower RSS Δ, 1.75x lower peak RSS |
 | `cccc` max cognitive / `>30` count / sum | 134 / 19 / 3,630 | 30 / 0 / 3,042 | -77.6% max |
 | Handwritten source LOC (excl. generated assets) | 14,703 | 13,796 | -6.2% (-907 lines) |
-| Full test suite (90 files) | 202.26 s | 83.74 s / 103.40 s | 2.42x / 1.96x faster |
+| Full test suite (90 files) | 202.26 s | 83.74 s / 107.66 s | 2.42x / 1.88x faster |
 
-`wrangler@4.177.0` (`workerd@1.20261217.1`) emits looser gzip than Cloudflare edge Brotli (`+92.4 KB` across 9 measured routes relative to `br-11`), so Responses stay uncompressed for the edge to compress with Brotli. Per-locale, per-route raw bundle sizes are `shares.en.js` 28.9 KB (`pt-BR` 29.0 KB), `metrics.en.js` 29.2 KB (`pt-BR` 29.3 KB), `tokens.en.js` 24.7 KB (`pt-BR` 24.8 KB), and `settings.en.js` 16.9 KB (`pt-BR` 17.2 KB), with split CSS (`15.2–28.3 KB` raw).
+`wrangler@4.177.0` (`workerd@1.20261217.1`) emits looser gzip than Cloudflare edge Brotli (`+92.4 KB` across 9 measured routes relative to `br-11`), so Responses stay uncompressed for the edge to compress with Brotli. Per-locale, per-route raw bundle sizes are `shares.en.js` 29.0 KB (`pt-BR` 29.2 KB), `metrics.en.js` 29.3 KB (`pt-BR` 29.5 KB), `tokens.en.js` 24.7 KB (`pt-BR` 24.8 KB), and `settings.en.js` 16.9 KB (`pt-BR` 17.2 KB), with split CSS (`15.2–28.3 KB` raw).
 
-Solo warm `pnpm run bench` at peak 1-minute host load `8.2 / 8.7` (just below the `9.0` noisy-host cutoff) showed `ttfb p50` `0.8–7.3 ms`, `load p50` `7.8–32.8 ms`, 9/13 routes under `50 ms` p95, and 4 routes over `50 ms` p95 (`metrics` `59.7 ms`, `viewer gated` `51.4 ms`, `viewer public` `61.0 ms`, `site gated` `84.6 ms`).
+Memory measurements above cover the isolated `streamStoreZip` and `scanFolderFiles` functions under `node --expose-gc` (the CLI measurement covers directory scanning and streaming SHA-256 with a static 64 KiB `HASH_BUF`, not a full end-to-end HTTP republish). The overall 32-navigation cold wire-byte target (`<= 334,270 B`) was **not** met under either `workerd 4.177` gzip (`469,461 B`) or estimated `br-11` (`~376 KB`), although Author 8-navigation received bytes dropped `-50.0%` (`-49.97%`).
+
+Scope deviations recorded against Plan 025: (1) Author UI moved beyond `preact` to zero-framework vanilla TypeScript (saving ~93 KB over the intermediate `preact` build); (2) `fast-check` stayed at `4.11.1` because `@tanstack/oracles@0.0.11` uses `fc.asyncProperty` / `asyncDefaultReportMessage` removed in `5.x`; (3) Phase 4 capped `cccc` cognitive complexity at `<= 30` (max `30`), distinct from the Phase 5 `<= 5` filter for skipping trivial new tests.
+
+Solo warm `pnpm run bench` on the final candidate exited `2` (inconclusive: peak 1-minute host load `12.1 / 12.9`, above the `9.0` noisy-host cutoff), with 10/13 routes under `50 ms` p95 and 3 over (`viewer gated` `65.5 ms`, `site public` `75.9 ms`, `site gated` `71.5 ms`). Earlier solo run at load `8.2 / 8.7` exited `1` (`fail`: 4/13 routes `>= 50 ms` p95: `metrics` `59.7 ms`, `viewer gated` `51.4 ms`, `viewer public` `61.0 ms`, `site gated` `84.6 ms`).
 
 ## 0.8.0 publishing and page loads
 

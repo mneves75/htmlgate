@@ -5,7 +5,7 @@ import { METRICS_STRINGS_EN, METRICS_STRINGS_PT } from "./board-i18n";
 import { mountRoot, parseSsrTags, readBootPayload } from "./boot";
 import { boardQuery, formatTagDisplay, formatTagFilterParam, primaryTagOf } from "./components/board-utils";
 import { createRequestController, el } from "./dom";
-import { createTagFilterBar } from "./tag-filter";
+import { createTagFilterBar, createTagSelection } from "./tag-filter";
 import type { TagFacet, UiShare, UiSharesResponse } from "./types";
 
 declare const __UI_LANG__: "en" | "pt-BR";
@@ -15,10 +15,10 @@ const m = t.metrics;
 
 interface CompactBoot {
   kind: "metrics";
-  t: number;
-  p: number;
-  s: number;
-  a: [string, string, number][];
+  t: number; // total
+  p: number; // publicTotal
+  s: number; // pageSize
+  a: [string, string, number][]; // allTags ([key, value, count])
 }
 
 function hydrateRows(): UiShare[] {
@@ -48,8 +48,6 @@ if (boot?.kind === "metrics") {
     pagination: { page: 1, pageSize: boot.s, totalPages: Math.max(1, Math.ceil(boot.t / boot.s)) },
   };
   let curTags = allTags;
-  let selectedTags: string[] = [];
-  let tagLimitHit = false;
   const tagLabelOf = (param: string) => {
     const eq = param.indexOf("=");
     return eq === -1 ? param : formatTagDisplay(param.slice(0, eq), param.slice(eq + 1));
@@ -63,30 +61,20 @@ if (boot?.kind === "metrics") {
       seen.add(value);
       items.push({ value, label: formatTagDisplay(f.key, f.value), count: f.count });
     }
-    for (const sel of selectedTags) {
+    for (const sel of tagSel.selected) {
       if (seen.has(sel)) continue;
       items.push({ value: sel, label: tagLabelOf(sel), count: 0 });
     }
     return items;
   };
 
-  const tagBar = createTagFilterBar(t, tagLabelOf, (list) => {
-    tagLimitHit = list.length > 10;
-    selectedTags = list.slice(0, 10);
+  const tagSel = createTagSelection((selected, limitHit) => {
     board.state.pageIndex = 0;
-    tagBar.update(selectedTags, tagItemsOf(), tagLimitHit ? t.tagFilterLimit : null);
+    tagBar.update(selected, tagItemsOf(), limitHit ? t.tagFilterLimit : null);
     board.triggerQuery();
   });
 
-  const toggleTag = (k: string, v: string) => {
-    const param = formatTagFilterParam(k, v);
-    if (selectedTags.includes(param)) { tagLimitHit = false; selectedTags = selectedTags.filter((x) => x !== param); }
-    else if (selectedTags.length >= 10) { tagLimitHit = true; }
-    else { tagLimitHit = false; selectedTags = [...selectedTags, param]; }
-    board.state.pageIndex = 0;
-    tagBar.update(selectedTags, tagItemsOf(), tagLimitHit ? t.tagFilterLimit : null);
-    board.triggerQuery();
-  };
+  const tagBar = createTagFilterBar(t, tagLabelOf, (list) => tagSel.set(list));
 
   const columns: BoardColumn<UiShare>[] = [
     {
@@ -104,9 +92,9 @@ if (boot?.kind === "metrics") {
           { class: "hg-row-tags-inline" },
           ...entries.map(([k, v]) => {
             const param = formatTagFilterParam(k, v);
-            const active = selectedTags.includes(param);
+            const active = tagSel.selected.includes(param);
             const label = formatTagDisplay(k, v);
-            return el("button", { type: "button", class: `hg-row-tag${active ? " is-active" : ""}`, "aria-pressed": String(active), "aria-label": t.filterByTag(label), onclick: () => toggleTag(k, v) }, label);
+            return el("button", { type: "button", class: `hg-row-tag${active ? " is-active" : ""}`, "aria-pressed": String(active), "aria-label": t.filterByTag(label), onclick: () => tagSel.toggle(param) }, label);
           }),
         );
       },
@@ -121,7 +109,7 @@ if (boot?.kind === "metrics") {
   ];
 
   const keyOf = (st: typeof board.state) =>
-    boardQuery(st, st.debouncedSearch, st.sort, { visibility: st.filter as "all" | ShareVisibility, tags: selectedTags });
+    boardQuery(st, st.debouncedSearch, st.sort, { visibility: st.filter as "all" | ShareVisibility, tags: tagSel.selected });
 
   const board = createBoard<UiShare>({
     t,
@@ -163,20 +151,19 @@ if (boot?.kind === "metrics") {
     onQueryChange: (st) => req.fetchKey(keyOf(st)),
     onRetry: () => req.retry(),
     onResetExtra: () => {
-      selectedTags = [];
-      tagLimitHit = false;
-      tagBar.update(selectedTags, tagItemsOf(), null);
+      tagSel.clear();
+      tagBar.update(tagSel.selected, tagItemsOf(), null);
     },
-    hasExtraFilters: () => selectedTags.length > 0,
+    hasExtraFilters: () => tagSel.selected.length > 0,
   });
 
   const req = createRequestController<UiSharesResponse>(keyOf(board.state), initial, fetchUiShares, ({ data, isFetching, isError }) => {
     curTags = data.allTags;
-    tagBar.update(selectedTags, tagItemsOf(), tagLimitHit ? t.tagFilterLimit : null);
+    tagBar.update(tagSel.selected, tagItemsOf(), tagSel.limitHit ? t.tagFilterLimit : null);
     board.renderData(data.shares, data.filteredTotal, data.pagination.totalPages, isFetching, isError);
   });
 
-  tagBar.update(selectedTags, tagItemsOf(), null);
+  tagBar.update(tagSel.selected, tagItemsOf(), null);
   board.renderData(initial.shares, initial.filteredTotal, initial.pagination.totalPages, false, false);
   mountRoot("metrics", board.root);
 }

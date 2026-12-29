@@ -12,6 +12,44 @@ export interface TagFilterController {
   update: (selected: string[], options: TagFilterOption[], errorText: string | null) => void;
 }
 
+export interface TagSelection {
+  readonly selected: string[];
+  readonly limitHit: boolean;
+  set: (list: string[]) => void;
+  toggle: (param: string) => void;
+  clear: () => void;
+}
+
+export function createTagSelection(onChange: (selected: string[], limitHit: boolean) => void, max = 10): TagSelection {
+  let selected: string[] = [];
+  let limitHit = false;
+  return {
+    get selected() { return selected; },
+    get limitHit() { return limitHit; },
+    set(list) {
+      limitHit = list.length > max;
+      selected = list.slice(0, max);
+      onChange(selected, limitHit);
+    },
+    toggle(param) {
+      if (selected.includes(param)) {
+        limitHit = false;
+        selected = selected.filter((x) => x !== param);
+      } else if (selected.length >= max) {
+        limitHit = true;
+      } else {
+        limitHit = false;
+        selected = [...selected, param];
+      }
+      onChange(selected, limitHit);
+    },
+    clear() {
+      selected = [];
+      limitHit = false;
+    },
+  };
+}
+
 export function createTagFilterBar(
   t: TagFilterDict,
   tagLabelOf: (param: string) => string,

@@ -17,7 +17,7 @@ case "$cmd" in
     pnpm test "$@"
     ;;
   test:fast)
-    pnpm exec vitest run --project pure "$@"
+    pnpm exec vitest run --project inproc "$@"
     ;;
   lint)
     pnpm run lint "$@"
@@ -43,11 +43,8 @@ case "$cmd" in
   aot)
     pnpm run build:cli:aot "$@"
     ;;
-  clean)
-    rm -rf .scratch/mem-bench* .scratch/cccc-*.json dist
-    ;;
   *)
-    echo "Usage: ./init.sh {setup|check|test|test:fast|lint|model|bench|bench:cold|bench:extra|cccc|mutate|aot|clean}" >&2
+    echo "Usage: ./init.sh {setup|check|test|test:fast|lint|model|bench|bench:cold|bench:extra|cccc|mutate|aot}" >&2
     exit 2
     ;;
 esac

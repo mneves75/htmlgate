@@ -5,7 +5,7 @@ import { SHARES_STRINGS_EN, SHARES_STRINGS_PT } from "./board-i18n";
 import { mountRoot, parseSsrTags, readBootPayload } from "./boot";
 import { boardQuery, formatTagDisplay, formatTagFilterParam, primaryTagOf } from "./components/board-utils";
 import { createRequestController, el } from "./dom";
-import { createTagFilterBar } from "./tag-filter";
+import { createTagFilterBar, createTagSelection } from "./tag-filter";
 import type { TagFacet, UiShare, UiSharesResponse } from "./types";
 
 declare const __UI_LANG__: "en" | "pt-BR";
@@ -14,10 +14,10 @@ const t = __UI_LANG__ === "pt-BR" ? SHARES_STRINGS_PT : SHARES_STRINGS_EN;
 
 interface CompactBoot {
   kind: "home";
-  t: number;
-  p: number;
-  s: number;
-  a: [string, string, number][];
+  t: number; // total
+  p: number; // publicTotal
+  s: number; // pageSize
+  a: [string, string, number][]; // allTags ([key, value, count])
 }
 
 function hydrateRows(): UiShare[] {
@@ -52,8 +52,6 @@ if (boot?.kind === "home") {
     pagination: { page: 1, pageSize: boot.s, totalPages: Math.max(1, Math.ceil(boot.t / boot.s)) },
   };
   let curTags = allTags;
-  let selectedTags: string[] = [];
-  let tagLimitHit = false;
   const tagLabelOf = (param: string) => {
     const eq = param.indexOf("=");
     return eq === -1 ? param : formatTagDisplay(param.slice(0, eq), param.slice(eq + 1));
@@ -61,22 +59,13 @@ if (boot?.kind === "home") {
   const tagOptionsOf = (list: TagFacet[]) =>
     list.map((f) => ({ value: formatTagFilterParam(f.key, f.value), label: formatTagDisplay(f.key, f.value), count: f.count }));
 
-  const tagBar = createTagFilterBar(t, tagLabelOf, (list) => {
-    if (list.length > 10) { tagLimitHit = true; selectedTags = list.slice(0, 10); }
-    else { tagLimitHit = false; selectedTags = list; }
+  const tagSel = createTagSelection((selected, limitHit) => {
     board.state.pageIndex = 0;
-    tagBar.update(selectedTags, tagOptionsOf(curTags), tagLimitHit ? t.tagFilterLimit : null);
+    tagBar.update(selected, tagOptionsOf(curTags), limitHit ? t.tagFilterLimit : null);
     board.triggerQuery();
   });
 
-  const toggleTag = (param: string) => {
-    if (selectedTags.includes(param)) { tagLimitHit = false; selectedTags = selectedTags.filter((x) => x !== param); }
-    else if (selectedTags.length >= 10) { tagLimitHit = true; }
-    else { tagLimitHit = false; selectedTags = [...selectedTags, param]; }
-    board.state.pageIndex = 0;
-    tagBar.update(selectedTags, tagOptionsOf(curTags), tagLimitHit ? t.tagFilterLimit : null);
-    board.triggerQuery();
-  };
+  const tagBar = createTagFilterBar(t, tagLabelOf, (list) => tagSel.set(list));
 
   const columns: BoardColumn<UiShare>[] = [
     { id: "visibility", header: t.colStatus, size: 124, minSize: 96, maxSize: 220, sort: "asc", cell: (s) => visibilityBadge(s.visibility, t.visibility[s.visibility]) },
@@ -96,8 +85,8 @@ if (boot?.kind === "home") {
                 ...entries.map(([k, v]) => {
                   const param = formatTagFilterParam(k, v);
                   const label = formatTagDisplay(k, v);
-                  const active = selectedTags.includes(param);
-                  return el("button", { type: "button", class: `hg-row-tag${active ? " is-active" : ""}`, "aria-pressed": String(active), "aria-label": t.filterByTag(label), onclick: () => toggleTag(param) }, label);
+                  const active = tagSel.selected.includes(param);
+                  return el("button", { type: "button", class: `hg-row-tag${active ? " is-active" : ""}`, "aria-pressed": String(active), "aria-label": t.filterByTag(label), onclick: () => tagSel.toggle(param) }, label);
                 }),
               )
             : null,
@@ -111,7 +100,7 @@ if (boot?.kind === "home") {
   ];
 
   const keyOf = (st: typeof board.state) =>
-    boardQuery(st, st.debouncedSearch, st.sort, { visibility: st.filter as "all" | ShareVisibility, tags: selectedTags });
+    boardQuery(st, st.debouncedSearch, st.sort, { visibility: st.filter as "all" | ShareVisibility, tags: tagSel.selected });
 
   const board = createBoard<UiShare>({
     t,
@@ -154,20 +143,19 @@ if (boot?.kind === "home") {
     onQueryChange: (st) => req.fetchKey(keyOf(st)),
     onRetry: () => req.retry(),
     onResetExtra: () => {
-      selectedTags = [];
-      tagLimitHit = false;
-      tagBar.update(selectedTags, tagOptionsOf(curTags), null);
+      tagSel.clear();
+      tagBar.update(tagSel.selected, tagOptionsOf(curTags), null);
     },
-    hasExtraFilters: () => selectedTags.length > 0,
+    hasExtraFilters: () => tagSel.selected.length > 0,
   });
 
   const req = createRequestController<UiSharesResponse>(keyOf(board.state), initial, fetchUiShares, ({ data, isFetching, isError }) => {
     curTags = data.allTags;
-    tagBar.update(selectedTags, tagOptionsOf(curTags), tagLimitHit ? t.tagFilterLimit : null);
+    tagBar.update(tagSel.selected, tagOptionsOf(curTags), tagSel.limitHit ? t.tagFilterLimit : null);
     board.renderData(data.shares, data.filteredTotal, data.pagination.totalPages, isFetching, isError);
   });
 
-  tagBar.update(selectedTags, tagOptionsOf(curTags), null);
+  tagBar.update(tagSel.selected, tagOptionsOf(curTags), null);
   board.renderData(initial.shares, initial.filteredTotal, initial.pagination.totalPages, false, false);
   mountRoot("shares", board.root);
 }

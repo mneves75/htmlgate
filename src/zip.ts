@@ -1,12 +1,3 @@
-import {
-  abortZipBatch,
-  createZipInflateBatch,
-  isZipBatchAborted,
-  registerZipReader,
-  releaseZipReader,
-  type ZipInflateBatchState,
-} from "./state-machines";
-
 export const SITE_LIMITS = {
   zipBytes: 10 * 1024 * 1024,
   files: 1000,
@@ -54,15 +45,6 @@ export function listIndex(stored: string): { path: string; size: number }[] {
   return Object.entries(JSON.parse(stored) as Record<string, [number, ...number[]]>).map(([path, e]) => ({
     path,
     size: typeof e[0] === "string" ? e[1]! : e[2]!,
-  }));
-}
-
-export function listCasManifest(stored: string): { path: string; r2Key: string; size: number; contentType: string }[] {
-  return Object.entries(JSON.parse(stored) as Record<string, CasStoredEntry>).map(([path, [r2Key, size, contentType]]) => ({
-    path,
-    r2Key,
-    size,
-    contentType,
   }));
 }
 
@@ -284,7 +266,8 @@ async function verifyZipEntries(zip: Uint8Array, found: ZipFound[]): Promise<voi
   }
   const CONCURRENCY = 4;
   for (let i = 0; i < inflates.length; i += CONCURRENCY) {
-    const batch = createZipInflateBatch<ReadableStreamDefaultReader<Uint8Array>>();
+    // The first entry that fails aborts its batch, which cancels the others' readers so no more is inflated.
+    const batch = new AbortController();
     const settled = await Promise.allSettled(
       inflates.slice(i, i + CONCURRENCY).map((e) => verifyBytes(zip.subarray(e.offset, e.offset + e.csize), e, e.crc, batch)),
     );
@@ -434,10 +417,6 @@ function verifyBytesSync(stored: Uint8Array, e: SiteEntry, crc: number): void {
   assertSizeAndCrc(stored.byteLength, crc32(0xffffffff, stored), e, crc);
 }
 
-function cancelBatchReader(reader: ReadableStreamDefaultReader<Uint8Array>): void {
-  void reader.cancel().catch(() => {});
-}
-
 // Each decoder write may expand in memory before the caller can check the output count.
 // Feed one small slice per pull so cancellation also stops work on the remaining input.
 export function inflateUpload(bytes: Uint8Array, format: "deflate-raw" | "gzip"): ReadableStream<Uint8Array> {
@@ -456,48 +435,39 @@ async function verifyBytes(
   stored: Uint8Array,
   e: SiteEntry,
   crc: number,
-  batch: ZipInflateBatchState<ReadableStreamDefaultReader<Uint8Array>>,
+  batch: AbortController,
 ): Promise<void> {
-  if (isZipBatchAborted(batch)) return;
+  const { signal } = batch;
+  if (signal.aborted) return;
   let out = 0;
   let sum = 0xffffffff;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    reader = inflateUpload(stored, "deflate-raw").getReader();
-    if (!registerZipReader(batch, reader)) {
-      await reader.cancel().catch(() => {});
-      return;
-    }
+    const current = (reader = inflateUpload(stored, "deflate-raw").getReader());
+    signal.addEventListener("abort", () => void current.cancel().catch(() => {}), { once: true });
     for (;;) {
-      if (isZipBatchAborted(batch)) {
-        await reader.cancel().catch(() => {});
-        return;
-      }
-      const { done, value } = await reader.read();
-      if (done || isZipBatchAborted(batch)) break;
+      const { done, value } = await current.read();
+      if (done || signal.aborted) break;
       out += value.byteLength;
       if (out > e.size) {
-        abortZipBatch(batch, cancelBatchReader);
+        batch.abort();
         throw invalid(`${quoted(e.path)} says it is ${e.size} bytes but is not.`);
       }
       sum = crc32(sum, value);
     }
   } catch (err) {
     if (err instanceof SiteError) throw err;
-    if (isZipBatchAborted(batch)) return;
-    abortZipBatch(batch, cancelBatchReader);
+    if (signal.aborted) return;
+    batch.abort();
     throw invalid(`${quoted(e.path)} is damaged: it does not inflate.`);
   } finally {
-    if (reader) {
-      releaseZipReader(batch, reader);
-      reader.releaseLock();
-    }
+    reader?.releaseLock();
   }
-  if (isZipBatchAborted(batch)) return;
+  if (signal.aborted) return;
   try {
     assertSizeAndCrc(out, sum, e, crc);
   } catch (err) {
-    abortZipBatch(batch, cancelBatchReader);
+    batch.abort();
     throw err;
   }
 }
@@ -574,33 +544,6 @@ function writeEocd(view: DataView, at: number, count: number, cdSize: number, cd
   view.setUint16(at + 10, count, true);
   view.setUint32(at + 12, cdSize, true);
   view.setUint32(at + 16, cdOffset, true);
-}
-
-/** Single-pass deterministic stored (method 0) ZIP assembly from in-memory entries. */
-export function writeStoreZip(files: { path: string; data: Uint8Array }[]): Uint8Array {
-  const names = files.map((f) => enc.encode(f.path));
-  let cdOffset = 0;
-  let cdSize = 0;
-  for (let i = 0; i < files.length; i++) {
-    cdOffset += 30 + names[i]!.length + files[i]!.data.byteLength;
-    cdSize += 46 + names[i]!.length;
-  }
-  const out = new Uint8Array(cdOffset + cdSize + 22);
-  const view = new DataView(out.buffer);
-  let localAt = 0;
-  let centralAt = cdOffset;
-  for (let i = 0; i < files.length; i++) {
-    const body = files[i]!.data;
-    const name = names[i]!;
-    const crc = (crc32(0xffffffff, body) ^ 0xffffffff) >>> 0;
-    const offset = localAt;
-    localAt = writeLocalHeader(view, out, localAt, name, crc, body.byteLength);
-    out.set(body, localAt);
-    localAt += body.byteLength;
-    centralAt = writeCentralHeader(view, out, centralAt, name, crc, body.byteLength, offset);
-  }
-  writeEocd(view, cdOffset + cdSize, files.length, cdSize, cdOffset);
-  return out;
 }
 
 export interface StreamZipEntry {

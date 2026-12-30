@@ -1,5 +1,4 @@
 import type { ShareVisibility } from "../share-visibility";
-import { classifyShareSettingsClientError } from "../state-machines";
 import { fetchUiShareSettings, saveUiShareSettings, UiApiError, type ShareSettingsPatch } from "./api";
 import { expireSession, mountRoot } from "./boot";
 import { el, icoClose, icoMail, icoPlus, icoTag, replace } from "./dom";
@@ -238,13 +237,10 @@ export function mountShareSettings(dict: SettingsDict, initial: UiShareSettingsD
   };
 
   const applyClientError = (err: unknown, op: "save" | "reload") => {
-    const decision = classifyShareSettingsClientError(
-      err instanceof UiApiError ? { status: err.status, code: err.code } : { status: null, code: null },
-      op,
-    );
-    if (decision.kind === "expire_and_clear") { clearPrivateAndExpire(); return; }
-    if (decision.kind === "show_stale") { banner = { kind: "error", text: dict.staleError }; }
-    else if (decision.kind === "show_conflict") { conflict = true; banner = { kind: "error", text: dict.conflictError }; }
+    const { status, code } = err instanceof UiApiError ? err : { status: null, code: null };
+    if (status === 401 || code === "session_expired") { clearPrivateAndExpire(); return; }
+    if (code === "stale_sign_in") { banner = { kind: "error", text: dict.staleError }; }
+    else if (op === "save" && (status === 409 || code === "conflict")) { conflict = true; banner = { kind: "error", text: dict.conflictError }; }
     else { banner = { kind: "error", text: dict.saveError }; }
     syncUI();
   };

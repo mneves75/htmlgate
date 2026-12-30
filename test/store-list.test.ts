@@ -1,4 +1,4 @@
-// The API's Share list (Store.listShares) against an independent SQL oracle on a varied database: the same total,
+// The API's Share list (Store.useTokenWithShares) against an independent SQL oracle on a varied database: the same total,
 // rows, order and tie-breaking for every filter, sort and page, including a page past the end. The list's total and
 // page are read in one batch; this pins that the batch changed nothing they return.
 import { describe, expect, test } from "vitest";
@@ -10,6 +10,7 @@ const NOW = Date.now();
 
 function seeded() {
   const fake = fakeEnv();
+  fake.sqlite.exec(`INSERT INTO tokens (id, author, name, digest, created_at) VALUES ('tok', '${AUTHOR}', 't', 'd', 0)`);
   const insert = fake.sqlite.prepare(`INSERT INTO shares (slug, author, title, description, tags, public, latest_version, created_at, updated_at,
     changed_by, changed_at, deleted_at, expires_at, expiry_set) VALUES (?, ?, ?, NULL, ?, ?, 1, ?, ?, 'tok', ?, ?, ?, 0)`);
   for (let i = 0; i < 37; i++) {
@@ -36,7 +37,7 @@ function oracle(fake: ReturnType<typeof fakeEnv>, q: Query) {
   return { total: live.length, slugs: live.slice((q.page - 1) * q.pageSize, q.page * q.pageSize).map((d) => d.slug) };
 }
 
-describe("listShares", () => {
+describe("the API's Share list", () => {
   const queries: Query[] = [];
   for (const sort of ["updated_at", "created_at"] as const)
     for (const tags of [[], [["run", "r1"]], [["run", "r1"], ["pr", "0"]], [["run", "nope"]]] as [string, string][][])
@@ -48,7 +49,7 @@ describe("listShares", () => {
     const store = new Store(fake.db, fake.bucket);
     let empty = 0;
     for (const q of queries) {
-      const got = await store.listShares(AUTHOR, q);
+      const got = await store.useTokenWithShares("d", AUTHOR, q, NOW);
       const want = oracle(fake, q);
       expect({ total: got.total, slugs: got.rows.map((r) => r.slug) }, JSON.stringify(q)).toEqual(want);
       if (want.slugs.length === 0 && want.total > 0) empty++;
@@ -59,7 +60,7 @@ describe("listShares", () => {
 
   test("returns the row fields the API answers with", async () => {
     const fake = seeded();
-    const [first] = (await new Store(fake.db, fake.bucket).listShares(AUTHOR, { tags: [], sort: "updated_at", page: 1, pageSize: 1 })).rows;
+    const [first] = (await new Store(fake.db, fake.bucket).useTokenWithShares("d", AUTHOR, { tags: [], sort: "updated_at", page: 1, pageSize: 1 }, NOW)).rows;
     expect(Object.keys(first!).sort()).toEqual(["changed_at", "changed_by", "changed_by_name", "created_at", "description", "expires_at", "latest_version", "public", "read_scope", "slug", "tags", "title", "updated_at", "author"].sort());
   });
 });

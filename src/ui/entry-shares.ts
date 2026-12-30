@@ -1,11 +1,11 @@
 import type { ShareVisibility } from "../share-visibility";
 import { fetchUiShares } from "./api";
 import { createBoard, timeCell, visibilityBadge, type BoardColumn } from "./board";
-import { SHARES_STRINGS_EN, SHARES_STRINGS_PT } from "./board-i18n";
+import { num, SHARES_STRINGS_EN, SHARES_STRINGS_PT, unformat } from "./board-i18n";
 import { mountRoot, parseSsrTags, readBootPayload } from "./boot";
 import { boardQuery, formatTagDisplay, formatTagFilterParam, primaryTagOf } from "./components/board-utils";
 import { createRequestController, el } from "./dom";
-import { createTagFilterBar, createTagSelection } from "./tag-filter";
+import { createTagFilterBar, createTagSelection, rowTags } from "./tag-filter";
 import type { TagFacet, UiShare, UiSharesResponse } from "./types";
 
 declare const __UI_LANG__: "en" | "pt-BR";
@@ -29,7 +29,7 @@ function hydrateRows(): UiShare[] {
     const verText = li.querySelector(".c-ver .flap")?.textContent ?? "v1";
     const latest_version = Number(verText.replace(/^v/, "")) || 1;
     const viewsText = li.querySelector(".c-views")?.lastChild?.textContent ?? "0";
-    const views_recent = Number(viewsText.trim()) || 0;
+    const views_recent = unformat(viewsText);
     const iso = li.querySelector(".c-when time")?.getAttribute("datetime") ?? "";
     const updated_at = Date.parse(iso) || 0;
     const byNode = li.querySelector(".c-by");
@@ -67,36 +67,25 @@ if (boot?.kind === "home") {
 
   const tagBar = createTagFilterBar(t, tagLabelOf, (list) => tagSel.set(list));
 
+  const allTagsOf = new Set<string>();
   const columns: BoardColumn<UiShare>[] = [
     { id: "visibility", header: t.colStatus, size: 124, minSize: 96, maxSize: 220, sort: "asc", cell: (s) => visibilityBadge(s.visibility, t.visibility[s.visibility]) },
     {
       id: "title", header: t.colShare, size: 460, minSize: 180, maxSize: 640, sort: "asc", fixed: true,
       cell(s) {
-        const entries = Object.entries(s.tags);
         return el(
           "div",
           { class: "hg-cell-share" },
           el("a", { class: "hg-share-title", href: `/s/${s.slug}` }, s.title),
           el("div", { class: "hg-share-sub" }, el("span", { class: "flap hg-slug-flap" }, s.slug), el("a", { class: "hg-settings-link", href: `/shares/${s.slug}/settings`, "aria-label": `${t.settingsLink} · ${s.title}` }, t.settingsLink)),
-          entries.length > 0
-            ? el(
-                "div",
-                { class: "hg-row-tags-inline" },
-                ...entries.map(([k, v]) => {
-                  const param = formatTagFilterParam(k, v);
-                  const label = formatTagDisplay(k, v);
-                  const active = tagSel.selected.includes(param);
-                  return el("button", { type: "button", class: `hg-row-tag${active ? " is-active" : ""}`, "aria-pressed": String(active), "aria-label": t.filterByTag(label), onclick: () => tagSel.toggle(param) }, label);
-                }),
-              )
-            : null,
+          rowTags(s.slug, s.tags, tagSel, t, allTagsOf, () => board.refreshView()),
         );
       },
     },
     { id: "latest_version", header: t.colVersion, size: 86, minSize: 70, maxSize: 150, sort: "desc", cell: (s) => el("span", { class: "flap hg-ver-flap" }, `v${s.latest_version}`) },
-    { id: "views_recent", header: t.colViews, size: 92, minSize: 72, maxSize: 160, sort: "desc", cell: (s) => el("span", { class: "hg-views-num" }, s.views_recent) },
+    { id: "views_recent", header: t.colViews, size: 92, minSize: 72, maxSize: 160, sort: "desc", cell: (s) => el("span", { class: "hg-views-num" }, num(s.views_recent)) },
     { id: "updated_at", header: t.colUpdated, size: 164, minSize: 130, maxSize: 260, sort: "desc", cell: (s) => timeCell(s.updated_at) },
-    { id: "changed_by_name", header: t.colBy, size: 132, minSize: 96, maxSize: 260, cell: (s) => el("span", { class: "hg-by-cell" }, s.changed_by_name ?? "") },
+    { id: "changed_by_name", header: t.colBy, size: 132, minSize: 96, maxSize: 260, cell: (s) => (s.changed_by_name === null ? null : el("span", { class: "hg-by-cell", title: s.changed_by_name }, s.changed_by_name)) },
   ];
 
   const keyOf = (st: typeof board.state) =>

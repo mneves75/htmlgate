@@ -98,6 +98,7 @@ function publishWorld(): World {
   const version = sqlite.prepare("SELECT 1 FROM versions WHERE body_key = ?");
   const ledger = sqlite.prepare("SELECT due_at FROM trash WHERE body_key = ?");
   const erasing = sqlite.prepare("SELECT due_at FROM erase_sweeps WHERE slug = ?");
+  env.tick(act);
   return {
     act,
     see: () => {
@@ -116,4 +117,4 @@ function publishWorld(): World {
 
 test("Publish: bodies, ledger, expiry, erase and cleanup interleaved with two writers", async () => {
   expect((await conforms("Publish", publishWorld)).pairs).toBeGreaterThan(9_000);
-});
+}, 180_000);

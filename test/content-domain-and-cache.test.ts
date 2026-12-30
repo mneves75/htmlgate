@@ -2,7 +2,7 @@ import { describe, expect, inject, test, vi } from "vitest";
 import worker, { BodyCache } from "../src/index";
 import { readConfig, type Env } from "../src/config";
 import { importTicketKey, sealTicket } from "../src/ticket";
-import { writeStoreZip } from "../src/zip";
+import { writeZip } from "../packages/cli/src/zip";
 import { fakeEnv, windowLimit } from "./fake-env";
 import { AUTHOR, AUD, VIEWER } from "./instance";
 import { accessJwt } from "./helpers";
@@ -164,7 +164,7 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     expect(createPage.status).toBe(201);
     const pageMeta = (await createPage.json()) as { slug: string };
 
-    const siteZip = writeStoreZip([{ path: "index.html", data: new TextEncoder().encode("<p>Site P3</p>") }]);
+    const siteZip = writeZip([{ path: "index.html", data: new TextEncoder().encode("<p>Site P3</p>") }]);
     const createSite = await worker.fetch(
       new Request("https://app.example.com/api/shares?title=Site%20P3", {
         method: "POST",

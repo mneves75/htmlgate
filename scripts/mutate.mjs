@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// The mutation gate: each entry below plants one violation in a throwaway copy of the tracked files and runs the test
+// that guards it there; the tracked source is never written. Several copies under .scratch/mutate/ run at once.
+import { execFileSync, spawn } from "node:child_process";
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { classifyMutation } from "./mutation-reporter.mjs";
 
 const MUTATIONS = [
@@ -113,7 +115,7 @@ const MUTATIONS = [
   ["publish follows a link on the way to the file (macOS)", "packages/cli/src/files.ts", "open(real, flags | O_NOFOLLOW_ANY)", "open(real, flags)", "test/cli-safety.test.ts", "darwin"],
   ["publish follows a link on the way to the file (Linux)", "packages/cli/src/files.ts", "if (resolved !== path) {", "if (false) {", "test/cli-safety.test.ts", "linux"],
   ["a token name may carry control characters", "src/index.ts", "if (!name || name.length > 64 || /(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}]/u.test(name)) {", "if (!name || name.length > 64) {", "test/viewer.test.ts"],
-  ["the token command prints control characters", "scripts/token.mjs", 'const name = t.name.replace(/(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}]/gu, "");', "const name = t.name;", "test/operator.test.ts"],
+  ["the token command prints control characters", "scripts/token.mjs", 'const name = t.name.replace(/(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}]/gu, "");', "const name = t.name;", "test/workerd.test.ts"],
   ["the CLI prints tokens", "packages/cli/src/bin.ts", 'const redact = (s: string) => s.replace(/hg_[A-Za-z0-9]{40}/g, "hg_…");', "const redact = (s: string) => s;", "test/cli-safety.test.ts"],
   ["an environment token goes to the Instance a project file names", "packages/cli/src/config.ts", "if (!env.HTMLGATE_URL?.trim()) {", "if (false) {", "test/cli.test.ts"],
   ["a stored token goes to any Instance", "packages/cli/src/config.ts", "const token = (await readStore(p.store))[chosen.api_url];", "const token = Object.values(await readStore(p.store))[0];", "test/cli.test.ts"],
@@ -247,7 +249,7 @@ const MUTATIONS = [
   ["smoke accepts Access text outside the team hostname","scripts/smoke.mjs","/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.cloudflareaccess\\.com$/.test(to.hostname)","true","test/reviewer-release-tools.test.ts"],
   ["smoke accepts credentials or a port in an Access redirect","scripts/smoke.mjs","&& !to.username && !to.password && !to.port","","test/reviewer-release-tools.test.ts"],
   ["smoke leaves fetch and body reads unbounded", "scripts/lib.ts", ", signal: init.signal ?? AbortSignal.timeout(ms) }", " }", "test/reviewer-release-tools.test.ts"],
-  ["the mutation reporter certifies mixed skipped controls","scripts/mutation-reporter.mjs","typeof t.name !== \"string\" || ![\"passed\", \"failed\"].includes(t.state)","typeof t.name !== \"string\" || ![\"passed\", \"failed\", \"skipped\"].includes(t.state)","test/mutation-reporter.test.ts"],
+  ["the mutation reporter certifies mixed skipped controls","scripts/mutation-reporter.mjs","typeof t.name !== \"string\" || ![\"passed\", \"failed\"].includes(t.state)","typeof t.name !== \"string\" || ![\"passed\", \"failed\", \"skipped\"].includes(t.state)","test/mutation-gate.test.ts"],
   ["setup creates a database before R2 safety discovery","scripts/setup.mjs","  step(\"finding or creating the R2 bucket\");","  if (freshDb) sh(WRANGLER, [\"d1\", \"create\", dbName]);\n  step(\"finding or creating the R2 bucket\");","test/setup-ownership.test.ts"],
   ["setup ignores malformed competing Access destinations","scripts/setup.mjs","if (!validDestinations) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","if (false) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","test/setup-ownership.test.ts"],
   ["setup reads only the first R2 bucket page","scripts/setup.mjs","if (!buckets.length) return all;","return all.concat(buckets);","test/setup-ownership.test.ts"],
@@ -371,9 +373,9 @@ const MUTATIONS = [
 
 function parseShard(argv) {
   let raw;
-  for (let i = 2; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--only") {
+    if (a === "--only" || a === "--jobs") {
       i++;
       continue;
     }
@@ -396,40 +398,33 @@ function parseShard(argv) {
   return { index, total };
 }
 
-const shard = parseShard(process.argv);
-if (shard && "error" in shard) {
-  console.error(shard.error);
+function fail(message) {
+  console.error(message);
   process.exit(1);
 }
 
-const TEST_FILE_SECONDS = {
-  "test/reviewer-cli-fork.test.ts": 12.4,
-  "test/reviewer-release-tools.test.ts": 1.6,
-  "test/browser.test.ts": 25.3,
-  "test/site.test.ts": 25.3,
-  "test/operator.test.ts": 15.7,
-  "test/ui-app.test.ts": 14.6,
-  "test/setup-ownership.test.ts": 7.5,
-  "test/language.test.ts": 6.7,
-  "test/reviewer-cli-redesign.test.ts": 6.6,
-  "test/home.test.ts": 6.4,
-  "test/limits.test.ts": 5.0,
-  "test/storage.test.ts": 4.2,
-  "test/cli.test.ts": 3.9,
-  "test/cli-brew.test.ts": 3.8,
-  "test/formal-verification.test.ts": 3.8,
-  "test/expiry.test.ts": 3.6,
-  "test/cli-safety.test.ts": 3.4,
+const flag = (name) => {
+  const at = process.argv.indexOf(name);
+  return at > 0 ? process.argv[at + 1] ?? "" : undefined;
 };
+
+const shard = parseShard(process.argv);
+if (shard && "error" in shard) fail(shard.error);
+// Each job is a whole Vitest run, some with a browser or a `wrangler dev`: more than eight contend more than they help.
+const jobs = Number(flag("--jobs") ?? Math.min(availableParallelism(), 8));
+if (!Number.isSafeInteger(jobs) || jobs < 1) fail("Invalid --jobs: expected a positive integer.");
+
+// Rough seconds of a test file's run, for balancing shards and starting the long ones first. Others are short.
+const TEST_FILE_SECONDS = {};
+
+const cost = (m) => (TEST_FILE_SECONDS[m[4]] ?? 1.5) + 2 + (m[1].startsWith("packages/cli/") ? 1 : 0);
+const longestFirst = (list) => list.map((m, idx) => ({ m, idx, cost: cost(m) })).sort((a, b) => b.cost - a.cost || a.idx - b.idx);
 
 function shardMutations(matched, total, index) {
   const bucketCount = Math.min(total, matched.length);
   if (bucketCount === 0 || index > bucketCount) return [];
-  const ranked = matched
-    .map((m, idx) => ({ m, idx, cost: (TEST_FILE_SECONDS[m[4]] ?? 1.5) + 2 + (m[1].startsWith("packages/cli/") ? 1 : 0) }))
-    .sort((a, b) => b.cost - a.cost || a.idx - b.idx);
   const buckets = Array.from({ length: bucketCount }, () => ({ load: 0, items: [] }));
-  for (const entry of ranked) {
+  for (const entry of longestFirst(matched)) {
     let best = buckets[0];
     for (let i = 1; i < bucketCount; i++) {
       if (buckets[i].load < best.load) best = buckets[i];
@@ -440,119 +435,153 @@ function shardMutations(matched, total, index) {
   return buckets[index - 1].items.sort((a, b) => a.idx - b.idx).map((e) => e.m);
 }
 
-const onlyAt = process.argv.indexOf("--only");
-const only = onlyAt > 0 ? process.argv[onlyAt + 1] ?? "" : "";
+const only = flag("--only") ?? "";
 // A mutation of platform-specific code names its platform and runs only there.
 const matched = MUTATIONS.filter(([name, , , , , platform = process.platform]) => name.includes(only) && platform === process.platform);
 if (matched.length === 0) throw new Error(`No mutation name contains "${only}".`);
 const chosen = shard ? shardMutations(matched, shard.total, shard.index) : matched;
 if (shard) console.log(`Shard ${shard.index}/${shard.total}: ${chosen.length} of ${matched.length} mutations`);
-if (chosen.length === 0) {
-  console.error(`Shard ${shard ? `${shard.index}/${shard.total}` : "selection"} matched 0 mutations.`);
-  process.exit(1);
-}
+if (chosen.length === 0) fail(`Shard ${shard ? `${shard.index}/${shard.total}` : "selection"} matched 0 mutations.`);
+
+const anchors = (source, from) => source.split(from).length - 1;
 
 if (process.argv.includes("--check")) {
   let invalid = 0;
   for (const [name, file, from] of chosen) {
-    const count = readFileSync(file, "utf8").split(from).length - 1;
+    const count = anchors(readFileSync(file, "utf8"), from);
     if (count !== 1) { console.log(`BROKEN  ${name}: anchor found ${count} times in ${file}`); invalid++; }
   }
   if (!invalid) console.log(`Verified ${chosen.length} unique mutation anchors without changing source.`);
   process.exit(invalid ? 1 : 0);
 }
 
-// Without a handler a signal kills Node with the violation still planted. With one, the running test finishes
-// or is stopped (Ctrl-C reaches it too), the source is restored, and nothing else is planted. A handler runs only
-// when the event loop turns and the test runs synchronously, so the loop yields after every mutation.
-let interrupted = false;
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { interrupted = true; });
-
-function prepareD1Template() {
-  if (chosen.length <= 1 || !existsSync("migrations") || !existsSync("node_modules/.bin/wrangler")) return undefined;
-  const manifest = readdirSync("migrations")
-    .filter((n) => n.endsWith(".sql"))
-    .sort()
-    .map((f) => `${f}\0${readFileSync(join("migrations", f), "utf8")}`)
-    .join("\0");
-  const d1Template = mkdtempSync(join(tmpdir(), "htmlgate-d1-template-"));
-  execFileSync("node_modules/.bin/wrangler", ["d1", "migrations", "apply", "htmlgate-dev", "--local", "--persist-to", d1Template], {
-    stdio: "pipe",
-    env: { ...process.env, CI: "1" },
+// The violation is planted in a throwaway copy, never in the tracked source. A signal stops the running tests (their
+// process groups, which a terminal's Ctrl-C does not reach), starts nothing more, and removes the copies.
+const interrupt = new AbortController();
+const running = new Set();
+const signalGroup = (child, signal) => { try { process.kill(-child.pid, signal); } catch {} };
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => {
+    if (interrupt.signal.aborted) return;
+    interrupt.abort();
+    for (const child of running) signalGroup(child, "SIGINT");
+    setTimeout(() => { for (const child of running) signalGroup(child, "SIGKILL"); }, 15_000).unref();
   });
-  writeFileSync(join(d1Template, ".migrations-manifest"), manifest);
-  return d1Template;
 }
 
-function runMutation(file, original, from, to, testFile, d1Template) {
-  const directory = mkdtempSync(join(tmpdir(), "htmlgate-mutation-"));
-  const reportFile = join(directory, "result.json");
-  const teardownFile = join(directory, "teardown.txt");
-  try {
-    writeFileSync(file, original.replace(from, () => to));
-    if (file.startsWith("packages/cli/")) {
-      execFileSync("node_modules/.bin/tsc", ["-p", "packages/cli", "--noEmit"], { stdio: "pipe" });
-    }
-    const run = spawnSync("node_modules/.bin/vitest", ["run", testFile, "--reporter", "./scripts/mutation-reporter.mjs"], {
-      encoding: "utf8",
-      stdio: "pipe",
-      env: {
-        ...process.env,
-        HTMLGATE_MUTATION_REPORT: reportFile,
-        HTMLGATE_MUTATION_TEARDOWN: teardownFile,
-        ...(d1Template ? { HTMLGATE_D1_TEMPLATE_DIR: d1Template } : {}),
-      },
+/** Runs a command in its own process group and answers as spawnSync would, without blocking the other jobs. */
+function execute(command, args, cwd, env) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"], timeout: 600_000 });
+    running.add(child);
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => { stdout = (stdout + d).slice(-4000); });
+    child.stderr.on("data", (d) => { stderr += d; });
+    child.on("error", (error) => { running.delete(child); resolve({ status: null, signal: null, stdout, stderr: error.message }); });
+    child.on("close", (status, signal) => {
+      // Whatever the run left behind (a `wrangler dev`, a browser) goes with it.
+      signalGroup(child, "SIGKILL");
+      running.delete(child);
+      resolve({ status, signal, stdout, stderr });
     });
-    if (run.error) throw run.error;
+  });
+}
+
+/** A copy of the files Git tracks or would add, as they are on disk now, with the dependencies of this checkout. */
+function makeCopy(directory) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe", maxBuffer: 32 * 1024 * 1024 });
+  const files = git(".", "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0").filter(Boolean);
+  rmSync(directory, { recursive: true, force: true });
+  for (const file of new Set(files)) {
+    if (!existsSync(file)) continue;
+    mkdirSync(join(directory, dirname(file)), { recursive: true });
+    copyFileSync(file, join(directory, file), constants.COPYFILE_FICLONE);
+  }
+  // A repository of its own, so a test that asks Git sees this copy and not the checkout around it.
+  git(directory, "init", "-q");
+  writeFileSync(join(directory, ".git/info/exclude"), "node_modules\n");
+  git(directory, "add", "-A");
+  git(directory, "-c", "user.name=mutate", "-c", "user.email=mutate@example.invalid", "-c", "commit.gpgsign=false",
+    "-c", "core.hooksPath=/dev/null", "commit", "-qm", "Copy under mutation");
+  // Tests and scripts name tools as node_modules/.bin/<tool> from their root.
+  symlinkSync(resolve("node_modules"), join(directory, "node_modules"), "dir");
+}
+
+async function runMutation(copy, [, file, from, to, testFile]) {
+  const broken = (reason) => ({ state: "BROKEN", reason, failed: [] });
+  const path = join(copy, file);
+  const directory = mkdtempSync(join(tmpdir(), "htmlgate-mutation-"));
+  let original;
+  try {
+    original = readFileSync(path, "utf8");
+    const count = anchors(original, from);
+    if (count !== 1) return broken(`anchor found ${count} times in ${file}`);
+    const reportFile = join(directory, "result.json");
+    const teardownFile = join(directory, "teardown.txt");
+    writeFileSync(path, original.replace(from, () => to));
+    if (file.startsWith("packages/cli/")) {
+      // The mutant has only to type-check: removing code often leaves an import or a local unused.
+      const types = await execute("node_modules/.bin/tsc", ["-p", "packages/cli", "--noEmit", "--noUnusedLocals", "false"], copy, process.env);
+      if (types.status !== 0) return broken(`the mutated CLI does not type-check: ${(types.stdout + types.stderr).trim().slice(0, 1000)}`);
+    }
+    const run = await execute("node_modules/.bin/vitest", ["run", testFile, "--reporter", "./scripts/mutation-reporter.mjs"], copy,
+      { ...process.env, HTMLGATE_MUTATION_REPORT: reportFile, HTMLGATE_MUTATION_TEARDOWN: teardownFile });
     let report;
     try { report = JSON.parse(readFileSync(reportFile, "utf8")); } catch {}
     const result = classifyMutation(report, run.status, run.signal, testFile, run.stderr);
     let teardown;
     try { teardown = readFileSync(teardownFile, "utf8"); } catch {}
-    if (teardown !== "complete") return { state: "BROKEN", reason: "global teardown did not complete", failed: [] };
+    if (teardown !== "complete") return broken(`global teardown did not complete (${result.reason})`);
     return result;
   } catch (e) {
-    return { state: "BROKEN", reason: `mutation setup failed: ${e.message}`, failed: [] };
+    return broken(`mutation setup failed: ${e.message}`);
   } finally {
-    writeFileSync(file, original);
+    if (original !== undefined) writeFileSync(path, original);
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
 async function gate() {
-  let failures = 0;
+  const started = Date.now();
+  const queue = longestFirst(chosen).map((e) => e.m);
+  const workers = Math.min(jobs, queue.length);
+  const home = join(".scratch/mutate");
+  // Names of this run's own copies, so two gates in one checkout cannot take each other's.
+  const copies = Array.from({ length: workers }, (_, i) => join(home, `${process.pid}-${i + 1}`));
+  const notCaught = [];
   let completed = 0;
-  let d1Template;
   try {
-    d1Template = prepareD1Template();
-    for (const [name, file, from, to, testFile] of chosen) {
-      const original = readFileSync(file, "utf8");
-      const count = original.split(from).length - 1;
-      if (count !== 1) {
-        console.log(`BROKEN  ${name}: anchor found ${count} times in ${file}`);
-        failures++;
-        continue;
+    mkdirSync(home, { recursive: true });
+    for (const copy of copies) makeCopy(copy);
+    await Promise.all(copies.map(async (copy) => {
+      while (queue.length && !interrupt.signal.aborted) {
+        const mutation = queue.shift();
+        const [name, , , , testFile] = mutation;
+        const begun = Date.now();
+        const result = await runMutation(copy, mutation);
+        if (interrupt.signal.aborted) break;
+        completed++;
+        console.log([
+          `${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason} [${((Date.now() - begun) / 1000).toFixed(1)} s]`,
+          ...result.failed.map((test) => `  ${test.name}: ${test.errors.map((e) => `${e.name}: ${e.message}`).join("; ") || "(no error recorded)"}`),
+        ].join("\n"));
+        if (result.state !== "CAUGHT") notCaught.push(`${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason}`);
       }
-      const result = runMutation(file, original, from, to, testFile, d1Template);
-      await new Promise((r) => setImmediate(r));
-      if (interrupted) break;
-      completed++;
-      console.log(`${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason}`);
-      for (const test of result.failed) console.log(`  ${test.name}: ${test.errors.map((e) => `${e.name}: ${e.message}`).join("; ") || "(no error recorded)"}`);
-      if (result.state !== "CAUGHT") failures++;
-      if (result.state === "BROKEN") break;
-    }
+    }));
   } finally {
-    if (d1Template) rmSync(d1Template, { recursive: true, force: true });
-    execFileSync("node_modules/.bin/tsc", ["-p", "packages/cli"], { stdio: "pipe" });
+    for (const copy of copies) rmSync(copy, { recursive: true, force: true, maxRetries: 3 });
+    try { rmdirSync(home); } catch {}
   }
-  if (interrupted) {
-    console.log(`Interrupted after ${completed} of ${chosen.length}: the source is restored and the gate did not complete.`);
+  if (interrupt.signal.aborted) {
+    console.log(`Interrupted after ${completed} of ${chosen.length}: the gate did not complete.`);
     return 130;
   }
-  if (completed !== chosen.length) console.log(`Stopped after ${completed} of ${chosen.length}: the full gate did not complete.`);
-  console.log(failures === 0 ? `\nAll ${chosen.length} planted violations were caught.` : `\n${failures} of ${chosen.length} not caught.`);
-  return failures === 0 ? 0 : 1;
+  console.log(`\n${((Date.now() - started) / 1000).toFixed(0)} s with ${workers} jobs.`);
+  if (notCaught.length === 0) console.log(`All ${chosen.length} planted violations were caught.`);
+  else console.log(`${notCaught.length} of ${chosen.length} not caught:\n${notCaught.join("\n")}`);
+  return notCaught.length === 0 ? 0 : 1;
 }
 
 gate().then((code) => process.exit(code), (e) => {

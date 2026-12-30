@@ -1,51 +1,36 @@
-// Independent review of beta.10: the htmlgate CLI, built from the current packages/cli/src into a temp directory (the
-// repo's dist/ may be stale) and run against the real Worker in-process on loopback (no wrangler).
+// Independent review of beta.10: the htmlgate CLI run against the real Worker in-process on loopback.
 import { execFile } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { writeFiles } from "./fixtures/write-files";
+import { runCli, type CliResult } from "./run-cli";
 import { AUTHOR, startInstance, stopAccess, type Instance } from "./reviewer-beta10-harness";
 
 const run = promisify(execFile);
 const DAY = 86_400_000;
-const root = process.cwd();
 const work = mkdtempSync(join(tmpdir(), "reviewer-beta10-cli-"));
-const pkg = join(work, "cli");
-const dist = join(pkg, "dist"); // the built CLI reads ../package.json, as in the package
 const home = join(work, "home");
 let i: Instance;
 let server: Awaited<ReturnType<Instance["listen"]>>;
 
 beforeAll(async () => {
   mkdirSync(home);
-  mkdirSync(pkg);
-  copyFileSync(join(root, "packages/cli/package.json"), join(pkg, "package.json"));
-  await run(join(root, "node_modules/.bin/tsc"), ["-p", join(root, "packages/cli"), "--outDir", dist], { timeout: 240_000 });
   i = await startInstance();
   server = await i.listen();
-}, 300_000);
+});
 afterAll(async () => {
   await server?.close();
   await stopAccess();
   rmSync(work, { recursive: true, force: true });
 });
 
-interface R { code: number; out: any; stdout: string; stderr: string }
-async function cli(args: string[], over: { token?: string | null; cwd?: string } = {}): Promise<R> {
-  const env: Record<string, string> = { PATH: process.env.PATH!, HOME: home, NO_COLOR: "1", HTMLGATE_URL: server.url };
+async function cli(args: string[], over: { token?: string | null; cwd?: string } = {}) {
+  const env: Record<string, string> = { HOME: home, HTMLGATE_URL: server.url };
   if (over.token !== null) env.HTMLGATE_TOKEN = over.token ?? i.token;
-  return new Promise((resolve) => {
-    const child = execFile(process.execPath, [join(dist, "bin.js"), "--output", "json", ...args], { cwd: over.cwd ?? work, env, timeout: 60_000 }, (err, stdout, stderr) => {
-      let out: any;
-      try { out = stdout.trim() ? JSON.parse(stdout) : undefined; } catch { /* text */ }
-      const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
-      resolve({ code, out, stdout, stderr });
-    });
-    child.stdin!.end("");
-  });
+  return runCli(over.cwd ?? work, env, args);
 }
 
 const folder = (name: string, files: Record<string, string>) => writeFiles(join(work, name), files);
@@ -101,7 +86,7 @@ describe("publishing with the CLI", () => {
   test("--expires: the forms it documents", async () => {
     const f = join(work, "exp.html");
     writeFileSync(f, "<p>exp</p>");
-    const at = (r: R) => r.out?.expires_at as number | null;
+    const at = (r: CliResult) => r.out?.expires_at as number | null;
     const rel30 = await cli(["publish", f, "--title", "e", "--expires", "30d"]);
     expect(Math.abs(at(rel30)! - (Date.now() + 30 * DAY))).toBeLessThan(120_000);
     const h12 = await cli(["publish", f, "--title", "e", "--expires", "12h"]);
@@ -159,10 +144,7 @@ describe("publishing with the CLI", () => {
     for (const d of list.out) expect(d).toHaveProperty("expires_at");
     const f = join(work, "txt.html");
     writeFileSync(f, "<p>x</p>");
-    const text = await new Promise<R>((resolve) => {
-      execFile(process.execPath, [join(dist, "bin.js"), "--output", "text", "publish", f, "--title", "t"], { env: { PATH: process.env.PATH!, HOME: home, NO_COLOR: "1", HTMLGATE_URL: server.url, HTMLGATE_TOKEN: i.token } }, (err, stdout, stderr) =>
-        resolve({ code: err ? 1 : 0, out: undefined, stdout, stderr }));
-    });
+    const text = await runCli(work, { HOME: home, HTMLGATE_URL: server.url, HTMLGATE_TOKEN: i.token }, ["--output", "text", "publish", f, "--title", "t"], { json: false });
     expect(text.stdout.trim().split("\n")).toHaveLength(1);
     expect(text.stdout).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/s\/[A-Za-z0-9]{12}\n$/);
     const slug = (await cli(["publish", folder("site-ver", SITE), "--title", "v"])).out.slug;

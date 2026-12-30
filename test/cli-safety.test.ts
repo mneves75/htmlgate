@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { CLI, htmlgate } from "./helpers";
+import { CLI, htmlgate, runCli } from "./helpers";
 
 const TOKEN = "hg_" + "T".repeat(40);
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
@@ -376,17 +376,11 @@ describe("the CLI reads every page", () => {
 describe("a cloned repository's .htmlgate/config cannot stall the CLI", () => {
   /** `htmlgate status` in a project whose config `plant` creates. A CLI that hangs is killed after 15 s. */
   async function status(plant: (config: string) => void) {
-    const { execFile } = await import("node:child_process");
     const { mkdirSync } = await import("node:fs");
     const d = mkdtempSync(join(tmpdir(), "htmlgate-cli-config-"));
     mkdirSync(join(d, ".htmlgate"));
     plant(join(d, ".htmlgate/config"));
-    return new Promise<{ code: number | null; killed: boolean; stderr: string }>((resolve) => {
-      const child = execFile(process.execPath, [join(process.cwd(), "packages/cli/dist/bin.js"), "--output", "text", "status"],
-        { cwd: d, env: { PATH: process.env.PATH!, HOME: d }, timeout: 15_000 },
-        (err, _stdout, stderr) => resolve({ code: err ? (typeof err.code === "number" ? err.code : null) : 0, killed: err?.killed ?? false, stderr }));
-      child.stdin!.end();
-    });
+    return runCli(d, { HOME: d }, ["--output", "text", "status"], { json: false, timeout: 15_000 });
   }
 
   test("a FIFO is refused at once instead of waiting for a writer", async () => {

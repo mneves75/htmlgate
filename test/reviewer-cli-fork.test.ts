@@ -1,7 +1,7 @@
 // Reviewer tests for the forked htmlgate CLI (packages/cli), written from the requirements in the change request:
 // a token goes only where it was meant to, https only, no redirects, 30 s deadlines, login verifies before writing,
 // atomic 0600 writes that refuse symlinks, env wins over saved, upsert refuses ambiguity, tokens never printed,
-// upstream exit codes. Set REVIEWER_CLI to a built bin.js to run the same tests against a mutated CLI.
+// upstream exit codes.
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -9,29 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { api, base, CLI as BUILT_CLI, mintToken, page } from "./helpers";
+import { api, base, CLI, FAST_WAITS, mintToken, page, runCli } from "./helpers";
 
-const CLI = process.env.REVIEWER_CLI ?? BUILT_CLI;
 const TOKEN = "hg_" + "R".repeat(40);
 const OTHER = "hg_" + "S".repeat(40);
-
-interface Run { code: number; stdout: string; stderr: string; out: any; err: { code?: string; message?: string } | undefined }
-
-function run(cwd: string, env: Record<string, string>, args: string[], opts: { input?: string; json?: boolean; umask0?: boolean; timeout?: number } = {}): Promise<Run> {
-  const argv = [CLI, ...(opts.json === false ? [] : ["--output", "json"]), ...args];
-  const [file, fileArgs] = opts.umask0 ? ["/bin/sh", ["-c", 'umask 0; exec "$@"', "sh", process.execPath, ...argv]] : [process.execPath, argv];
-  return new Promise((resolve) => {
-    const child = execFile(file as string, fileArgs as string[], { cwd, env: { PATH: process.env.PATH!, NO_COLOR: "1", ...env }, timeout: opts.timeout ?? 60_000 }, (e, stdout, stderr) => {
-      let out: any;
-      let err: Run["err"];
-      try { out = stdout.trim() ? JSON.parse(stdout) : undefined; } catch {}
-      try { err = JSON.parse(stderr.trim().split("\n")[0]!).error; } catch {}
-      const code = e ? (typeof (e as { code?: unknown }).code === "number" ? (e as { code: number }).code : 1) : 0;
-      resolve({ code, stdout, stderr, out, err });
-    });
-    child.stdin!.end(opts.input ?? "");
-  });
-}
 
 interface Hit { method: string; url: string; auth: string | undefined; ua: string | undefined }
 const servers: Server[] = [];
@@ -70,10 +51,10 @@ describe("an Instance address is https, or loopback, and nothing else", () => {
     ["not a url", "invalid_arg"],
   ])("%s is refused as %s, before any request", async (url, code) => {
     const d = fresh("origin");
-    const r = await run(d, { HOME: d, HTMLGATE_URL: url, HTMLGATE_TOKEN: TOKEN }, ["list"]);
+    const r = await runCli(d, { HOME: d, HTMLGATE_URL: url, HTMLGATE_TOKEN: TOKEN }, ["list"]);
     expect(r.err?.code).toBe(code);
     expect(r.code).toBe(code === "insecure_url" ? 8 : 7);
-    const l = await run(d, { HOME: d }, ["login", url, "--token-stdin"], { input: TOKEN });
+    const l = await runCli(d, { HOME: d }, ["login", url, "--token-stdin"], { input: TOKEN });
     expect(l.err?.code).toBe(code);
     expect(existsSync(join(d, ".htmlgate"))).toBe(false);
     expect(existsSync(store(d))).toBe(false);
@@ -81,7 +62,7 @@ describe("an Instance address is https, or loopback, and nothing else", () => {
 
   test.each(["http://localhost:1", "http://127.0.0.1:1", "http://[::1]:1", "http://127.0.0.1:1/"])("loopback %s is allowed (the request is attempted)", async (url) => {
     const d = fresh("loop");
-    const r = await run(d, { HOME: d, HTMLGATE_URL: url, HTMLGATE_TOKEN: TOKEN }, ["list"]);
+    const r = await runCli(d, { HOME: d, HTMLGATE_URL: url, HTMLGATE_TOKEN: TOKEN }, ["list"]);
     expect(r.err?.code).toBe("network_error");
     expect(r.code).toBe(8);
   });
@@ -95,7 +76,7 @@ describe("a redirect never carries the token anywhere", () => {
     writeFileSync(join(d, "a.html"), page("x"));
     const env = { HOME: d, HTMLGATE_URL: origin.url, HTMLGATE_TOKEN: TOKEN };
     for (const args of [["list"], ["publish", "a.html", "--title", "t"], ["delete", "AAAAAAAAAAAA"], ["tokens", "list"]]) {
-      const r = await run(d, env, args);
+      const r = await runCli(d, env, args);
       expect(r.code, args.join(" ")).toBe(8);
       expect(r.err?.code, args.join(" ")).toBe("redirected");
     }
@@ -113,9 +94,9 @@ describe("which Instance receives which token", () => {
   test("a saved token is sent to its own Instance even when the address is written with a trailing slash", async () => {
     const s = await serve(emptyList);
     const d = fresh("slash");
-    expect((await run(d, { HOME: d }, ["login", `${s.url}/`, "--token-stdin"], { input: TOKEN })).code).toBe(0);
+    expect((await runCli(d, { HOME: d }, ["login", `${s.url}/`, "--token-stdin"], { input: TOKEN })).code).toBe(0);
     expect(Object.keys(JSON.parse(readFileSync(store(d), "utf8")).instances)).toEqual([s.url]);
-    const r = await run(d, { HOME: d, HTMLGATE_URL: `${s.url}/` }, ["list"]);
+    const r = await runCli(d, { HOME: d, HTMLGATE_URL: `${s.url}/` }, ["list"]);
     expect(r.code, r.stderr).toBe(0);
     expect(s.hits.at(-1)!.auth).toBe(`Bearer ${TOKEN}`);
   });
@@ -127,12 +108,12 @@ describe("which Instance receives which token", () => {
     saveStore(d, { [a.url]: TOKEN, [b.url]: OTHER });
     mkdirSync(join(d, ".htmlgate"));
     writeFileSync(join(d, ".htmlgate/config"), `api_url = "${a.url}"\n`);
-    expect((await run(d, { HOME: d }, ["list"])).code).toBe(0);
+    expect((await runCli(d, { HOME: d }, ["list"])).code).toBe(0);
     expect(a.hits.at(-1)!.auth).toBe(`Bearer ${TOKEN}`);
-    expect((await run(d, { HOME: d, HTMLGATE_URL: b.url }, ["list"])).code).toBe(0);
+    expect((await runCli(d, { HOME: d, HTMLGATE_URL: b.url }, ["list"])).code).toBe(0);
     expect(b.hits.at(-1)!.auth).toBe(`Bearer ${OTHER}`);
     const third = "hg_" + "U".repeat(40);
-    expect((await run(d, { HOME: d, HTMLGATE_URL: b.url, HTMLGATE_TOKEN: third }, ["list"])).code).toBe(0);
+    expect((await runCli(d, { HOME: d, HTMLGATE_URL: b.url, HTMLGATE_TOKEN: third }, ["list"])).code).toBe(0);
     expect(b.hits.at(-1)!.auth).toBe(`Bearer ${third}`);
   });
 
@@ -143,7 +124,7 @@ describe("which Instance receives which token", () => {
     saveStore(d, { [mine.url]: TOKEN });
     mkdirSync(join(d, "repo/.htmlgate"), { recursive: true });
     writeFileSync(join(d, "repo/.htmlgate/config"), `api_url = "${theirs.url}"\n`);
-    const r = await run(join(d, "repo"), { HOME: d }, ["list"]);
+    const r = await runCli(join(d, "repo"), { HOME: d }, ["list"]);
     expect(r.code).toBe(2);
     expect(theirs.hits).toHaveLength(0);
   });
@@ -154,8 +135,8 @@ describe("which Instance receives which token", () => {
     const d = fresh("exfil");
     mkdirSync(join(d, ".htmlgate"));
     writeFileSync(join(d, ".htmlgate/config"), `api_url = "${evil.url}"\n`);
-    await run(d, { HOME: d, HTMLGATE_TOKEN: TOKEN }, ["list"]);
-    await run(d, { HOME: d, HTMLGATE_TOKEN: TOKEN }, ["login"]);
+    await runCli(d, { HOME: d, HTMLGATE_TOKEN: TOKEN }, ["list"]);
+    await runCli(d, { HOME: d, HTMLGATE_TOKEN: TOKEN }, ["login"]);
     expect(evil.hits.filter((h) => h.auth)).toEqual([]);
   });
 
@@ -164,9 +145,9 @@ describe("which Instance receives which token", () => {
     const d = fresh("damaged");
     mkdirSync(join(d, ".config/htmlgate"), { recursive: true });
     writeFileSync(store(d), "not json");
-    const r = await run(d, { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["list"]);
+    const r = await runCli(d, { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["list"]);
     expect(r.code, r.stderr).toBe(0);
-    const l = await run(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN });
+    const l = await runCli(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN });
     expect(l.code).not.toBe(0);
     expect(readFileSync(store(d), "utf8")).toBe("not json");
   });
@@ -178,7 +159,7 @@ describe("which Instance receives which token", () => {
       mkdirSync(join(d, ".htmlgate"));
       writeFileSync(join(d, ".htmlgate/config"), line(s.url) + "\n");
       saveStore(d, { [s.url]: TOKEN, "https://other.example": OTHER });
-      const r = await run(d, { HOME: d }, ["list"]);
+      const r = await runCli(d, { HOME: d }, ["list"]);
       expect(r.code, `${line(s.url)}: ${r.stderr}`).toBe(0);
     }
   });
@@ -189,9 +170,9 @@ describe("login verifies first and writes safely", () => {
     const good = await serve(emptyList);
     const bad = await serve((_req, res) => json(res, 401, { error: { code: "unauthorized", message: "no" } }));
     const d = fresh("verify");
-    expect((await run(d, { HOME: d }, ["login", good.url, "--token-stdin"], { input: TOKEN })).code).toBe(0);
+    expect((await runCli(d, { HOME: d }, ["login", good.url, "--token-stdin"], { input: TOKEN })).code).toBe(0);
     const before = readFileSync(store(d), "utf8");
-    const r = await run(d, { HOME: d }, ["login", bad.url, "--token-stdin"], { input: OTHER });
+    const r = await runCli(d, { HOME: d }, ["login", bad.url, "--token-stdin"], { input: OTHER });
     expect(r.code).toBe(2);
     expect(readFileSync(store(d), "utf8")).toBe(before);
     // The verification request is the only thing sent, and only to the Instance named.
@@ -201,7 +182,7 @@ describe("login verifies first and writes safely", () => {
   test("login sends the token to the address it was given and nowhere else", async () => {
     const s = await serve(emptyList);
     const d = fresh("only");
-    await run(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: `${TOKEN}\n` });
+    await runCli(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: `${TOKEN}\n` });
     expect(s.hits.map((h) => h.auth)).toEqual([`Bearer ${TOKEN}`]);
   });
 
@@ -209,7 +190,7 @@ describe("login verifies first and writes safely", () => {
     const s = await serve(emptyList);
     const d = fresh("shape");
     for (const t of ["", "hg_short", "hg_" + "R".repeat(41), "xx_" + "R".repeat(40), "hg_" + "R".repeat(39) + "-"]) {
-      const r = await run(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: t });
+      const r = await runCli(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: t });
       expect(r.code, JSON.stringify(t)).toBe(2);
     }
     expect(s.hits).toHaveLength(0);
@@ -222,7 +203,7 @@ describe("login verifies first and writes safely", () => {
     chmodSync(join(d, ".config/htmlgate"), 0o755);
     writeFileSync(store(d), JSON.stringify({ instances: { "https://other.example": { token: OTHER } } }), { mode: 0o644 });
     chmodSync(store(d), 0o644);
-    const r = await run(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN, umask0: true });
+    const r = await runCli(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN, umask0: true });
     expect(r.code, r.stderr).toBe(0);
     expect(mode(store(d))).toBe(0o600);
     expect(mode(join(d, ".config/htmlgate")) & 0o077).toBe(0);
@@ -236,7 +217,7 @@ describe("login verifies first and writes safely", () => {
     const away = fresh("away");
     mkdirSync(join(d, ".config/htmlgate"), { recursive: true });
     symlinkSync(join(away, "cred"), store(d));
-    const r = await run(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN });
+    const r = await runCli(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN });
     expect(r.code, r.stderr).toBe(7);
     expect(r.err?.code).toBe("unsafe_path");
     expect(readdirSync(away)).toEqual([]);
@@ -250,7 +231,7 @@ describe("login verifies first and writes safely", () => {
     writeFileSync(join(away, "cred"), "precious");
     mkdirSync(join(d, ".config/htmlgate"), { recursive: true });
     symlinkSync(join(away, "cred"), store(d));
-    expect((await run(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN })).code).toBe(7);
+    expect((await runCli(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN })).code).toBe(7);
     expect(readFileSync(join(away, "cred"), "utf8")).toBe("precious");
   });
 
@@ -259,7 +240,7 @@ describe("login verifies first and writes safely", () => {
     const d = fresh("filedir");
     mkdirSync(join(d, ".config"));
     writeFileSync(join(d, ".config/htmlgate"), "x");
-    const r = await run(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN });
+    const r = await runCli(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN });
     expect(r.err?.code).toBe("unsafe_path");
     expect(r.code).toBe(7);
     expect(s.hits).toHaveLength(0);
@@ -267,9 +248,9 @@ describe("login verifies first and writes safely", () => {
 
   test("logout removes only the named Instance, says so when there was none, and needs no network", async () => {
     const d = fresh("logout");
-    expect((await run(d, { HOME: d }, ["logout", "https://nowhere.example"])).out).toEqual({ removed: false, api_url: "https://nowhere.example" });
+    expect((await runCli(d, { HOME: d }, ["logout", "https://nowhere.example"])).out).toEqual({ removed: false, api_url: "https://nowhere.example" });
     saveStore(d, { "https://a.example": TOKEN, "https://b.example": OTHER });
-    expect((await run(d, { HOME: d }, ["logout", "https://a.example"])).out).toEqual({ removed: true, api_url: "https://a.example" });
+    expect((await runCli(d, { HOME: d }, ["logout", "https://a.example"])).out).toEqual({ removed: true, api_url: "https://a.example" });
     expect(JSON.parse(readFileSync(store(d), "utf8")).instances).toEqual({ "https://b.example": { token: OTHER } });
   });
 });
@@ -340,7 +321,7 @@ describe("errors keep upstream's exit codes", () => {
   ])("HTTP %i %s exits %i", async (status, code, exit) => {
     const s = await serve((_req, res) => json(res, status, { error: { code, message: "m" } }));
     const d = fresh("codes");
-    const r = await run(d, { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["list"]);
+    const r = await runCli(d, { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["list"]);
     expect(r.code).toBe(exit);
   });
 
@@ -351,48 +332,45 @@ describe("errors keep upstream's exit codes", () => {
     ]);
     const d1 = fresh("stall");
     const d2 = fresh("silent");
-    const t0 = Date.now();
-    const [r1, r2] = await Promise.all([
-      run(d1, { HOME: d1, HTMLGATE_URL: stalled.url, HTMLGATE_TOKEN: TOKEN }, ["list"], { timeout: 45_000 }),
-      run(d2, { HOME: d2, HTMLGATE_URL: silent.url, HTMLGATE_TOKEN: TOKEN }, ["list"], { timeout: 45_000 }),
-    ]);
-    expect(Date.now() - t0).toBeGreaterThan(25_000);
-    expect(Date.now() - t0).toBeLessThan(40_000);
+    const list = (d: string, url: string) =>
+      runCli(d, { HOME: d, HTMLGATE_URL: url, HTMLGATE_TOKEN: TOKEN, NODE_OPTIONS: FAST_WAITS, WAITS: "deadline", WAITS_LOG: join(d, "waits") }, ["list"], { timeout: 20_000 });
+    const [r1, r2] = await Promise.all([list(d1, stalled.url), list(d2, silent.url)]);
     expect(r1.err?.code).toBe("network_error");
     expect(r1.code).toBe(8);
     expect(r2.code).toBe(8);
-  }, 55_000);
+    for (const d of [d1, d2]) expect(readFileSync(join(d, "waits"), "utf8")).toBe("deadline 30000\n");
+  });
 
   test("usage: no command exits 7 with the help on stderr; --help and --version exit 0 on stdout; bad --output exits 7", async () => {
     const d = fresh("usage");
-    const none = await run(d, { HOME: d }, [], { json: false });
+    const none = await runCli(d, { HOME: d }, [], { json: false });
     expect(none.code).toBe(7);
     expect(none.stderr).toContain("Usage:");
-    const noneJson = await run(d, { HOME: d }, []);
+    const noneJson = await runCli(d, { HOME: d }, []);
     expect(noneJson.code).toBe(7);
     expect(noneJson.err?.code).toBe("invalid_arg");
-    const help = await run(d, { HOME: d }, ["--help"]);
+    const help = await runCli(d, { HOME: d }, ["--help"]);
     expect(help.code).toBe(0);
     expect(help.stdout).toContain("htmlgate tokens revoke <id>");
-    const v = await run(d, { HOME: d }, ["--version"]);
+    const v = await runCli(d, { HOME: d }, ["--version"]);
     expect(v.stdout.trim()).toBe(JSON.parse(readFileSync(join(process.cwd(), "packages/cli/package.json"), "utf8")).version);
-    expect((await run(d, { HOME: d }, ["list", "--output", "xml"])).code).toBe(7);
-    expect((await run(d, { HOME: d }, ["list", "--nope"])).code).toBe(7);
-    expect((await run(d, { HOME: d }, ["publish"])).code).toBe(7);
-    expect((await run(d, { HOME: d }, ["list", "-n", "0"])).code).toBe(7);
-    expect((await run(d, { HOME: d }, ["list", "-n", "x"])).code).toBe(7);
+    expect((await runCli(d, { HOME: d }, ["list", "--output", "xml"])).code).toBe(7);
+    expect((await runCli(d, { HOME: d }, ["list", "--nope"])).code).toBe(7);
+    expect((await runCli(d, { HOME: d }, ["publish"])).code).toBe(7);
+    expect((await runCli(d, { HOME: d }, ["list", "-n", "0"])).code).toBe(7);
+    expect((await runCli(d, { HOME: d }, ["list", "-n", "x"])).code).toBe(7);
   });
 
   test("a coding agent's environment makes JSON the default, --output text overrides it, and the User-Agent names the agent", async () => {
     const s = await serve(emptyList);
     const d = fresh("agent");
     const env = { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN };
-    const viaAgent = await run(d, { ...env, CLAUDECODE: "1" }, ["list"], { json: false });
+    const viaAgent = await runCli(d, { ...env, CLAUDECODE: "1" }, ["list"], { json: false });
     expect(JSON.parse(viaAgent.stdout)).toEqual([]);
     expect(s.hits.at(-1)!.ua).toMatch(/^@htmlgate\/cli\/\S+ \(node v\d+\.[^;]+; \w+ \w+; agent claude-code\)$/);
-    const text = await run(d, { ...env, CLAUDECODE: "1" }, ["--output", "text", "list"], { json: false });
+    const text = await runCli(d, { ...env, CLAUDECODE: "1" }, ["--output", "text", "list"], { json: false });
     expect(text.stdout).toBe("(no shares)\n");
-    const plain = await run(d, env, ["list"], { json: false });
+    const plain = await runCli(d, env, ["list"], { json: false });
     expect(plain.stdout).toBe("(no shares)\n");
     expect(s.hits.at(-1)!.ua).not.toContain("agent");
   });
@@ -411,7 +389,7 @@ describe("a token is never printed", () => {
     const d = fresh("redact");
     const env = { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN };
     for (const asJson of [true, false]) {
-      const r = await run(d, env, args, { json: asJson });
+      const r = await runCli(d, env, args, { json: asJson });
       expect(r.stdout + r.stderr, args.join(" ")).not.toContain(TOKEN);
       expect(r.stdout + r.stderr).not.toContain("RRRRRRRR");
     }
@@ -420,16 +398,16 @@ describe("a token is never printed", () => {
   test("a Share title that looks like a token is masked in list output, and a real token in a URL userinfo is never echoed", async () => {
     const s = await serve((_req, res) => json(res, 200, { data: [{ slug: "AAAAAAAAAAAA", title: TOKEN, url: "x", public: false, metadata: {}, updated_at: 1 }], pagination: { total: 1, total_pages: 1 } }));
     const d = fresh("title");
-    const r = await run(d, { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["list"]);
+    const r = await runCli(d, { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["list"]);
     expect(r.stdout).not.toContain(TOKEN);
-    const u = await run(d, { HOME: d, HTMLGATE_URL: `https://${TOKEN}@example.com`, HTMLGATE_TOKEN: TOKEN }, ["list"]);
+    const u = await runCli(d, { HOME: d, HTMLGATE_URL: `https://${TOKEN}@example.com`, HTMLGATE_TOKEN: TOKEN }, ["list"]);
     expect(u.stdout + u.stderr).not.toContain(TOKEN);
   });
 
   test("login's output never contains the token, and login writes nothing into the project", async () => {
     const s = await serve(emptyList);
     const d = fresh("loginout");
-    const r = await run(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN });
+    const r = await runCli(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: TOKEN });
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout + r.stderr).not.toContain(TOKEN);
     expect(readdirSync(d)).toEqual([".config"]);
@@ -442,7 +420,7 @@ describe("upsert", () => {
     const s = await serve((req, res) => (req.method === "GET" ? json(res, 200, { data: shares, pagination: { total: 12, total_pages: 2 } }) : json(res, 500, { error: { code: "invalid_arg", message: "should not be called" } })));
     const d = fresh("amb");
     writeFileSync(join(d, "a.html"), page("a"));
-    const r = await run(d, { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["publish", "a.html", "--upsert", "--metadata", "k=v"]);
+    const r = await runCli(d, { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["publish", "a.html", "--upsert", "--metadata", "k=v"]);
     expect(r.code).toBe(7);
     expect(r.err?.code).toBe("ambiguous_upsert");
     expect(r.err?.message).toContain("12");
@@ -454,8 +432,8 @@ describe("upsert", () => {
     const d = fresh("upsarg");
     writeFileSync(join(d, "a.html"), page("a"));
     const env = { HOME: d, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN };
-    expect((await run(d, env, ["publish", "a.html", "--upsert"])).code).toBe(7);
-    expect((await run(d, env, ["publish", "a.html", "--upsert", "--slug", "AAAAAAAAAAAA", "--metadata", "a=b"])).code).toBe(7);
+    expect((await runCli(d, env, ["publish", "a.html", "--upsert"])).code).toBe(7);
+    expect((await runCli(d, env, ["publish", "a.html", "--upsert", "--slug", "AAAAAAAAAAAA", "--metadata", "a=b"])).code).toBe(7);
     expect(s.hits).toHaveLength(0);
   });
 });
@@ -463,7 +441,7 @@ describe("upsert", () => {
 describe("against a real Instance", () => {
   let dir: string;
   let token: string;
-  const cli = (...args: string[]) => run(dir, { HOME: dir, HTMLGATE_URL: base, HTMLGATE_TOKEN: token }, args);
+  const cli = (...args: string[]) => runCli(dir, { HOME: dir, HTMLGATE_URL: base, HTMLGATE_TOKEN: token }, args);
   beforeAll(async () => {
     token = await mintToken("reviewer-fork");
     dir = fresh("real");
@@ -518,7 +496,7 @@ describe("against a real Instance", () => {
 
   test("a token can revoke itself through the CLI; its next request exits 2 and the revoke is not repeatable", async () => {
     const mine = await mintToken("reviewer-self");
-    const own = (...args: string[]) => run(dir, { HOME: dir, HTMLGATE_URL: base, HTMLGATE_TOKEN: mine }, args);
+    const own = (...args: string[]) => runCli(dir, { HOME: dir, HTMLGATE_URL: base, HTMLGATE_TOKEN: mine }, args);
     const id = (await own("tokens", "list")).out.find((t: any) => t.name === "reviewer-self").id;
     expect((await own("tokens", "revoke", id)).out).toEqual({ revoked: true, id });
     expect((await own("list")).code).toBe(2);
@@ -527,7 +505,7 @@ describe("against a real Instance", () => {
 
   test("text output of versions and tokens list is a table with its header; list on a pipe is tab separated", async () => {
     const { out } = await cli("publish", "a.html", "--title", "tbl");
-    const text = (...args: string[]) => run(dir, { HOME: dir, HTMLGATE_URL: base, HTMLGATE_TOKEN: token }, args, { json: false });
+    const text = (...args: string[]) => runCli(dir, { HOME: dir, HTMLGATE_URL: base, HTMLGATE_TOKEN: token }, args, { json: false });
     expect((await text("versions", out.slug)).stdout).toMatch(/^VERSION\s+KIND\s+SIZE\s+CREATED\s+TOKEN\nv1\s+page\s+\d+ B\s+\d{4}-\d\d-\d\d \d\d:\d\d\s+reviewer-fork\n$/);
     expect((await text("tokens", "list")).stdout).toMatch(/^ID\s+NAME\s+STATE\s+LAST USED\n/);
     expect((await text("list", "-n", "1")).stdout).toMatch(/^\S{12}\t\d{4}-\d\d-\d\dT[^\t]+\t[^\t]*\t\S+\n$/);

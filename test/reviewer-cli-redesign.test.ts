@@ -5,22 +5,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { execFile } from "node:child_process";
-import { api, base, CLI as BUILT_CLI, mintToken, page, type CliResult } from "./helpers";
-
-// REVIEWER_CLI points the same tests at a mutated build of the CLI.
-const CLI = process.env.REVIEWER_CLI ?? BUILT_CLI;
-function htmlgate(cwd: string, env: Record<string, string>, args: string[], input?: string): Promise<CliResult> {
-  return new Promise((resolve) => {
-    const child = execFile(process.execPath, [CLI, "--output", "json", ...args], { cwd, env: { PATH: process.env.PATH!, NO_COLOR: "1", ...env } }, (err, stdout, stderr) => {
-      let out: any;
-      try { out = stdout.trim() ? JSON.parse(stdout) : undefined; } catch {}
-      const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
-      resolve({ code, out, stdout, stderr });
-    });
-    child.stdin!.end(input ?? "");
-  });
-}
+import { api, base, FAST_WAITS, htmlgate, mintToken, page } from "./helpers";
 
 const TOKEN = "hg_" + "A".repeat(40);
 const OTHER = "hg_" + "B".repeat(40);
@@ -78,10 +63,11 @@ describe("the store's lock file", () => {
     const before = readFileSync(storePath(d), "utf8");
     const lock = storePath(d) + ".lock";
     writeFileSync(lock, "");
-    const started = Date.now();
-    const r = await htmlgate(d, { HOME: d }, ["login", s.url, "--token-stdin"], TOKEN);
+    const r = await htmlgate(d, { HOME: d, NODE_OPTIONS: FAST_WAITS, WAITS: "clock", WAITS_LOG: join(d, "waits") }, ["login", s.url, "--token-stdin"], TOKEN);
     expect(r.code, r.stderr).toBe(7);
-    expect(Date.now() - started).toBeGreaterThan(4_000);
+    const waited = Number(/^waited (\S+)$/m.exec(readFileSync(join(d, "waits"), "utf8"))?.[1]);
+    expect(waited).toBeGreaterThan(5_000);
+    expect(waited).toBeLessThanOrEqual(5_100);
     expect(readFileSync(storePath(d), "utf8")).toBe(before);
     expect(existsSync(lock)).toBe(true);
   });

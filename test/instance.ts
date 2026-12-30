@@ -45,6 +45,8 @@ export interface Instance {
   sql: (command: string) => Promise<Record<string, unknown>[]>;
   /** How many objects the bucket holds. */
   objects: () => number;
+  /** Waits for the work the Worker left running after its answers (waitUntil). */
+  settled: () => Promise<unknown>;
   stop: () => Promise<void>;
 }
 
@@ -82,6 +84,7 @@ export async function startInstance(vars: Record<string, string>): Promise<Insta
     fake,
     sql: async (command) => (/;\s*\S/.test(command) ? (fake.sqlite.exec(command), []) : fake.rows(command)),
     objects: () => fake.objects.size,
+    settled: () => Promise.all(pending),
     stop: async () => {
       await close(server);
       await Promise.all(pending);

@@ -217,8 +217,8 @@ importers:
         specifier: 1.66.1
         version: 1.66.1
       tla:
-        specifier: 0.0.23
-        version: 0.0.23
+        specifier: 0.0.24
+        version: 0.0.24
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -1269,8 +1269,8 @@ packages:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
 
-  tla@0.0.23:
-    resolution: {integrity: sha512-ODXX0hS8WYcu+2KyPBbwhM5/N2Yn0u1UPoQlvcU5HRyusUSPEhoZAPVUoD6y4vAi8oTJoSVqjE6yJV7vRFYKOQ==}
+  tla@0.0.24:
+    resolution: {integrity: sha512-s02uOpbVp5R1N9en4KEKn+vpHTewPT5D1Ik/lwcE/l7OZkUYPYjw5Y4h+zY4bjoKi8QlYiGaV7EtmV3nblLx9A==}
     hasBin: true
 
   tslib@2.9.1:
@@ -2172,7 +2172,7 @@ snapshots:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
 
-  tla@0.0.23:
+  tla@0.0.24:
     dependencies:
       '@typescript/typescript6': 6.0.2
 

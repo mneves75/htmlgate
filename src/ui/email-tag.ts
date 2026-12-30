@@ -21,6 +21,10 @@ export function parseEmailInputDraft(raw: string, current: string[], dict: Setti
   return { next, remainingDraft: [...invalid, ...over].join(", "), error };
 }
 
+/** One tag as the field takes it, so that parseTagInputDraft reads the same one: in JSON where its value would end early. */
+export const tagInputDraft = (key: string, value: string): string =>
+  /[,;\r\n]|^\s|\s$/.test(value) ? JSON.stringify({ [key]: value }) : value ? `${key}:${value}` : key;
+
 /** Reads `key: value` or `key=value` between commas, or one JSON object of them. */
 export function parseTagInputDraft(
   raw: string,

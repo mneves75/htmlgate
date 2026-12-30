@@ -185,18 +185,25 @@ test("the token page refuses a scope that makes no sense, and gives the form bac
     { role: "admin" }, { role: "slug_writer" }, { role: "slug_writer", share_slug: "not-12-chars" }, { role: "publisher", share_slug: "AAAAAAAAAAAA" }, { max_expiry_days: "0" }, { allow_public_write: "2" },
   ];
   for (const scope of nonsense) expect((await form({ name: "x", ...scope })).status, JSON.stringify(scope)).toBe(400);
+  const refused = async (status: number, asked: Record<string, string>) => {
+    const res = await form(asked);
+    expect([res.status, tokens()]).toEqual([status, before]);
+    const html = /<form method="post" action="\/tokens"[^]*?<\/form>/.exec(await res.text())![0];
+    const again: Record<string, string> = {};
+    for (const [input] of html.matchAll(/<input [^>]*>/g)) {
+      const of = (attribute: string) => new RegExp(` ${attribute}="([^"]*)"`).exec(input)?.[1];
+      if (of("type") !== "checkbox" || / checked/.test(input)) again[of("name")!] = (of("value") ?? "").replaceAll("&quot;", '"');
+    }
+    for (const [, name, options] of html.matchAll(/<select [^>]*name="(\w+)"[^>]*>([^]*?)<\/select>/g)) {
+      again[name!] = (/value="(\w+)" selected/.exec(options!) ?? /value="(\w+)"/.exec(options!))![1]!;
+    }
+    expect(again).toEqual(asked);
+    expect(html).toContain('<details class="token-scope" open>');
+  };
   const asked = { name: 'ci "main"', role: "publisher", share_slug: "", expires_in: "7days", max_expiry_days: "5", allow_public_write: "0", attenuatable: "1" };
-  const res = await form(asked);
-  expect([res.status, tokens()]).toEqual([400, before]);
-  const html = /<form method="post" action="\/tokens"[^]*?<\/form>/.exec(await res.text())![0];
-  const again: Record<string, string> = {};
-  for (const [input] of html.matchAll(/<input [^>]*>/g)) {
-    const of = (attribute: string) => new RegExp(` ${attribute}="([^"]*)"`).exec(input)?.[1];
-    if (of("type") !== "checkbox" || / checked/.test(input)) again[of("name")!] = (of("value") ?? "").replaceAll("&quot;", '"');
-  }
-  for (const [, name, options] of html.matchAll(/<select [^>]*name="(\w+)"[^>]*>([^]*?)<\/select>/g)) {
-    again[name!] = (/value="(\w+)" selected/.exec(options!) ?? /value="(\w+)"/.exec(options!))![1]!;
-  }
-  expect(again).toEqual(asked);
-  expect(html).toContain('<details class="token-scope" open>');
+  await refused(400, asked);
+  // It makes sense, and every token was revoked after the sign-in it was sent with.
+  inst.fake.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?)").run(Date.now() + 60_000);
+  await refused(403, { ...asked, expires_in: "7d" });
+  inst.fake.sqlite.exec("DELETE FROM revocations");
 });

@@ -285,5 +285,5 @@ async function tokens({ req, url, cfg, store }: Incoming, visitor: Visitor, issu
   const root = wanted.attenuatable ? await mintCapabilityRoot(id) : null;
   const token = root?.token ?? newToken();
   const all = await store.createToken(id, cfg.author, wanted.name, root?.digest ?? await sha256Hex(token), Date.now(), issuedAt, { ...wanted.scope, publicKey: root?.publicKey }, query());
-  return all ? page(200, tokensPage(visitor, show(all), { created: wanted.name, token })) : refuse(403, "stale-sign-in");
+  return all ? page(200, tokensPage(visitor, show(all), { created: wanted.name, token })) : refuse(403, "stale-sign-in", typed);
 }

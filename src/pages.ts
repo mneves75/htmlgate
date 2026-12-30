@@ -7,7 +7,7 @@ import { html, Safe, type Part } from "./html.ts";
 import { shareVisibility, type ShareVisibility } from "./share-visibility.ts";
 import type { SettingsNow, ShareRow } from "./store.ts";
 import { MAX_TAGS } from "./tags.ts";
-import { emailChips, ICO_MAIL, ICO_PLUS, ICO_TAG, tagChips, tagOptions } from "./ui/chips.ts";
+import { emailChips, ICO_MAIL, ICO_PLUS, ICO_TAG, refused, tagChips, tagOptions } from "./ui/chips.ts";
 import { INLINE, SCRIPTS, STYLES } from "./ui/generated-assets.ts";
 import { SETTINGS_STRINGS } from "./ui/settings-i18n.ts";
 import { RELEASE_DATE, VERSION } from "./version.ts";
@@ -87,8 +87,7 @@ const en = {
     tags: "Tags", tagHint: 'Use a JSON object with text keys and values, for example {"project":"design"}. Leave blank to clear tags.',
     notes: {
       saved: "Settings saved.", invalid: "Check the visibility, email addresses and tags.", large: "The form is too large.", stale: "Sign in again to save settings.",
-      conflict: "Settings changed in another tab or session. Review the current policy below before saving again.",
-    } satisfies Record<SettingsNote, string>,
+    } satisfies Record<Exclude<SettingsNote, "conflict">, string>,
   },
 
   versions: "Versions",
@@ -182,7 +181,6 @@ const ptBR: typeof en = {
     tags: "Tags", tagHint: 'Use um objeto JSON com chaves e valores de texto, por exemplo {"projeto":"design"}. Deixe em branco para limpar as tags.',
     notes: {
       saved: "Configurações salvas.", invalid: "Confira a visibilidade, os endereços de e-mail e as tags.", large: "O formulário é grande demais.", stale: "Entre novamente para salvar as configurações.",
-      conflict: "As configurações mudaram em outra aba ou sessão. Revise o acesso atual abaixo antes de salvar novamente.",
     },
   },
 
@@ -444,7 +442,7 @@ export function shareSettingsPage(v: Visitor, slug: string, now: SettingsNow, no
 <p class="settings-sub"><strong>${title}</strong><span><a href="/s/${slug}">${s.open}</a> <code>${slug}</code></span><a href="/">${t.backToShares}</a></p>
 </div>
 <form id="settings" method="post" action="/shares/${slug}/settings" class="panel hg-settings-form"${typed && html` data-typed`}>
-<input type="hidden" name="revision" value="${revision}">
+<input type="hidden" name="revision" value="${typed ? typed.get("revision") : revision}">
 <fieldset class="hg-field"><legend class="hg-field-label">${f.accessLegend}</legend><div class="hg-mode-grid">${modes.map(mode)}</div></fieldset>
 ${field({
     name: "emails", label: s.emails, n: emails.length, count: f.emailCount(emails.length, MAX_RECIPIENTS), clear: f.clearEmails, add: f.addEmail,
@@ -463,7 +461,7 @@ ${field({
     plain: html`<textarea id="settings-tags" name="tags" rows="5" spellcheck="false" autocomplete="off" aria-label="${s.tags}" aria-describedby="settings-tag-hint">
 ${typed?.get("tags") ?? JSON.stringify(tags, null, 2)}</textarea><p id="settings-tag-hint" class="hint">${s.tagHint}</p>`,
   })}
-<div class="hg-settings-actions"><button class="button hg-save-btn">${f.save}</button><span id="settings-status" role="status"></span><div id="settings-banner" class="hg-banner">${note && notice(note === "saved" ? "ok" : "err", s.notes[note])}</div></div>
+<div class="hg-settings-actions"><button class="button hg-save-btn">${f.save}</button><span id="settings-status" role="status"></span><div id="settings-banner" class="hg-banner">${note === "conflict" ? refused(f, f.conflictError, `/shares/${slug}/settings`) : note && notice(note === "saved" ? "ok" : "err", s.notes[note])}</div></div>
 </form>
 <section class="panel settings-danger" aria-labelledby="erase-settings">
 <h2 id="erase-settings">${t.eraseTitle}</h2>

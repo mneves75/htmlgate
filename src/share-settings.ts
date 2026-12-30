@@ -66,7 +66,7 @@ export async function serveShareSettings(q: Incoming, visitor: Visitor, slug: st
   return now && page(note ? STATUS[note] : 200, shareSettingsPage(visitor, slug, now, note, typed));
 }
 
-/** What to tell the Author, the Share as the write found it when the write read it, and what was typed when that is refused. */
+/** What to tell the Author, the Share as the write found it when the write read it, and what was typed. */
 interface Saved { note: SettingsNote | "missing"; found?: SettingsNow; typed?: URLSearchParams | undefined }
 
 async function save({ req, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<Saved> {
@@ -75,7 +75,7 @@ async function save({ req, cfg, store }: Incoming, slug: string, issuedAt: numbe
   const { revision, ...rest } = wants;
   try {
     const answer = await store.saveSettings(cfg.author, slug, parseSettings(rest), Date.now(), issuedAt, revision);
-    return { note: answer.status, ...("settings" in answer && { found: answer }) };
+    return { note: answer.status, typed, ...("settings" in answer && { found: answer }) };
   } catch (e) {
     if (e instanceof HttpError && e.status === 400) return { note: "invalid", typed };
     throw e;

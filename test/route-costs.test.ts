@@ -2,14 +2,13 @@
 // From Brazil one trip is about 150 ms. The ceilings are in docs/perf/budgets.json (D1 trips) and budgets.json (bytes).
 import { readFileSync } from "node:fs";
 import { brotliCompressSync, constants } from "node:zlib";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import budgets from "../budgets.json" with { type: "json" };
 import worker from "../src/index";
 import { writeZip } from "./fixtures/zip";
 import { accessJwt, AUTHOR, inProcess, PAGE, VIEWER } from "./instance";
 
 const trips = JSON.parse(readFileSync("docs/perf/budgets.json", "utf8")).passFail.d1WavesPerRoute as Record<string, unknown>;
-
 
 interface Call { d1: boolean; sql: string; start: number; end: number }
 
@@ -59,8 +58,17 @@ function farAway(env: { DB: D1Database; BODIES: R2Bucket }, calls: Call[]) {
 const sent = (text: string) => brotliCompressSync(text, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }).length;
 
 describe("every route", async () => {
+  // The same slugs and ids every time, and a millisecond between two Shares, so that they always come in the same order:
+  // without this the bytes of a page differ by eighty from run to run.
+  let seed = 1;
+  vi.spyOn(crypto, "getRandomValues").mockImplementation((into) => {
+    const bytes = into as unknown as Uint8Array;
+    for (let at = 0; at < bytes.length; at++) bytes[at] = (seed = Math.imul(seed, 1_103_515_245) + 12_345) >>> 16;
+    return into;
+  });
   const i = await inProcess({ ALLOWLIST: VIEWER });
   const publish = async (body: unknown, path = "/api/shares", headers?: Record<string, string>) => {
+    vi.setSystemTime(Date.now() + 1);
     const made = await i.api("POST", path, body, headers);
     if (made.status !== 201) throw new Error(`publish answered ${made.status}`);
     return made.json.slug as string;

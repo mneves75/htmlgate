@@ -9,7 +9,7 @@
 .settings input[type=radio] { width: 1rem; flex: 0 0 1rem; }
 .settings textarea { display: block; width: 100%; padding: .6rem; font: inherit; font-size: max(1rem, .9375rem); background: var(--ground); color: var(--ink); border: 1px solid var(--field); border-radius: var(--radius); resize: vertical; }
 .settings .hint { margin: .3rem 0 1rem; overflow-wrap: anywhere; }
-.settings button { justify-self: start; }
+.settings button, .notice .button { justify-self: start; }
 .settings-danger { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 /* The Share's settings form. The Worker writes all of it and the script only rewrites the two lists, so every size
    here holds before and after the script starts. */

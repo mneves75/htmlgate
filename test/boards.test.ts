@@ -143,6 +143,7 @@ describe("a board in a browser", () => {
   const focus = () => page.evaluate<string>("document.activeElement.id || document.activeElement.getAttribute('aria-label') || document.activeElement.textContent");
   const query = () => new URL(page.url()).search;
   const idle = () => waitForExpr(page, "!document.querySelector('[aria-busy=true]')");
+  const valueNow = async (heading: string) => Number(await page.getByLabel(`Resize ${heading} column`).getAttribute("aria-valuenow"));
   const width = async (column: string) => Math.round((await page.locator(`th.hg-col-${column}`).boundingBox())!.width);
 
   /** No WCAG 2.2 AA violation in light and dark, and at 320 px, where nothing scrolls sideways either. */
@@ -212,6 +213,7 @@ describe("a board in a browser", () => {
     await rows(8);
     expect(await width("title")).toBe(before - 40);
     const version = await width("latest_version");
+    expect([await valueNow("Share"), await valueNow("Version")]).toEqual([before - 40, version]);
     await page.getByLabel("Resize Version column").press("ArrowRight");
     // The cards of a narrow window are as wide as it is, whatever the columns were set to.
     await page.setViewportSize({ width: 320, height: 640 });
@@ -221,7 +223,7 @@ describe("a board in a browser", () => {
     expect([await width("title"), await width("latest_version")], "only the one it is pressed on").toEqual([before, version + 20]);
     await page.getByLabel("Resize Version column").press("Home");
     expect([await width("title"), await width("latest_version"), await count(".is-sized")]).toEqual([before, version, 0]);
-    expect(await page.getByLabel("Resize Version column").getAttribute("aria-valuenow")).toBe(String(version));
+    expect(await valueNow("Version")).toBe(version);
     await button("Columns").click();
     await page.getByRole("checkbox", { name: "Updated" }).check();
     await shows("th.hg-col-updated_at", 0);
@@ -252,6 +254,18 @@ describe("a board in a browser", () => {
       await button("Remove tag filter team: finance").click();
       await button("Remove tag filter env").click();
     })).toBe("");
+    const pick = page.getByLabel("Filter by tag…");
+    expect(await ways("/?q=board+item", async () => {
+      await pick.selectOption("team=finance");
+      await pick.selectOption("env=prod");
+    })).toBe("?q=board+item&tag=team%3Dfinance&tag=env%3Dprod");
+    // The order chosen last is the one that holds: a heading's, and then the list's that a phone has instead.
+    expect(await ways("/metrics?q=board+item", async () => {
+      await button("Share").click();
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.getByLabel("Sort by").selectOption("views_recent.desc");
+    })).toBe("?q=board+item&sort=views_recent.desc");
+    await page.setViewportSize({ width: 1280, height: 900 });
     // Another look keeps the page that is coming, and the first one when the rows that are coming are others.
     expect(await ways("/?q=board+item&size=10", async () => {
       await button("Next").click();

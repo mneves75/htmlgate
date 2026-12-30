@@ -17,13 +17,14 @@ let asked = shown();
 const pageOf = () => new URLSearchParams(asked).get("page") ?? "";
 /** The buttons pressed since the last answer. What is asked next still has them, except a page: that was one of another list. */
 let pressed: [name: string, value: string][] = [];
+const forget = (what: string) => { pressed = pressed.filter(([name]) => name !== what); };
 let running: AbortController | undefined;
 let typing: ReturnType<typeof setTimeout> | undefined;
 
 function ask(button = "", value = ""): void {
   clearTimeout(typing);
   typing = undefined;
-  pressed = pressed.filter(([name]) => name !== "page");
+  forget("page");
   if (button) pressed.push([button, value]);
   const fields = [...(new FormData(form) as Iterable<[string, string]>), ...pressed].filter(([, value]) => value !== "");
   const query = new URLSearchParams(fields).toString();
@@ -89,7 +90,7 @@ function dress(): void {
   for (const th of rows.querySelectorAll(".hg-th:not(:has(.hg-resizer))")) {
     th.append(Object.assign(document.createElement("span"), {
       className: "hg-resizer", role: "separator", tabIndex: 0, ariaOrientation: "vertical", ariaLabel: shell.dataset.resize!.replace("%", th.textContent),
-      ariaValueMin: "64", ariaValueMax: "640", ariaValueNow: "64",
+      ariaValueMin: "64", ariaValueMax: "640",
     }));
   }
   for (const head of rows.querySelectorAll("span.hg-group-toggle")) {
@@ -106,13 +107,15 @@ function size(): void {
   const table = rows.querySelector("table");
   if (!table) return;
   let total = 0;
-  for (const th of table.tHead!.rows[0]!.cells) {
+  const { cells } = table.tHead!.rows[0]!;
+  for (const th of cells) {
     const width = widths.get(th.className)?.now;
     th.style.inlineSize = width ? `${width}px` : "";
     if (widths.size) total += width ?? th.offsetWidth;
   }
   table.style.inlineSize = widths.size ? `${total}px` : "";
   table.parentElement!.classList.toggle("is-sized", widths.size > 0);
+  for (const th of cells) th.lastElementChild!.ariaValueNow = String(th.offsetWidth);
 }
 
 /**
@@ -127,7 +130,6 @@ function resize(th: HTMLElement, to?: number): void {
   width.now = to === undefined ? width.own : Math.round(Math.min(Math.max(to, 64), 640));
   if ([...widths.values()].every(({ own, now }) => own === now)) widths.clear();
   size();
-  th.lastElementChild!.ariaValueNow = String(width.now);
 }
 
 dress();
@@ -145,7 +147,14 @@ form.addEventListener("input", (e) => {
   typing = setTimeout(() => ask(), 160);
 });
 shell.addEventListener("change", (e) => {
-  const { name } = e.target as HTMLInputElement;
+  const { name, value } = e.target as HTMLInputElement;
+  // Like one pressed in a row, a tag is added to what is asked: the next one chosen does not take its place.
+  if (name === "tag") {
+    pick!.value = "";
+    return ask(name, value);
+  }
+  // Chosen last, an order holds over the headings pressed before it.
+  if (name === "sort") forget("by");
   if (name === "group") folded.clear();
   // These two only show the same rows another way, so the page stays: the one shown, or the one on its way.
   if ((name === "group" || name === "hide") && !typing) ask("page", pageOf());

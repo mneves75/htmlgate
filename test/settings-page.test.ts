@@ -1,8 +1,11 @@
 // The settings page of one Share: the form that works by itself, the same change sent as JSON by the page's script, and the
 // script in a browser. test/share-settings.test.ts has the same settings over the Publisher API.
+import * as fc from "fast-check";
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { Page } from "playwright-core";
 import { readShareSettingsForm } from "../src/share-settings";
+import { TAG_KEY } from "../src/tags";
+import { parseTagInputDraft, tagInputDraft } from "../src/ui/email-tag";
 import { api, asPerson, base, localSql, mintToken, page as html, signedIn } from "./helpers";
 import { AUTHOR } from "./instance";
 import { axe, newPage, sideways, still } from "./pw";
@@ -66,6 +69,18 @@ describe("the form", () => {
     expect(await read(fields)).toBe(status);
   });
 
+  test("a tag on offer is read back as that tag, whatever its value holds", async () => {
+    const key = fc.oneof(fc.stringMatching(TAG_KEY), fc.constantFrom("__proto__", "constructor"));
+    const value = fc.array(fc.constantFrom("a", " ", ",", ";", ":", "=", "{", "}", '"', "\\", "\n", "\r", "\t", "ç"), { maxLength: 6 }).map((all) => all.join(""));
+    await fc.assert(fc.property(key, value, (k, v) => {
+      const draft = tagInputDraft(k, v), read = parseTagInputDraft(draft, {});
+      expect(read.ok && Object.entries(read.next)).toEqual([[k, v]]);
+      // A field of one line keeps no line break.
+      expect(draft).not.toMatch(/[\r\n]/);
+    }), { numRuns: 1000 });
+    expect([tagInputDraft("team", "design"), tagInputDraft("urgent", "")]).toEqual(["team:design", "urgent"]);
+  });
+
   test("is refused when it is sent as anything but a form", async () => {
     const sent = new URLSearchParams(form).toString();
     expect(await read(sent)).toMatchObject({ visibility: "private" });
@@ -116,7 +131,8 @@ describe("a change made on the page", () => {
     await localSql(`INSERT INTO revocations (id, at) VALUES (1, ${Date.now() + 60_000}) ON CONFLICT(id) DO UPDATE SET at = excluded.at`);
     try {
       expect(await patch(path, { visibility: "public", expectedRevision: revision })).toMatchObject({ status: 403, now: { error: { code: "stale_sign_in" } } });
-      expect((await post(path, { visibility: "public", emails: "", tags: "{}", revision })).status).toBe(403);
+      const form = await post(path, { visibility: "public", emails: "", tags: "{}", revision, tag: "typed:before" });
+      expect([form.status, await form.text()]).toEqual([403, expect.stringContaining('value="typed:before"')]);
     } finally {
       await localSql("DELETE FROM revocations WHERE id = 1");
     }
@@ -133,6 +149,8 @@ describe("the page in a browser", () => {
   const emails = () => page.locator("#settings-emails-input");
   const tags = () => page.locator("#settings-tags-input");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
+  /** What choosing a suggestion puts in the field. */
+  const offered = async (name: string) => (await page.locator("#settings-offer option", { hasText: name }).getAttribute("value"))!;
   const says = (text: string) => expect.poll(() => page.locator("#settings").innerText(), { timeout: 10_000 }).toContain(text);
 
   test("recipients and tags are typed, checked, taken out and saved, and the page passes axe", async () => {
@@ -148,8 +166,7 @@ describe("the page in a browser", () => {
     await button("Remove bob@example.test").click();
     await tags().fill("urgent, owner:marcus");
     await button("Add tag").click();
-    // One on offer is taken whole, though its value holds the comma that separates typed ones.
-    await tags().fill("region:east,west");
+    await tags().fill(await offered("region: east,west"));
     await button("Add tag").click();
     await says("Unsaved changes");
     await button("Save settings").click();
@@ -179,10 +196,14 @@ describe("the page in a browser", () => {
     await button("Save settings").click();
     await says("Settings changed in another tab or session.");
     expect(await settings(slug)).toMatchObject({ visibility: "private", emails: [] });
-    await expect.poll(() => button("Load latest").count()).toBe(1);
+    // What the page once had is no longer what is stored: going back to it is a change, and refused like one.
+    await button("Remove carol@example.test").click();
+    await says("Unsaved changes");
+    await button("Save settings").click();
+    await says("Settings changed in another tab or session.");
     // The other session is not done: what loads is what holds when it is asked for.
     expect((await patch(path, { visibility: "gated", expectedRevision: await revisionOf(path) })).status).toBe(200);
-    await button("Load latest").click();
+    await page.getByRole("link", { name: "Load latest" }).click();
     await says("No recipient emails added yet.");
     expect(await page.getByRole("radio", { name: /^Gated/ }).isChecked()).toBe(true);
     expect(await page.locator("#settings").innerText()).not.toMatch(/another tab|carol@/);
@@ -219,6 +240,48 @@ describe("the page in a browser", () => {
     await button("Save settings").click();
     await says("Settings saved.");
     expect(await settings(slug)).toMatchObject({ visibility: "gated", emails: ["alice@example.test", "bob@example.test"], tags: { team: "design", owner: "marcus" } });
+    await share({ tags: { region: "north,south" } });
+    missing = 1;
+    await page.goto(base + path);
+    await tags().fill(await offered("region: north,south"));
+    await button("Save settings").click();
+    await says("Settings saved.");
+    expect((await settings(slug)).tags).toEqual({ team: "design", owner: "marcus", region: "north,south" });
+    // Another session took a recipient out meanwhile. The page that says so shows the change it did not save, not a mix.
+    missing = 1;
+    await page.goto(base + path);
+    await tags().fill("late");
+    expect((await call("PATCH", `/api/shares/${slug}/settings`, { emails: ["alice@example.test"] })).status).toBe(200);
+    await button("Save settings").click();
+    await says("Settings changed in another tab or session.");
+    expect(await page.locator("#settings-emails-list").innerText()).toContain("bob@example.test");
+    expect(await tags().inputValue()).toBe("late");
+  });
+
+  test("with no script, a refused form stays the change it was: another session's is neither written over nor hidden by it", async () => {
+    const { slug, path } = await share({ visibility: "restricted" });
+    const plain = await newPage({ ...(await signedIn(AUTHOR)), javaScriptEnabled: false });
+    const recipients = plain.locator("#settings-emails"), said = () => plain.locator("#settings-banner").innerText();
+    const save = () => plain.getByRole("button", { name: "Save settings" }).click();
+    await plain.goto(base + path);
+    expect((await patch(path, { tags: { team: "design" } })).status).toBe(200);
+    await recipients.fill("no address");
+    await save();
+    expect(await said()).toBe("Check the visibility, email addresses and tags.");
+    // The form was filled before the tag was there, so what it says of the tags is old, however often it is sent.
+    await recipients.fill("bob@example.test");
+    for (const _ of [1, 2]) {
+      await save();
+      expect(await said()).toContain("Settings changed in another tab or session.");
+      expect(await recipients.inputValue()).toBe("bob@example.test");
+    }
+    expect(await settings(slug)).toMatchObject({ emails: [], tags: { team: "design" } });
+    await plain.getByRole("link", { name: "Load latest" }).click();
+    expect(await recipients.inputValue()).toBe("");
+    await recipients.fill("bob@example.test");
+    await save();
+    expect(await said()).toBe("Settings saved.");
+    expect(await settings(slug)).toMatchObject({ emails: ["bob@example.test"], tags: { team: "design" } });
   });
 
   test("a list longer than there is room for leaves the rest in its field", async () => {

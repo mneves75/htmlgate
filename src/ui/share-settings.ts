@@ -1,11 +1,10 @@
 // The settings form the Worker wrote, made to work. Nothing here draws the form again: the script finds its parts and only
 // rewrites the two lists, so the page does not move when the script starts.
 import { MAX_RECIPIENTS } from "../email.ts";
-import { html } from "../html.ts";
 import type { ShareVisibility } from "../share-visibility.ts";
 import { MAX_TAGS } from "../tags.ts";
-import { emailChips, tagChips } from "./chips.ts";
-import { parseEmailInputDraft, parseTagInputDraft } from "./email-tag.ts";
+import { emailChips, refused, tagChips } from "./chips.ts";
+import { parseEmailInputDraft, parseTagInputDraft, tagInputDraft } from "./email-tag.ts";
 import { SETTINGS_EN, SETTINGS_PT } from "./settings-i18n.ts";
 import type { SettingsAnswer } from "./types.ts";
 
@@ -30,14 +29,10 @@ const tagsKey = (tags: Tags) => JSON.stringify(Object.entries(tags).sort());
 // What the page was sent with: the same values the form posts where no script runs.
 let emails = $<HTMLTextAreaElement>("emails").defaultValue.split("\n").filter(Boolean);
 let tags = JSON.parse($<HTMLTextAreaElement>("tags").defaultValue) as Tags;
-/** The tags on offer. No key holds a colon, so the first one ends it. */
-const offers = [...offer.options].map((option) => {
-  const [key = ""] = option.value.split(":", 1);
-  return { option, key, value: option.value.slice(key.length + 1) };
-});
 /**
  * What is stored. A choice made before this script ran is a change like any other, so the page's own mark says which mode
- * that is. A page that gives back a refused form does not say what is stored: then every field is a change.
+ * that is. A page that gives back a refused form does not say what is stored, nor does a save that failed: then every
+ * field is a change.
  */
 let base: Partial<SettingsAnswer> = {
   revision: form.querySelector<HTMLInputElement>("[name=revision]")!.value,
@@ -60,7 +55,7 @@ const fail = (f: typeof E, message: string | null) => {
   f.input.setAttribute("aria-invalid", String(message !== null));
 };
 const say = (error: string | null, conflict = false) => {
-  banner.innerHTML = error === null ? "" : html`<div class="notice err" role="alert"><p><strong>${error}</strong></p>${conflict && html`<button type="button" class="hg-btn-secondary" data-reload>${t.reloadLatest}</button>`}</div>`.s;
+  banner.innerHTML = error === null ? "" : refused(t, error, conflict && location.pathname).s;
 };
 const sync = () => {
   for (const c of form.elements) (c as HTMLInputElement).disabled = busy;
@@ -74,7 +69,8 @@ const sync = () => {
 const draw = () => {
   E.list.innerHTML = emailChips(t, emails).s;
   T.list.innerHTML = tagChips(t, tags).s;
-  for (const o of offers) o.option.disabled = tags[o.key] === o.value;
+  const taken = new Set(Object.entries(tags).map(([key, value]) => tagInputDraft(key, value)));
+  for (const o of offer.options) o.disabled = taken.has(o.value);
   E.count.textContent = t.emailCount(emails.length, MAX_RECIPIENTS);
   T.count.textContent = t.tagCount(Object.keys(tags).length, MAX_TAGS);
   sync();
@@ -96,9 +92,7 @@ const addEmails = (raw = E.input.value): boolean => {
   return res.error === null;
 };
 const addTags = (): boolean => {
-  // One on offer is taken whole: its value may hold the comma that separates typed ones.
-  const whole = offers.find((o) => o.option.value === T.input.value);
-  const res = parseTagInputDraft(whole ? JSON.stringify({ [whole.key]: whole.value }) : T.input.value, tags);
+  const res = parseTagInputDraft(T.input.value, tags);
   fail(T, res.ok ? null : res.error(t));
   if (res.ok) {
     tags = res.next;
@@ -124,7 +118,6 @@ form.addEventListener("click", (e) => {
   else if (b === T.add) addTags();
   else if (b === E.clear) drop(E, () => { emails = []; });
   else if (b === T.clear) drop(T, () => { tags = {}; });
-  else if ("reload" in b.dataset) return location.assign(location.pathname);
   else if (key === undefined) return;
   else if (E.list.contains(b)) drop(E, () => { emails = emails.filter((x) => x !== key); });
   else drop(T, () => { tags = withoutTag(key); });
@@ -190,8 +183,11 @@ form.addEventListener("submit", async (e) => {
     saved = true;
     return draw();
   }
+  base = { revision: base.revision };
   say(answer?.error?.code === "stale_sign_in" ? t.staleError : res?.status === 409 ? t.conflictError : t.saveError, res?.status === 409);
   sync();
 });
 
-sync();
+// The lists of a page that gives back a refused form have what is stored, and its fields what was sent.
+if ("typed" in form.dataset) draw();
+else sync();

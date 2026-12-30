@@ -347,7 +347,8 @@ test("only the canonical spelling of a 32-byte key is a key", async () => {
   await fc.assert(
     fc.property(key, async (k) => {
       const loose = k.slice(0, 42) + B64[B64.indexOf(k[42]!) ^ 1]!;
-      expect([isTicketKey(k), isTicketKey(loose), await importTicketKey(loose)]).toEqual([true, false, null]);
+      expect([isTicketKey(k), isTicketKey(loose)]).toEqual([true, false]);
+      expect(await importTicketKey(loose)).toBeNull();
     }),
   );
 });
@@ -440,7 +441,7 @@ test("every file of a zip, wrapped in a folder or not, comes back byte for byte 
     fc.property(fc.constantFrom("", "dist/", "site-wrapper/"), fc.uniqueArray(fc.tuple(path, fc.string({ unit: "binary", maxLength: 60 })), { maxLength: 5, selector: ([p]) => p }), async (wrap, extras) => {
       const files = new Map([["index.html", "<p>"], ...extras].map(([p, body]) => [p!, new TextEncoder().encode(body)]));
       const zip = writeZip([...files].map(([p, data]) => ({ path: wrap + p, data })));
-      const entries = await readSite(zip);
+      const entries = await readSite(zip).catch((e: Error) => expect.unreachable(e.message));
       const index = JSON.parse(encodeIndex(entries)) as Record<string, unknown>;
       expect(listIndex(encodeIndex(entries))).toHaveLength(files.size);
       expect(entries.map((e) => e.path).sort()).toEqual([...files.keys()].sort());

@@ -40,7 +40,7 @@ const enc = new TextEncoder();
 const bytes = (d: Uint8Array | string | undefined) => (typeof d === "string" ? enc.encode(d) : (d ?? new Uint8Array()));
 
 /** A zip built byte by byte, so a test can write what no well-behaved tool would. */
-function rawZip(entries: Raw[], opts: { afterDirectory?: string; prepend?: Uint8Array } = {}): Uint8Array {
+function rawZip(entries: Raw[], opts: { afterDirectory?: string; prepend?: Uint8Array; comment?: Uint8Array; count?: number } = {}): Uint8Array {
   const locals: Uint8Array[] = [];
   const centrals: Uint8Array[] = [];
   const offsets: number[] = [];
@@ -97,14 +97,17 @@ function rawZip(entries: Raw[], opts: { afterDirectory?: string; prepend?: Uint8
   }
   const cdSize = centrals.reduce((n, c) => n + c.length, 0);
   const between = enc.encode(opts.afterDirectory ?? "");
-  const eocd = new Uint8Array(22);
+  const comment = opts.comment ?? new Uint8Array();
+  const eocd = new Uint8Array(22 + comment.length);
+  eocd.set(comment, 22);
   const ev = new DataView(eocd.buffer);
   ev.setUint32(0, 0x06054b50, true);
-  ev.setUint16(8, entries.length, true);
-  ev.setUint16(10, entries.length, true);
+  ev.setUint16(8, opts.count ?? entries.length, true);
+  ev.setUint16(10, opts.count ?? entries.length, true);
+  ev.setUint16(20, comment.length, true);
   ev.setUint32(12, cdSize, true);
   ev.setUint32(16, at, true);
-  const out = new Uint8Array(at + cdSize + between.length + 22);
+  const out = new Uint8Array(at + cdSize + between.length + eocd.length);
   let p = 0;
   for (const part of [prefix, ...locals, ...centrals, between, eocd]) {
     out.set(part, p);
@@ -187,6 +190,19 @@ describe("a site zip that is accepted", () => {
     expect(site.map((e) => e.path).sort()).toEqual(["css/style.css", "index.html"]);
   });
 
+  test("a leading ./ (a zip made from \".\") reads from the top, and still cannot make a duplicate", async () => {
+    expect((await readSite(rawZip([INDEX, { name: "./x.html", data: "x" }]))).map((e) => e.path)).toEqual(["index.html", "x.html"]);
+    await refused(rawZip([INDEX, { name: "x.html", data: "1" }, { name: "./x.html", data: "2" }]), "site_invalid", "twice");
+  });
+
+  // `git archive --format=zip` puts the commit id there. A comment is never read as a second directory.
+  test("a zip comment is allowed, and an end record inside it cannot redirect the reader", async () => {
+    const zip = rawZip([INDEX], { comment: rawZip([{ name: "index.html", data: "another index" }]) });
+    const site = await readSite(zip).catch(() => null);
+    if (site) expect(await served(zip, site[0]!)).toBe(INDEX.data);
+    expect((await readSite(rawZip([INDEX], { comment: enc.encode("0123456789abcdef") }))).map((e) => e.path)).toEqual(["index.html"]);
+  });
+
   test("a file never serves more than its proven size, whatever its stored bytes say", async () => {
     const zip = writeZip([{ path: "index.html", data: enc.encode("x".repeat(5000)) }]);
     const [e] = await readSite(zip);
@@ -215,7 +231,7 @@ describe("the path a request asks for", () => {
     expect(siteRequestPath(rest)).toBe(path);
   });
 
-  test.each(["..", "a/../b", "%2e%2e/x", "./a", "a%2Fb", "a%5Cb", "a//b", "%ZZ", "a%00b", "%2F"])("%j is refused", (rest) => {
+  test.each(["..", "a/../b", "%2e%2e/x", "./a", "a%2Fb", "a%5Cb", "a//b", "%ZZ", "a%00b", "%2F", ".", "%", "%E0%A4%A", "a%0Ab", "//x", "%2E%2E/x", "a%5cb"])("%j is refused", (rest) => {
     expect(siteRequestPath(rest)).toBeNull();
   });
 });
@@ -272,6 +288,32 @@ describe("a site zip that is refused", () => {
     await refused(enc.encode("<!doctype html> not a zip"), "site_invalid");
     await refused(rawZip([INDEX]).slice(0, 40), "site_invalid");
     await refused(rawZip([INDEX], { afterDirectory: "hidden" }), "site_invalid", "between its directory");
+  });
+
+  test("a directory that disagrees with its end record, two top folders, trailing bytes and an empty zip", async () => {
+    await refused(rawZip([INDEX], { count: 2 }), "site_invalid");
+    await refused(rawZip([INDEX, { name: "a.txt", data: "hello", csize: 100_000 }]), "site_invalid");
+    await refused(rawZip([{ name: "a/index.html", data: "x" }, { name: "b/other.html", data: "y" }]), "site_invalid", "index.html");
+    await refused(new Uint8Array([...rawZip([INDEX]), ...enc.encode("tail")]), "site_invalid");
+    await refused(rawZip([]), "site_invalid");
+    await refused(new Uint8Array(), "site_invalid");
+  });
+
+  // 128 MiB of zeros is about 130 KB deflated: the reader must stop at the declared size, not inflate it all.
+  test("a deflate bomb that under-declares its size is cut off there", async () => {
+    const Decoder = DecompressionStream;
+    let inflated = 0;
+    vi.stubGlobal("DecompressionStream", function (format: ConstructorParameters<typeof Decoder>[0]) {
+      const real = new Decoder(format);
+      const count = new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, out) { inflated += chunk.byteLength; out.enqueue(chunk); } });
+      return { writable: real.writable, readable: real.readable.pipeThrough(count) };
+    });
+    try {
+      await refused(rawZip([INDEX, { name: "bomb.bin", data: new Uint8Array(128 * 1024 * 1024), size: 10, localSize: 10 }]), "site_invalid", "bomb.bin");
+      expect(inflated).toBeLessThan(8 * 1024 * 1024);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   test("past the limits", async () => {

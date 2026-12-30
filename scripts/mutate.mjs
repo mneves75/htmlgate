@@ -2,9 +2,10 @@
 // The mutation gate: each entry below plants one violation in a throwaway copy of the tracked files and runs the test
 // that guards it there; the tracked source is never written. Several copies under .scratch/mutate/ run at once.
 import { execFileSync, spawn } from "node:child_process";
-import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { classifyMutation } from "./mutation-reporter.mjs";
 
 const MUTATIONS = [
@@ -285,7 +286,7 @@ const MUTATIONS = [
   ["setup adopts unknown bootstrap storage", "scripts/setup.mjs", "if ((db && !proof.databaseId) || (existingBucket && !proof.bucket)) {", "if (false) {", "test/setup-ownership.test.ts"],
   ["setup trusts a stale bootstrap receipt", "scripts/setup.mjs", "    if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, \"receipt\", inst.r2Jurisdiction);\n", "", "test/setup-ownership.test.ts"],
   ["revoke-all ignores the active Access audience", "scripts/token.mjs", "requireAppAudience: true, guestAudience:", "requireAppAudience: false, guestAudience:", "test/setup-ownership.test.ts"],
-  ["single revocation reports unknown IDs as revoked", "scripts/token.mjs", 'else throw new Error(`No token ${arg} exists.`);', 'else console.log(`Token ${arg} revoked.`);', "test/operator.test.ts"],
+  ["single revocation reports unknown IDs as revoked", "scripts/token.mjs", 'else throw new Error(`No token ${arg} exists.`);', 'else console.log(`Token ${arg} revoked.`);', "test/workerd.test.ts"],
   ["Instance ownership ignores the bucket jurisdiction", "scripts/setup.mjs", 'jurisdiction === undefined || jurisdiction === "default";', 'true;', "test/setup-ownership.test.ts"],
   ["revoke-all accepts an unexpected Access acknowledgement", "scripts/token.mjs", "Object.keys(result).length !== 0", "result.success === false", "test/setup-ownership.test.ts"],
   ["revoke-all accepts a missing D1 change count", "scripts/token.mjs", "!Number.isSafeInteger(count) || count < 0", "false", "test/setup-ownership.test.ts"],
@@ -371,31 +372,17 @@ const MUTATIONS = [
   ["a scoped token patches an already-Public Share without allowPublicWrite", "src/store.ts", "const PUBLIC_WRITE_GUARD = \"(public = 0 OR ? = 1)\";", "const PUBLIC_WRITE_GUARD = \"(public = 0 OR ? IS NOT NULL)\";", "test/token-scopes.test.ts"],
 ];
 
-function parseShard(argv) {
-  let raw;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--only" || a === "--jobs") {
-      i++;
-      continue;
-    }
-    if (a === "--shard") {
-      if (raw !== undefined || i + 1 >= argv.length) return { error: "Invalid --shard: expected <index>/<total>." };
-      raw = argv[++i];
-    } else if (a.startsWith("--shard=")) {
-      if (raw !== undefined) return { error: "Duplicate --shard flag." };
-      raw = a.slice("--shard=".length);
-    }
+const USAGE = "Usage: node scripts/mutate.mjs [--check] [--only <text>] [--shard <index>/<total>] [--jobs <n>]";
+
+/** Every argument is one of these, or nothing is read, copied or run. */
+function options(args) {
+  try {
+    const string = { type: "string" };
+    return parseArgs({ args, options: { check: { type: "boolean" }, only: string, shard: { type: "string", multiple: true }, jobs: string } }).values;
+  } catch (e) {
+    console.error(`${e.message}\n${USAGE}`);
+    process.exit(2);
   }
-  if (raw === undefined) return null;
-  const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
-  if (!m) return { error: `Invalid --shard "${raw}": expected <index>/<total> with positive integers.` };
-  const index = Number(m[1]);
-  const total = Number(m[2]);
-  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(total) || index < 1 || index > total) {
-    return { error: `Invalid --shard "${raw}": index must be between 1 and ${total}.` };
-  }
-  return { index, total };
 }
 
 function fail(message) {
@@ -403,15 +390,22 @@ function fail(message) {
   process.exit(1);
 }
 
-const flag = (name) => {
-  const at = process.argv.indexOf(name);
-  return at > 0 ? process.argv[at + 1] ?? "" : undefined;
-};
+function parseShard(given) {
+  if (given === undefined) return null;
+  if (given.length > 1) fail("Duplicate --shard flag.");
+  const [raw] = given;
+  const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
+  if (!m) fail(`Invalid --shard "${raw}": expected <index>/<total> with positive integers.`);
+  const index = Number(m[1]);
+  const total = Number(m[2]);
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(total) || index > total) fail(`Invalid --shard "${raw}": index must be between 1 and ${total}.`);
+  return { index, total };
+}
 
-const shard = parseShard(process.argv);
-if (shard && "error" in shard) fail(shard.error);
+const flags = options(process.argv.slice(2));
+const shard = parseShard(flags.shard);
 // Each job is a whole Vitest run, some with a browser or a `wrangler dev`: more than eight contend more than they help.
-const jobs = Number(flag("--jobs") ?? Math.min(availableParallelism(), 8));
+const jobs = Number(flags.jobs ?? Math.min(availableParallelism(), 8));
 if (!Number.isSafeInteger(jobs) || jobs < 1) fail("Invalid --jobs: expected a positive integer.");
 
 // Rough seconds of a test file's run, for balancing shards and starting the long ones first. Others are short.
@@ -435,7 +429,7 @@ function shardMutations(matched, total, index) {
   return buckets[index - 1].items.sort((a, b) => a.idx - b.idx).map((e) => e.m);
 }
 
-const only = flag("--only") ?? "";
+const only = flags.only ?? "";
 // A mutation of platform-specific code names its platform and runs only there.
 const matched = MUTATIONS.filter(([name, , , , , platform = process.platform]) => name.includes(only) && platform === process.platform);
 if (matched.length === 0) throw new Error(`No mutation name contains "${only}".`);
@@ -445,7 +439,7 @@ if (chosen.length === 0) fail(`Shard ${shard ? `${shard.index}/${shard.total}` :
 
 const anchors = (source, from) => source.split(from).length - 1;
 
-if (process.argv.includes("--check")) {
+if (flags.check) {
   let invalid = 0;
   for (const [name, file, from] of chosen) {
     const count = anchors(readFileSync(file, "utf8"), from);
@@ -455,18 +449,38 @@ if (process.argv.includes("--check")) {
   process.exit(invalid ? 1 : 0);
 }
 
-// The violation is planted in a throwaway copy, never in the tracked source. A signal stops the running tests (their
-// process groups, which a terminal's Ctrl-C does not reach), starts nothing more, and removes the copies.
+// The violation is planted in a throwaway copy, never in the tracked source. Each run of Vitest has its own process
+// group, which a terminal's Ctrl-C does not reach, so however this process ends it takes those groups and its copies
+// with it. Only SIGKILL gets past that: the next start removes what such a death left.
+const HOME = join(".scratch/mutate");
 const interrupt = new AbortController();
 const running = new Set();
+const copies = [];
 const signalGroup = (child, signal) => { try { process.kill(-child.pid, signal); } catch {} };
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => {
-    if (interrupt.signal.aborted) return;
-    interrupt.abort();
-    for (const child of running) signalGroup(child, "SIGINT");
-    setTimeout(() => { for (const child of running) signalGroup(child, "SIGKILL"); }, 15_000).unref();
-  });
+const remove = (path) => rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+function cleanUp() {
+  for (const child of running) signalGroup(child, "SIGKILL");
+  for (const copy of copies) remove(copy);
+  try { rmdirSync(HOME); } catch {}
+}
+function stop() {
+  if (interrupt.signal.aborted) return;
+  interrupt.abort();
+  for (const child of running) signalGroup(child, "SIGINT");
+  setTimeout(() => { for (const child of running) signalGroup(child, "SIGKILL"); }, 15_000).unref();
+}
+// An uncaught exception ends in "exit" too.
+process.on("exit", cleanUp);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);
+// A closed pipe (`| head`) is an error on the stream: nobody is listening, so stop.
+for (const stream of [process.stdout, process.stderr]) stream.on("error", stop);
+
+function removeAbandonedCopies() {
+  if (!existsSync(HOME)) return;
+  for (const name of readdirSync(HOME)) {
+    const pid = Number(/^(\d+)-\d+$/.exec(name)?.[1]);
+    try { if (pid) process.kill(pid, 0); } catch (e) { if (e.code === "ESRCH") remove(join(HOME, name)); }
+  }
 }
 
 /** Runs a command in its own process group and answers as spawnSync would, without blocking the other jobs. */
@@ -547,33 +561,28 @@ async function gate() {
   const started = Date.now();
   const queue = longestFirst(chosen).map((e) => e.m);
   const workers = Math.min(jobs, queue.length);
-  const home = join(".scratch/mutate");
-  // Names of this run's own copies, so two gates in one checkout cannot take each other's.
-  const copies = Array.from({ length: workers }, (_, i) => join(home, `${process.pid}-${i + 1}`));
   const notCaught = [];
   let completed = 0;
-  try {
-    mkdirSync(home, { recursive: true });
-    for (const copy of copies) makeCopy(copy);
-    await Promise.all(copies.map(async (copy) => {
-      while (queue.length && !interrupt.signal.aborted) {
-        const mutation = queue.shift();
-        const [name, , , , testFile] = mutation;
-        const begun = Date.now();
-        const result = await runMutation(copy, mutation);
-        if (interrupt.signal.aborted) break;
-        completed++;
-        console.log([
-          `${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason} [${((Date.now() - begun) / 1000).toFixed(1)} s]`,
-          ...result.failed.map((test) => `  ${test.name}: ${test.errors.map((e) => `${e.name}: ${e.message}`).join("; ") || "(no error recorded)"}`),
-        ].join("\n"));
-        if (result.state !== "CAUGHT") notCaught.push(`${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason}`);
-      }
-    }));
-  } finally {
-    for (const copy of copies) rmSync(copy, { recursive: true, force: true, maxRetries: 3 });
-    try { rmdirSync(home); } catch {}
-  }
+  removeAbandonedCopies();
+  mkdirSync(HOME, { recursive: true });
+  // Names of this run's own copies, so two gates in one checkout cannot take each other's.
+  for (let i = 1; i <= workers; i++) copies.push(join(HOME, `${process.pid}-${i}`));
+  for (const copy of copies) makeCopy(copy);
+  await Promise.all(copies.map(async (copy) => {
+    while (queue.length && !interrupt.signal.aborted) {
+      const mutation = queue.shift();
+      const [name, , , , testFile] = mutation;
+      const begun = Date.now();
+      const result = await runMutation(copy, mutation);
+      if (interrupt.signal.aborted) break;
+      completed++;
+      console.log([
+        `${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason} [${((Date.now() - begun) / 1000).toFixed(1)} s]`,
+        ...result.failed.map((test) => `  ${test.name}: ${test.errors.map((e) => `${e.name}: ${e.message}`).join("; ") || "(no error recorded)"}`),
+      ].join("\n"));
+      if (result.state !== "CAUGHT") notCaught.push(`${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason}`);
+    }
+  }));
   if (interrupt.signal.aborted) {
     console.log(`Interrupted after ${completed} of ${chosen.length}: the gate did not complete.`);
     return 130;

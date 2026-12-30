@@ -7,6 +7,7 @@
 // Usage: pnpm run site:deploy --preview | --live
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { send } from "./lib.ts";
 import { cf, checkCleanTree, checkDomain, checkSameAccount, listApplications, listWorkers, sh, wranglerWho } from "./setup.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -36,15 +37,15 @@ export function checkTarget(plan, cf) {
   }
 }
 
-export async function checkAppGated(fetchImpl = fetch) {
+export async function checkAppGated(request = send) {
   let status = 0;
   let location = "";
   try {
-    const r = await fetchImpl(APP, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
+    const r = await request(APP);
     status = r.status;
     location = r.headers.get("location") ?? "";
   } catch (e) {
-    throw new Error(`${APP} does not answer (${e.message}). Set up the production Instance there first.`);
+    throw new Error(`${APP} does not answer (${e.message}). Set up the production Instance there first.`, { cause: e });
   }
   const to = location && URL.canParse(location) ? new URL(location) : undefined;
   if (status !== 302 || to?.protocol !== "https:" || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/.test(to.hostname)
@@ -58,7 +59,7 @@ async function expectLive(url, check, what) {
   let last = "no answer";
   for (;;) {
     try {
-      const r = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
+      const r = await send(url);
       last = `${r.status} ${r.headers.get("location") ?? ""}`.trim();
       if (check(r)) return console.log(`  ok: ${what}`);
     } catch (e) {

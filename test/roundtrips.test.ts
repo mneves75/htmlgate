@@ -1,5 +1,5 @@
 // Round trips to D1 on each route's critical path stay within docs/perf/budgets.json. From Brazil every sequential
-// D1 wave costs about 170 ms (docs/perf/BASELINE.md), so one more wave on a route is a regression users feel.
+// D1 wave costs about 170 ms, so one more wave on a route is a regression users feel.
 // Counted on the real Worker in-process (scripts/perf/roundtrips.ts); no wrangler needed.
 import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, test } from "vitest";

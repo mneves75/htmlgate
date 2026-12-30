@@ -1,11 +1,12 @@
 // Store-level behavior of expiry (plan 008) and sites (plan 009), on real SQLite with every migration. No Worker.
 import { describe, expect, test } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
+import { foldEmail } from "../src/email";
 import { KEEP_VERSIONS, Store, type Expiry } from "../src/store";
 import { readSite } from "../src/zip";
 import { fakeEnv } from "./fake-env";
 
-const AUTHOR = "author@example.com";
+const AUTHOR = foldEmail("author@example.com");
 const DAY = 24 * 60 * 60 * 1000;
 const LIMIT = 64 * 1024 * 1024;
 const html = "<!doctype html><title>t</title><p>hi</p>";

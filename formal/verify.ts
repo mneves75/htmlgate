@@ -386,13 +386,13 @@ export function checkTlaModel(model: ModelName, variant: AnyBugVariant = "none",
     } catch (err: unknown) {
       const e = err as { status?: number; signal?: string; code?: string; stdout?: string; stderr?: string };
       if (e.signal || e.code === "ETIMEDOUT") {
-        throw new Error(`everystate timed out or was killed (${e.signal ?? e.code}) on ${model} (${variant})`);
+        throw new Error(`everystate timed out or was killed (${e.signal ?? e.code}) on ${model} (${variant})`, { cause: err });
       }
       const combined = `${e.stdout ?? ""}\n${e.stderr ?? ""}`;
       if (e.status === 12 && /Error:\s+Invariant\s+[A-Za-z0-9_]+\s+is violated\./.test(combined)) {
         return parseEverystateOutput(model, variant, combined, false);
       }
-      throw new Error(`everystate failed on ${model} (${variant}) with exit ${e.status ?? "unknown"}:\n${combined}`);
+      throw new Error(`everystate failed on ${model} (${variant}) with exit ${e.status ?? "unknown"}:\n${combined}`, { cause: err });
     }
   } finally {
     if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });

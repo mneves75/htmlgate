@@ -66,7 +66,8 @@ export async function startInstance(vars: Vars = {}, opts: Parameters<typeof fak
     const { as, asAud, ...rest } = init;
     const headers = new Headers(rest.headers);
     if (as) headers.set("cf-access-jwt-assertion", await jwt(as, { aud: asAud }));
-    const res = await worker.fetch!(new Request(HOST + path, { ...rest, headers, redirect: "manual" }) as never, env, ctx);
+    // A new env each time, so a test can change a setting.
+    const res = await worker.fetch!(new Request(HOST + path, { ...rest, headers, redirect: "manual" }) as never, { ...env }, ctx);
     await settle();
     return res;
   }

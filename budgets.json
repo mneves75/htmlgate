@@ -1,0 +1,41 @@
+{
+  "landing": {
+    "site/public/index.html": {
+      "raw": 18000,
+      "gzip": 6000
+    },
+    "site/public/en/index.html": {
+      "raw": 18000,
+      "gzip": 6000
+    },
+    "site/public/privacidade/index.html": {
+      "raw": 18000,
+      "gzip": 6000
+    },
+    "site/public/en/privacy/index.html": {
+      "raw": 18000,
+      "gzip": 6000
+    },
+    "site/public/style.css": {
+      "raw": 20000,
+      "gzip": 6000
+    }
+  },
+  "documents": {
+    ".github/ISSUE_TEMPLATE/bug_report.md": 264,
+    ".github/ISSUE_TEMPLATE/feature_request.md": 222,
+    ".github/PULL_REQUEST_TEMPLATE.md": 247,
+    "AGENTS.md": 220,
+    "CHANGELOG.md": 4804,
+    "CLAUDE.md": 11,
+    "CODE_OF_CONDUCT.md": 1189,
+    "CONTRIBUTING.md": 1054,
+    "README.md": 5489,
+    "SECURITY.md": 563,
+    "docs/model-coverage.md": 8684,
+    "docs/operator.md": 9719,
+    "docs/privacy.md": 4051,
+    "packages/cli/README.md": 4487,
+    "skills/htmlgate/SKILL.md": 2012
+  }
+}

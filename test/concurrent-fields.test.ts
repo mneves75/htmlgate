@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { expect, test } from "vitest";
 import { handleApi } from "../src/api";
 import type { Config, Env } from "../src/config";
+import { foldEmail } from "../src/email";
 import { sha256Hex } from "../src/ids";
 import { Store, VERSION_FLOOR } from "../src/store";
 
@@ -55,7 +56,7 @@ test.each(["PATCH", "PUT"])("a delayed %s preserves concurrent omitted fields", 
     delete: async (keys: string[]) => { for (const key of keys) bodies.delete(key); },
   };
   const env: Env = { DB: db as unknown as D1Database, BODIES: bucket as unknown as R2Bucket, WRITE_LIMIT: { limit: async () => ({ success: true }) } as RateLimit };
-  const cfg: Config = { author: "author@example.com", aud: "test", teamUrl: "https://team.example", allowlist: new Set(), storageLimit: 64 * VERSION_FLOOR, language: "en", ticketKey: "k".repeat(43), expiryDays: 30, defaultVisibility: "gated" };
+  const cfg: Config = { author: foldEmail("author@example.com"), aud: "test", teamUrl: "https://team.example", allowlist: new Set(), storageLimit: 64 * VERSION_FLOOR, language: "en", ticketKey: "k".repeat(43), expiryDays: 30, defaultVisibility: "gated" };
   const store = new Store(env.DB, env.BODIES);
   const token = "hg_" + "Q".repeat(40);
   const slug = "Concurrent01";

@@ -17,7 +17,18 @@ export function json(status: number, body: unknown, extra: Record<string, string
   });
 }
 
-export function fail(status: number, code: string, message: string, extra: Record<string, string> = {}): Response {
+/** Every code the API answers with. The CLI needs an exit code for each (test/error-codes.ts). */
+export type ErrorCode =
+  | "unauthorized" | "forbidden" | "not_found" | "version_not_found"
+  | "rate_limited" | "quota_exceeded" | "precondition_failed" | "busy"
+  | "html_too_large" | "body_too_large" | "site_too_large" | "title_too_long" | "description_too_long"
+  | "invalid_arg" | "invalid_json" | "html_required" | "title_required" | "metadata_only_on_patch" | "site_invalid" | "invalid_expiry"
+  | "blob_missing" | "sha256_mismatch" | "version_not_cas"
+  | "https_required" | "server_misconfigured" | "internal_error";
+/** What only the Author's own pages can get. */
+type PageErrorCode = "refused" | "stale_sign_in" | "conflict";
+
+export function fail(status: number, code: ErrorCode | PageErrorCode, message: string, extra: Record<string, string> = {}): Response {
   return json(status, { error: { code, message } }, extra);
 }
 
@@ -126,7 +137,7 @@ export async function readStreamText(body: ReadableStream<Uint8Array>, max: numb
 }
 
 export class HttpError extends Error {
-  constructor(public status: number, public code: string, message: string) {
+  constructor(public status: number, public code: ErrorCode, message: string) {
     super(message);
   }
 }

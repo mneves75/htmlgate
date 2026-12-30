@@ -45,7 +45,7 @@ async function mutationRun(outcome: string, opts: boolean | { check?: boolean; a
     if (name === "node:path") return { join };
     if (name === "./mutation-reporter.mjs") return loadScript("scripts/mutation-reporter.mjs", require, {}, {});
     if (name === "node:child_process") return {
-      execFileSync: (file: string, _args: string[], options: { env?: Record<string, string> }) => {
+      execFileSync: (file: string) => {
         if (!file.endsWith("tsc")) throw new Error("unexpected synchronous command");
         builds++; return Buffer.from("");
       },

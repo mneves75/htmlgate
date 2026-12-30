@@ -58,6 +58,7 @@
  */
 import * as fc from "fast-check";
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
+import { foldEmail } from "../src/email";
 import { HttpError } from "../src/http";
 import { parseSettings } from "../src/api";
 import { readShareSettingsForm, type ShareSettings } from "../src/share-settings";
@@ -377,9 +378,9 @@ oracleProperty({
       const saved = res.status === "saved" ? res.settings : null;
       if (res.status === "saved") rev = Number(res.revision);
       const row = await store.share(author, slug);
-      const canAuthor = (await store.viewableVersion(author, slug, false, null, { email: author, member: true })) !== null;
-      const canMember = (await store.viewableVersion(author, slug, false, null, { email: "member@example.com", member: true })) !== null;
-      const canAlice = (await store.viewableVersion(author, slug, false, null, { email: "alice@example.com", member: false })) !== null;
+      const canAuthor = (await store.viewableVersion(author, slug, false, null, { email: foldEmail(author), member: true })) !== null;
+      const canMember = (await store.viewableVersion(author, slug, false, null, { email: foldEmail("member@example.com"), member: true })) !== null;
+      const canAlice = (await store.viewableVersion(author, slug, false, null, { email: foldEmail("alice@example.com"), member: false })) !== null;
       const canAnonPublic = (await store.viewableVersion(author, slug, true, null)) !== null;
       snapshots.push({
         settings: saved,

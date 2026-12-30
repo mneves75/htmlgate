@@ -15,19 +15,20 @@ describe("the version and release date an Instance page shows", () => {
   });
 
   test("the home, settings and token pages carry version and release date in their footer", async () => {
+    const foot = `<footer class="foot" id="end">${expectedVerHtml}</footer>`;
     const home = await homePage(visitor, { total: 0, publicTotal: 0, shares: [] });
-    expect(home.body).toContain(`<footer class="foot">${expectedVerHtml}</footer>`);
+    expect(home.body).toContain(foot);
     const settings = await shareSettingsPage(visitor, "AAAAAAAAAAAA", { visibility: "gated", emails: [], tags: {} });
-    expect(settings.body).toContain(`<footer class="foot">${expectedVerHtml}</footer>`);
+    expect(settings.body).toContain(foot);
     const tokens = await tokensPage(visitor, []);
-    expect(tokens.body).toContain(`<footer class="foot">${expectedVerHtml}</footer>`);
+    expect(tokens.body).toContain(foot);
   });
 
   test("a viewer page carries version and release date in the bar, not over the Share", async () => {
     const share = { slug: "AAAAAAAAAAAA", title: "Report", public: 1, updated_at: 0, expires_at: null };
     const { body } = await viewerPage("en", share, "p", 1, [1], 1);
     expect(body).toContain(`<span class="ver">v${version} · <time datetime="${RELEASE_DATE}">${RELEASE_DATE}</time></span>`);
-    expect(body).not.toContain('<footer class="foot">');
+    expect(body).not.toContain('<footer class="foot"');
   });
 });
 

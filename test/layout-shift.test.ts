@@ -58,9 +58,17 @@ const PROBE = String.raw`(() => {
   const observer = new PerformanceObserver((list) => record(list.getEntries()));
   observer.observe({ type: "layout-shift", buffered: true });
   const fetch0 = window.fetch;
-  window.fetch = (...args) => {
+  // A request is out until its last byte: on this link the rows arrive well after the headers.
+  window.fetch = async (...args) => {
     pending++;
-    return fetch0(...args).finally(() => { pending--; quietSince = performance.now(); });
+    try {
+      const response = await fetch0(...args);
+      await response.clone().arrayBuffer();
+      return response;
+    } finally {
+      pending--;
+      quietSince = performance.now();
+    }
   };
   for (const type of ["input", "click", "keydown"]) addEventListener(type, () => { quietSince = performance.now(); }, true);
   // Settled: loaded, no request out, none started for "quiet" ms, no animation running, and two frames painted.

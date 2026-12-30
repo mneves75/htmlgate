@@ -51,6 +51,9 @@ describe("Share settings form", () => {
     expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "x".repeat(102_400), revision: "1" }))).toBe(413);
     const duplicate = new Request(visitor.origin, { method: "POST", body: new URLSearchParams("visibility=private&visibility=public&emails=&tags=&revision=1") });
     expect(await readShareSettingsForm(duplicate)).toBe(400);
+    // A 16-digit revision past MAX_SAFE_INTEGER would compare equal to its neighbour; deep tags are refused unparsed.
+    expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "{}", revision: "9999999999999999" }))).toBe(400);
+    expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "[".repeat(20) + "1" + "]".repeat(20), revision: "1" }))).toBe(400);
   });
 
   it("keeps recipients behind the author boundary and forwards the verified issuance time", async () => {

@@ -101,7 +101,12 @@ describe("every answer carries Strict-Transport-Security", () => {
     const author = await asPerson(AUTHOR, { headers: { origin: base } });
     const doomed = (await api(token)("POST", "/api/shares", { html: page("x"), title: "x" })).json.slug;
     const answers: [string, number, string | null][] = [];
-    const add = (label: string, r: Response) => answers.push([label, r.status, r.headers.get("strict-transport-security")]);
+    // And none of them may be cached or sniffed.
+    const add = (label: string, r: Response) => {
+      expect([r.headers.get("cache-control"), r.headers.get("etag"), r.headers.get("set-cookie")], label).toEqual(["no-store", null, null]);
+      expect(r.headers.get("x-content-type-options"), label).toBe("nosniff");
+      answers.push([label, r.status, r.headers.get("strict-transport-security")]);
+    };
     add("onboard", await fetch(`${base}/api/onboard`));
     add("api without a token", await fetch(`${base}/api/shares`));
     add("api unknown path", await fetch(`${base}/api/nothing`, { headers: bearer }));

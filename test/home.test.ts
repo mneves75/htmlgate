@@ -91,6 +91,7 @@ describe("with Shares", () => {
   test("the counts cover the Author's live Shares only: 3 Shares, 1 public", async () => {
     const { body } = await home(AUTHOR);
     expect(body).toContain("3 Shares · 1 public");
+    expect(body).not.toContain("Showing the");
   });
 
   test("a deleted Share and another Author's Share appear nowhere on the page", async () => {
@@ -113,6 +114,17 @@ describe("with Shares", () => {
     const body = await r.text();
     expect(r.status).toBe(404);
     for (const text of ["Oldest report", "Public dashboard", ...Object.values(slugs), "Shares ·"]) expect(body, text).not.toContain(text);
+  });
+
+  test("a revoked token still names its Shares, and Shares changed at one instant list by slug", async () => {
+    await inst.sql(`UPDATE tokens SET revoked_at = ${Date.now()}`);
+    expect((await home(AUTHOR)).body).toContain("pub&lt;b&gt;&quot;&amp;&#39;x");
+    await inst.sql("UPDATE tokens SET revoked_at = NULL");
+    const rows = await inst.sql("SELECT updated_at, slug FROM shares");
+    await inst.sql(`UPDATE shares SET updated_at = ${Date.now()}`);
+    const listed = rowSlugs((await home(AUTHOR)).body);
+    expect(listed).toEqual([...listed].sort());
+    for (const r of rows) await inst.sql(`UPDATE shares SET updated_at = ${r.updated_at} WHERE slug = '${r.slug}'`);
   });
 
   test("past 50 Shares the home shows the 50 most recently updated and says how many there are", async () => {

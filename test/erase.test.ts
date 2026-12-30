@@ -64,6 +64,19 @@ describe("the Author erases a Share for good", () => {
     expect(await home.text()).toContain(`<code>${slug}</code> is no longer available. Erasure removes the Share and its Version records immediately. Stored files are deleted separately`);
   });
 
+  test("a link naming a live Share never makes the home say it was erased, and reflects nothing off-shape", async () => {
+    const i = await startInstance();
+    const slug = await publish(i);
+    const note = new RegExp(`<code>${slug}</code> (?:is no longer available|não está mais disponível)`);
+    for (const [query, reflected] of [[`erased=${slug}`, ""], ["erased=//evil.com", "evil.com"], ["erased=%3Cimg%3E", "<img"], ["erased=https://evil.com", "evil.com"], ["next=//evil.com", ""], ["redirect=//evil.com", ""]] as const) {
+      const r = await i.call(`/?${query}`, { as: AUTHOR });
+      const body = await r.text();
+      expect([r.status, r.headers.get("location")], query).toEqual([200, null]);
+      expect(body, query).not.toMatch(note);
+      if (reflected) expect(body, query).not.toContain(reflected);
+    }
+  });
+
   test("a Share already deleted, from the home's form, by its link", async () => {
     const i = await startInstance();
     const home = await (await i.call("/", { as: AUTHOR })).text();
@@ -266,8 +279,13 @@ describe("nobody else erases, and nothing else is erased", () => {
     expect(stale.status).toBe(403);
     expect(await stale.text()).toContain("revoked after you signed in");
     expect(held(i, slug, keys)).toEqual({ share: 1, versions: 2, trash: 0, objects: 2 });
-    expect(await i.store.eraseShare(AUTHOR, slug, 0)).toBe("stale-sign-in");
-    expect(await i.store.eraseShare(AUTHOR, slug, now)).toBe("stale-sign-in");
+    // A sign-in time that is not a real instant is stale: on erase, on minting a token and on revoking one.
+    for (const at of [0, -1, now, Infinity, -Infinity, NaN]) {
+      expect(await i.store.isSignInStale(at), String(at)).toBe(true);
+      expect(await i.store.createToken("fencedtoken1", AUTHOR, "t", "digest", now + 120_000, at), String(at)).toBe(false);
+      expect(await i.store.revokeTokenFromSignIn(AUTHOR, "fencedtoken1", now + 120_000, at), String(at)).toBe("stale-sign-in");
+      expect(await i.store.eraseShare(AUTHOR, slug, at), String(at)).toBe("stale-sign-in");
+    }
     expect(held(i, slug, keys)).toEqual({ share: 1, versions: 2, trash: 0, objects: 2 });
     expect(i.fake.rows<{ slug: string }>("SELECT slug FROM erase_sweeps WHERE slug = ?", slug)).toEqual([]);
 

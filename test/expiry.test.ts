@@ -1,7 +1,9 @@
 // Expiry end to end (plan 008): the default date, a set date, and an expired Share missing on every path until the
 // hourly cleanup deletes its bodies. Runs against the real Worker under wrangler dev.
-import { beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import worker from "../src/index";
 import { AUTHOR } from "./instance";
+import { startInstance as harness, stopAccess } from "./reviewer-beta10-harness";
 import { api, asPerson, base, localObjects, localSql, mintToken, page } from "./helpers";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -85,4 +87,29 @@ describe("an expired Share", () => {
     // The cleanup also deletes other due bodies (other tests' pruned Versions), so at least these two are gone.
     expect(localObjects()).toBeLessThanOrEqual(before - 2);
   }, 120_000);
+});
+
+describe("the hourly cleanup says what failed, and still does the rest", () => {
+  const controller = { cron: "17 * * * *", scheduledTime: Date.now(), noRetry() {} } as ScheduledController;
+  afterAll(stopAccess);
+
+  test.each([
+    ["nothing fails", false, false, []],
+    ["the purge fails", true, false, ["expire"]],
+    ["the trash step fails", false, true, ["trash"]],
+    ["both fail", true, true, ["expire", "trash"]],
+  ])("%s", async (_name, database, bucket, logged) => {
+    const i = await harness();
+    i.fake.objects.set("bodies/due/1", new Uint8Array(1));
+    i.fake.sqlite.prepare("INSERT INTO trash (body_key, size, due_at) VALUES (?, ?, ?)").run("bodies/due/1", 1, 0);
+    i.fake.hooks.failBucketDelete = bucket;
+    const env = database ? { ...i.env, DB: { prepare: i.fake.db.prepare.bind(i.fake.db), batch: async () => { throw new Error("d1 down"); } } as unknown as D1Database } : i.env;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const run = worker.scheduled!(controller, env);
+    if (database || bucket) await expect(run).rejects.toThrow(database ? "d1 down" : "bucket unavailable");
+    else await run;
+    expect(errors.mock.calls.filter((c) => c[0] === "scheduled").map((c) => c[1])).toEqual(logged);
+    expect(i.fake.objects.has("bodies/due/1")).toBe(bucket);
+    errors.mockRestore();
+  });
 });

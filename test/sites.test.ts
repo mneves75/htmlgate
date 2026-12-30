@@ -1,11 +1,11 @@
 // Sites end to end (plan 009): publishing a zip, a Public site's files, a Gated site's files under tickets, and every
 // way a ticket must fail. Runs against the real Worker under wrangler dev; the requests for files carry no Access token.
 import { request } from "node:http";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "../src/ticket";
 import { AUD, AUTHOR, TICKET_KEY, VIEWER } from "./instance";
-import { accessJwt, api, asPerson, base, localSql, mintToken, page } from "./helpers";
+import { accessJwt, api, asPerson, base, instance, localSql, mintToken, page } from "./helpers";
 
 const enc = new TextEncoder();
 const SITE = {
@@ -330,4 +330,28 @@ test("the seal: a fresh nonce each time, and no other string, key or audience op
   expect(await openTicket(key, "another-audience", sealed)).toBeNull();
   expect(await openTicket((await importTicketKey("B".repeat(42) + "A"))!, AUD, sealed)).toBeNull();
   expect(Buffer.from(sealed, "base64url").toString("latin1")).not.toContain(VIEWER);
+});
+
+test("a ticket sealed for the longest non-ASCII recipient still opens its files", async () => {
+  const { json } = await publishZip(zipOf(SITE), "title=Long");
+  const email = `${"\u4e2d".repeat(234)}@x.co`;
+  expect((await call("PATCH", `/api/shares/${json.slug}/settings`, { visibility: "restricted", emails: [email] })).status).toBe(200);
+  const headers = { "cf-access-jwt-assertion": await accessJwt(email, { aud: "htmlgate-test-guests" }) };
+  const viewer = await fetch(`${base}/s/${json.slug}`, { headers });
+  const [, url, sealed] = /src="(\/f\/([A-Za-z0-9_-]+)\/)"/.exec(await viewer.text())!;
+  expect(sealed!.length).toBeGreaterThan(1024);
+  expect((await fetch(`${base}${url}index.html`, { headers })).status).toBe(200);
+});
+
+test("a zip download whose body the bucket lost is 404 and logged, without the token or the Author", async () => {
+  const { json } = await publishZip(zipOf(SITE), "title=Lost");
+  const [row] = await localSql(`SELECT body_key FROM versions WHERE slug = '${json.slug}'`);
+  instance.fake.objects.delete(row!.body_key as string);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect((await fetch(`${base}/api/shares/${json.slug}/versions/1/zip`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(404);
+  const logged = errors.mock.calls.flat().map(String).join(" ");
+  errors.mockRestore();
+  expect(logged).toContain("missing body");
+  expect(logged).not.toContain(token);
+  expect(logged).not.toContain(AUTHOR);
 });

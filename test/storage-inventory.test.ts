@@ -1,6 +1,6 @@
 // scripts/storage-inventory.mjs, which reads what an Instance stores and changes none of it.
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -59,6 +59,7 @@ test("reads an Instance with more files than fit in a child process's usual buff
   const dir = mkdtempSync(join(tmpdir(), "htmlgate-inventory-"));
   try {
     for (const file of ["storage-inventory.mjs", "storage-status.sql", "setup.mjs", "lib.ts"]) cpSync(`scripts/${file}`, join(dir, "scripts", file));
+    symlinkSync(join(process.cwd(), "src"), join(dir, "src"));
     writeFileSync(join(dir, "instance.json"), JSON.stringify({ name: "stored", authorEmail: "author@example.com", allowlist: [] }));
     // 12,000 files are about 1.5 MB of JSON. The last one's object is gone; so are one nothing uses any more and an upload that never came, which nobody misses.
     const db = new DatabaseSync(join(dir, "d1.sqlite"));

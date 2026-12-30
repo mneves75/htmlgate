@@ -17,7 +17,7 @@ export function parseEmailInputDraft(raw: string, current: string[], dict: Setti
     else if (next.includes(part)) duplicate = part;
     else (next.length < MAX_RECIPIENTS ? next : over).push(part);
   }
-  const error = over.length > 0 ? dict.emailLimit : invalid[0] ? dict.emailInvalid(invalid[0]) : duplicate && parts.length === 1 ? dict.emailDuplicate(duplicate) : null;
+  const error = over.length > 0 ? dict.emailLimit(MAX_RECIPIENTS) : invalid[0] ? dict.emailInvalid(invalid[0]) : duplicate && parts.length === 1 ? dict.emailDuplicate(duplicate) : null;
   return { next, remainingDraft: [...invalid, ...over].join(", "), error };
 }
 
@@ -44,8 +44,8 @@ export function parseTagInputDraft(
   const next: Record<string, string> = Object.assign(Object.create(null), current);
   for (const [key, value] of entries) {
     if (!TAG_KEY.test(key)) return { ok: false, error: (t) => t.tagInvalidKey(key) };
-    if (typeof value !== "string" || value.length > MAX_TAG_VALUE) return { ok: false, error: (t) => t.tagInvalidValue };
-    if (!Object.hasOwn(next, key) && Object.keys(next).length >= MAX_TAGS) return { ok: false, error: (t) => t.tagLimit };
+    if (typeof value !== "string" || value.length > MAX_TAG_VALUE) return { ok: false, error: (t) => t.tagInvalidValue(MAX_TAG_VALUE) };
+    if (!Object.hasOwn(next, key) && Object.keys(next).length >= MAX_TAGS) return { ok: false, error: (t) => t.tagLimit(MAX_TAGS) };
     next[key] = value;
   }
   return { ok: true, next };

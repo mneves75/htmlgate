@@ -2,9 +2,11 @@
 // the page where a page is opened once, and in a file that the browser keeps where the Author comes back all day.
 import { badge } from "./board.ts";
 import type { Language } from "./config.ts";
+import { MAX_RECIPIENTS } from "./email.ts";
 import { html, Safe, type Part } from "./html.ts";
 import { shareVisibility, type ShareVisibility } from "./share-visibility.ts";
 import type { SettingsNow, ShareRow } from "./store.ts";
+import { MAX_TAGS } from "./tags.ts";
 import { emailChips, ICO_MAIL, ICO_PLUS, ICO_TAG, tagChips, tagOptions } from "./ui/chips.ts";
 import { INLINE, SCRIPTS, STYLES } from "./ui/generated-assets.ts";
 import { SETTINGS_STRINGS } from "./ui/settings-i18n.ts";
@@ -445,7 +447,7 @@ export function shareSettingsPage(v: Visitor, slug: string, now: SettingsNow, no
 <input type="hidden" name="revision" value="${revision}">
 <fieldset class="hg-field"><legend class="hg-field-label">${f.accessLegend}</legend><div class="hg-mode-grid">${modes.map(mode)}</div></fieldset>
 ${field({
-    name: "emails", label: s.emails, n: emails.length, count: f.emailCount(emails.length), clear: f.clearEmails, add: f.addEmail,
+    name: "emails", label: s.emails, n: emails.length, count: f.emailCount(emails.length, MAX_RECIPIENTS), clear: f.clearEmails, add: f.addEmail,
     // Every hint is in the page, one over the other: the chosen mode shows its own, and the tallest holds the height.
     hint: html`<span data-m="restricted">${f.emailsHintActive}</span><span data-m="private">${f.emailsHintRetained}</span><span data-m="gated">${f.emailsHintIgnored}</span><span data-m="public">${f.emailsHintCleared}</span>`,
     input: input("emails", "email", ICO_MAIL, html` type="email" placeholder="${f.emailsPlaceholder}"`),
@@ -454,7 +456,7 @@ ${field({
 ${typed?.get("emails") ?? emails.join("\n")}</textarea><p id="settings-email-hint" class="hint">${s.emailHint}</p>`,
   })}
 ${field({
-    name: "tags", label: s.tags, n: Object.keys(tags).length, count: f.tagCount(Object.keys(tags).length), clear: f.clearTags, add: f.addTag,
+    name: "tags", label: s.tags, n: Object.keys(tags).length, count: f.tagCount(Object.keys(tags).length, MAX_TAGS), clear: f.clearTags, add: f.addTag,
     hint: f.tagsHint,
     input: html`${input("tags", "tag", ICO_TAG, html` placeholder="${f.tagsPlaceholder}" list="settings-offer"`)}<datalist id="settings-offer">${tagOptions(suggestedTags, tags)}</datalist>`,
     list: tagChips(f, tags),

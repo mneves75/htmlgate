@@ -1,7 +1,9 @@
 // The settings form the Worker wrote, made to work. Nothing here draws the form again: the script finds its parts and only
 // rewrites the two lists, so the page does not move when the script starts.
+import { MAX_RECIPIENTS } from "../email.ts";
 import { html } from "../html.ts";
 import type { ShareVisibility } from "../share-visibility.ts";
+import { MAX_TAGS } from "../tags.ts";
 import { emailChips, tagChips } from "./chips.ts";
 import { parseEmailInputDraft, parseTagInputDraft } from "./email-tag.ts";
 import { SETTINGS_EN, SETTINGS_PT } from "./settings-i18n.ts";
@@ -73,8 +75,8 @@ const draw = () => {
   E.list.innerHTML = emailChips(t, emails).s;
   T.list.innerHTML = tagChips(t, tags).s;
   for (const o of offers) o.option.disabled = tags[o.key] === o.value;
-  E.count.textContent = t.emailCount(emails.length);
-  T.count.textContent = t.tagCount(Object.keys(tags).length);
+  E.count.textContent = t.emailCount(emails.length, MAX_RECIPIENTS);
+  T.count.textContent = t.tagCount(Object.keys(tags).length, MAX_TAGS);
   sync();
 };
 /** An edit: what was said about the last save no longer describes the form. */

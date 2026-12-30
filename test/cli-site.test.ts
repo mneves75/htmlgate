@@ -154,9 +154,20 @@ describe("what cannot work in a Share is said before it is sent", () => {
 
   test("whether it may have scripts, which only a browser can run", async () => {
     const scripted = async (name: string, files: Record<string, string>) => (await loadPublishable(folder(name, files))).scripted;
-    expect(await scripted("unscripted", { "index.html": "<!-- <script>a()</script> --><p>javascript" })).toBe(false);
+    const still = `<!-- <script>a()</script> --><p>javascript<script type='application/ld+json'>{"a": 1}</script><pre>&lt;a onclick="a()"></pre>`;
+    expect(await scripted("unscripted", { "index.html": still })).toBe(false);
+    expect(await scripted("handler", { "index.html": "<p>x</p><img alt=x\n  onerror=draw()>" })).toBe(true);
     expect(await scripted("elsewhere", { "index.html": "<p>x</p><SCRIPT src='https://example.com/a.js'></SCRIPT>" })).toBe(true);
     expect(await scripted("file", { "index.html": "<p>x", "js/app.js": "draw()" })).toBe(true);
+  });
+
+  test("storage that a handler in the markup asks for, and not the name of it in data or in an example", async () => {
+    const said = async (name: string, html: string) => (await loadPublishable(folder(name, { "index.html": html }))).warnings;
+    const uses = (what: string) => [`index.html uses ${what}. A Share has no storage or cookies: the script stops there unless it catches the error.`];
+    expect(await said("onload", '<body class="a" onload="localStorage.getItem(1)">')).toEqual(uses("localStorage"));
+    expect(await said("onclick", "<button onclick='if (a > 1) sessionStorage.clear()'>x</button>")).toEqual(uses("sessionStorage"));
+    expect(await said("babel", '<script type="text/babel">localStorage.a = 1</script>')).toEqual(uses("localStorage"));
+    expect(await said("data", '<script id="d" type="application/json">{"name": "localStorage"}</script><pre>&lt;body onload="localStorage.a"></pre>')).toEqual([]);
   });
 
   test("five of them, and how many more", async () => {
@@ -166,10 +177,11 @@ describe("what cannot work in a Share is said before it is sent", () => {
   });
 
   test("from the base that the page sets", async () => {
-    const said = async (name: string, base: string) =>
-      (await loadPublishable(folder(name, { "index.html": `${base}<img src="a.png"><img src="b.png">`, "docs/a.png": "x" }))).warnings;
+    const said = async (name: string, base: string, more = "") =>
+      (await loadPublishable(folder(name, { "index.html": `${base}<img src="a.png"><img src="b.png">${more}`, "docs/a.png": "x", "docs/b.png": "x", "logo.png": "x" }))).warnings;
     expect(await said("base-away", '<base href="https://example.com/">')).toEqual([]);
-    expect(await said("base-in", "<base href='docs/'>")).toEqual(["index.html refers to b.png, which is not in the Share."]);
+    expect(await said("base-in", "<base href='docs/'>", '<img src="c.png">')).toEqual(["index.html refers to c.png, which is not in the Share."]);
+    expect(await said("base-from", "<base href='docs/x'>", '<img src="/logo.png">')).toEqual(["index.html refers to /logo.png, which is outside the Share. Use ../logo.png."]);
     expect(await said("base-top", '<base target="_self" href="/">')).toEqual(["index.html sets its base to /, which is outside the Share: none of its relative addresses work."]);
   });
 });
@@ -231,6 +243,27 @@ describe("sending a folder", () => {
     const page = [older ? "as it is" : "gzip", Buffer.from(text).toString("base64")];
     expect(kept.toSorted()).toEqual([page, page, ["as it is", photo.toString("base64")]].toSorted());
     expect(hits.length).toBe(older ? 6 : 5);
+  });
+
+  test("one that cannot read gzip and asks to slow down as well is waited for, and not for ever", async () => {
+    const dir = folder("slow", { "index.html": "<p>text</p>".repeat(50) });
+    /** How the publish ends when its body is answered with these, and then taken; and how often it was sent. */
+    const answered = async (path: string, ...statuses: number[]) => {
+      let sent = 0;
+      const { url } = await standIn((req, res) => {
+        req.resume();
+        if (req.url!.endsWith("/check")) return answerJson(res, 200, { missing_indexes: [0] });
+        res.setHeader("retry-after", "0");
+        answerJson(res, req.url!.includes("/blobs/") || path !== dir ? statuses[sent++] ?? 201 : 201, { slug: "Folder000001", title: "t", url: "/s/Folder000001", public: false, updated_at: 1 });
+      });
+      const end = await new InstanceApi(url, TOKEN).publish((await loadPublishable(path)).content, { title: "t" }).then(() => "published", (e: CliError) => e.code);
+      return [end, sent];
+    };
+    // Its refusal of gzip can take the last write of the minute.
+    expect(await answered(join(dir, "index.html"), 400, 429)).toEqual(["published", 3]);
+    expect(await answered(join(dir, "index.html"), 429)).toEqual(["rate_limited", 1]);
+    expect(await answered(dir, 400, 429, 429, 429, 429)).toEqual(["published", 6]);
+    expect(await answered(dir, 429, 429, 429, 429, 400, ...Array(20).fill(429))).toEqual(["rate_limited", 6]);
   });
 });
 

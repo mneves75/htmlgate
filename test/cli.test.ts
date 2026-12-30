@@ -1,5 +1,6 @@
 // The htmlgate CLI (packages/cli) against a local Instance: every command, and a sign-in.
-import { writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import { writeZip } from "./fixtures/zip";
@@ -17,6 +18,14 @@ beforeAll(async () => {
   dir = tempDir("main");
   writeFileSync(join(dir, "page.html"), page("from the CLI"));
   writeFileSync(join(dir, "page2.html"), page("second"));
+});
+
+// Node runs no TypeScript under node_modules, so a copy there would not start: a link must be what npm makes of it.
+test("starts after the npm command of its README, however npm is set up", async () => {
+  const [, command] = /Without Homebrew[^`]*`cd packages\/cli && npm ([^`]+)`/.exec(readFileSync("packages/cli/README.md", "utf8"))!;
+  const prefix = tempDir("npm"), env = { PATH: process.env.PATH!, HOME: prefix, npm_config_prefix: prefix, npm_config_cache: join(prefix, "cache"), npm_config_install_links: "true" };
+  execFileSync("npm", [...command!.split(" "), "--offline", "--no-audit", "--no-fund"], { cwd: "packages/cli", env, stdio: "pipe" });
+  expect(execFileSync(join(prefix, "bin/htmlgate"), ["--version"], { cwd: prefix, env, encoding: "utf8" })).toContain(JSON.parse(readFileSync("packages/cli/package.json", "utf8")).version);
 });
 
 describe("the htmlgate CLI against an Instance", () => {

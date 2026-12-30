@@ -11,7 +11,7 @@ brew tap mneves75/htmlgate https://github.com/mneves75/htmlgate.git
 brew install mneves75/htmlgate/htmlgate
 ```
 
-Without Homebrew, install it from a checkout with Node 26: `npm install -g ./packages/cli`. There is nothing to build. It needs an Instance of version 0.8.0 or later. Do not install both the Homebrew and npm versions; `npm uninstall -g @htmlgate/cli` removes the second.
+Without Homebrew, link it from a checkout, which has to stay, with Node 26: `cd packages/cli && npm link`. There is nothing to build. It needs an Instance of version 0.8.0 or later. Do not install both the Homebrew and npm versions; `npm uninstall -g @htmlgate/cli` removes the second.
 
 ## Sign in
 

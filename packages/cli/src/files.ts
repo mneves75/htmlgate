@@ -187,6 +187,10 @@ interface Needs { base: string; links: string[]; storage: string | undefined; sc
 
 /** What a page does not ask for by itself: what is in a comment, and what a script may write. */
 const UNREAD = /<!--[\s\S]*?(?:-->|$)|(<script\b[^<>]*>)([\s\S]*?)(?:<\/script|$)/gi;
+/** A script element that no browser runs. */
+const DATA = /\stype\s*=\s*["']?(?:[\w.+/-]*json|importmap|speculationrules)\b/i;
+/** A script in a tag. The tag is looked for last: an attribute before it can be a whole picture. */
+const HANDLER = /\son[a-z]+\s*=\s*(?<=<[a-z][^<>]*)("[^"]*"|'[^']*'|[^\s"'>]+)/gi;
 const BASE = /<base\b[^<>]*?\shref\s*=\s*["']?([^"'\s<>]*)[^<>]*>/i;
 const LINK = /(?<=[\s"'/])(?:src|href|poster)\s*=\s*(?:"([^"{]+)"|'([^'{]+)'|([^\s"'>{]+))|\burl\(\s*["']?([^"')\s]+)/gi;
 const STORAGE = /\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\.cookie\b/;
@@ -194,15 +198,14 @@ const STORAGE = /\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\.cooki
 /** What a page, a style or a script asks for: other files, from where its addresses start, and the browser's storage. */
 function needs(type: string, text: string): Needs {
   let scripts = type.endsWith("js") ? text : "";
-  let scripted = scripts !== "";
   const markup = scripts ? "" : text.replace(UNREAD, (_, tag = "", script = "") => {
-    scripts += script + "\n";
-    scripted ||= tag !== "";
+    if (tag && !DATA.test(tag)) scripts += script + "\n";
     return tag;
   });
+  for (const [, handler] of markup.matchAll(HANDLER)) scripts += handler + "\n";
   const base = BASE.exec(markup);
   const links = [...markup.replace(base?.[0] ?? "", "").matchAll(LINK)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4])!);
-  return { base: base?.[1] ?? "", links: [...new Set(links)], storage: STORAGE.exec(scripts)?.[0], scripted };
+  return { base: base?.[1] ?? "", links: [...new Set(links)], storage: STORAGE.exec(scripts)?.[0], scripted: scripts !== "" };
 }
 
 /** Where the files are taken to be, so that an address that climbs out of the Share is seen to. */
@@ -216,13 +219,14 @@ function warningsFor(paths: string[], needed: [string, Needs][], instead = ""): 
   for (const [page, { base, links, storage }] of needed) {
     const from = URL.parse(base, `http://share${TOP}${page.split("/").map(encodeURIComponent).join("/")}`);
     const lost = from?.host === "share" && !from.pathname.startsWith(TOP);
+    const folder = unescape(from?.pathname.slice(TOP.length) ?? "").replace(/[^/]*$/, "");
     if (lost) out.push(`${page} sets its base to ${base}, which is outside the Share: none of its relative addresses work.`);
     for (const link of lost ? [] : links) {
       const url = URL.parse(link, from?.href);
       if (url?.host !== "share") continue;
       const inside = url.pathname.startsWith(TOP);
       const wanted = unescape(url.pathname.slice(inside ? TOP.length : 1)).replace(/(^|\/)$/, "$1index.html").normalize("NFC");
-      if (!inside) out.push(`${page} refers to ${link}, which is outside the Share.${there.has(wanted) ? ` Use ${posix.relative(posix.dirname(page), wanted)}.` : ""}`);
+      if (!inside) out.push(`${page} refers to ${link}, which is outside the Share.${there.has(wanted) ? ` Use ${posix.relative(folder, wanted)}.` : ""}`);
       else if (!there.has(wanted)) out.push(`${page} refers to ${link}, which is not in the Share. ${instead}`.trimEnd());
     }
     if (storage) out.push(`${page} uses ${storage}. A Share has no storage or cookies: the script stops there unless it catches the error.`);

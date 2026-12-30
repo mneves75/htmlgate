@@ -324,7 +324,7 @@ export class InstanceApi {
   private async call(method: Method, path: string, body?: unknown, { headers = {}, packed = null, patient = false, quiet = false }: Sending = {}): Promise<{ status: number; body: unknown }> {
     const url = new URL(path, this.origin);
     const raw = typeof body === "string" || body instanceof Uint8Array;
-    for (let attempt = 0; ; attempt++) {
+    for (let waits = 0; ;) {
       const gzip = this.readsGzip ? packed : null;
       const bearer = sealCapabilityPop(this.token, method, url.pathname);
       let res: Response;
@@ -345,8 +345,11 @@ export class InstanceApi {
       } catch (e) {
         throw new CliError("network_error", `Could not reach ${this.origin}.`, { cause: e });
       }
-      if (gzip && res.status === 400) this.readsGzip = false;
-      else if (res.status !== 429 || !patient || attempt === RATE_LIMIT_RETRIES) return this.answer(res, quiet);
+      // It cannot read gzip. Saying so may have used the last write that it allows for now.
+      if (gzip && res.status === 400) {
+        this.readsGzip = false;
+        patient = true;
+      } else if (res.status !== 429 || !patient || waits++ === RATE_LIMIT_RETRIES) return this.answer(res, quiet);
       await res.body?.cancel().catch(() => {});
       if (res.status === 429) await new Promise((r) => setTimeout(r, retryAfterMs(res)));
     }

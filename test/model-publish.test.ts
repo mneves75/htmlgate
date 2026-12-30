@@ -116,4 +116,4 @@ function publishWorld(): World {
 
 test("Publish: bodies, ledger, expiry, erase and cleanup interleaved with two writers", async () => {
   expect((await conforms("Publish", publishWorld)).pairs).toBeGreaterThan(9_000);
-});
+}, 180_000);

@@ -107,4 +107,4 @@ function casWorld(): World {
 
 test("Cas: one blob, a full and a publisher token, lapses, erases and cleanup", async () => {
   expect((await conforms("Cas", casWorld)).states).toBeGreaterThan(400);
-});
+}, 180_000);

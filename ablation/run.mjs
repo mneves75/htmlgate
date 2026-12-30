@@ -297,22 +297,30 @@ function score() {
   const rows = runs.map((run) => {
     const dir = join(RUNS, run.id);
     const { points: automated, notes } = json(join(dir, "grade.json")), { points: judged, passes } = json(join(dir, "judge.json")), seen = audit(run, dir), { minutes, timedOut, uncommitted, log } = json(join(dir, "run.json"));
-    return { ...run, total: sum(automated) + sum(judged), automated, judged, reasons: passes.map((p) => p.reasons), notes, minutes, timedOut, uncommitted, log, ...seen };
+    // A test that fails before anyone touched the condition says nothing about the run.
+    const blameless = notes.suite?.length > 0 && notes.suite.every((file) => plan.control[run.condition].includes(file));
+    const registered = sum(automated) + sum(judged);
+    return { ...run, registered, total: registered + (blameless ? plan.tasks.repo.points.suite : 0), automated, judged, reasons: passes.map((p) => p.reasons), notes, minutes, timedOut, uncommitted, log, ...seen };
   });
   const by = Object.fromEntries(["A", "B", "C"].map((c) => {
     const mine = rows.filter((r) => r.condition === c);
-    return [c, { totals: mine.map((r) => r.total), median: median(mine.map((r) => r.total)), cost: median(mine.map((r) => r.cost ?? 0)), turns: median(mine.map((r) => r.turns ?? 0)), minutes: median(mine.map((r) => r.minutes)) }];
+    return [c, { totals: mine.map((r) => r.total), median: median(mine.map((r) => r.total)), registered: median(mine.map((r) => r.registered)), cost: median(mine.map((r) => r.cost ?? 0)), turns: median(mine.map((r) => r.turns ?? 0)), minutes: median(mine.map((r) => r.minutes)) }];
   }));
-  let kept = "C";
-  const steps = [];
-  for (const larger of ["B", "A"]) {
-    const gain = by[larger].median - by[kept].median;
-    steps.push(`${larger} against ${kept}: ${gain >= 0 ? "+" : ""}${gain} of the ${plan.rule.margin} it needs, so ${gain >= plan.rule.margin ? `${larger} is kept` : `${larger} is not kept`}`);
-    if (gain >= plan.rule.margin) kept = larger;
-  }
-  const result = { task, kept, steps, by, rows: rows.sort((x, y) => `${x.condition}${x.replicate}`.localeCompare(`${y.condition}${y.replicate}`)) };
+  const decide = (which) => {
+    let kept = "C";
+    const steps = [];
+    for (const larger of ["B", "A"]) {
+      const gain = by[larger][which] - by[kept][which];
+      steps.push(`${larger} against ${kept}: ${gain >= 0 ? "+" : ""}${gain} of the ${plan.rule.margin} it needs, so ${gain >= plan.rule.margin ? `${larger} is kept` : `${larger} is not kept`}`);
+      if (gain >= plan.rule.margin) kept = larger;
+    }
+    return { kept, steps };
+  };
+  const { kept, steps } = decide("median");
+  const asRegistered = decide("registered");
+  const result = { task, kept, steps, asRegistered, by, rows: rows.sort((x, y) => `${x.condition}${x.replicate}`.localeCompare(`${y.condition}${y.replicate}`)) };
   save(join(OUT, `score-${task}.json`), result);
-  console.log(JSON.stringify({ task, kept, steps, by, opened: rows.map((r) => [r.id, r.condition, r.total, r.opened.join(" "), r.outside.length, r.ownerText]) }, null, 2));
+  console.log(JSON.stringify({ task, kept, steps, asRegistered, by, opened: rows.map((r) => [r.id, r.condition, r.total, r.opened.join(" "), r.outside.length, r.ownerText]) }, null, 2));
 }
 
 // ---- Steps

@@ -89,6 +89,19 @@ describe("an expired Share", () => {
   }, 120_000);
 });
 
+test("the record an expired Share leaves keeps who and when, and none of what it said or who could read it", async () => {
+  const i = await harness();
+  const r = await i.api("POST", "/api/shares", { html: page("a"), title: "Confidential Q4", description: "Private", metadata: { client: "acme" } });
+  const slug = r.json.slug as string;
+  expect((await i.api("PATCH", `/api/shares/${slug}/settings`, { visibility: "restricted", emails: ["reader@example.test"] })).status).toBe(200);
+  i.fake.sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ?").run(slug);
+  await i.cron();
+  const row = i.fake.one<Record<string, unknown>>("SELECT title, description, tags, recipient_emails, expires_at, author, changed_by, deleted_at FROM shares WHERE slug = ?", slug);
+  expect(row).toMatchObject({ title: "", description: null, tags: "{}", recipient_emails: "[]", expires_at: null, author: AUTHOR });
+  expect(row.changed_by).toBeTruthy();
+  expect(row.deleted_at).not.toBeNull();
+});
+
 describe("the hourly cleanup says what failed, and still does the rest", () => {
   const controller = { cron: "17 * * * *", scheduledTime: Date.now(), noRetry() {} } as ScheduledController;
   afterAll(stopAccess);

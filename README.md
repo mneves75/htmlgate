@@ -1,6 +1,6 @@
 # htmlgate
 
-Private HTML hosting that you run in your own Cloudflare account, made for agents. A Publisher, usually an agent, publishes a **Share** (one HTML page, or a static site) and gets a URL. People open it after signing in, unless you make that one Share public. Every Share expires.
+Private HTML hosting that you run in your own Cloudflare account, made for agents. A Publisher, usually an agent, publishes a **Share** (one HTML page, or a static site) and gets a URL. People open it after signing in, unless you make that one Share public.
 
 - **The Worker is the gate.** Cloudflare Access runs the sign-in page. The Worker verifies its signed token and checks the Allowlist itself on every request, so a removed person is out on their next one. A Share that is gated, deleted, expired or never existed gives the same 404.
 - **Share HTML is isolated.** It runs under `Content-Security-Policy: sandbox` without `allow-same-origin`: its scripts cannot read the reader's cookies or act as them. They can still send what the Share contains to another site.
@@ -17,7 +17,7 @@ Private HTML hosting that you run in your own Cloudflare account, made for agent
 
 Making a Share public opens **every Version it keeps**, and later ones too, until you gate it again. To show only the current content, publish it as a new Share and make that one public. A public link previews with the Share's title, description and a card, and asks search engines not to list it. A gated link (`/s/<slug>`) never previews.
 
-A Share keeps its latest 20 Versions. It expires 30 days after its latest publish, unless you or the Publisher set another date. Deleting it only hides it; **Erase**, on its page, removes it for good. [What an Instance keeps about people](docs/privacy.md).
+A Share keeps its latest 20 Versions. It expires 30 days after its latest publish, unless you or the Publisher set another date, or `never`. Deleting it only hides it; **Erase**, on its page, removes it for good. [What an Instance keeps about people](docs/privacy.md).
 
 ## Set up
 
@@ -26,7 +26,7 @@ You need a Cloudflare account with R2 and a Zero Trust organization (both ask fo
 ```sh
 pnpm install
 pnpm exec wrangler login && pnpm exec cf auth login   # the same account in both
-cp instance.example.json instance.json                # your name, your email, the people you allow
+cp instance.example.json instance.json                # a name for it, your email, the people you allow
 pnpm run setup                                        # safe to run again; it also updates
 pnpm run token create laptop                          # prints a token once
 ```

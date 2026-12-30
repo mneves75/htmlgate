@@ -1,4 +1,5 @@
 const MAX_CACHE_PURGE_TAGS = 100;
+const STALE = "The cached copy stays until it expires, but each read checks access first.";
 
 type BodyCacheRpc = {
   fetch(req: Request): Promise<Response>;
@@ -17,10 +18,10 @@ export function purgeShareCache(ctx: ExecutionContext | undefined, slugs: string
       .then(() => bodyCache.purgeShare!(list))
       .then((res) => {
         if (res && typeof res === "object" && (res.ok === false || res.success === false)) {
-          console.error("cache purge", res);
+          console.error("cache purge", res, STALE);
         }
       })
-      .catch((e) => console.error("cache purge", e)),
+      .catch((e) => console.error("cache purge", e, STALE)),
   );
 }
 

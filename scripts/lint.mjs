@@ -64,15 +64,21 @@ function shell(text) {
   return code.flatMap((block) => block.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\\\n/g, " ").replace(/(?:^|\s)#.*$/gm, "").split(/\n|&&|;| \| /)).map((line) => line.trim());
 }
 
+const cloudflare = () => new Set(["commands", "hand-written-commands"].flatMap((file) =>
+  JSON.parse(readFileSync(join(ROOT, `node_modules/cf/dist/_meta/${file}.json`), "utf8")).commands.map(({ fullPath }) => fullPath.join(" "))));
+
 /** A command, or a flag of one, that a document or the landing shows and nobody can run. */
 function* commands(root, files) {
   const { scripts } = JSON.parse(read(root, "package.json"));
   for (const file of files.filter((f) => (DOCUMENT.test(f) && f !== "CHANGELOG.md") || /^site\/public\/.*\.html$/.test(f))) {
     for (const line of shell(read(root, file))) {
-      const [, script] = /^(?:\w+=\S+ )*pnpm run ([\w:-]+)/.exec(line) ?? [];
+      const [, script, dashes] = /^(?:\w+=\S+ )*pnpm run ([\w:-]+)(?: (--)(?= ))?/.exec(line) ?? [];
+      const [, cf] = /^(?:pnpm exec )?cf ((?:[a-z][a-z0-9-]*(?: |$))+)/.exec(line) ?? [];
       const [, verb] = /^htmlgate ([a-z]\S*|(?=-))/.exec(line) ?? [];
       const flags = [...line.matchAll(/(?<=\s\[?)--([a-z][a-z-]*)/g)].map(([, flag]) => flag);
       if (script && !scripts[script]) yield [file, `shows \`pnpm run ${script}\`, which package.json does not have.`];
+      if (dashes) yield [file, `shows \`${line}\`, but pnpm passes the extra -- to the script. Drop it.`];
+      if (cf && !cloudflare().has(cf.trim())) yield [file, `shows \`cf ${cf.trim()}\`, which the pinned cf does not have.`];
       if (verb && !Object.hasOwn(OPTIONS, verb)) yield [file, `shows \`htmlgate ${verb}\`, which is not a command.`];
       const source = script && /^node (\S+)/.exec(scripts[script] ?? "")?.[1];
       for (const flag of flags) {

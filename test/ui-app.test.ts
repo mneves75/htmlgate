@@ -1,20 +1,14 @@
 // End-to-end verification of the redesigned Author app (/ and /shares/:slug/settings):
 // UI SDK and server-paginated boards, plus Author-only /ui/api/* trust boundaries.
-import { execFile } from "node:child_process";
-import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import type { Browser, Page } from "playwright-core";
-import { launchTestBrowser, waitForExpr } from "./pw";
+import type { BrowserContext, Page } from "playwright-core";
+import { abSession, sharedBrowser, waitForExpr } from "./pw";
 import { AUTHOR, VIEWER } from "./instance";
 import { axeViolations } from "./a11y";
 import { accessJwt, api, asPerson, base, localSql, mintToken, page } from "./helpers";
 import { RELEASE_DATE, VERSION } from "../src/version";
 
-const run = promisify(execFile);
-const BIN = join(process.cwd(), "node_modules/.bin/agent-browser");
-const SESSION = `htmlgate-uiapp-${process.pid}`;
-const ab = async (...args: string[]) => (await run(BIN, ["--session", SESSION, ...args], { timeout: 30_000 })).stdout.trim();
+const ab = abSession();
 
 describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filtering", () => {
   let call: ReturnType<typeof api>;
@@ -261,7 +255,7 @@ describe("Redesigned Author UI in a real headless browser", () => {
   let call: ReturnType<typeof api>;
   let targetSlug = "";
 
-  let pwBrowser: Browser | undefined;
+  let pwContext: BrowserContext | undefined;
   let pwPage: Page;
 
   beforeAll(async () => {
@@ -277,13 +271,12 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await ab("open", "about:blank");
     await ab("set", "viewport", "1280", "900");
     await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
-    pwBrowser = await launchTestBrowser();
-    const ctx = await pwBrowser.newContext({ viewport: { width: 1280, height: 900 }, extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
-    pwPage = await ctx.newPage();
+    pwContext = await (await sharedBrowser()).newContext({ viewport: { width: 1280, height: 900 }, extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
+    pwPage = await pwContext.newPage();
   }, 120_000);
 
   afterAll(async () => {
-    await Promise.all([ab("close").catch(() => {}), pwBrowser?.close().catch(() => {})]);
+    await Promise.all([ab("close"), pwContext?.close()]);
   });
 
   test.each([401, 302, 503])("board handles HTTP %i without retaining expired results or breaking transient retries", async (status) => {

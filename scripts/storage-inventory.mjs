@@ -50,7 +50,7 @@ function parseArgs(argv) {
   return flags;
 }
 
-const KEYS = "SELECT body_key AS k FROM versions WHERE kind != 'site_cas' UNION SELECT r2_key AS k FROM blobs UNION SELECT body_key AS k FROM trash WHERE body_key NOT LIKE 'cas/%'";
+const KEYS = "SELECT k, group_concat(DISTINCT t) AS t FROM (SELECT body_key AS k, 'versions' AS t FROM versions WHERE kind != 'site_cas' UNION ALL SELECT r2_key, 'blobs' FROM blobs UNION ALL SELECT body_key, 'trash' FROM trash WHERE body_key NOT LIKE 'cas/%') GROUP BY k";
 const STATUS = readFileSync(join(ROOT, "scripts/storage-status.sql"), "utf8");
 
 /** Not `--file`: remotely that runs as an import, which can interrupt the Instance and returns no rows. */
@@ -131,7 +131,9 @@ function main() {
   const inst = flags.local ? { name: "htmlgate-dev" } : readInstance(flags.config);
   const [status] = query(inst, flags, STATUS);
   const r2Objects = flags.local ? listLocalR2Objects(flags.persistTo) : listRemoteR2Objects(inst);
-  const report = { status, ...reconcileInventory(query(inst, flags, KEYS).map((row) => String(row.k)), r2Objects) };
+  const tables = new Map(query(inst, flags, KEYS).map((row) => [String(row.k), row.t]));
+  const inventory = reconcileInventory(tables.keys(), r2Objects);
+  const report = { status, ...inventory, danglingKeys: inventory.danglingKeys.map((key) => ({ key, tables: tables.get(key) })) };
   if (flags.json) {
     console.log(JSON.stringify(report, null, 2));
     return;
@@ -142,7 +144,7 @@ function main() {
   console.log(`Orphan R2 objects (not tracked in D1, read-only): ${report.orphanObjects.length} (${report.orphanBytes} B)`);
   for (const o of report.orphanObjects) console.log(`  orphan  ${o.size}\t${o.key}`);
   console.log(`Dangling D1 keys (missing in R2): ${report.danglingKeys.length}`);
-  for (const k of report.danglingKeys) console.log(`  missing\t${k}`);
+  for (const { key, tables } of report.danglingKeys) console.log(`  missing\t${tables}\t${key}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

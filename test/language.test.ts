@@ -1,7 +1,5 @@
 // Each Instance speaks one language, chosen by its Operator: English unless instance.json says pt-BR.
-import { execFile } from "node:child_process";
-import { join } from "node:path";
-import { promisify } from "node:util";
+import { abSession } from "./pw";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { axeViolations } from "./a11y";
 import { readConfig, type Env } from "../src/config";
@@ -125,27 +123,20 @@ describe("a pt-BR Instance", () => {
   });
 
   test("the pt-BR pages pass axe at phone width in light and dark, and never scroll sideways", async () => {
-    const run = promisify(execFile);
-    const BIN = join(process.cwd(), "node_modules/.bin/agent-browser");
-    const SESSION = `htmlgate-lang-${process.pid}`;
-    const ab = async (...args: string[]) => (await run(BIN, ["--session", SESSION, ...args], { timeout: 30_000 })).stdout.trim();
+    const ab = abSession();
     const d = (await call("POST", "/api/shares", { html: page("x"), title: "Fechamento de outubro com um título bem comprido" })).json;
     await call("PUT", `/api/shares/${d.slug}`, { html: page("y") });
-    try {
-      for (const scheme of ["light", "dark"]) {
-        await ab("open", "about:blank");
-        await ab("set", "viewport", "390", "844");
-        await ab("set", "media", scheme);
-        await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
-        for (const path of ["/", "/tokens", `/s/${d.slug}?v=1`]) {
-          await ab("open", `${inst.base}${path}`);
-          await ab("wait", "--fn", "document.getAnimations().length === 0");
-          expect(await axeViolations(ab), `${scheme} ${path}`).toEqual([]);
-          expect(await ab("eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${scheme} ${path}`).toBe("true");
-        }
+    for (const scheme of ["light", "dark"]) {
+      await ab("open", "about:blank");
+      await ab("set", "viewport", "390", "844");
+      await ab("set", "media", scheme);
+      await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
+      for (const path of ["/", "/tokens", `/s/${d.slug}?v=1`]) {
+        await ab("open", `${inst.base}${path}`);
+        await ab("wait", "--fn", "document.getAnimations().length === 0");
+        expect(await axeViolations(ab), `${scheme} ${path}`).toEqual([]);
+        expect(await ab("eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${scheme} ${path}`).toBe("true");
       }
-    } finally {
-      await ab("close").catch(() => {});
     }
   }, 180_000);
 

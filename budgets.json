@@ -1,4 +1,8 @@
 {
+  "bench": {
+    "p95Ms": 50,
+    "ciP95Ms": 150
+  },
   "landing": {
     "site/public/index.html": {
       "raw": 18000,
@@ -30,12 +34,12 @@
     "CLAUDE.md": 11,
     "CODE_OF_CONDUCT.md": 1189,
     "CONTRIBUTING.md": 1054,
-    "README.md": 5489,
+    "README.md": 5484,
     "SECURITY.md": 563,
     "docs/model-coverage.md": 8684,
-    "docs/operator.md": 9719,
-    "docs/privacy.md": 4051,
-    "packages/cli/README.md": 4487,
+    "docs/operator.md": 9837,
+    "docs/privacy.md": 4050,
+    "packages/cli/README.md": 4499,
     "skills/htmlgate/SKILL.md": 2012
   }
 }

@@ -2,8 +2,8 @@ class Htmlgate < Formula
   desc "Publish HTML pages and sites to your own htmlgate Instance and get a URL"
   homepage "https://github.com/mneves75/htmlgate"
   # This formula must stay in the tap's Formula/ directory to resolve its source archive.
-  url "file://#{Pathname(__FILE__).realpath.dirname}/sources/fda61f832d9a5e9b2bb1985281ac1ed59109bf553189d698e777e6d995829bff.tar"
-  sha256 "fda61f832d9a5e9b2bb1985281ac1ed59109bf553189d698e777e6d995829bff"
+  url "file://#{Pathname(__FILE__).realpath.dirname}/sources/fada7a2d7640e88875ad67d4aa5fc259bd1eb8499eb26d5122bcdfb296c28bf7.tar"
+  sha256 "fada7a2d7640e88875ad67d4aa5fc259bd1eb8499eb26d5122bcdfb296c28bf7"
   version "0.9.1"
   revision 1
   license "MIT"

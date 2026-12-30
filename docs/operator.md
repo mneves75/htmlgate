@@ -78,8 +78,8 @@ Keep the originals of what you publish: recovering means publishing them again. 
 
 1. **Close the Instance.** Block every hostname with a WAF rule (turn workers.dev off if that is where it answers), stop your publishers, and remove the Cron Trigger in the dashboard. Cloudflare can take 15 minutes to stop the schedule, and a run can last another 15.
 2. **Save the present state**, privately: `pnpm run storage:inventory --json`, the revoked token ids, the erased Shares, and `SELECT slug, public, read_scope, recipient_emails, deleted_at, expires_at, latest_version FROM shares`.
-3. **Restore.** `pnpm exec wrangler d1 time-travel info <name>-db` prints a bookmark for now; keep it, it can undo the restore. Then `pnpm exec wrangler d1 time-travel restore <name>-db --bookmark=<bookmark>`. Both need `--config .instance/<name>.wrangler.jsonc`.
-4. **Compare.** Run the inventory again. A key missing from R2 is a Version to publish again. Do not let the cleanup run while a key is wanted by a Version and also queued in `trash`.
+3. **Restore.** `pnpm exec wrangler d1 time-travel info <name>-db` prints the bookmark of this moment; keep it, it undoes the restore. Then `pnpm exec wrangler d1 time-travel restore <name>-db --timestamp=<a time before the damage, as 2026-12-30T09:00:00Z>`. Both need `--config .instance/<name>.wrangler.jsonc`.
+4. **Compare.** Run the inventory again. It prints which table names each key missing from R2: publish again what `versions` or `blobs` wants, and ignore what only `trash` does. Do not let the cleanup run while a key is in `trash` and in another table.
 5. **Do again what the restore undid**: revoked tokens (or `revoke-all`), erased Shares, and each Share's visibility, recipients, expiry and deletion.
 6. **Reopen.** Check a Gated, a Public and an erased Share, run setup to put the schedule back, then lift the block.
 

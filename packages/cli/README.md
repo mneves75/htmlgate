@@ -48,7 +48,7 @@ htmlgate gate <slug>
 - **A folder** is sent file by file, only what changed. Names that start with `.` are left out, and a symbolic link in it refuses the publish. `htmlgate diff <slug> 1 2` compares two Versions published from folders.
 - **`htmlgate tokens attenuate`** turns an `hgcap1d` token into a narrower one, offline. That output is the only place the CLI prints a token.
 
-Output is text, or JSON with `--output json` and whenever a coding agent runs it. Results go to stdout, errors to stderr as `{"error": {"code", "message", "hint"?, "details"?}}`.
+Output is text, or JSON with `--output json` and whenever a coding agent runs it. Results go to stdout and errors to stderr, in JSON as `{"error": {"code", "message", "hint"?, "details"?}}`.
 
 | Exit | Meaning |
 |---|---|

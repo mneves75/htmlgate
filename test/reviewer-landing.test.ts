@@ -16,6 +16,7 @@ import { checkTarget, deployPlan } from "../scripts/site-deploy.mjs";
 // @ts-expect-error plain JavaScript module
 import { generatedConfig, readInstance } from "../scripts/setup.mjs";
 import { axeViolations } from "./a11y";
+import { abSession } from "./pw";
 
 const ROOT = process.cwd();
 const SITE = resolve(ROOT, process.env.LANDING_DIR ?? "site");
@@ -447,11 +448,7 @@ describe("the running Worker", () => {
   });
 
   describe("in a real browser", () => {
-    const run = promisify(execFile);
-    const BIN = join(ROOT, "node_modules/.bin/agent-browser");
-    const SESSION = `htmlgate-reviewer-${process.pid}`;
-    const ab = async (...args: string[]) => (await run(BIN, ["--session", SESSION, ...args], { timeout: 45_000 })).stdout.trim();
-    afterAll(async () => ab("close").catch(() => {}));
+    const ab = abSession();
 
     test.each([["light"], ["dark"]] as const)("the 404 page passes axe in %s at 320px, and the stylesheet really applies under the CSP", async (scheme) => {
       await ab("open", "about:blank");

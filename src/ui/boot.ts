@@ -20,13 +20,6 @@ export function expireSession(): void {
   link.focus();
 }
 
-export function mountRoot(id: string, node: Node): void {
-  const target = document.getElementById(`htmlgate-${id}-root`);
-  if (!target) return;
-  target.replaceChildren(node);
-  target.dataset.uiMounted = "true";
-}
-
 export function parseSsrTags(raw: string | undefined): Record<string, string> {
   if (!raw) return {};
   try {

@@ -7,7 +7,9 @@ import { UI_ROUTE_ASSETS, type UiRouteKey } from "./ui/generated-assets.ts";
 import { RELEASE_DATE, VERSION } from "./version.ts";
 import { BOARD_EN, BOARD_PT, HOME_EN, HOME_PT, METRICS_EN, METRICS_PT, SHARE_EN, SHARE_PT, TOKENS_EN, TOKENS_PT } from "./ui/board-i18n.ts";
 import { homeBoard, metricsBoard, tokensBoard } from "./ui/rows.ts";
-import { table, type Safe } from "./ui/table.ts";
+import { emailChips, ICO_MAIL, ICO_PLUS, ICO_TAG, tagChips, tagOptions } from "./ui/chips.ts";
+import { SETTINGS_STRINGS } from "./ui/settings-i18n.ts";
+import { html, table, type Part, type Safe } from "./ui/table.ts";
 import type { UiShare } from "./ui/types";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
@@ -917,26 +919,44 @@ export function shareSettingsPage(
 ): Promise<PageResult> {
   const t = SETTINGS[v.lang];
   const s = STRINGS[v.lang];
+  const f = SETTINGS_STRINGS[v.lang];
   const path = `/s/${encodeURIComponent(slug)}`;
-  const shareTitle = meta?.title ?? slug;
-  const revision = meta?.revision ?? "0";
-  const options = (Object.keys(t.options) as ShareVisibility[]).map((mode) =>
-    `<label><input type="radio" name="visibility" value="${mode}"${mode === settings.visibility ? " checked" : ""}> ${t.options[mode]}</label>`).join("");
-  const message = note ? `<div class="notice${note === "saved" ? "" : " err"}" role="${note === "saved" ? "status" : "alert"}"><p>${t[note]}</p></div>` : "";
-  const boot = {
-    kind: "settings" as const,
-    lang: v.lang,
-    initial: {
-      slug,
-      title: shareTitle,
-      visibility: settings.visibility,
-      emails: settings.emails,
-      tags: settings.tags,
-      suggestedTags: meta?.suggestedTags ?? [],
-      revision,
-    },
-    ...(note ? { note } : {}),
-  };
+  const { emails, tags } = settings;
+  const mode = (m: ShareVisibility) => html`<label class="hg-mode-card${m === "public" && " is-public"}"><span class="hg-mode-top"><input type="radio" class="hg-radio" name="visibility" value="${m}"${m === settings.visibility && html` checked`}><span class="state state-${m === "public" ? "public" : "gated"}">${f.modes[m].title}</span></span><span class="hg-mode-desc">${f.modes[m].desc}</span></label>`;
+  const typed = (name: string, ico: Safe, more: Part) => html`<span class="hg-input-lead" aria-hidden="true">${ico}</span><input id="settings-${name}-input"${more} autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="settings-${name}-desc settings-${name}-err">`;
+  /* One list of the form: its heading and count, what to type, the field with its Add, and the list. The script works
+     on these parts as they are and draws only the list again. `plain` is what a browser running no script edits
+     instead, and where the script reads the values it starts with. The error shares the hint's place, so neither
+     showing nor clearing one moves the list. */
+  const field = (o: { name: "emails" | "tags"; label: string; n: number; count: string; clear: string; hint: Part; input: Part; add: string; list: Safe; plain: Part }) => html`<div class="hg-section-block${o.name === "emails" && " hg-recipients"}"><div class="hg-field">
+<div class="hg-field-head"><label class="hg-field-label" for="settings-${o.name}-input">${o.label}</label><div class="hg-field-meta hg-js"><span class="hg-counter" id="settings-${o.name}-count">${o.count}</span><button type="button" class="hg-text-btn" id="settings-${o.name}-clear"${o.n === 0 && html` disabled`}>${o.clear}</button></div></div>
+<div class="hg-hints hg-js"><p id="settings-${o.name}-desc" class="hg-field-desc">${o.hint}</p><p id="settings-${o.name}-err" class="hg-field-error" role="alert"></p></div>
+<div class="hg-input-row hg-js"><div class="hg-input-group">${o.input}</div><button type="button" class="hg-btn-secondary" id="settings-${o.name}-add">${ICO_PLUS}${o.add}</button></div>
+<div class="hg-js" id="settings-${o.name}-list">${o.list}</div>
+<div class="hg-nojs">${o.plain}</div>
+</div></div>`;
+  const form = html`<form method="post" action="/shares/${encodeURIComponent(slug)}/settings" class="panel hg-settings-form">
+<input type="hidden" name="revision" value="${meta?.revision ?? "0"}">
+<fieldset class="hg-field"><legend class="hg-field-label">${f.accessLegend}</legend><div class="hg-mode-grid">${(["private", "restricted", "gated", "public"] as const).map(mode)}</div></fieldset>
+${field({
+    name: "emails", label: f.emailsLabel, n: emails.length, count: f.emailCount(emails.length), clear: f.clearEmails, add: f.addEmail,
+    // Every hint is in the page, one over the other: the chosen mode shows its own, and the tallest holds the height.
+    hint: html`<span data-m="restricted">${f.emailsHintActive}</span><span data-m="private">${f.emailsHintRetained}</span><span data-m="gated">${f.emailsHintIgnored}</span><span data-m="public">${f.emailsHintCleared}</span>`,
+    input: typed("emails", ICO_MAIL, html` type="email" placeholder="${f.emailsPlaceholder}"`),
+    list: emailChips(f, emails),
+    plain: html`<textarea id="settings-emails" name="emails" rows="4" spellcheck="false" autocomplete="off" aria-label="${t.emails}" aria-describedby="settings-email-hint">
+${emails.join("\n")}</textarea><p id="settings-email-hint" class="hint">${t.emailHint}</p>`,
+  })}
+${field({
+    name: "tags", label: f.tagsLabel, n: Object.keys(tags).length, count: f.tagCount(Object.keys(tags).length), clear: f.clearTags, add: f.addTag,
+    hint: f.tagsHint,
+    input: html`${typed("tags", ICO_TAG, html` placeholder="${f.tagsPlaceholder}" list="settings-offer"`)}<datalist id="settings-offer">${tagOptions(meta?.suggestedTags ?? [], tags)}</datalist>`,
+    list: tagChips(f, tags),
+    plain: html`<textarea id="settings-tags" name="tags" rows="5" spellcheck="false" autocomplete="off" aria-label="${t.tags}" aria-describedby="settings-tag-hint">
+${JSON.stringify(tags, null, 2)}</textarea><p id="settings-tag-hint" class="hint">${t.tagHint}</p>`,
+  })}
+<div class="hg-settings-actions"><button type="submit" class="button hg-save-btn">${f.save}</button><span id="settings-status" role="status"></span><div id="settings-banner" class="hg-banner">${note && html`<div class="notice${note !== "saved" && " err"}" role="${note === "saved" ? "status" : "alert"}"><p>${t[note]}</p></div>`}</div></div>
+</form>`;
   return layout(v.lang, `${t.title} · htmlgate`, `${skip(v.lang)}
 ${header(v, "home")}
 <main id="main" class="page">
@@ -946,26 +966,12 @@ ${header(v, "home")}
 <p class="settings-sub">${meta?.title ? `<strong>${escapeHtml(meta.title)}</strong>` : ""}<span><a href="${path}">${t.open}</a> <code>${escapeHtml(slug)}</code></span><a href="/">${s.backToShares}</a></p>
 </div>
 <div id="htmlgate-settings-root">
-${message}
-<form method="post" action="/shares/${encodeURIComponent(slug)}/settings" class="panel create">
-<input type="hidden" name="revision" value="${escapeHtml(revision)}">
-<fieldset><legend>${t.visibility}</legend>${options}</fieldset>
-<label for="settings-emails">${t.emails}</label>
-<textarea id="settings-emails" name="emails" rows="4" spellcheck="false" autocomplete="off" aria-describedby="settings-email-hint">
-${escapeHtml(settings.emails.join("\n"))}</textarea>
-<p id="settings-email-hint" class="hint">${t.emailHint}</p>
-<label for="settings-tags">${t.tags}</label>
-<textarea id="settings-tags" name="tags" rows="5" spellcheck="false" autocomplete="off" aria-describedby="settings-tag-hint">
-${escapeHtml(JSON.stringify(settings.tags, null, 2))}</textarea>
-<p id="settings-tag-hint" class="hint">${escapeHtml(t.tagHint)}</p>
-<button type="submit">${t.save}</button>
-</form>
+${form.s}
 </div>
 <section class="panel settings-danger" aria-labelledby="erase-settings">
 <h2 id="erase-settings">${s.eraseTitle}</h2>
 <form method="post" action="/erase"><input type="hidden" name="share" value="${escapeHtml(slug)}"><button class="danger" type="submit">${s.eraseStart}</button></form>
 </section>
-<script id="htmlgate-boot" type="application/json">${safeJsonScript(boot)}</script>
 </div>
 </main>`, { css: SETTINGS_CSS, app: "settings" });
 }

@@ -10,7 +10,7 @@ const form = (fields: Record<string, string>) => new Request(`${visitor.origin}/
 });
 
 describe("Share settings form", () => {
-  it("renders bilingual settings with strict same-origin CSP, escaped SSR values, and escaped boot JSON", async () => {
+  it("renders bilingual settings with strict same-origin CSP, and escaped SSR values", async () => {
     for (const [lang, title] of [["en", "Link settings"], ["pt-BR", "Configurações do link"]] as const) {
       const page = await shareSettingsPage({ ...visitor, lang }, slug, {
         visibility: "gated", emails: ["reader@example.test"], tags: { status: "</textarea></script>" },
@@ -18,7 +18,6 @@ describe("Share settings form", () => {
       expect(page.body).toContain(title);
       expect(page.body).toContain('value="gated" checked');
       expect(page.body).toContain("&lt;/textarea&gt;&lt;/script&gt;");
-      expect(page.body).toContain("\\u003c/textarea\\u003e\\u003c/script\\u003e");
       expect(page.body).toContain(`action="/shares/${slug}/settings"`);
       expect(page.body).toMatch(/<script type="module" src="\/assets\/app\.[0-9a-f]{12}\.js"><\/script>/);
       expect(page.csp).toContain("default-src 'none'");

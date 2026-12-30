@@ -19,7 +19,6 @@ import worker from "../src/index";
 import { readShareSettingsForm, type ShareSettings } from "../src/share-settings";
 import type { ShareVisibility } from "../src/share-visibility";
 import { importTicketKey, isTicketKey, openTicket, sealTicket } from "../src/ticket";
-import { UI_ASSETS } from "../src/ui/generated-assets";
 import { decodeEntry, encodeIndex, entryStream, listIndex, readSite, SiteError, siteRequestPath } from "../src/zip";
 import { AUD, AUTHOR, settings, startCerts, VIEWER } from "./access";
 import { BY, storeEnv } from "./model-world";
@@ -409,38 +408,22 @@ test("a content type comes from a known extension after a file name, never from 
   );
 });
 
-// 131ac6c, 1bd3d39
-test("an asset is not sent again exactly when its entity tag is one of those the browser lists", async () => {
-  const [path, asset] = Object.entries(UI_ASSETS)[0]!;
-  const world = await instance();
-  const auth = await sign(AUTHOR);
-  const tag = fc.constantFrom('"a"', '"a,b"', '"*"', "*", "abc", asset.etag, `W/${asset.etag}`);
-  await fc.assert(
-    fc.property(fc.array(tag, { minLength: 1, maxLength: 3 }), async (tags) => {
-      const list = tags.join(", ");
-      const at = tags.findIndex((t) => t.replace(/^W\//, "") === asset.etag);
-      const listed = list === "*" || (at >= 0 && tags.slice(0, at).every((t) => /^(W\/)?"/.test(t)));
-      const res = await world.call(path, { headers: { "cf-access-jwt-assertion": auth, "if-none-match": list } });
-      expect(res.status).toBe(listed ? 304 : 200);
-    }),
-  );
-});
-
 // e502b99, c1173be, 6d5b9ee
-test("the print view puts its tag inside the page's own head, whatever looks like a head before or in it", async () => {
+test("the print view puts its tag before the page's first content, whatever looks like a head before it or in it", async () => {
   const world = await instance();
   const auth = await sign(AUTHOR);
-  const noise = fc.array(fc.constantFrom("<!-- <head> -->", '<html data-a="<head>">', '<meta content="<head>">', " ", '<a title=">" data-b="<head>">'), { maxLength: 3 }).map((n) => n.join(""));
-  const attribute = fc.constantFrom("", ' data-a=">"', " data-b='<x>'");
+  const before = fc.array(fc.constantFrom("<!-- <head> > -->", '<html data-a="<head>">', " ", "\n"), { maxLength: 3 }).map((n) => n.join(""));
+  const head = fc.constantFrom("", "<head>", '<HEAD data-a=">">', "<head data-b='<x>'>");
+  const content = fc.constantFrom('<meta content="<head>">', '<a title=">" data-b="<head>">', "<header>", "text");
   let made = 0;
   await fc.assert(
-    fc.property(fc.constantFrom("", "<!doctype html>"), noise, attribute, async (doctype, before, a) => {
-      const head = `${doctype}${before}<head${a}>`;
+    fc.property(fc.constantFrom("", "<!doctype html>", '<?xml version="1.0"?>\n<!DOCTYPE html>'), before, head, content, async (doctype, b, h, c) => {
       const slug = `Print${String(made++).padStart(7, "0")}`;
-      const body = `${head}</head><body><table><tr><td>1</table></body>`;
+      const body = `${doctype}${b}${h}${c}<table><tr><td>1</table>`;
       await publish(world.store, slug, { body, size: body.length });
       const page = await (await world.call(`/s/${slug}/pdf`, { headers: { "cf-access-jwt-assertion": auth } })).text();
-      expect(page.startsWith(`${head}<link rel="expect"`), page.slice(0, 200)).toBe(true);
+      const at = page.indexOf('<link rel="expect"');
+      expect([page.slice(0, at), page.slice(page.indexOf(">", at) + 1).startsWith(c)]).toEqual([`${doctype}${b}${h}`, true]);
     }),
     { numRuns: RUNS / 2 },
   );

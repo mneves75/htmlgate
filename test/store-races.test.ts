@@ -1,13 +1,12 @@
 // Races the models do not reach: writes that overlap, a slow upload against the cap, ledger rows of one millisecond, two
 // sweeps, and how many times one run of the cleanup calls D1. The models' own checks are test/model-*.test.ts.
-import { afterAll, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import worker from "../src/index";
 import { Store, VERSION_FLOOR } from "../src/store";
 import { fakeEnv } from "./fake-env";
 import { aPage, AUTHOR, gate, storeEnv } from "./model-world";
-import { startInstance, stopAccess } from "./reviewer-beta10-harness";
+import { inProcess } from "./instance";
 
-afterAll(stopAccess);
 
 /** Lets the first caller wait at `held` until the test opens it, and every later one pass. */
 function once(held: ReturnType<typeof gate>) {
@@ -20,7 +19,7 @@ function once(held: ReturnType<typeof gate>) {
 }
 
 test.each(["PATCH", "PUT"])("a %s held half-way keeps what another write changed meanwhile", async (method) => {
-  const { api, env, fake } = await startInstance();
+  const { api, env, fake } = await inProcess();
   const { slug } = (await api("POST", "/api/shares", { html: "original", title: "original", description: "original", metadata: { old: "1" } })).json;
   const path = `/api/shares/${slug}`;
   const held = gate();
@@ -42,7 +41,7 @@ test.each(["PATCH", "PUT"])("a %s held half-way keeps what another write changed
 });
 
 test("a PUT that names the Version it replaces is refused when another one lands during its upload", async () => {
-  const { api, env, fake } = await startInstance();
+  const { api, env, fake } = await inProcess();
   const { slug } = (await api("POST", "/api/shares", { html: "original", title: "t" })).json;
   const path = `/api/shares/${slug}`;
   const held = gate();

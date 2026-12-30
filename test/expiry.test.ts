@@ -1,9 +1,8 @@
 // Expiry end to end (plan 008): the default date, a set date, and an expired Share missing on every path until the
 // hourly cleanup deletes its bodies. Runs against the real Worker under wrangler dev.
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import worker from "../src/index";
-import { AUTHOR } from "./instance";
-import { startInstance as harness, stopAccess } from "./reviewer-beta10-harness";
+import { AUTHOR, inProcess } from "./instance";
 import { api, asPerson, base, localObjects, localSql, mintToken, page } from "./helpers";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -90,7 +89,7 @@ describe("an expired Share", () => {
 });
 
 test("the record an expired Share leaves keeps who and when, and none of what it said or who could read it", async () => {
-  const i = await harness();
+  const i = await inProcess();
   const r = await i.api("POST", "/api/shares", { html: page("a"), title: "Confidential Q4", description: "Private", metadata: { client: "acme" } });
   const slug = r.json.slug as string;
   expect((await i.api("PATCH", `/api/shares/${slug}/settings`, { visibility: "restricted", emails: ["reader@example.test"] })).status).toBe(200);
@@ -104,7 +103,6 @@ test("the record an expired Share leaves keeps who and when, and none of what it
 
 describe("the hourly cleanup says what failed, and still does the rest", () => {
   const controller = { cron: "17 * * * *", scheduledTime: Date.now(), noRetry() {} } as ScheduledController;
-  afterAll(stopAccess);
 
   test.each([
     ["nothing fails", false, false, []],
@@ -112,7 +110,7 @@ describe("the hourly cleanup says what failed, and still does the rest", () => {
     ["the trash step fails", false, true, ["trash"]],
     ["both fail", true, true, ["expire", "trash"]],
   ])("%s", async (_name, database, bucket, logged) => {
-    const i = await harness();
+    const i = await inProcess();
     i.fake.objects.set("bodies/due/1", new Uint8Array(1));
     i.fake.sqlite.prepare("INSERT INTO trash (body_key, size, due_at) VALUES (?, ?, ?)").run("bodies/due/1", 1, 0);
     i.fake.hooks.failBucketDelete = bucket;

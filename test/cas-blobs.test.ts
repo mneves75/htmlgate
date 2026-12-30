@@ -7,19 +7,17 @@ import { attenuateCapability, sealCapabilityPop } from "../packages/cli/src/capa
 import { mintCapabilityRoot } from "../src/capability";
 import { sha256Hex, sha256HexBytes } from "../src/ids";
 import { readSite } from "../src/zip";
-import { AUTHOR, startInstance, stopAccess } from "./reviewer-beta10-harness";
-import { AUTHOR as LIVE_AUTHOR } from "./instance";
+import { AUTHOR, inProcess, type InProcess } from "./instance";
 import { asPerson, base, htmlgate } from "./helpers";
 import { aPage, full as fullToken } from "./model-world";
 
-type Inst = Awaited<ReturnType<typeof startInstance>>;
 const OCTET = { "content-type": "application/octet-stream" };
 const text = (s: string) => new TextEncoder().encode(s);
 /** A site_cas request body naming each file by its digest and size. */
 const site = (title: string | undefined, ...files: [path: string, sha256: string, bytes: Uint8Array][]) =>
   ({ kind: "site_cas", title, files: files.map(([path, sha256, bytes]) => ({ path, sha256, size: bytes.byteLength })) });
 /** A request under a chosen credential; anything but bytes and streams is sent as JSON. */
-function as(inst: Inst, token: string) {
+function as(inst: InProcess, token: string) {
   return async (path: string, method: string, body?: unknown, headers: Record<string, string> = {}) => {
     const raw = typeof body === "string" || body instanceof Uint8Array || body instanceof ReadableStream;
     const r = await inst.call(path, {
@@ -30,12 +28,12 @@ function as(inst: Inst, token: string) {
     return { status: r.status, json: (await r.json().catch(() => undefined)) as any };
   };
 }
-async function putBlob(inst: Inst, bytes: Uint8Array, status = 201): Promise<string> {
+async function putBlob(inst: InProcess, bytes: Uint8Array, status = 201): Promise<string> {
   const sha = await sha256HexBytes(bytes);
   expect((await inst.api("PUT", `/api/shares/blobs/${sha}`, bytes, OCTET)).status).toBe(status);
   return sha;
 }
-async function publisher(inst: Inst, letter: string): Promise<{ id: string; token: string }> {
+async function publisher(inst: InProcess, letter: string): Promise<{ id: string; token: string }> {
   const token = "hg_" + letter.repeat(40);
   const id = (await sha256Hex(token)).slice(0, 12);
   await inst.store.createToken(id, AUTHOR, `pub-${letter}`, await sha256Hex(token), Date.now(), Date.now(), { role: "publisher" });
@@ -44,13 +42,12 @@ async function publisher(inst: Inst, letter: string): Promise<{ id: string; toke
 
 const tempDirs: string[] = [];
 
-afterAll(async () => {
+afterAll(() => {
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
-  await stopAccess();
 });
 
 async function createTokenInWorkerd(name = "cas-live") {
-  const res = await fetch(`${base}/tokens`, await asPerson(LIVE_AUTHOR, {
+  const res = await fetch(`${base}/tokens`, await asPerson(AUTHOR, {
     method: "POST",
     headers: { origin: base, "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
     body: new URLSearchParams({ name }).toString(),
@@ -83,7 +80,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect(out1.kind).toBe("site_cas");
 
     // Gated files serve cleanly via ticketed viewer flow
-    const viewRes = await fetch(`${base}/s/${out1.slug}/raw`, await asPerson(LIVE_AUTHOR, { redirect: "manual" }));
+    const viewRes = await fetch(`${base}/s/${out1.slug}/raw`, await asPerson(AUTHOR, { redirect: "manual" }));
     expect(viewRes.status).toBe(303);
     const ticketUrl = new URL(viewRes.headers.get("location")!, base).href;
     const cssRes = await fetch(new URL("assets/app.css", ticketUrl).href, { redirect: "manual" });
@@ -133,7 +130,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
   });
 
   test("CAS ref-counting, SHA-256 verification, anti-oracle scoping, quota enforcement, erase & expiry cleanup", async () => {
-    const inst = await startInstance({ STORAGE_LIMIT_BYTES: "400000" });
+    const inst = await inProcess({ STORAGE_LIMIT_BYTES: "400000" });
     const bytesA = text("<!doctype html><title>A</title><h1>A</h1>");
     const bytesB = text("/* css B */");
     const unused = text("/* in-flight lease */");
@@ -174,7 +171,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
   });
 
   test("blob_grants isolate restricted mounts, delegated expiry gates putBlob, 1000-hash check + MIME diff work", async () => {
-    const inst = await startInstance();
+    const inst = await inProcess();
     const full = as(inst, inst.token);
     const secret = text("<!doctype html><h1>Full Token Private CAS</h1>");
     const secretSha = await putBlob(inst, secret);

@@ -2,8 +2,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, inject } from "vitest";
-import { importJWK, SignJWT } from "jose";
-import { AUD, AUTHOR, settings, startInstance } from "./instance";
+import { accessJwt, AUTHOR, settings, startInstance } from "./instance";
 
 /** This file's own Instance. */
 export const instance = await startInstance(settings(inject("teamUrl")));
@@ -33,25 +32,6 @@ export function openPost(path: string, headers: HeadersInit, prefix: Buffer) {
     req.on("error", reject);
     req.write(prefix);
   });
-}
-
-let keyPromise: ReturnType<typeof importJWK> | undefined;
-function signingKey() {
-  return (keyPromise ??= importJWK(JSON.parse(inject("privateJwk")), "RS256"));
-}
-
-/** A signed Access application token, as Cloudflare Access would put in Cf-Access-Jwt-Assertion. */
-export async function accessJwt(email: string, over: { aud?: string; iss?: string; exp?: number; key?: CryptoKey } = {}) {
-  const now = Math.floor(Date.now() / 1000);
-  return new SignJWT({ email, type: "app" })
-    .setProtectedHeader({ alg: "RS256", kid: "test-key" })
-    .setIssuer(over.iss ?? inject("teamUrl"))
-    .setAudience([over.aud ?? AUD])
-    .setIssuedAt(now)
-    .setNotBefore(now - 5)
-    .setExpirationTime(over.exp ?? now + 3600)
-    .setSubject("sub-" + email)
-    .sign(over.key ?? (await signingKey()));
 }
 
 export async function asPerson(email: string, init: RequestInit = {}) {
@@ -94,4 +74,5 @@ export const page = (html: string) => `<!doctype html><title>t</title><p>${html}
 /** NODE_OPTIONS that make a child's deadlines and sleeps short and recorded (see the file). */
 export const FAST_WAITS = `--import=${pathToFileURL(join(process.cwd(), "test/fast-waits.mjs")).href}`;
 
+export { accessJwt } from "./instance";
 export { CLI, htmlgate, runCli, type CliResult } from "./run-cli";

@@ -5,20 +5,18 @@ import { afterAll, describe, expect, test } from "vitest";
 import { attenuateCapability } from "../packages/cli/src/capability";
 import { mintCapabilityRoot } from "../src/capability";
 import { sha256Hex } from "../src/ids";
-import { AUTHOR, PAGE, startInstance, stopAccess } from "./reviewer-beta10-harness";
-import { AUTHOR as LIVE_AUTHOR } from "./instance";
+import { AUTHOR, inProcess, PAGE } from "./instance";
 import { asPerson, base, htmlgate } from "./helpers";
 
 const tempDirs: string[] = [];
 
-afterAll(async () => {
+afterAll(() => {
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
-  await stopAccess();
 });
 
 describe("named-key idempotent upserts and ETag / If-Match optimistic concurrency", () => {
   test("by-key/:key creates once, updates live Share, refuses concurrent duplicates, and rotates slug after delete or expiry", async () => {
-    const inst = await startInstance();
+    const inst = await inProcess();
 
     // 1. Concurrent first-create on an unmapped key produces only 1 live Share
     const [r1, r2] = await Promise.all([
@@ -122,7 +120,7 @@ describe("named-key idempotent upserts and ETag / If-Match optimistic concurrenc
   });
 
   test("CLI --key and --if-match work end-to-end against real workerd", async () => {
-    const res = await fetch(`${base}/tokens`, await asPerson(LIVE_AUTHOR, {
+    const res = await fetch(`${base}/tokens`, await asPerson(AUTHOR, {
       method: "POST",
       headers: { origin: base, "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
       body: new URLSearchParams({ name: "cli-key-tok" }).toString(),

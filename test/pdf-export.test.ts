@@ -1,17 +1,16 @@
 // Header HTML-to-PDF export for all Share content: Gated & Public, single pages & multi-file sites,
 // latest & older Versions, en & pt-BR, preserving zero-script viewer CSP, opaque sandbox isolation,
 // and credential-free top-level printable URLs (no bearer ticket in printed PDF footers).
-import { afterAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { writeZip } from "./fixtures/zip";
-import { AUTHOR, PAGE, startInstance, stopAccess, VIEWER } from "./reviewer-beta10-harness";
+import { AUTHOR, inProcess, PAGE, VIEWER } from "./instance";
 
-afterAll(stopAccess);
 
 const enc = new TextEncoder();
 
 describe("header HTML-to-PDF export for all Share content", () => {
   test("viewer header includes Export PDF link (en & pt-BR) with zero script on the viewer page", async () => {
-    const i = await startInstance({ ALLOWLIST: VIEWER });
+    const i = await inProcess({ ALLOWLIST: VIEWER });
     const created = await i.api("POST", "/api/shares", { html: PAGE, title: "Quarterly Report" });
     expect(created.status).toBe(201);
     const slug = created.json.slug as string;
@@ -31,7 +30,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
     expect(publicHtml).toContain(`<a class="open" href="/p/${slug}/pdf?v=1" target="_blank" rel="noopener">Export PDF</a>`);
     expect(publicHtml).not.toContain("<script");
 
-    const pt = await startInstance({ LANGUAGE: "pt-BR", ALLOWLIST: VIEWER });
+    const pt = await inProcess({ LANGUAGE: "pt-BR", ALLOWLIST: VIEWER });
     const ptShare = await pt.api("POST", "/api/shares", { html: PAGE, title: "Relatório" });
     expect(ptShare.status).toBe(201);
     const ptHtml = await (await pt.call(`/s/${ptShare.json.slug}`, { as: VIEWER })).text();
@@ -39,7 +38,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
   });
 
   test("single-page /pdf export injects print stylesheet + auto-print inside opaque sandbox without Unicode offset shifts", async () => {
-    const i = await startInstance({ ALLOWLIST: VIEWER });
+    const i = await inProcess({ ALLOWLIST: VIEWER });
     // Includes U+0130 (Latin Capital I with Dot Above, whose .toLowerCase() changes string length!)
     // and an earlier "</body>" literal inside <script> to prove ASCII-only last-match splicing.
     const htmlDoc = `<!doctype html><html><body><h1>\u0130stanbul Report</h1><script>var s = "</body>";</script><p>Tail</p></body></html>`;
@@ -88,7 +87,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
   });
 
   test("only the single-page print view waits for streamed table rows before first paint", async () => {
-    const i = await startInstance({ ALLOWLIST: VIEWER });
+    const i = await inProcess({ ALLOWLIST: VIEWER });
     const html = '<!doctype html><html><head><title>Report</title></head><body><TABLE><tr><td>1</td></tr></TABLE></body></html>';
     const created = await i.api("POST", "/api/shares", { html, title: "Report" });
     const path = `/s/${created.json.slug}`;
@@ -99,7 +98,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
   });
 
   test("multi-file sites export PDF directly at /(s|p)/:slug/pdf with <base href> so no ticket enters the top-level URL", async () => {
-    const i = await startInstance({ ALLOWLIST: VIEWER });
+    const i = await inProcess({ ALLOWLIST: VIEWER });
     const zip = writeZip([
       { path: "index.html", data: enc.encode('<!doctype html><!-- <head> fake comment --><html data-x="<head>"><head><link rel=stylesheet href=app.css></head><body><h1>Site</h1><a href=other.html>More</a></body></html>') },
       { path: "app.css", data: enc.encode("body { color: navy; }") },
@@ -165,7 +164,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
   });
 
   test("deleted, expired, invalid-version, and non-GET /pdf requests return 404 and do not inflate view counts", async () => {
-    const i = await startInstance({ ALLOWLIST: VIEWER });
+    const i = await inProcess({ ALLOWLIST: VIEWER });
     const created = await i.api("POST", "/api/shares", { html: PAGE, title: "Ephemeral" });
     const slug = created.json.slug as string;
 

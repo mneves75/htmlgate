@@ -2,20 +2,19 @@
 // Share's count, or drive one database write per request, by repeating an anonymous request. The address only keys
 // the rate limit; nothing about a visitor is written (docs/privacy.md).
 import { readFileSync } from "node:fs";
-import { afterAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/config";
 // @ts-expect-error plain JavaScript module
 import { workerConfig } from "../scripts/setup.mjs";
 import { windowLimit } from "./fake-env";
-import { PAGE, startInstance, stopAccess, type Instance } from "./reviewer-beta10-harness";
+import { inProcess, type InProcess, PAGE } from "./instance";
 
-afterAll(stopAccess);
 
-const views = (i: Instance, slug: string) =>
+const views = (i: InProcess, slug: string) =>
   i.fake.sqlite.prepare("SELECT COALESCE(SUM(views), 0) AS v FROM share_views WHERE slug = ?").get(slug) as { v: number };
 
-async function publicShare(i: Instance): Promise<string> {
+async function publicShare(i: InProcess): Promise<string> {
   const s = await i.api("POST", "/api/shares", { html: PAGE, title: "pub" });
   expect(s.status).toBe(201);
   expect((await i.api("POST", `/api/shares/${s.json.slug}/visibility`, { public: true })).status).toBe(200);
@@ -23,12 +22,12 @@ async function publicShare(i: Instance): Promise<string> {
 }
 
 /** An anonymous browser navigation: no sign-in, no cookie, only what any client can send. */
-const open = (i: Instance, slug: string, address: string) =>
+const open = (i: InProcess, slug: string, address: string) =>
   i.call(`/p/${slug}`, { headers: { "sec-fetch-dest": "document", "cf-connecting-ip": address } });
 
 describe("the view limit", () => {
   test("repeated anonymous navigations from one address count once; another address counts again", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publicShare(i);
     for (let k = 0; k < 40; k++) expect((await open(i, slug, "203.0.113.7")).status).toBe(200);
     expect(views(i, slug).v).toBe(1);
@@ -37,7 +36,7 @@ describe("the view limit", () => {
   });
 
   test("the limit is per Share: one address opening two Shares counts both", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const a = await publicShare(i);
     const b = await publicShare(i);
     await open(i, a, "203.0.113.7");
@@ -47,7 +46,7 @@ describe("the view limit", () => {
   });
 
   test("IPv6 counts by /64 network, the block one subscriber holds: rotating within it counts once", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publicShare(i);
     await open(i, slug, "2001:db8:1:2::1");
     await open(i, slug, "2001:db8:1:2:aaaa:bbbb:cccc:dddd");
@@ -68,7 +67,7 @@ describe("the view limit", () => {
   });
 
   test("an Instance without its view limit still serves the page and counts nothing", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publicShare(i);
     const env: Env = { ...i.env, VIEW_LIMIT: undefined };
     const pending: Promise<unknown>[] = [];
@@ -80,7 +79,7 @@ describe("the view limit", () => {
   });
 
   test("the limiter refusing is not an error the reader sees", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publicShare(i);
     const env: Env = { ...i.env, VIEW_LIMIT: windowLimit(0) };
     const pending: Promise<unknown>[] = [];

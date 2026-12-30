@@ -1,16 +1,12 @@
 // GET /api/shares/:slug/versions answers only for the Author's own live Share: one of another Author, a deleted or expired
 // one, and none at all are the same 404, or the same error when the database fails.
-import { afterAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { newToken, randomHex, sha256Hex } from "../src/ids";
-import { AUTHOR, PAGE, startInstance, stopAccess } from "./reviewer-beta10-harness";
-
-afterAll(async () => {
-  await stopAccess();
-});
+import { AUTHOR, inProcess, PAGE } from "./instance";
 
 describe("versions of a Share", () => {
   test("only the Author's own live Share lists its Versions", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const own = await i.api("POST", "/api/shares", { html: PAGE, title: "Own" });
     expect(own.status).toBe(201);
     const ok = await i.api("GET", `/api/shares/${own.json.slug}/versions`);
@@ -38,7 +34,7 @@ describe("versions of a Share", () => {
   });
 
   test("a failed read answers the same for another Author's Share as for one's own", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const own = await i.api("POST", "/api/shares", { html: PAGE, title: "Own" });
     expect(own.status).toBe(201);
     const now = Date.now();
@@ -56,7 +52,7 @@ describe("versions of a Share", () => {
 
 describe("an API token", () => {
   test("of an Author this Instance no longer has is refused", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const token = newToken();
     await i.store.createToken(randomHex(6), "other@example.com", "left", await sha256Hex(token), Date.now(), Date.now());
     const r = await i.api("GET", "/api/shares", undefined, { authorization: `Bearer ${token}` });

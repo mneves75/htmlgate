@@ -1,14 +1,13 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import { attenuateCapability } from "../packages/cli/src/capability";
 import { mintCapabilityRoot } from "../src/capability";
 import { sha256Hex } from "../src/ids";
-import { AUTHOR, PAGE, startInstance, stopAccess, type Instance } from "./reviewer-beta10-harness";
+import { AUTHOR, inProcess, type InProcess, PAGE } from "./instance";
 
-let inst: Instance;
+let inst: InProcess;
 beforeAll(async () => {
-  inst = await startInstance({ EXPIRY_DAYS: "0" });
+  inst = await inProcess({ EXPIRY_DAYS: "0" });
 });
-afterAll(stopAccess);
 
 async function mintScopedToken(opts: {
   name: string;

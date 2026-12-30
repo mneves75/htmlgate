@@ -2,15 +2,14 @@
 // From Brazil one trip is about 150 ms. The ceilings are in docs/perf/budgets.json (D1 trips) and budgets.json (bytes).
 import { readFileSync } from "node:fs";
 import { brotliCompressSync, constants } from "node:zlib";
-import { afterAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import budgets from "../budgets.json" with { type: "json" };
 import worker from "../src/index";
 import { writeZip } from "./fixtures/zip";
-import { AUTHOR, PAGE, startInstance, stopAccess, VIEWER } from "./reviewer-beta10-harness";
+import { accessJwt, AUTHOR, inProcess, PAGE, VIEWER } from "./instance";
 
 const trips = JSON.parse(readFileSync("docs/perf/budgets.json", "utf8")).passFail.d1WavesPerRoute as Record<string, unknown>;
 
-afterAll(stopAccess);
 
 interface Call { d1: boolean; sql: string; start: number; end: number }
 
@@ -60,7 +59,7 @@ function farAway(env: { DB: D1Database; BODIES: R2Bucket }, calls: Call[]) {
 const sent = (text: string) => brotliCompressSync(text, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }).length;
 
 describe("every route", async () => {
-  const i = await startInstance({ ALLOWLIST: VIEWER });
+  const i = await inProcess({ ALLOWLIST: VIEWER });
   const publish = async (body: unknown, path = "/api/shares", headers?: Record<string, string>) => {
     const made = await i.api("POST", path, body, headers);
     if (made.status !== 201) throw new Error(`publish answered ${made.status}`);
@@ -127,7 +126,7 @@ describe("every route", async () => {
 
   test.for(Object.entries(routes))("%s", async ([key, [status, path, asked]]) => {
     const { as, headers, ...init } = asked();
-    const signedIn: Record<string, string> = as ? { "cf-access-jwt-assertion": await i.jwt(as) } : {};
+    const signedIn: Record<string, string> = as ? { "cf-access-jwt-assertion": await accessJwt(as) } : {};
     const later: Promise<unknown>[] = [];
     i.fake.sqlite.prepare("UPDATE tokens SET last_used_at = NULL").run();
     calls.length = 0;

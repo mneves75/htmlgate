@@ -2,17 +2,16 @@
 // before it reads the body, so each Store write re-checks at commit that the token is still live.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { revokeTokenStatements } from "../scripts/token.mjs";
 import { VERSION_FLOOR } from "../src/store";
 import { fakeEnv } from "./fake-env";
 import { aPage, full } from "./model-world";
-import { AUD, AUTHOR, PAGE, startAccess, startInstance, stopAccess, type Instance } from "./reviewer-beta10-harness";
+import { accessJwt, AUTHOR, inProcess, type InProcess, PAGE } from "./instance";
 
-let i: Instance;
-beforeAll(async () => { i = await startInstance(); });
-afterAll(stopAccess);
+let i: InProcess;
+beforeAll(async () => { i = await inProcess(); });
 
 /** Sends a write whose body arrives only after `during` has run, once the Worker has begun reading it. */
 async function heldWrite(method: string, path: string, body: unknown, token: string, during: () => Promise<void>) {
@@ -50,7 +49,7 @@ async function freshToken() {
 
 describe("a write in flight when its token is revoked", () => {
   test("only a failed write performs the post-write token lookup", async () => {
-    const instance = await startInstance();
+    const instance = await inProcess();
     let postWriteLookups = 0;
     instance.fake.hooks.failFirst = (sql) => {
       if (sql.startsWith("SELECT 1 AS live WHERE")) postWriteLookups++;
@@ -129,7 +128,7 @@ describe("a write in flight when its token is revoked", () => {
 
 describe("a token revoked right after it authenticates", () => {
   /** Revokes the token inside its own lookup batch, so the request is authenticated and the token is revoked before any route runs. */
-  function revokeOnAuth(on: Instance, id: string) {
+  function revokeOnAuth(on: InProcess, id: string) {
     on.fake.hooks.between = (n, sql) => {
       if (n !== 1 || !sql.startsWith("UPDATE tokens AS k SET last_used_at")) return;
       on.fake.sqlite.prepare("UPDATE tokens SET revoked_at = ? WHERE id = ?").run(Date.now(), id);
@@ -220,7 +219,7 @@ describe("a token revoked right after it authenticates", () => {
   });
 
   test("a PUT on a full Instance answers 401, not quota_exceeded", async () => {
-    const small = await startInstance({ STORAGE_LIMIT_BYTES: String(VERSION_FLOOR + VERSION_FLOOR / 2) });
+    const small = await inProcess({ STORAGE_LIMIT_BYTES: String(VERSION_FLOOR + VERSION_FLOOR / 2) });
     const slug = (await small.api("POST", "/api/shares", { html: PAGE, title: "fills it" })).json.slug as string;
     expect((await small.api("PUT", `/api/shares/${slug}`, { html: PAGE })).status, "a live token sees the cap").toBe(507);
     const { newToken, randomHex, sha256Hex } = await import("../src/ids");
@@ -291,29 +290,22 @@ describe("the Store refuses every write from a revoked token", () => {
 });
 
 describe("token creation against revoke-all", () => {
-  const live = async (inst: Instance) =>
+  const live = async (inst: InProcess) =>
     ((await inst.fake.db.prepare("SELECT COUNT(*) AS n FROM tokens WHERE revoked_at IS NULL").first()) as { n: number }).n;
   /** revoke-all's token step, statement by statement, exactly as scripts/token.mjs sends it to D1. */
-  const revokeTokens = async (inst: Instance) => {
+  const revokeTokens = async (inst: InProcess) => {
     for (const sql of revokeTokenStatements(Date.now()) as string[]) await inst.fake.db.prepare(sql).run();
   };
   /** An Access sign-in for the Author whose token was issued at `iat` (seconds), or with no iat at all. */
-  const signIn = async (iat: number | null) => {
-    const { SignJWT } = await import("jose");
-    const access = await startAccess();
-    const now = Math.floor(Date.now() / 1000);
-    const jwt = new SignJWT({ email: AUTHOR, type: "app" }).setProtectedHeader({ alg: "RS256", kid: access.kid })
-      .setIssuer(access.url).setAudience([AUD]).setNotBefore(now - 120).setExpirationTime(now + 3600).setSubject("sub-" + AUTHOR);
-    return (iat === null ? jwt : jwt.setIssuedAt(iat)).sign(access.key);
-  };
-  const mint = (inst: Instance, jwt: string, body: BodyInit = "name=late") => inst.call("/tokens", {
+  const signIn = (iat: number | null) => accessJwt(AUTHOR, { iat });
+  const mint = (inst: InProcess, jwt: string, body: BodyInit = "name=late") => inst.call("/tokens", {
     method: "POST", body, duplex: "half",
     headers: { "cf-access-jwt-assertion": jwt, "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
   } as RequestInit);
   const minted = (html: string) => /<code id="new-token">(hg_[A-Za-z0-9]{40})<\/code>/.exec(html)?.[1];
 
   /** A POST /tokens signed in before revoke-all whose form arrives once `during` has run. */
-  const heldMint = async (inst: Instance, during: () => Promise<void>) => {
+  const heldMint = async (inst: InProcess, during: () => Promise<void>) => {
     const jwt = await signIn(Math.floor(Date.now() / 1000));
     let started!: () => void;
     const reading = new Promise<void>((r) => (started = r));
@@ -330,7 +322,7 @@ describe("token creation against revoke-all", () => {
   };
 
   test("a request signed in before revoke-all and held open across it gets no token", async () => {
-    const inst = await startInstance();
+    const inst = await inProcess();
     const r = await heldMint(inst, () => revokeTokens(inst));
     expect(r.status).toBe(403);
     expect(minted(await r.text())).toBeUndefined();
@@ -338,7 +330,7 @@ describe("token creation against revoke-all", () => {
   });
 
   test.each([0, 1, 2, 3])("a held request whose form lands after %i of the token step's statements leaves no live token", async (k) => {
-    const inst = await startInstance();
+    const inst = await inProcess();
     const statements = revokeTokenStatements(Date.now()) as string[];
     expect(statements).toHaveLength(3);
     // The table revoke-all creates on an older database is exactly the one migration 0009 creates.
@@ -351,7 +343,7 @@ describe("token creation against revoke-all", () => {
   });
 
   test("a sign-in from before revoke-all that reaches the Worker after it gets no token", async () => {
-    const inst = await startInstance();
+    const inst = await inProcess();
     const jwt = await signIn(Math.floor(Date.now() / 1000) - 60);
     await revokeTokens(inst);
     const r = await mint(inst, jwt);
@@ -361,7 +353,7 @@ describe("token creation against revoke-all", () => {
   });
 
   test("a sign-in without an issue time gets no token once revoke-all has run", async () => {
-    const inst = await startInstance();
+    const inst = await inProcess();
     await revokeTokens(inst);
     const r = await mint(inst, await signIn(null));
     expect(r.status).toBe(403);
@@ -369,7 +361,7 @@ describe("token creation against revoke-all", () => {
   });
 
   test("a sign-in without an issue time gets no token even before any revoke-all", async () => {
-    const inst = await startInstance();
+    const inst = await inProcess();
     const before = await live(inst);
     const r = await mint(inst, await signIn(null));
     expect(r.status).toBe(403);
@@ -378,7 +370,7 @@ describe("token creation against revoke-all", () => {
   });
 
   test("the Author signing in again after revoke-all makes a working token", async () => {
-    const inst = await startInstance();
+    const inst = await inProcess();
     await revokeTokens(inst);
     const r = await mint(inst, await signIn(Math.floor(Date.now() / 1000) + 2));
     expect(r.status).toBe(200);

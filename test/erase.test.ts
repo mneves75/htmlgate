@@ -1,15 +1,14 @@
 // Erasing a Share for good: the one hard delete, for a request to erase someone's data. Only the Author, signed in,
 // from this Instance's own page; every Version, the Share's record and its bodies in R2 go, and the hourly cleanup
-// finishes the bodies if R2 fails at the time. Runs the real Worker in-process (test/reviewer-beta10-harness.ts).
-import { afterAll, describe, expect, test } from "vitest";
+// finishes the bodies if R2 fails at the time.
+import { describe, expect, test } from "vitest";
 import { writeZip } from "./fixtures/zip";
-import { AUTHOR, PAGE, startInstance, stopAccess, VIEWER, type Instance } from "./reviewer-beta10-harness";
+import { AUTHOR, inProcess, type InProcess, PAGE, VIEWER } from "./instance";
 
-afterAll(stopAccess);
 
 const FORM = { "content-type": "application/x-www-form-urlencoded" };
 
-async function publish(i: Instance, versions = 1, title = "Report on someone"): Promise<string> {
+async function publish(i: InProcess, versions = 1, title = "Report on someone"): Promise<string> {
   const r = await i.api("POST", "/api/shares", { html: PAGE, title });
   expect(r.status).toBe(201);
   for (let n = 2; n <= versions; n++) {
@@ -19,7 +18,7 @@ async function publish(i: Instance, versions = 1, title = "Report on someone"): 
 }
 
 /** What the Instance holds for a Share: its row, its Versions, its ledgered bodies and its bodies in R2. */
-function held(i: Instance, slug: string, keys: string[]) {
+function held(i: InProcess, slug: string, keys: string[]) {
   return {
     share: i.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM shares WHERE slug = ?", slug).n,
     versions: i.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM versions WHERE slug = ?", slug).n,
@@ -27,16 +26,16 @@ function held(i: Instance, slug: string, keys: string[]) {
     objects: keys.filter((k) => i.fake.objects.has(k)).length,
   };
 }
-const keysOf = (i: Instance, slug: string) => i.fake.rows<{ body_key: string }>("SELECT body_key FROM versions WHERE slug = ?", slug).map((r) => r.body_key);
+const keysOf = (i: InProcess, slug: string) => i.fake.rows<{ body_key: string }>("SELECT body_key FROM versions WHERE slug = ?", slug).map((r) => r.body_key);
 
 /** An erase as the Share page's question sends it (confirmed); `confirm: false` is the home's first step. */
-const erase = (i: Instance, share: string, init: { as?: string; headers?: Record<string, string>; confirm?: boolean } = {}) =>
+const erase = (i: InProcess, share: string, init: { as?: string; headers?: Record<string, string>; confirm?: boolean } = {}) =>
   i.call("/erase", { method: "POST", as: init.as ?? AUTHOR, headers: init.headers ?? { ...FORM, origin: i.HOST },
     body: new URLSearchParams(init.confirm === false ? { share } : { share, confirm: "1" }).toString() });
 
 describe("the Author erases a Share for good", () => {
   test("from the Share's page: every Version, the record and the bodies go, and its links answer like a Share that never existed", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i, 2);
     const keys = keysOf(i, slug);
     expect(held(i, slug, keys)).toEqual({ share: 1, versions: 2, trash: 0, objects: 2 });
@@ -65,7 +64,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("a link naming a live Share never makes the home say it was erased, and reflects nothing off-shape", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i);
     for (const [query, reflected] of [[`erased=${slug}`, ""], ["erased=//evil.com", "evil.com"], ["erased=%3Cimg%3E", "<img"], ["erased=https://evil.com", "evil.com"], ["next=//evil.com", ""], ["redirect=//evil.com", ""]] as const) {
       const r = await i.call(`/?${query}`, { as: AUTHOR });
@@ -78,7 +77,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("a Share already deleted, from the home's form, by its link", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const home = await (await i.call("/", { as: AUTHOR })).text();
     expect(home).toContain('<form method="post" action="/erase"');
     expect(home).toContain('name="share"');
@@ -97,7 +96,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("from the home, the Author first sees which Share a link names, and nothing is erased until they confirm", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i);
     const keys = keysOf(i, slug);
     const ask = await erase(i, `${i.HOST}/s/${slug}`, { confirm: false });
@@ -117,7 +116,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("a Share's title is escaped in the Share page's question and the home's", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i, 1, `<img src=x onerror=alert(1)> & "quote"`);
     for (const r of [await i.call(`/s/${slug}`, { as: AUTHOR }), await erase(i, slug, { confirm: false })]) {
       const body = await r.text();
@@ -128,7 +127,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("an expired Share, purged or not, and one whose purge met an R2 outage, can still be erased", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const expire = (slug: string) => i.fake.sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ?").run(slug);
     // Expired and not yet purged: it answers as missing, and its Author erases it by link.
     const a = await publish(i, 2);
@@ -156,7 +155,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("an R2 listing in several pages: every page of the Share's prefix is deleted", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i);
     const other = await publish(i);
     for (let n = 0; n < 5; n++) await i.fake.bucket.put(`bodies/${slug}/orphan${n}`, "late");
@@ -174,7 +173,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test.each(["after the upload", "before the upload"])("an erase that lands %s of a publish: the publish fails and nothing is left", async (when) => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i);
     const bucket = i.fake.bucket as unknown as { put: (k: string, v: string | Uint8Array, o?: unknown) => Promise<void> };
     const put = bucket.put.bind(bucket);
@@ -192,7 +191,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("the erased Share's bodies go at once even behind a backlog of other due bodies", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i, 2);
     const keys = keysOf(i, slug);
     // 600 older due bodies, more than a whole cleanup run takes.
@@ -203,7 +202,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("an upload never ledgered under the Share's prefix goes too, and nothing under another Share's", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i);
     const other = await publish(i);
     const keys = keysOf(i, slug);
@@ -214,7 +213,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("the bodies of an Instance older than 0.1.0-beta.2 go too, and erasing works once the Operator dropped that table", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i);
     i.fake.sqlite.prepare("INSERT INTO versions_d1_legacy (slug, n, body, size, created_at, token_id) VALUES (?, 1, 'old body', 8, 1, 'x')").run(slug);
     i.fake.sqlite.prepare("INSERT INTO versions_d1_legacy (slug, n, body, size, created_at, token_id) VALUES ('KEEPKEEPKEEP', 1, 'other', 5, 1, 'x')").run();
@@ -228,7 +227,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("a site Share's zip goes too", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const zip = writeZip([{ path: "index.html", data: new TextEncoder().encode(PAGE) }]);
     const r = await i.api("POST", "/api/shares?title=Site", zip, i.zipHeaders);
     expect(r.status).toBe(201);
@@ -239,7 +238,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("with R2 down, the record still goes at once and the hourly cleanup deletes the bodies", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i, 2);
     const keys = keysOf(i, slug);
     await i.fake.bucket.put(`bodies/${slug}/orphan`, "never ledgered");
@@ -253,7 +252,7 @@ describe("the Author erases a Share for good", () => {
   });
 
   test("in pt-BR the control and the home's form speak Portuguese", async () => {
-    const i = await startInstance({ LANGUAGE: "pt-BR" });
+    const i = await inProcess({ LANGUAGE: "pt-BR" });
     const slug = await publish(i);
     expect(await (await i.call(`/s/${slug}`, { as: AUTHOR })).text()).toContain("Eliminar de vez");
     expect(await (await i.call("/", { as: AUTHOR })).text()).toContain("Eliminar um Share de vez");
@@ -264,7 +263,7 @@ describe("the Author erases a Share for good", () => {
 
 describe("nobody else erases, and nothing else is erased", () => {
   test("a Viewer, someone signed out and a request from another site erase nothing", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i);
     const keys = keysOf(i, slug);
     const intact = { share: 1, versions: 1, trash: 0, objects: 1 };
@@ -305,7 +304,7 @@ describe("nobody else erases, and nothing else is erased", () => {
   });
 
   test("only the Author's own pages show the control", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i);
     expect((await i.api("POST", `/api/shares/${slug}/visibility`, { public: true })).status).toBe(200);
     expect(await (await i.call(`/s/${slug}`, { as: VIEWER })).text()).not.toContain('action="/erase"');
@@ -315,7 +314,7 @@ describe("nobody else erases, and nothing else is erased", () => {
   });
 
   test("an unknown, malformed or oversized request erases nothing and says why", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i);
     const keys = keysOf(i, slug);
     const intact = { share: 1, versions: 1, trash: 0, objects: 1 };
@@ -341,7 +340,7 @@ describe("nobody else erases, and nothing else is erased", () => {
   });
 
   test("another Author's Share on the same database is never erased", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const mine = await publish(i);
     i.fake.sqlite.exec(`INSERT INTO shares (slug, author, title, tags, public, latest_version, created_at, updated_at, changed_by, changed_at)
       VALUES ('FOREIGN00001', 'someone@else.example', 'theirs', '{}', 0, 1, 1, 1, 'x', 1)`);
@@ -364,7 +363,7 @@ describe("nobody else erases, and nothing else is erased", () => {
   });
 
   test("a sign-in from before revoke-all cannot erase a Share; a fresh sign-in after revoke-all can", async () => {
-    const i = await startInstance();
+    const i = await inProcess();
     const slug = await publish(i, 2);
     const keys = keysOf(i, slug);
     const now = Date.now();

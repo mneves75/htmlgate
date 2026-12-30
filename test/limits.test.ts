@@ -2,8 +2,7 @@
 import { afterAll, beforeAll, describe, expect, inject, test, vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/config";
-import { AUTHOR, settings, startInstance, type Instance } from "./instance";
-import { PAGE, startInstance as harness, stopAccess } from "./reviewer-beta10-harness";
+import { AUTHOR, inProcess, type Instance, PAGE, settings, startInstance } from "./instance";
 import { api, asPerson, mintToken, openPost, page } from "./helpers";
 
 const teamUrl = inject("teamUrl");
@@ -149,11 +148,10 @@ describe("the write rate limit", () => {
 });
 
 describe("what the Worker refuses before it does any work", () => {
-  afterAll(stopAccess);
   const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
 
   test("a request of fields alone is read up to exactly 64 KiB, with or without a Content-Length; the largest honest one fits", async () => {
-    const i = await harness();
+    const i = await inProcess();
     const slug = (await i.api("POST", "/api/shares", { html: PAGE, title: "t" })).json.slug as string;
     const headers = { authorization: `Bearer ${i.token}`, "content-type": "application/json" };
     const patch = (body: BodyInit) => i.call(`/api/shares/${slug}`, { method: "PATCH", headers, body, duplex: "half" } as RequestInit);
@@ -173,7 +171,7 @@ describe("what the Worker refuses before it does any work", () => {
   });
 
   test("a PUT to a missing, deleted or expired Share is the same 404 whatever its body, which is not read", async () => {
-    const i = await harness();
+    const i = await inProcess();
     const publish = async () => (await i.api("POST", "/api/shares", { html: PAGE, title: "t" })).json.slug as string;
     const gone = await publish();
     expect((await i.api("DELETE", `/api/shares/${gone}`)).status).toBe(204);
@@ -195,7 +193,7 @@ describe("what the Worker refuses before it does any work", () => {
   });
 
   test("without its rate limit an Instance refuses every change and still reads; the limit is keyed by the token", async () => {
-    const i = await harness();
+    const i = await inProcess();
     const slug = (await i.api("POST", "/api/shares", { html: PAGE, title: "t" })).json.slug as string;
     const headers = { authorization: `Bearer ${i.token}`, "content-type": "application/json" };
     const go = (env: Env, method: string, path: string, body?: unknown, h: Record<string, string> = headers) =>
@@ -217,7 +215,7 @@ describe("what the Worker refuses before it does any work", () => {
   });
 
   test("the uptime URLs: /api/onboard reads no database, and a missing public slug reads it once", async () => {
-    const i = await harness();
+    const i = await inProcess();
     let queries = 0;
     let down = true;
     const DB = { prepare: (sql: string) => { queries++; if (down) throw new Error("d1 down"); return i.fake.db.prepare(sql); }, batch: i.fake.db.batch.bind(i.fake.db) } as unknown as D1Database;

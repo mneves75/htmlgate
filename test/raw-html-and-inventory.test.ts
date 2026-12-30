@@ -1,10 +1,9 @@
-import { describe, expect, test, afterAll } from "vitest";
+import { describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { listRemoteR2Objects, reconcileInventory } from "../scripts/storage-inventory.mjs";
 import { MAX_HTML_BYTES } from "../src/api";
-import { startInstance, stopAccess } from "./reviewer-beta10-harness";
+import { inProcess } from "./instance";
 
-afterAll(stopAccess);
 
 function b64Meta(obj: Record<string, unknown>): string {
   return Buffer.from(JSON.stringify(obj), "utf8").toString("base64url");
@@ -12,7 +11,7 @@ function b64Meta(obj: Record<string, unknown>): string {
 
 describe("raw Content-Type: text/html publishing, provenance, and read-only orphan inventory", () => {
   test("accepts raw text/html with X-Htmlgate-Meta, enforces 2 MiB & UTF-8 caps, and rejects public/passcode smuggling", async () => {
-    const inst = await startInstance();
+    const inst = await inProcess();
 
     /** A raw text/html publish: the page is the body, everything else travels in X-Htmlgate-Meta. */
     const enc = (text: string) => new TextEncoder().encode(text);

@@ -1,18 +1,14 @@
-import { afterAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { writeZip } from "./fixtures/zip";
-import { AUTHOR, PAGE, startInstance, stopAccess, VIEWER } from "./reviewer-beta10-harness";
+import { AUTHOR, inProcess, PAGE, VIEWER } from "./instance";
 
 const enc = new TextEncoder();
 const DAY = 86_400_000;
 const siteZip = () => writeZip([{ path: "index.html", data: enc.encode("<!doctype html><title>s</title><p>ok</p>") }]);
 
-afterAll(async () => {
-  await stopAccess();
-});
-
 describe("instance policy: defaultVisibility=private and maxExpiryDays=5", () => {
   test("creates HTML and ZIP Shares as private (Author-only) and enforces the 5-day expiry ceiling across POST, PUT, PATCH, and onboard", async () => {
-    const inst = await startInstance({
+    const inst = await inProcess({
       EXPIRY_DAYS: "5",
       MAX_EXPIRY_DAYS: "5",
       DEFAULT_VISIBILITY: "private",
@@ -76,18 +72,18 @@ describe("instance policy: defaultVisibility=private and maxExpiryDays=5", () =>
   });
 
   test("invalid MAX_EXPIRY_DAYS or DEFAULT_VISIBILITY fails closed with 503", async () => {
-    const badMax = await startInstance({ MAX_EXPIRY_DAYS: "5", EXPIRY_DAYS: "6" });
+    const badMax = await inProcess({ MAX_EXPIRY_DAYS: "5", EXPIRY_DAYS: "6" });
     expect((await badMax.call("/api/onboard")).status).toBe(503);
-    const emptyMax = await startInstance({ MAX_EXPIRY_DAYS: "" });
+    const emptyMax = await inProcess({ MAX_EXPIRY_DAYS: "" });
     expect((await emptyMax.call("/api/onboard")).status).toBe(503);
-    const badVis = await startInstance({ DEFAULT_VISIBILITY: "public" });
+    const badVis = await inProcess({ DEFAULT_VISIBILITY: "public" });
     expect((await badVis.call("/api/onboard")).status).toBe(503);
-    const emptyVis = await startInstance({ DEFAULT_VISIBILITY: "   " });
+    const emptyVis = await inProcess({ DEFAULT_VISIBILITY: "   " });
     expect((await emptyVis.call("/api/onboard")).status).toBe(503);
   });
 
   test("PUT and PATCH without expires_at clamp legacy NULL (never) and >maxExpiryDays expiries while preserving shorter ones", async () => {
-    const inst = await startInstance({
+    const inst = await inProcess({
       EXPIRY_DAYS: "5",
       MAX_EXPIRY_DAYS: "5",
       DEFAULT_VISIBILITY: "private",

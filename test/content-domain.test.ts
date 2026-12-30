@@ -1,25 +1,22 @@
 // Where a body comes from: the second hostname (CONTENT_DOMAIN) serves bodies and nothing else, and the object that a frame's
 // address names is a head start for R2, never a permission.
-import { afterAll, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { readConfig } from "../src/config";
 import { importTicketKey, sealTicket } from "../src/ticket";
 import { writeZip } from "./fixtures/zip";
-import { AUD, AUTHOR, startInstance, stopAccess, TICKET_KEY, VIEWER } from "./reviewer-beta10-harness";
-
-afterAll(stopAccess);
+import { AUD, AUTHOR, inProcess, type InProcess, TICKET_KEY, VIEWER } from "./instance";
 
 const CONTENT = "https://content.example.com";
 const frameOf = (html: string) => /<iframe[^>]* src="([^"]+)"/.exec(html)![1]!.replaceAll("&amp;", "&");
-type Instance = Awaited<ReturnType<typeof startInstance>>;
-const publish = async (i: Instance, html: string) => {
+const publish = async (i: InProcess, html: string) => {
   const r = await i.api("POST", "/api/shares", { html, title: "t" });
   expect(r.status).toBe(201);
   return r.json.slug as string;
 };
-const open = async (i: Instance, slug: string) => expect((await i.api("POST", `/api/shares/${slug}/visibility`, { public: true })).status).toBe(200);
+const open = async (i: InProcess, slug: string) => expect((await i.api("POST", `/api/shares/${slug}/visibility`, { public: true })).status).toBe(200);
 
 test("a malformed CONTENT_DOMAIN or PRIMARY_DOMAIN stops the Instance", async () => {
-  const { env } = await startInstance({ PRIMARY_DOMAIN: "gate.example.com", CONTENT_DOMAIN: "content.example.com" });
+  const { env } = await inProcess({ PRIMARY_DOMAIN: "gate.example.com", CONTENT_DOMAIN: "content.example.com" });
   expect(readConfig({ ...env })).toMatchObject({ primaryDomain: "gate.example.com", contentDomain: "content.example.com" });
   expect(readConfig({ ...env, PRIMARY_DOMAIN: undefined })).toBeNull();
   expect(readConfig({ ...env, CONTENT_DOMAIN: "gate.example.com" })).toBeNull();
@@ -28,7 +25,7 @@ test("a malformed CONTENT_DOMAIN or PRIMARY_DOMAIN stops the Instance", async ()
 });
 
 test("the viewer frames bodies from the content domain, which serves nothing else", async () => {
-  const i = await startInstance({ PRIMARY_DOMAIN: "gate.example.com", CONTENT_DOMAIN: "content.example.com" });
+  const i = await inProcess({ PRIMARY_DOMAIN: "gate.example.com", CONTENT_DOMAIN: "content.example.com" });
   const page = await publish(i, "<!doctype html><h1>A page</h1>");
   const site = (await i.api("POST", "/api/shares?title=Site", writeZip([{ path: "index.html", data: new TextEncoder().encode("<p>A site</p>") }]), i.zipHeaders)).json.slug as string;
 
@@ -60,7 +57,7 @@ test("the viewer frames bodies from the content domain, which serves nothing els
 });
 
 test("the object that an address names changes nothing about the answer", async () => {
-  const i = await startInstance();
+  const i = await inProcess();
   const a = await publish(i, "<p>a1</p>"), b = await publish(i, "<p>b1</p>");
   expect((await i.api("PUT", `/api/shares/${a}`, { html: "<p>a2</p>" })).status).toBe(200);
   await open(i, a);
@@ -72,7 +69,7 @@ test("the object that an address names changes nothing about the answer", async 
     if (failing && reads === 1) throw new Error("R2 is down for a moment");
     return BODIES.get(...args);
   } };
-  const read = async (path: string, init?: Parameters<Instance["call"]>[1]) => {
+  const read = async (path: string, init?: Parameters<InProcess["call"]>[1]) => {
     reads = 0;
     const r = await i.call(path, init);
     return { status: r.status, text: await r.text() };

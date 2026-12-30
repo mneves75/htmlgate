@@ -14,6 +14,12 @@ test("the optional guest audience is distinct and participates in config caching
   expect(read({})?.guestAud).toBeUndefined();
 });
 
+test.each<Record<string, string | undefined>>([
+  { ACCESS_TEAM_URL: undefined }, { ACCESS_AUD: undefined }, { AUTHOR_EMAIL: undefined }, { AUTHOR_EMAIL: "not-an-email" }, { ALLOWLIST: "not-an-email" },
+])("%j refuses everything", (over) => {
+  expect(read(over)).toBeNull();
+});
+
 describe("the ticket key", () => {
   test.each([undefined, "", "short", "a".repeat(44), "a".repeat(42) + "/", "A".repeat(42) + "B"])("%j refuses everything", (key) => {
     expect(read({ TICKET_KEY: key })).toBeNull();

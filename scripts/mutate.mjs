@@ -10,8 +10,8 @@ import { classifyMutation } from "./mutation-reporter.mjs";
 
 const MUTATIONS = [
   ["the Author loses private Share access", "src/store.ts", "(d.author = ${reader.email} OR d.read_scope IS NULL)", "(d.author = ${reader.email} AND d.read_scope IS NULL)", "test/share-settings.test.ts"],
-  ["settings refuse the signed-in Author", "src/share-settings.ts", ": req.method !== \"GET\") return null;", ": true) return null;", "test/share-settings.test.ts"],
-  ["settings reject a same-origin save", "src/share-settings.ts", "if (posted ? !sameOrigin(req, url) :", "if (posted ? true :", "test/share-settings.test.ts"],
+  ["settings refuse the signed-in Author", "src/share-settings.ts", ": req.method !== \"GET\") return null;", ": true) return null;", "test/settings-page.test.ts"],
+  ["settings reject a same-origin save", "src/share-settings.ts", "if (posted ? !sameOrigin(req, url) :", "if (posted ? true :", "test/settings-page.test.ts"],
   ["a Viewer reads the Author's boards", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/boards.test.ts"],
   ["the settings page saves for another site", "src/share-settings.ts", "if (!sameOrigin(req, url)) return fail(", "if (false) return fail(", "test/settings-page.test.ts"],
   ["the settings page saves for a revoked sign-in", "src/share-settings.ts", "if (answer.status === \"stale\") return fail(", "if (false) return fail(", "test/settings-page.test.ts"],
@@ -47,7 +47,8 @@ const MUTATIONS = [
   ["a restricted recipient loses access to the Share", "src/store.ts", "d.read_scope = 'restricted' AND EXISTS", "d.read_scope IS NULL AND d.read_scope = 'restricted' AND EXISTS", "test/share-settings.test.ts"],
   ["saving Private loses retained recipient settings", "src/store.ts", "...(open || emails ? [", "...(visibility || emails ? [", "test/share-settings.test.ts"],
   ["a restricted Share ignores the recipient email", "src/store.ts", "json_each(d.recipient_emails) WHERE value = ${reader.email}", "json_each(d.recipient_emails) WHERE ${reader.email} IS NOT NULL", "test/share-settings.test.ts"],
-  ["a revoked Author sign-in can still save settings", "src/store.ts", "every(signedIn(signedInAt), seen !== undefined", "every(seen !== undefined", "test/share-settings.test.ts"],
+  ["a revoked Author sign-in can still save settings", "src/store.ts", "every(signedIn(signedInAt), seen !== undefined", "every(seen !== undefined", "test/settings-page.test.ts"],
+  ["a Viewer who comes through the guests' door is a guest", "src/index.ts", "member: signedIn !== null || cfg.allowlist.has(viewer.email)", "member: signedIn !== null", "test/share-settings.test.ts"],
   ["a token can mint tokens", "src/api.ts", "  route(\"DELETE /api/tokens/:id", "  route(\"POST /api/tokens\", tokenOnly, () => json(201, { token: \"hg_\" })),\n  route(\"DELETE /api/tokens/:id", "test/api.test.ts"],
   ["revoked tokens keep working", "src/store.ts", "const VALID = sql`k.revoked_at IS NULL AND (", "const VALID = sql`(", "test/api.test.ts"],
   ["a new token's page runs a script", "src/pages.ts", "script: script && total > 0 && SCRIPTS.board });\n}\n\nexport function shareSettingsPage", "script: total > 0 && SCRIPTS.board });\n}\n\nexport function shareSettingsPage", "test/boards.test.ts"],
@@ -84,8 +85,8 @@ const MUTATIONS = [
   ["publishing can carry the gate field", "src/api.ts", 'if (key === "public") throw new HttpError(400, "invalid_arg", "Publishing never changes the gate. Use POST /api/shares/:slug/visibility.");', 'if (key === "public") continue;', "test/api.test.ts"],
   ["the size cap counts characters", "src/api.ts", "const size = new TextEncoder().encode(body.html).length;", "const size = body.html.length;", "test/api.test.ts"],
   ["the Version window is not enforced", "src/store.ts", "WHERE slug = ${slug}) - ${KEEP_VERSIONS} AND", "WHERE slug = ${slug}) - 1000 AND", "test/api.test.ts"],
-  ["missing settings fail open", "src/config.ts", "if (!teamUrl || !TEAM_URL.test(teamUrl) || !URL.canParse(teamUrl) || !aud || !author || !EMAIL.test(author)) return null;", "", "test/limits.test.ts"],
-  ["the team URL may be plain http anywhere", "src/config.ts", "const TEAM_URL = /^(https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+|http:\\/\\/(127\\.0\\.0\\.1|localhost)(:[0-9]{1,5})?)$/i;", "const TEAM_URL = /^https?:\\/\\/[^/]+$/;", "test/limits.test.ts"],
+  ["missing settings fail open", "src/config.ts", "if (!teamUrl || !TEAM_URL.test(teamUrl) || !URL.canParse(teamUrl) || !aud || !author || !EMAIL.test(author)) return null;", "", "test/config.test.ts"],
+  ["the team URL may be plain http anywhere", "src/config.ts", "const TEAM_URL = /^(https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+|http:\\/\\/(127\\.0\\.0\\.1|localhost)(:[0-9]{1,5})?)$/i;", "const TEAM_URL = /^https?:\\/\\/[^/]+$/;", "test/config.test.ts"],
   ["API paths under a Share match loosely", "src/api.ts", 'VALUES[name] ?? "([^/]*)")}$`)', 'VALUES[name] ?? "([^/]*)")}/?$`)', "test/api.test.ts"],
   ["a request body is read to its end before the cap", "src/http.ts", "    if (size > max) return null;\n", "", "test/limits.test.ts"],
   ["the token form has no size cap", "src/index.ts", "const form = await readCapped(req, MAX_FORM_BYTES);", "const form = await readCapped(req, 1e12);", "test/viewer.test.ts"],
@@ -424,6 +425,8 @@ const MUTATIONS = [
   ["grouping takes back the page on its way", "src/ui/board.ts", "!typing) ask(\"page\", pageOf());", "!typing) ask();", "test/boards.test.ts"],
   ["one column's own width gives every column its own", "src/ui/board.ts", "if ([...widths.values()].every(({ own, now }) => own === now)) widths.clear();", "if (to === undefined) widths.clear();", "test/boards.test.ts"],
   ["a refused save is shown as saved", "src/ui/share-settings.ts", "  if (res?.ok && answer) {", "  if (answer) {", "test/settings-page.test.ts"],
+  ["the settings form saves for another site", "src/share-settings.ts", "if (posted ? !sameOrigin(req, url) :", "if (posted ? false :", "test/settings-page.test.ts"],
+  ["a settings form is read whatever its content type is", "src/share-settings.ts", "!== \"application/x-www-form-urlencoded\") return { wants: 400 };", "=== \"none\") return { wants: 400 };", "test/settings-page.test.ts"],
 ];
 
 const USAGE = "Usage: node scripts/mutate.mjs [--check] [--only <text>] [--shard <index>/<total>] [--jobs <n>]";

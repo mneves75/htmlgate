@@ -25,12 +25,17 @@ async function patch(path: string, body: unknown, site = "same-origin") {
   const res = await fetch(base + path, await asPerson(AUTHOR, { method: "PATCH", headers, body: JSON.stringify(body) }));
   return { status: res.status, now: await res.json<Now>() };
 }
-const post = async (path: string, fields: Record<string, string>) =>
-  fetch(base + path, await asPerson(AUTHOR, { method: "POST", redirect: "manual", headers: { "sec-fetch-site": "same-origin" }, body: new URLSearchParams(fields) }));
-const revisionOf = async (path: string) => /name="revision" value="(\d+)"/.exec(await (await fetch(base + path, await asPerson(AUTHOR))).text())![1]!;
+const post = async (path: string, fields: Record<string, string>, site = "same-origin") =>
+  fetch(base + path, await asPerson(AUTHOR, { method: "POST", redirect: "manual", headers: { "sec-fetch-site": site }, body: new URLSearchParams(fields) }));
+async function revisionOf(path: string) {
+  const res = await fetch(base + path, await asPerson(AUTHOR));
+  expect(res.status).toBe(200);
+  return /name="revision" value="(\d+)"/.exec(await res.text())![1]!;
+}
 
 describe("the form", () => {
-  const read = async (fields: Record<string, string> | string) => (await readShareSettingsForm(new Request("https://a.example", { method: "POST", body: new URLSearchParams(fields) }))).wants;
+  const read = async (fields: Record<string, string> | string, type = "application/x-www-form-urlencoded") =>
+    (await readShareSettingsForm(new Request("https://a.example", { method: "POST", headers: { "content-type": type }, body: typeof fields === "string" ? fields : new URLSearchParams(fields) }))).wants;
   const form = { visibility: "private", emails: "", tags: "", revision: "1" };
 
   test("keeps a tag's value as it is, drops empty lines and clears what is blank", async () => {
@@ -48,6 +53,8 @@ describe("the form", () => {
     ["fields are missing", { visibility: "private" }, 400],
     ["there is no revision", { visibility: "private", emails: "", tags: "{}" }, 400],
     ["the tags are a list", { ...form, tags: "[]" }, 400],
+    ["the tags are not JSON", { ...form, tags: "[" }, 400],
+    ["a byte in it is not UTF-8", "visibility=private&emails=&tags=%7B%22status%22%3A%22%FF%22%7D&revision=1", 400],
     ["it is too large", { ...form, tags: "x".repeat(102_400) }, 413],
     ["a field comes twice", "visibility=private&visibility=public&emails=&tags=&revision=1", 400],
     ["a field is unknown", { ...form, other: "1" }, 400],
@@ -58,6 +65,12 @@ describe("the form", () => {
   ])("is refused when %s", async (_, fields, status) => {
     expect(await read(fields)).toBe(status);
   });
+
+  test("is refused when it is sent as anything but a form", async () => {
+    const sent = new URLSearchParams(form).toString();
+    expect(await read(sent)).toMatchObject({ visibility: "private" });
+    expect(await read(sent, "text/plain")).toBe(400);
+  });
 });
 
 describe("a change made on the page", () => {
@@ -66,6 +79,10 @@ describe("a change made on the page", () => {
     const access = { visibility: "restricted", emails: ["alice@example.test"], tags: { team: "finance", status: "ok" } };
     const expectedRevision = await revisionOf(path);
     expect(await patch(path, { ...access, expectedRevision }, "cross-site")).toMatchObject({ status: 403, now: { error: { code: "refused" } } });
+    const form = { visibility: "public", emails: "", tags: "{}", revision: expectedRevision };
+    expect((await post(path, form, "cross-site")).status).toBe(404);
+    expect((await post(path, { ...form, tags: '{"status":42}' })).status).toBe(400);
+    expect((await post(path, { ...form, tags: "x".repeat(103_000) })).status).toBe(413);
     for (const bad of [access, { visibility: "private" }, { emails: [] }, { tags: {}, expectedRevision: "9999999999999999" }, { ...access, expectedRevision: 1 }, { ...access, expectedRevision, other: 1 }]) {
       expect((await patch(path, bad)).status, JSON.stringify(bad)).toBe(400);
     }
@@ -73,6 +90,7 @@ describe("a change made on the page", () => {
     expect(await settings(slug)).toMatchObject({ visibility: "gated", emails: [], tags: {} });
     expect(await patch(path, { ...access, expectedRevision })).toEqual({ status: 200, now: { ...access, revision: expect.stringMatching(/^\d+$/) } });
     expect(await settings(slug)).toMatchObject(access);
+    expect((await call("GET", `/api/shares/${slug}`)).json.changed_by).toEqual({ id: "author", name: null });
   });
 
   test("never undoes what another session did to who may read", async () => {

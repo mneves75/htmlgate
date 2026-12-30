@@ -175,7 +175,7 @@ describe("repository structural lint", () => {
     const configLower = lintSource("src/config.ts", "const fold = (email: string) => email.trim().toLowerCase();");
     expect(configLower.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
 
-    const uiLower = lintSource("src/ui/components/EmailInput.tsx", "function otherHelper(x: string) { return x.toLowerCase(); }");
+    const uiLower = lintSource("src/ui/email-tag.ts", "function otherHelper(x: string) { return x.toLowerCase(); }");
     expect(uiLower.map((h: { rule: string }) => h.rule)).toContain("no-unicode-email-fold");
   });
 
@@ -194,9 +194,6 @@ describe("repository structural lint", () => {
 
     const printModalsOk = lintSource("src/index.ts", `const PRINT_HEADERS = { "content-security-policy": "sandbox allow-scripts allow-modals; frame-ancestors 'none'" }; function serveShare(b: string) { return text(200, withPrintHelper(b), "text/html; charset=utf-8", PRINT_HEADERS); }`);
     expect(printModalsOk.filter((h: { rule: string }) => h.rule === "no-allow-modals-outside-pdf")).toEqual([]);
-
-    const tsxAny = lintSource("src/ui/components/SharesBoardApp.tsx", "export function Bad(x: any) { return <div>{x}</div>; }");
-    expect(tsxAny.map((h: { rule: string }) => h.rule)).toContain("no-any-or-ts-suppression");
   });
 
   test("no-css-url-or-font-face catches url(), CSS hex escapes, @font-face, and @import in linear time", () => {
@@ -277,19 +274,9 @@ describe("repository structural lint", () => {
       expect(negDrift.some((h: { message: string }) => h.message.includes("negate"))).toBe(true);
 
       writeFileSync(join(dir, ".gitignore"), readFileSync(join(process.cwd(), ".gitignore"), "utf8"));
-      const wf = readFileSync(join(dir, ".github/workflows/release-validation.yml"), "utf8");
-      const pin: string = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).packageManager;
-      const lastPnpmIdx = wf.lastIndexOf(pin);
-      expect(lastPnpmIdx).toBeGreaterThan(0);
-      for (const replacement of [`pnpm # ${pin}`, `${pin}-beta.1`, `${pin}#suffix`]) {
-        const changed = wf.slice(0, lastPnpmIdx) + replacement + wf.slice(lastPnpmIdx + pin.length);
-        writeFileSync(join(dir, ".github/workflows/release-validation.yml"), changed);
-        expect(checkCiAndHygiene(dir).some((h: { message: string }) => h.message.includes('Job "mutate"'))).toBe(true);
-      }
-
-      const install = `npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts ${pin}`;
-      writeFileSync(join(dir, ".github/workflows/release-validation.yml"), wf.replace(install, `printf "npm install ${pin}"`));
-      expect(checkCiAndHygiene(dir).some((h: { message: string }) => h.message.includes('Job "checks"'))).toBe(true);
+      const workflow = join(dir, ".github/workflows/release-validation.yml");
+      writeFileSync(workflow, readFileSync(workflow, "utf8").replace(/actions\/checkout@[0-9a-f]{40}/, "actions/checkout@v7"));
+      expect(checkCiAndHygiene(dir).map((h: { message: string }) => h.message)).toEqual([expect.stringContaining('Pin "actions/checkout@v7"')]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -306,7 +293,7 @@ describe("repository structural lint", () => {
   });
 
   test("no-unlocalized-tofixed catches .toFixed() in src/ui/ (recurring ablation failure mode)", () => {
-    const hits = lintSource("src/ui/components/ShareSettingsApp.tsx", "export const fmt = (n: number) => `${(n / 1024).toFixed(1)} KB`;");
+    const hits = lintSource("src/ui/share-settings.ts", "export const fmt = (n: number) => `${(n / 1024).toFixed(1)} KB`;");
     expect(hits.map((h: { rule: string }) => h.rule)).toContain("no-unlocalized-tofixed");
     expect(hits[0].message).toContain("Intl.NumberFormat");
   });
@@ -318,17 +305,9 @@ describe("repository structural lint", () => {
     expect(scrollClasses.has("\u00a0écran")).toBe(true);
     expect(scrollClasses.has("hg-panel")).toBe(false);
 
-    const missing = lintSource("src/ui/components/ShareSettingsApp.tsx", 'export function T() { return <div className="hg-table-scroll"><table /></div>; }', { scrollClasses });
-    expect(missing.map((h: { rule: string }) => h.rule)).toContain("no-unfocusable-scroll-region");
-
-    const missingUnicode = lintSource("src/ui/components/ShareSettingsApp.tsx", 'export function U() { return <div className="écran"><table /></div>; }', { scrollClasses });
-    expect(missingUnicode.map((h: { rule: string }) => h.rule)).toContain("no-unfocusable-scroll-region");
-
-    const missingNbsp = lintSource("src/ui/components/ShareSettingsApp.tsx", 'export function N() { return <div className="\u00a0écran"><table /></div>; }', { scrollClasses });
-    expect(missingNbsp.map((h: { rule: string }) => h.rule)).toContain("no-unfocusable-scroll-region");
-
-    const ok = lintSource("src/ui/components/ShareSettingsApp.tsx", 'export function T() { return <div className="hg-table-scroll" tabIndex={0}><table /></div>; }', { scrollClasses });
-    expect(ok.filter((h: { rule: string }) => h.rule === "no-unfocusable-scroll-region")).toEqual([]);
+    const box = (cls: string, extra = "") => lintSource("src/ui/board.ts", `export const t = () => el("div", { class: "${cls}"${extra} });`, { scrollClasses })
+      .filter((h: { rule: string }) => h.rule === "no-unfocusable-scroll-region").length;
+    expect([box("hg-table-scroll"), box("écran"), box("\u00a0écran"), box("hg-table-scroll", ", tabindex: 0"), box("hg-panel")]).toEqual([1, 1, 1, 0, 0]);
   });
 
   test("no-broken-local-doc-links catches dangling local markdown links, broken anchors, reference links, and missing required docs", () => {

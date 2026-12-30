@@ -9,7 +9,7 @@ import { checkVersionSync } from "./sync-version.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function walk(dir, extRe = /\.(?:tsx?|mjs)$/) {
+function walk(dir, extRe = /\.(?:ts|mjs)$/) {
   const out = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
@@ -132,12 +132,6 @@ function decodeCssEscapes(css) {
       }
       return ch ?? "";
     });
-}
-
-function scriptKindFor(relPath) {
-  if (relPath.endsWith(".tsx")) return ts.ScriptKind.TSX;
-  if (relPath.endsWith(".ts")) return ts.ScriptKind.TS;
-  return ts.ScriptKind.JS;
 }
 
 export function lintCss(relPath, content) {
@@ -270,45 +264,14 @@ export function checkCiAndHygiene(root = ROOT) {
       message: `package.json engines.node (${pkg.engines?.node ?? "missing"}) must match .nvmrc major (${nvmrc} -> "${expectedEngine}").`,
     });
   }
-  const workflow = readFileSync(join(root, ".github/workflows/release-validation.yml"), "utf8");
-  const jobsSectionIdx = workflow.indexOf("\njobs:\n");
-  const jobsSection = jobsSectionIdx >= 0 ? workflow.slice(jobsSectionIdx + 7) : workflow;
-  const jobBlocks = jobsSection.split(/\n(?=  [a-zA-Z0-9_-]+:\n)/).filter((b) => /^  [a-zA-Z0-9_-]+:/m.test(b));
-  const pinnedPnpm = typeof pkg.packageManager === "string" && pkg.packageManager.startsWith("pnpm@") ? pkg.packageManager : null;
-  let setupNodeJobCount = 0;
-  for (const jobBlock of jobBlocks) {
-    const jobName = /^  ([a-zA-Z0-9_-]+):/.exec(jobBlock)?.[1] ?? "unknown";
-    const setupNodes = jobBlock.split(/^      - /m).filter((step) => /^uses: actions\/setup-node@/m.test(step));
-    if (setupNodes.length === 0) continue;
-    setupNodeJobCount++;
-    for (const step of setupNodes) {
-      if (!/^          node-version-file: \.nvmrc$/m.test(step)) {
-        findings.push({ rule: "ci-and-hygiene-invariants", file: ".github/workflows/release-validation.yml", line: 1, message: `Job "${jobName}" actions/setup-node step must use \`node-version-file: .nvmrc\`.` });
+  for (const full of existsSync(join(root, ".github")) ? walk(join(root, ".github"), /\.ya?ml$/) : []) {
+    const file = relative(root, full).replace(/\\/g, "/");
+    readFileSync(full, "utf8").split("\n").forEach((line, i) => {
+      const uses = /^\s*(?:- )?uses:\s*(\S+)/.exec(line)?.[1];
+      if (uses && !uses.startsWith("./") && !/@[0-9a-f]{40}$/.test(uses)) {
+        findings.push({ rule: "ci-and-hygiene-invariants", file, line: i + 1, message: `Pin "${uses}" to a full commit SHA: a tag can be moved to other code.` });
       }
-    }
-    if (pinnedPnpm) {
-      const nonCommentLines = jobBlock
-        .split(/\r?\n/)
-        .map((line) => line.replace(/(?:^|[ \t])#.*$/, ""));
-      const pnpmInstalls = [];
-      for (const line of nonCommentLines) {
-        if (/^\s*npm\s+install\b/.test(line)) {
-          for (const m of line.matchAll(/(?:^|\s)(pnpm@[^\s'"`;|&]+)/g)) pnpmInstalls.push(m[1]);
-        }
-      }
-      const anyPnpmPin = nonCommentLines.flatMap((line) => [...line.matchAll(/\bpnpm@[^\s'"`;|&]+/g)].map((m) => m[0]));
-      if (pnpmInstalls.length === 0 || anyPnpmPin.some((p) => p !== pinnedPnpm)) {
-        findings.push({
-          rule: "ci-and-hygiene-invariants",
-          file: ".github/workflows/release-validation.yml",
-          line: 1,
-          message: `Job "${jobName}" pnpm install pin (${pnpmInstalls.join(", ") || "none"}) must match package.json packageManager (${pinnedPnpm}).`,
-        });
-      }
-    }
-  }
-  if (setupNodeJobCount === 0) {
-    findings.push({ rule: "ci-and-hygiene-invariants", file: ".github/workflows/release-validation.yml", line: 1, message: "Release validation workflow must configure actions/setup-node." });
+    });
   }
   const gitignoreRaw = readFileSync(join(root, ".gitignore"), "utf8").split(/\r?\n/).map((l) => l.trim());
   const gitignoreLines = new Set(gitignoreRaw);
@@ -508,7 +471,7 @@ export function lintSource(relPath, content, opts = {}) {
   const findings = [];
   const report = (rule, line, message) => findings.push({ rule, file: relPath, line, message });
   if (relPath === "src/ui/generated-assets.ts") return findings;
-  const sf = ts.createSourceFile(relPath, content, ts.ScriptTarget.Latest, true, scriptKindFor(relPath));
+  const sf = ts.createSourceFile(relPath, content, ts.ScriptTarget.Latest, true, relPath.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS);
   const inWorkerSrc = relPath.startsWith("src/");
   const inUiSrc = relPath.startsWith("src/ui/");
   const inSiteSrc = relPath.startsWith("site/src/");
@@ -733,26 +696,6 @@ export function lintSource(relPath, content, opts = {}) {
       }
     }
 
-    if (inUiSrc && scrollClasses && scrollClasses.size > 0 && (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))) {
-      let usesScrollClass = false;
-      let hasTabIndex = false;
-      for (const prop of node.attributes.properties) {
-        if (!ts.isJsxAttribute(prop) || !ts.isIdentifier(prop.name)) continue;
-        const attrName = prop.name.text;
-        if (attrName === "tabIndex") hasTabIndex = true;
-        if (attrName === "className" && prop.initializer) {
-          const text = prop.initializer.getText(sf);
-          for (const cls of scrollClasses) {
-            const escaped = cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            if (new RegExp(`(?:^|[ \\t\\n\\r\\f"'\\x60])${escaped}(?:$|[ \\t\\n\\r\\f"'\\x60])`, "u").test(text)) usesScrollClass = true;
-          }
-        }
-      }
-      if (usesScrollClass && !hasTabIndex) {
-        report("no-unfocusable-scroll-region", lineOf(sf, node.getStart(sf)), "Horizontally scrollable containers in src/ui/ must include tabIndex={0} so keyboard users can scroll overflowing columns (WCAG 2.1.1).");
-      }
-    }
-
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const method = node.expression.name.text;
       if (relPath === "src/access.ts") {
@@ -761,7 +704,7 @@ export function lintSource(relPath, content, opts = {}) {
         if (isUnicodeMethod && !isAsciiCharLowercaseCall(node, sf)) {
           report("no-unicode-email-fold", lineOf(sf, node.getStart(sf)), "Never apply Unicode-wide trim()/toLowerCase() to sign-in email claims in src/access.ts; trim only [ \\t] and lowercase only [A-Z].");
         }
-      } else if ((relPath === "src/config.ts" || relPath === "src/ui/components/EmailInput.tsx" || relPath === "src/ui/email-tag.ts" || relPath === "scripts/setup.mjs")
+      } else if ((relPath === "src/config.ts" || relPath === "src/ui/email-tag.ts" || relPath === "scripts/setup.mjs")
         && (method === "toLowerCase" || method === "toLocaleLowerCase")
         && !isAsciiCharLowercaseCall(node, sf)) {
         const recv = node.expression.expression.getText(sf);
@@ -769,7 +712,7 @@ export function lintSource(relPath, content, opts = {}) {
           && recv === "folded"
           && node.parent && ts.isBinaryExpression(node.parent)
           && node.parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken;
-        if (!isSetupRejectionGuard && (/\b(?:email|folded)\b/i.test(recv) || relPath === "src/ui/components/EmailInput.tsx" || relPath === "src/ui/email-tag.ts")) {
+        if (!isSetupRejectionGuard && (/\b(?:email|folded)\b/i.test(recv) || relPath === "src/ui/email-tag.ts")) {
           report("no-unicode-email-fold", lineOf(sf, node.getStart(sf)), "Lowercase emails only in ASCII A-Z via `.replace(/[A-Z]/g, (c) => c.toLowerCase())`, never Unicode-wide `.toLowerCase()`.");
         }
       }

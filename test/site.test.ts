@@ -1,6 +1,6 @@
 // The public landing (site/), served by its own Worker under `wrangler dev`, separate from every Instance:
 // the Access application gates an Instance's Worker on every hostname, so the landing never lives there.
-import { stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -63,29 +63,29 @@ beforeAll(async () => {
 afterAll(() => site?.stop());
 
 describe("pages", () => {
-  test.each(PAGES)("$path keeps the film gallery within its cold-transfer budget", async ({ path }) => {
+  test.each(PAGES)("$path offers each film as AV1, then as H.264 for the rest, within its budget", async ({ path }) => {
     const { body } = await hit(path);
-    const films = [...body.matchAll(/<video\b([^>]+)><source src="([^"]+)"/g)];
+    const films = [...body.matchAll(/<video\b([^>]+) poster="([^"]+)"><source src="([^"]+)" type='([^']+)'><source src="([^"]+)" type="video\/mp4"><\/video>/g)];
     expect(films).toHaveLength(2);
-    let posters = 0;
-    let movies = 0;
-    for (const [, attributes, source] of films) {
+    const bytes = { poster: 0, av1: 0, h264: 0 };
+    for (const [, attributes, poster, av1, type, h264] of films) {
       expect(attributes).toContain('preload="none"');
       expect(attributes).toContain('width="1920" height="1080"');
-      const poster = /poster="([^"]+)"/.exec(attributes!)?.[1];
-      expect(poster).toBeTruthy();
-      for (const [asset, type] of [[poster!, "image/"], [source!, "video/mp4"]] as const) {
+      for (const [kind, asset, served] of [["poster", poster!, "image/webp"], ["av1", av1!, "video/mp4"], ["h264", h264!, "video/mp4"]] as const) {
         const response = await fetch(new URL(asset, base), { method: "HEAD" });
-        expect(response.status).toBe(200);
-        expect(response.headers.get("content-type")).toContain(type);
-        const { size: bytes } = await stat(join("site/public", asset));
-        expect(bytes).toBeGreaterThan(0);
-        if (asset === poster) posters += bytes;
-        else movies += bytes;
+        expect([response.status, response.headers.get("content-type")]).toEqual([200, served]);
+        const file = await readFile(join("site/public", asset));
+        bytes[kind] += file.length;
+        if (kind !== "av1") continue;
+        // A browser reads only this text to decide whether it can play the file, so it has to say what the file holds.
+        const [level, depth] = [...file.subarray(file.indexOf("av1C") + 5)];
+        expect(type).toBe(`video/mp4; codecs="av01.${level! >> 5}.${String(level! & 31).padStart(2, "0")}${depth! & 128 ? "H" : "M"}.${depth! & 64 ? "10" : "08"},opus"`);
+        expect(file.includes("Opus")).toBe(true);
       }
     }
-    expect(posters).toBeLessThanOrEqual(26_000);
-    expect(movies).toBeLessThanOrEqual(5_600_000);
+    expect(bytes.poster).toBeLessThanOrEqual(24_000);
+    expect(bytes.av1).toBeLessThanOrEqual(2_700_000);
+    expect(bytes.h264).toBeLessThanOrEqual(3_900_000);
   });
 
   test.each(PAGES)("$path gives Twitterbot a localized large-image card and a public JPEG in its initial HTML", async (p) => {

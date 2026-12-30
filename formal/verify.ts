@@ -667,14 +667,15 @@ export function detectCodeDeviationsFromSource(
   }
 
   if (extra?.index) {
+    const openFn = extractBody(extra.index, "src/index.ts", "function", "openShareTicket");
     const ticketFn = extractBody(extra.index, "src/index.ts", "function", "serveTicketFile");
-    if (!ticketFn.includes("cfg.allowlist.has(t.email)")) {
+    if (!openFn.includes("cfg.allowlist.has(email)") || !openFn.includes("own && !member ? null") || !ticketFn.includes("openShareTicket(")) {
       findings.push({
         codeFile: "src/index.ts",
-        symbol: "serveTicketFile",
+        symbol: "openShareTicket",
         model: "TicketAccess",
         detectedVariant: "skip-allowlist",
-        detail: "serveTicketFile() must re-check cfg.allowlist.has(t.email) on every ticket request.",
+        detail: "openShareTicket() must re-check the Allowlist on every ticket request.",
       });
     }
     if (!ticketFn.includes('sec-fetch-mode') || !ticketFn.includes('"navigate"') || !ticketFn.includes('"document"')) {

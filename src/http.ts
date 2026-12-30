@@ -4,12 +4,14 @@ export const BASE: Record<string, string> = {
   // Our own pages send their address to themselves only. A form POST under no-referrer carries
   // Origin: null, which the token page would refuse (found in a real browser on staging).
   "referrer-policy": "same-origin",
+  // Without includeSubDomains: the domain can have other hosts that answer on plain http.
   "strict-transport-security": "max-age=31536000",
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-resource-policy": "same-origin",
   "permissions-policy": "camera=(), geolocation=(), microphone=(), payment=(), usb=(), focus-without-user-activation=()",
 };
 
+/** Not compressed here: the edge does it with Brotli, smaller than the gzip the runtime has. */
 export function json(status: number, body: unknown, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,

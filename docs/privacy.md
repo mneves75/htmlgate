@@ -9,11 +9,11 @@ htmlgate sends nothing to anyone but Cloudflare. It has no third-party analytics
 | Data | Kept until |
 |---|---|
 | **Tokens:** the Author's email, each token's name, role and limits, a digest of it (never the token), and when it was created, last used and revoked | For ever, revoked or not. A name cannot be changed later, so leave people's names out of it |
-| **Shares:** the Author's email, title, description, tags, visibility, recipients' emails, times, and the ids of the tokens that created and last changed it | Expiry: the cleanup then removes everything but the slug, times, flags, the Author's email and those ids. Erasing removes the row. **Deleting only hides it** |
+| **Shares:** the Author's email, title, description, tags, visibility, recipients' emails, times, publish key, and the ids of the tokens that created and last changed it | Expiry: the cleanup then removes everything but the slug, times, flags, the Author's email and those ids. Erasing removes the row. **Deleting only hides it** |
 | **Versions:** size, time, the token that published it, its file list, and any provenance the Publisher sent | It leaves the latest 20, or its Share expires or is erased |
 | **Files of folder sites:** hash, size, path and type, with the Author's email | No Version uses the file |
 | **Views:** how many times a Share's page was opened each UTC day. No visitor, address or cookie: a count says how often, never by whom | The Share expires or is erased |
-| **Housekeeping:** publish keys, bodies waiting to be deleted, slugs waiting for cleanup, and the time of the latest `revoke-all` | The work is done; the last one stays |
+| **Housekeeping:** bodies waiting to be deleted, slugs waiting for cleanup, and the time of the latest `revoke-all` | The work is done; the last one stays |
 
 An Instance from before bodies moved to R2 may still have the table `versions_d1_legacy` with old HTML. Only erasing a Share removes its copies: drop the table when you no longer need it.
 

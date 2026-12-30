@@ -90,14 +90,18 @@ test("two commands that find an abandoned lock both take effect: a login is stor
 }, 60_000);
 
 // A command that died while removing an abandoned lock leaves its claim: the next one must say so, not spin.
-test("a leftover claim ends the wait and names both files to delete", async () => {
-  const env = { XDG_CONFIG_HOME: join(root, "claim") };
-  const p = paths(root, env);
+test.each([["a running command holds the lock", false], ["a dead command left its claim", true]])("when %s, the wait ends, names both files to delete and leaves the store as it was", async (_name, dead) => {
+  const p = paths(root, { XDG_CONFIG_HOME: join(root, `held-${dead}`) });
   await save(p, OLD, TOKEN);
-  for (const file of [`${p.store}.lock`, `${p.store}.lock.claim`]) fsSync.writeFileSync(file, "");
-  fsSync.utimesSync(`${p.store}.lock`, new Date(0), new Date(0));
+  const before = fsSync.readFileSync(p.store, "utf8");
+  fsSync.writeFileSync(`${p.store}.lock`, "");
+  if (dead) {
+    fsSync.writeFileSync(`${p.store}.lock.claim`, "");
+    fsSync.utimesSync(`${p.store}.lock`, new Date(0), new Date(0));
+  }
   let now = Date.now();
   const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1_000));
-  await expect(save(p, A, TOKEN)).rejects.toThrow("delete it and");
+  await expect(save(p, A, TOKEN)).rejects.toThrow(/lock is held by another.*delete it and .*\.claim/);
   clock.mockRestore();
+  expect(fsSync.readFileSync(p.store, "utf8")).toBe(before);
 });

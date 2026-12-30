@@ -53,7 +53,7 @@ const NOT_RUN = 'The scripts were not run. A Share has an opaque origin and no s
  * problems for all of them, so the JSON also says what nobody looked at.
  */
 function warned({ warnings, scripted }: Pick<Loaded, "warnings" | "scripted">): { warnings?: string[]; unchecked?: string } {
-  if (!json) for (const w of warnings) process.stderr.write(printable(`warning: ${cell(w)}\n`));
+  if (!json) for (const w of warnings) process.stderr.write(redactSecrets(printable(`warning: ${cell(w)}\n`)));
   return { ...(warnings.length ? { warnings } : {}), ...(scripted ? { unchecked: NOT_RUN } : {}) };
 }
 

@@ -1,8 +1,16 @@
-// The one way the tests run the htmlgate CLI: as a child, with only the environment given.
+// The one way the tests run the htmlgate CLI: as a child, with only the environment given. And what it runs against:
+// folders that go when the file's tests end, and a server in place of an Instance.
 import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterAll } from "vitest";
 
 export const CLI = join(process.cwd(), "packages/cli/src/bin.ts");
+export const TOKEN = "hg_" + "T".repeat(40);
+export const OTHER = "hg_" + "S".repeat(40);
 
 export interface CliResult {
   code: number;
@@ -44,3 +52,31 @@ export function runCli(cwd: string, env: Record<string, string>, args: string[],
 
 /** `runCli` with JSON output and, for a command that reads one, its stdin. */
 export const htmlgate = (cwd: string, env: Record<string, string>, args: string[], input?: string) => runCli(cwd, env, args, { input });
+
+const folders: string[] = [];
+const servers: Server[] = [];
+afterAll(async () => {
+  await Promise.all(servers.map((s) => { s.closeAllConnections(); return new Promise((r) => s.close(r)); }));
+  for (const folder of folders) rmSync(folder, { recursive: true, force: true });
+});
+
+export function tempDir(name: string, parent = tmpdir()): string {
+  const folder = mkdtempSync(join(parent, `htmlgate-cli-${name}-`));
+  folders.push(folder);
+  return folder;
+}
+
+export const answerJson = (res: ServerResponse, status: number, body: unknown) =>
+  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+
+/** A server in place of an Instance. `hits` is what it was asked. */
+export async function standIn(handler: (req: IncomingMessage, res: ServerResponse) => void) {
+  const hits: IncomingMessage[] = [];
+  const server = createServer((req, res) => { hits.push(req); handler(req, res); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  servers.push(server);
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits };
+}
+
+/** One that has no Shares. */
+export const emptyInstance = () => standIn((req, res) => { req.resume(); answerJson(res, 200, { data: [], pagination: { page: 1, page_size: 200, total: 0, total_pages: 1 } }); });

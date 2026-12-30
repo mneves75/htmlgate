@@ -1,20 +1,18 @@
-// The CLI's side of a publish, without an Instance: what it reads from a page, a folder or a .zip, what it warns about,
-// how it reads `--expires`, and what it sends for a folder.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// The CLI's side of a publish, without an Instance: what it reads from a page, a folder or a .zip and by which paths, what
+// it warns about, how it reads `--expires`, and what it sends for a folder.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { afterAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { InstanceApi } from "../packages/cli/src/api";
 import { CliError } from "../packages/cli/src/errors";
-import { loadPublishable, parseExpires, type SiteFile } from "../packages/cli/src/files";
+import { loadPublishable, parseExpires, readUnchanged, type SiteFile } from "../packages/cli/src/files";
 import { writeFiles } from "./fixtures/write-files";
 import { writeZip } from "./fixtures/zip";
+import { answerJson, runCli, standIn, tempDir, TOKEN } from "./run-cli";
 
-const root = mkdtempSync(join(tmpdir(), "htmlgate-cli-site-"));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+const root = tempDir("site");
 
 const folder = (name: string, files: Record<string, string>) => writeFiles(join(root, name), files);
 const paths = async (dir: string) => ((await loadPublishable(dir)).content as { files: SiteFile[] }).files.map((f) => f.path);
@@ -71,6 +69,56 @@ describe("publishing a folder", () => {
     // Read as UTF-8 it would be published with another letter in place of the accented one.
     writeFileSync(join(root, "latin1.html"), Buffer.from("<p>olá</p>", "latin1"));
     expect((await refusal(join(root, "latin1.html"))).code).toBe("file_unreadable");
+  });
+});
+
+describe("a path", () => {
+  const read = (path: string) => loadPublishable(path).then(({ content }) => (content as { html: string }).html, (e: CliError) => e.code);
+
+  test("to a real file is read however it is spelled, and from a folder reached through a link", async () => {
+    const dir = folder("spelled", { "page.html": "<p>top", "sub dir/relatório ✓.html": "<p>sub" });
+    expect(await Promise.all([`${dir}/./page.html`, `${dir}/sub dir/../page.html`, `${dir}/sub dir/relatório ✓.html`].map(read))).toEqual(["<p>top", "<p>top", "<p>sub"]);
+    symlinkSync(dir, join(root, "to-spelled"));
+    const s = await standIn((req, res) => { req.resume(); answerJson(res, 201, { slug: "Share0000001", title: "t", url: "/s/1", public: false, updated_at: 1 }); });
+    expect((await runCli(join(root, "to-spelled"), { HOME: root, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["publish", "sub dir/../page.html"])).code).toBe(0);
+    // An unreadable file is there: the CLI must not say that it is missing.
+    writeFileSync(join(dir, "secret.html"), "x", { mode: 0o000 });
+    if (process.getuid?.() !== 0) expect(await read(join(dir, "secret.html"))).toBe("file_unreadable");
+  });
+
+  test.runIf(process.platform === "darwin")("under /tmp, itself a link on a Mac, is a real one", async () => {
+    const dir = writeFiles(tempDir("tmp", "/tmp"), { "page.html": "<p>x" });
+    symlinkSync(join(dir, "page.html"), join(dir, "alias.html"));
+    expect([await read(join(dir, "page.html")), await read(join(dir, "alias.html"))]).toEqual(["<p>x", "unsafe_path"]);
+  });
+
+  test("through a link is refused, inside the project or outside it, whatever its spelling, and nothing is sent", async () => {
+    const outside = folder("outside", { credentials: "SECRET", "real/page.html": "<p>x" });
+    symlinkSync(join(outside, "real"), join(outside, "alias"));
+    const dir = folder("Linking", { "real.html": "<p>real", "build/c/page.html": "<p>inside" });
+    for (const [to, link] of [[join(outside, "credentials"), "leak.html"], [join(dir, "real.html"), "alias.html"], [outside, "output"], [join(dir, "build"), "latest"], [join(dir, "build"), "dirlink.html"], [join(dir, "nowhere"), "dangling.html"]] as const) {
+      symlinkSync(to, join(dir, link));
+    }
+    const refused = [...["leak.html", "alias.html", "output/credentials", "latest/c/page.html", `../${basename(dir)}/leak.html`, "dirlink.html", "dangling.html"].map((path) => `${dir}/${path}`), join(outside, "alias/page.html")];
+    // A case-insensitive file system (macOS by default) reaches the same file with other capitals.
+    if (process.platform === "darwin") refused.push(join(dir, "LEAK.html"), join(dir.toUpperCase(), "leak.html"));
+    expect(await Promise.all(refused.map(async (path) => [path, await read(path)]))).toEqual(refused.map((path) => [path, "unsafe_path"]));
+    expect(await Promise.all([join(dir, "real.html"), join(dir, "build/c/page.html"), join(outside, "real/page.html")].map(read))).toEqual(["<p>real", "<p>inside", "<p>x"]);
+    const s = await standIn((_req, res) => answerJson(res, 200, {}));
+    const r = await runCli(dir, { HOME: root, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["publish", "output/credentials"]);
+    expect([r.code, r.err?.code, s.hits.length]).toEqual([7, "unsafe_path", 0]);
+  });
+
+  test("to a FIFO is refused at once instead of waited on", async () => {
+    execFileSync("mkfifo", [join(root, "fifo.html")]);
+    expect(await runCli(root, { HOME: root, HTMLGATE_URL: "http://127.0.0.1:9", HTMLGATE_TOKEN: TOKEN }, ["publish", "fifo.html"], { timeout: 10_000 })).toMatchObject({ killed: false, code: 4 });
+  });
+
+  test("to a file that changed since the folder was scanned is refused, though its size is the same", async () => {
+    const dir = folder("changing", { "index.html": "<p>v1" });
+    const { files } = (await loadPublishable(dir)).content as { files: SiteFile[] };
+    writeFileSync(join(dir, "index.html"), "<p>v2");
+    await expect(readUnchanged(files[0]!)).rejects.toMatchObject({ code: "file_changed" });
   });
 });
 
@@ -131,7 +179,7 @@ describe("sending a folder", () => {
     const dir = folder("send", { "index.html": "<p>one", "copy.html": "<p>one", "b.txt": "two" });
     const requests: string[] = [];
     let manifest: unknown;
-    const server = createServer((req, res) => {
+    const { url } = await standIn((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c) => chunks.push(c)).on("end", () => {
         const line = `${req.method} ${req.url}`;
@@ -142,15 +190,10 @@ describe("sending a folder", () => {
         res.end(JSON.stringify(req.url!.endsWith("/check") ? check : { slug: "Folder000001", title: "t", url: "/s/Folder000001", public: false, updated_at: 1 }));
       });
     });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    try {
-      const { content } = await loadPublishable(dir);
-      const { files } = content as { files: SiteFile[] };
-      const sent = await new InstanceApi(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, `hg_${"a".repeat(40)}`).publish(content, { title: "t" }).catch((e: unknown) => e);
-      return { files, requests, manifest, sent };
-    } finally {
-      await new Promise((r) => server.close(r));
-    }
+    const { content } = await loadPublishable(dir);
+    const { files } = content as { files: SiteFile[] };
+    const sent = await new InstanceApi(url, TOKEN).publish(content, { title: "t" }).catch((e: unknown) => e);
+    return { files, requests, manifest, sent };
   }
 
   test("asks once what is missing, sends only that, then the list, and waits when told to slow down", async () => {

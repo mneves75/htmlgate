@@ -1,6 +1,4 @@
 import { request } from "node:http";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { afterAll, inject } from "vitest";
 import { accessJwt, AUTHOR, settings, startInstance } from "./instance";
 
@@ -70,9 +68,6 @@ export function api(token: string | null, at = base) {
 }
 
 export const page = (html: string) => `<!doctype html><title>t</title><p>${html}</p>`;
-
-/** NODE_OPTIONS that make a child's deadlines and sleeps short and recorded (see the file). */
-export const FAST_WAITS = `--import=${pathToFileURL(join(process.cwd(), "test/fast-waits.mjs")).href}`;
 
 export { accessJwt } from "./instance";
 export { CLI, htmlgate, runCli, type CliResult } from "./run-cli";

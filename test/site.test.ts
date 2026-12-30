@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
+import type { Route } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { checkAppGated, checkTarget, deployPlan } from "../scripts/site-deploy.mjs";
@@ -11,7 +12,12 @@ import { axe, newPage, sideways, still } from "./pw";
 import { startSite } from "./wrangler";
 
 const APP = "https://app.htmlgate.com/";
-const CSP = "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+// First-party analytics: another Worker of the owner's answers /_glass/ on the live host. A new script needs its own line here.
+const SCRIPTS = [
+  '<script defer src="/_glass/s.js" referrerpolicy="no-referrer" fetchpriority="low">',
+  '<script defer src="/glass-boot.js" data-project="htmlgate" data-persistence="cookieless" data-host="/_glass" referrerpolicy="no-referrer" fetchpriority="low">',
+];
 const PAGES = [
   {
     path: "/", lang: "pt-BR", canonical: "https://htmlgate.com/", other: "/en/",
@@ -165,13 +171,14 @@ describe("pages", () => {
     for (const h of hosts.filter((h) => h!.endsWith("htmlgate.com"))) expect(["htmlgate.com"]).toContain(h);
   });
 
-  test.each(PAGES)("$path loads nothing from elsewhere and runs no script", async (p) => {
+  test.each([...PAGES, ...PRIVACY])("$path loads nothing from elsewhere and runs only the two scripts of its own analytics", async (p) => {
     const { body } = await hit(p.path);
-    expect(body).not.toMatch(/<script/i);
+    expect(body.match(/<script\b[^>]*>/gi)).toEqual(SCRIPTS);
+    expect(body).not.toMatch(/<script[^>]*>[^<]/i);
     expect(body).not.toMatch(/\son[a-z]+=/i);
     // An inline style would be dropped by the CSP without a sound.
     expect(body).not.toMatch(/\sstyle=|<style\b/i);
-    for (const m of body.matchAll(/<(?:link|img|source)\b[^>]*\s(?:src|href)="([^"]+)"/g)) {
+    for (const m of body.matchAll(/<(?:link|img|source|script)\b[^>]*\s(?:src|href)="([^"]+)"/g)) {
       if (/rel="(?:canonical|alternate)"/.test(m[0])) continue;
       // A fragment names an element of this page: nothing is fetched for it.
       expect(m[1], m[0]).toMatch(/^(\/(?!\/)|#)/);
@@ -183,7 +190,7 @@ describe("pages", () => {
       const { body } = await hit(p.path);
       const ids = new Set([...body.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
       for (const m of body.matchAll(/(?:href="#|aria-labelledby=")([^"]+)"/g)) expect(ids.has(m[1]), `${p.path} #${m[1]}`).toBe(true);
-      for (const m of body.matchAll(/(?:href|src)="(\/[^"#]*)"/g)) expect((await hit(m[1]!)).status, `${p.path} ${m[1]}`).toBe(200);
+      for (const m of body.matchAll(/(?:href|src)="(\/(?!_glass\/)[^"#]*)"/g)) expect((await hit(m[1]!)).status, `${p.path} ${m[1]}`).toBe(200);
     }
   });
 
@@ -211,7 +218,6 @@ describe("pages", () => {
     expect(r.body).toContain(`<link rel="alternate" hreflang="en-US" href="https://htmlgate.com/en/privacy/">`);
     expect(r.body).toMatch(new RegExp(`<a [^>]*href="${p.other.replace(/\//g, "\\/")}"[^>]*hreflang=`));
     expect(r.body).toContain('<a href="mailto:privacidade@htmlgate.com">privacidade@htmlgate.com</a>');
-    expect(r.body).not.toMatch(/<script/i);
     expect(r.headers["content-security-policy"]).toBe(CSP);
     // The landing in the same language links to it from its footer.
     expect((await hit(p.home)).body).toMatch(new RegExp(`<footer id="end">[\\s\\S]*href="${p.path.replace(/\//g, "\\/")}"[\\s\\S]*</footer>`));
@@ -378,6 +384,40 @@ describe("in a real browser", () => {
       }
     }
   }, 120_000);
+
+  // What the privacy notice promises. The live host's own client is a stand-in here: it keeps what it was given.
+  test("the analytics gets no visitor or session id, no query, no fragment and only the origin of another site, and no other host runs it", async () => {
+    const page = await newPage();
+    const calls: { referer?: string; method: string }[] = [];
+    const client = "window.glass = { init: (given) => { window.given = given; } };";
+    const serve = async (route: Route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/_glass/s.js") return route.fulfill({ contentType: "text/javascript", body: client });
+      if (url.pathname.startsWith("/_glass/")) {
+        calls.push({ referer: route.request().headers().referer, method: route.request().method() });
+        return route.fulfill({ status: 204 });
+      }
+      const res = await fetch(base + url.pathname + url.search);
+      return route.fulfill({ status: res.status, contentType: res.headers.get("content-type")!, headers: { "content-security-policy": CSP }, body: Buffer.from(await res.arrayBuffer()) });
+    };
+    for (const host of ["https://htmlgate.com", "https://htmlgate-site.example.workers.dev"]) await page.route(`${host}/**`, serve);
+    await page.goto("https://htmlgate.com/en/?email=a@b.test#install", { referer: "https://news.example.com/item?u=alice" });
+    const given = await page.evaluate(`(() => {
+      const { beforeSend, ...options } = window.given;
+      const event = (more) => beforeSend({ distinct_id: "d", user_id: "u", session_id: "s", url: location.href, referrer: document.referrer, ...more });
+      return [options, event({ props: { source: location.origin + "/x.js?v=1#2" } }), event({ referrer: "https://news.example.com/item?u=alice" }), event({ url: "javascript:1", referrer: "nope:x" }), beforeSend("text")];
+    })()`);
+    const nobody = { distinct_id: null, user_id: null, session_id: null, url: "https://htmlgate.com/en/" };
+    expect(given).toEqual([
+      { host: "/_glass", project: "htmlgate", persistence: "cookieless", replay: false, flags: false, autocapture: { pageviews: true, clicks: false, errors: true, webVitals: true } },
+      { ...nobody, referrer: "https://news.example.com", props: { source: "https://htmlgate.com/x.js" } }, { ...nobody, referrer: "https://news.example.com" }, { ...nobody, referrer: null }, null,
+    ]);
+    // A request for the client's own address would carry the page's address, query included.
+    await page.evaluate(`Promise.all([fetch("/_glass/i", { method: "POST", body: "{}" }), navigator.sendBeacon("/_glass/i", "{}")])`);
+    await expect.poll(() => calls).toEqual([{ referer: undefined, method: "POST" }, { referer: undefined, method: "POST" }]);
+    await page.goto("https://htmlgate-site.example.workers.dev/en/");
+    expect(await page.evaluate("[typeof window.glass, typeof window.given]")).toEqual(["object", "undefined"]);
+  });
 
   // The page-level scrollWidth check above misses a table that spills out of its own column without
   // reaching the viewport edge, so every board and frame is measured against its container's content box.

@@ -8,7 +8,7 @@ interface Env {
 }
 
 const HEADERS: Record<string, string> = {
-  "content-security-policy": "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "x-frame-options": "DENY",
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-resource-policy": "same-origin",
@@ -16,7 +16,7 @@ const HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
   "strict-transport-security": "max-age=31536000; includeSubDomains",
-  // no-transform: or Cloudflare adds its Web Analytics script, which the policy above then blocks.
+  // no-transform: or Cloudflare adds its Web Analytics script, from a host the policy above does not name.
   "cache-control": "public, max-age=300, no-transform",
   vary: "accept-encoding",
 };

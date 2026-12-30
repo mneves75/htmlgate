@@ -80,7 +80,7 @@ const MUTATIONS = [
   ["the Version window is not enforced", "src/store.ts", "AND n <= (SELECT latest_version FROM shares WHERE slug = ?) - ${KEEP_VERSIONS}", "AND n <= (SELECT latest_version FROM shares WHERE slug = ?) - 1000", "test/api.test.ts"],
   ["missing settings fail open", "src/config.ts", "if (!teamUrl || !TEAM_URL.test(teamUrl) || !URL.canParse(teamUrl) || !aud || !author || !EMAIL.test(author)) return null;", "", "test/limits.test.ts"],
   ["the team URL may be plain http anywhere", "src/config.ts", "const TEAM_URL = /^(https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+|http:\\/\\/(127\\.0\\.0\\.1|localhost)(:[0-9]{1,5})?)$/i;", "const TEAM_URL = /^https?:\\/\\/[^/]+$/;", "test/limits.test.ts"],
-  ["API paths under a Share match loosely", "src/api.ts", 'VALUES[name] ?? "([^/]*)")}$`)', 'VALUES[name] ?? "([^/]*)")}`)', "test/api.test.ts"],
+  ["API paths under a Share match loosely", "src/api.ts", 'VALUES[name] ?? "([^/]*)")}$`)', 'VALUES[name] ?? "([^/]*)")}/?$`)', "test/api.test.ts"],
   ["a request body is read to its end before the cap", "src/http.ts", "    if (size > max) return null;\n", "", "test/limits.test.ts"],
   ["the token form has no size cap", "src/index.ts", "const raw = await readCapped(req, MAX_FORM_BYTES);", "const raw = await readCapped(req, 1e12);", "test/viewer.test.ts"],
   ["a refused publish uploads anyway", "src/store.ts", "    if (!reserved.meta.changes) return null;\n", "", "test/storage.test.ts"],

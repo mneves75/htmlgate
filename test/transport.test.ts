@@ -52,7 +52,7 @@ describe("plain http on a real hostname", () => {
     // A HEAD answer has no body.
     if (method !== "HEAD") expect(JSON.parse(r.body).error.code).toBe("https_required");
     expect(r.headers.location).toBeUndefined();
-    expect(r.headers["cache-control"]).toBe("no-store");
+    expect(r.headers["cache-control"]).toBe("no-store, no-transform");
   });
 
   test.each([
@@ -129,7 +129,7 @@ describe("every answer carries Strict-Transport-Security", () => {
     const doomed = (await api(token)("POST", "/api/shares", { html: page("x"), title: "x" })).json.slug;
     const answers: [string, number, string | null][] = [];
     // And none of them may be sniffed, or kept without asking again.
-    const add = (label: string, r: Response, cache: (string | null)[] = ["no-store", null]) => {
+    const add = (label: string, r: Response, cache: (string | null)[] = ["no-store, no-transform", null]) => {
       expect([r.headers.get("cache-control"), r.headers.get("etag"), r.headers.get("set-cookie")], label).toEqual([...cache, null]);
       expect(r.headers.get("x-content-type-options"), label).toBe("nosniff");
       answers.push([label, r.status, r.headers.get("strict-transport-security")]);
@@ -140,7 +140,7 @@ describe("every answer carries Strict-Transport-Security", () => {
     add("robots", await fetch(`${base}/robots.txt`));
     add("not found page", await fetch(`${base}/p/AAAAAAAAAAAA`));
     add("viewer page", await fetch(`${base}/p/${slug}`));
-    add("raw body", await fetch(`${base}/p/${slug}/raw`), ["private, no-cache", '"1"']);
+    add("raw body", await fetch(`${base}/p/${slug}/raw`), ["private, no-cache, no-transform", '"1"']);
     add("home", await fetch(`${base}/`, author));
     add("revoke", await fetch(`${base}/tokens/0123456789ab/revoke`, { ...author, method: "POST", redirect: "manual" }));
     add("delete", await fetch(`${base}/api/shares/${doomed}`, { method: "DELETE", headers: bearer }));

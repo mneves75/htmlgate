@@ -16,7 +16,8 @@ const HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
   "strict-transport-security": "max-age=31536000; includeSubDomains",
-  "cache-control": "public, max-age=300",
+  // no-transform: or Cloudflare adds its Web Analytics script, which the policy above then blocks.
+  "cache-control": "public, max-age=300, no-transform",
   vary: "accept-encoding",
 };
 

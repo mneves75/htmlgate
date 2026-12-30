@@ -90,7 +90,7 @@ describe("a board's answer", () => {
   test("has no recipient's address, no digest and no token", async () => {
     for (const path of ["/", "/metrics", "/tokens"]) {
       const { res, body } = await ask(path);
-      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("cache-control")).toBe("no-store, no-transform");
       expect(body).not.toMatch(new RegExp(`secret-guest|digest|${secret}`));
     }
     expect((await ask("/tokens?q=board-publisher&status=active")).body).toContain('<span class="hg-token-name">board-publisher</span>');

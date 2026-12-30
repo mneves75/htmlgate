@@ -48,7 +48,7 @@ describe("the Author erases a Share for good", () => {
     const r = await erase(i, slug);
     expect(r.status).toBe(303);
     expect(r.headers.get("location")).toBe(`/?erased=${slug}`);
-    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("cache-control")).toBe("no-store, no-transform");
     expect(held(i, slug, keys)).toEqual({ share: 0, versions: 0, trash: 0, objects: 0 });
 
     const gone = await i.call(`/s/${slug}`, { as: AUTHOR });

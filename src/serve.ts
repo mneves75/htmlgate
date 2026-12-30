@@ -107,7 +107,7 @@ export async function serveShare(q: Incoming, slug: string, mode: "viewer" | "ra
  */
 async function stored(q: Incoming, slug: string, n: number, type: string, at: StoredBody, headers: Record<string, string>, reader: ShareReader | null): Promise<Response | null> {
   const etag = `"${n}"`;
-  const all = framed(reader ? headers : { ...headers, "cache-control": "private, no-cache", etag }, q.cfg);
+  const all = framed(reader ? headers : { ...headers, "cache-control": "private, no-cache, no-transform", etag }, q.cfg);
   if (!reader && q.req.headers.get("if-none-match")?.includes(etag)) return ok(null, type, all, 304);
   const body = await readBody(q, slug, type, at);
   return body && ok(body, type, all);

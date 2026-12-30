@@ -30,7 +30,7 @@ test("the Worker saves the Author's management form", async () => {
   expect(await authorViewer.text()).toContain(`href="${path}"`);
   const settings = await open(AUTHOR);
   expect(settings.status).toBe(200);
-  expect(settings.headers.get("cache-control")).toBe("no-store");
+  expect(settings.headers.get("cache-control")).toBe("no-store, no-transform");
   expect(settings.headers.get("x-frame-options")).toBe("DENY");
   expect(settings.headers.get("content-security-policy")).toContain("default-src 'none'");
   expect(await settings.text()).toContain("draft");

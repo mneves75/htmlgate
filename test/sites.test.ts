@@ -108,7 +108,7 @@ describe("publishing a site", () => {
     const back = await fetch(`${base}/api/shares/${slug}/versions/1/zip`, { headers: { authorization: `Bearer ${token}` } });
     expect(back.headers.get("content-type")).toBe("application/zip");
     expect(back.headers.get("content-security-policy")).toBe("default-src 'none'; frame-ancestors 'none'");
-    expect(back.headers.get("cache-control")).toBe("no-store");
+    expect(back.headers.get("cache-control")).toBe("no-store, no-transform");
     expect(new Uint8Array(await back.arrayBuffer())).toEqual(zip);
     const never = await publishZip(zip, "title=Never&expires_at=never");
     expect(never.json.expires_at).toBeNull();
@@ -142,7 +142,7 @@ describe("a Public site", () => {
     const index = await fetch(`${base}/p/${slug}/1/`);
     expect(index.status).toBe(200);
     expect(index.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expectSiteHeaders(index, "private, no-cache");
+    expectSiteHeaders(index, "private, no-cache, no-transform");
     expect(await index.text()).toBe(SITE["index.html"]);
 
     const css = await fetch(`${base}/p/${slug}/1/css/style.css`);
@@ -150,7 +150,7 @@ describe("a Public site", () => {
     expect(await css.text()).toBe(SITE["css/style.css"]);
     const svg = await fetch(`${base}/p/${slug}/1/img/dot.svg`);
     expect(svg.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8");
-    expectSiteHeaders(svg, "private, no-cache");
+    expectSiteHeaders(svg, "private, no-cache, no-transform");
     expect(await (await fetch(`${base}/p/${slug}/1/docs/`)).text()).toBe(SITE["docs/index.html"]);
     expect(await (await fetch(`${base}/p/${slug}/1/a%20b.txt`)).text()).toBe("spaced");
     expect(await (await fetch(`${base}/p/${slug}/1/empty.txt`)).text()).toBe("");
@@ -214,7 +214,7 @@ describe("a Gated site", () => {
     expect(src).toBeDefined();
     const index = await fetch(base + src!);
     expect(index.status).toBe(200);
-    expectSiteHeaders(index, "no-store");
+    expectSiteHeaders(index, "no-store, no-transform");
     expect(await index.text()).toBe(SITE["index.html"]);
     expect(await (await fetch(`${base}${src}css/style.css`)).text()).toBe(SITE["css/style.css"]);
 

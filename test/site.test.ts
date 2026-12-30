@@ -328,7 +328,7 @@ describe("headers", () => {
     expect(r.headers["permissions-policy"]).toContain("camera=()");
     expect(r.headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
     // The landing is public and the same for everyone: cacheable, unlike an Instance's no-store pages.
-    expect(r.headers["cache-control"]).toBe("public, max-age=300");
+    expect(r.headers["cache-control"]).toBe("public, max-age=300, no-transform");
     expect(r.headers["vary"]).toMatch(/accept-encoding/i);
   });
 

@@ -125,7 +125,7 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     await bucket.put("bodies/AAAAAAAAAAAA/deadbeef", "<p>hello</p>");
     const { bodyCache } = makeCtx(env);
     const ask = (key: string) => bodyCache.fetch(new Request(`https://body-cache.internal/${encodeURIComponent(JSON.stringify({ slug: "AAAAAAAAAAAA", contentType: "text/html; charset=utf-8", key }))}`));
-    expect((await ask("bodies/AAAAAAAAAAAA/missing")).headers.get("cache-control")).toBe("no-store");
+    expect((await ask("bodies/AAAAAAAAAAAA/missing")).headers.get("cache-control")).toBe("no-store, no-transform");
     const ok = await ask("bodies/AAAAAAAAAAAA/deadbeef");
     expect(ok.status).toBe(200);
     expect(ok.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
@@ -179,7 +179,7 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     // The content domain serves through BodyCache without forwarding cookies or authorization.
     const rawRes = await hit(content + rawPath, { headers: { cookie: "CF_Authorization=leak", authorization: "Bearer leak" } });
     expect(rawRes.status).toBe(200);
-    expect(rawRes.headers.get("cache-control")).toBe("no-store");
+    expect(rawRes.headers.get("cache-control")).toBe("no-store, no-transform");
     expect(rawRes.headers.get("referrer-policy")).toBe("no-referrer");
     expect(rawRes.headers.get("content-security-policy")).toContain(`frame-ancestors 'self' ${app}`);
     expect(rawRes.headers.get("content-security-policy")).toContain("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox");

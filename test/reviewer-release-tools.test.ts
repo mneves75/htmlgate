@@ -13,7 +13,13 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 // failed measurement, failed DELETE, and a later cleanup failing after an earlier one did.
 writeFileSync(preload, String.raw`
 import childProcess from "node:child_process";
+import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
+import { Readable } from "node:stream";
+https.get = (url, init, done) => {
+  fetch(url, init).then(async (res) => done(Readable.from([await res.text()])));
+  return { on() { return this; } };
+};
 const scenario = process.env.RELEASE_CONTROL;
 // Simulate an occasional slow dispatch without sleeping through a minute of live pacing.
 let clock = Date.now();
@@ -131,7 +137,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (!fixtures.get(file[1])?.public) return new Response("missing", { status: 404 });
     return new Response(file[2] === "css/s.css" ? "p{color:rgb(1,2,3)}" : "site", { headers: {
       "content-security-policy": "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'",
-      "cache-control": "no-store", "referrer-policy": "no-referrer",
+      "referrer-policy": "no-referrer",
     }});
   }
   const site = path.startsWith("/p/") && path.endsWith("/raw") && fixtures.get(path.split("/")[2]);
@@ -162,9 +168,10 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(null, { status: 302, headers: { location: redirects[scenario] ?? "https://team.cloudflareaccess.com/login" } });
   }
   const d = path.startsWith("/p/") && fixtures.get(path.split("/")[2]);
-  if (d && d.public) return new Response(path.endsWith("/raw") ? d.html : "viewer", { headers: {
+  const added = scenario === "changed" && init.headers?.["sec-fetch-mode"] === "navigate" ? "<script src=https://analytics.example></script>" : "";
+  if (d && d.public) return new Response(path.endsWith("/raw") ? d.html + added : "viewer", { headers: {
     "content-security-policy": "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'",
-    "cache-control": "no-store", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
+    "cache-control": "private, no-cache, no-transform", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
   }});
   return new Response("missing", { status: 404 });
 };
@@ -294,6 +301,12 @@ test.concurrent("smoke checks plain http and never sends its token there", async
   expect(result.out).toContain("PASS  plain http serves nothing");
   expect(result.requests.filter((r) => r.scheme === "http:").map((r) => r.path)).toEqual(["/p/AAAAAAAAAAAA", "/api/shares"]);
   expect(result.requests.filter((r) => r.authenticated).every((r) => r.scheme === "https:")).toBe(true);
+});
+
+test.concurrent("smoke fails when the edge adds a script to what a browser opens", async () => {
+  const result = await execute("smoke", "changed");
+  expect(result.code).toBe(1);
+  expect(result.out).toMatch(/^FAIL  making a Share public.*a Cloudflare feature changes it on the way$/m);
 });
 
 test.concurrent("smoke fails on an Instance that answers plain http", async () => {

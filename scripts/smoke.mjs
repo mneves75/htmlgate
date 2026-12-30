@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import https from "node:https";
 import { writeZip } from "../test/fixtures/zip.ts";
 import { numberOr, send } from "./lib.ts";
 
@@ -29,10 +30,24 @@ function must(cond, msg) {
 
 const GAP_MS = numberOr(process.env.HTMLGATE_LIVE_GAP_MS, 600, 0);
 let wait = 0;
-async function paced(url, init) {
+async function pause() {
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   wait = GAP_MS;
+}
+async function paced(url, init) {
+  await pause();
   return send(url, init);
+}
+
+/** A page as a browser opens it. Cloudflare may add scripts to that and to nothing else, and fetch() cannot ask for it. */
+async function visit(path) {
+  await pause();
+  const res = await new Promise((resolve, reject) => {
+    https.get(base + path, { headers: { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "user-agent": "Mozilla/5.0 (htmlgate-smoke)" }, signal: AbortSignal.timeout(10_000) }, resolve).on("error", reject);
+  });
+  let text = "";
+  for await (const chunk of res.setEncoding("utf8")) text += chunk;
+  return text;
 }
 
 const get = (path, init) => paced(base + path, init);
@@ -134,10 +149,11 @@ try {
     const raw = await get(`/p/${gated.slug}/raw`);
     must(raw.status === 200, `raw answered ${raw.status}`);
     must(raw.headers.get("content-security-policy") === SANDBOX, `CSP was ${raw.headers.get("content-security-policy")}`);
-    must(raw.headers.get("cache-control") === "no-store", `cache-control was ${raw.headers.get("cache-control")}`);
+    must(raw.headers.get("cache-control") === "private, no-cache, no-transform", `cache-control was ${raw.headers.get("cache-control")}`);
     must(raw.headers.get("x-content-type-options") === "nosniff", "no nosniff");
     must(raw.headers.get("cross-origin-resource-policy") === "same-origin", "no CORP");
     must((await raw.text()) === page("smoke"), "raw body differs");
+    must((await visit(`/p/${gated.slug}/raw`)) === page("smoke"), "a browser is sent another page than the one published: a Cloudflare feature changes it on the way");
     must((await get(`/P/${gated.slug}`)).status === 404, "upper-case path was served");
     must((await api("POST", `/api/shares/${gated.slug}/visibility`, { public: false })).status === 200, "visibility off failed");
     must((await get(`/p/${gated.slug}`)).status === 404, "still served after gating again");
@@ -176,7 +192,6 @@ try {
     must(css.status === 200 && (await css.text()) === "p{color:rgb(1,2,3)}", `stylesheet answered ${css.status}`);
     must(css.headers.get("content-security-policy") === SANDBOX, `CSP was ${css.headers.get("content-security-policy")}`);
     must(css.headers.get("referrer-policy") === "no-referrer", "no no-referrer");
-    must(css.headers.get("cache-control") === "no-store", "not no-store");
     const raw = await get(`/p/${d.slug}/raw`);
     must(raw.status === 303 && raw.headers.get("location") === `/p/${d.slug}/1/`, `raw answered ${raw.status} to ${raw.headers.get("location")}`);
     const back = await get(`/api/shares/${d.slug}/versions/1/zip`, { headers: { authorization: `Bearer ${token}` } });

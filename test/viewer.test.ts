@@ -163,7 +163,7 @@ describe("raw Share HTML is isolated", () => {
     expect(r.status).toBe(200);
     expect(r.body).toBe(html);
     expect(r.headers.get("content-security-policy")).toBe(SANDBOX);
-    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("cache-control")).toBe("no-store, no-transform");
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(r.headers.get("cross-origin-resource-policy")).toBe("same-origin");
     expect(r.headers.get("referrer-policy")).toBe("no-referrer");
@@ -194,7 +194,7 @@ describe("raw Share HTML is isolated", () => {
     expect(csp).toContain("frame-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).not.toContain("script-src");
-    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("cache-control")).toBe("no-store, no-transform");
     const old = await as(VIEWER, `/s/${d.slug}?v=1`);
     expect(old.body).toContain(`src="/s/${d.slug}/raw?v=1"`);
   });
@@ -222,7 +222,7 @@ describe("public Shares", () => {
     const raw = `/p/${d.slug}/raw`;
     await visible(true);
     const first = await get(raw);
-    expect([first.headers.get("cache-control"), first.headers.get("etag")]).toEqual(["private, no-cache", '"1"']);
+    expect([first.headers.get("cache-control"), first.headers.get("etag")]).toEqual(["private, no-cache, no-transform", '"1"']);
     const same = await get(raw, kept);
     expect([same.status, same.body, same.headers.get("content-security-policy")]).toEqual([304, "", SANDBOX]);
     await call("PUT", `/api/shares/${d.slug}`, { html: page("two") });
@@ -232,7 +232,7 @@ describe("public Shares", () => {
     expect((await get(`${raw}?v=1`, kept)).status).toBe(404);
     // No browser keeps a gated page, so an answer that relies on a kept one would be blank.
     const gated = await as(VIEWER, `/s/${d.slug}/raw?v=1`, kept);
-    expect([gated.status, gated.body, gated.headers.get("cache-control"), gated.headers.get("etag")]).toEqual([200, page("one"), "no-store", null]);
+    expect([gated.status, gated.body, gated.headers.get("cache-control"), gated.headers.get("etag")]).toEqual([200, page("one"), "no-store, no-transform", null]);
   });
 
   test("on /p/, a Gated Share, a deleted Share and a slug that never existed give identical answers", async () => {
@@ -450,7 +450,7 @@ describe("pages for people", () => {
     const r = await get("/p/ZZZZZZZZZZZZ");
     const csp = r.headers.get("content-security-policy")!;
     expect(csp.split(";").map((s) => s.trim())).toContain("sandbox");
-    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("cache-control")).toBe("no-store, no-transform");
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
@@ -459,7 +459,7 @@ describe("pages for people", () => {
     const id = (await call("GET", "/api/tokens")).json.data.find((x: any) => x.name === "redirect-headers").id;
     const r = await as(AUTHOR, `/tokens/${id}/revoke`, { method: "POST", headers: { origin: base } });
     expect(r.status).toBe(303);
-    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("cache-control")).toBe("no-store, no-transform");
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(r.headers.get("referrer-policy")).toBe("same-origin");
   });

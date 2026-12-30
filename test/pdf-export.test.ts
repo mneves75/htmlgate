@@ -54,7 +54,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
     expect(csp).not.toContain("allow-same-origin");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(res.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("cache-control")).toBe("no-store, no-transform");
     const body = await res.text();
     expect(body).toContain("data-htmlgate-print");
     expect(body).not.toContain('rel="expect"');

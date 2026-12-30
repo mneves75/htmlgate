@@ -1,5 +1,6 @@
 export const BASE: Record<string, string> = {
-  "cache-control": "no-store",
+  // no-transform: a zone with Cloudflare's Web Analytics on adds its script to every page a browser opens, Shares included.
+  "cache-control": "no-store, no-transform",
   "x-content-type-options": "nosniff",
   // Our own pages send their address to themselves only. A form POST under no-referrer carries
   // Origin: null, which the token page would refuse (found in a real browser on staging).

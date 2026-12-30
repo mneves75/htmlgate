@@ -496,7 +496,7 @@ function withGap(where: number, gap: number): Uint8Array {
 test("a zip with bytes that belong to none of its entries is refused, wherever they are", async () => {
   await fc.assert(
     fc.property(fc.nat(3), fc.integer({ min: 1, max: 128 }), async (where, gap) => {
-      await expect(readSite(withGap(where, gap))).rejects.toMatchObject({ code: "site_invalid" });
+      await expect(readSite(withGap(where, gap))).rejects.toMatchObject({ code: "site_invalid", message: "The zip has bytes that belong to none of its entries." });
     }),
   );
 });

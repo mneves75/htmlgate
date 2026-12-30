@@ -96,8 +96,6 @@ describe("a site's zip is refused", () => {
     ["no descriptor after its data", withIndex({ path: "a", data: "x", flags: 0x0808, local: { crc: 0, csize: 0, size: 0 } }), /data descriptor/],
     ["a file inside the bytes of another", withIndex({ path: "a", data: writeZip([HIDDEN]).slice(0, 37), method: 0 }, { ...HIDDEN, last: 37 }), /"b" overlaps/],
     ["a size that runs past the files", withIndex({ path: "a", data: "hello", method: 8, csize: 100_000, local: { csize: 100_000 } }), /runs into/],
-    ["bytes before the first entry", writeZip([INDEX], { before: "GIF89a" }), /belong to none/],
-    ["bytes after the directory", writeZip([INDEX], { between: "hidden" }), /belong to none/],
     ["bytes after the end", Buffer.concat([writeZip([INDEX]), Buffer.from("tail")]), /not a zip/],
     ["fewer records than it says", writeZip([INDEX], { count: 2 }), /directory is damaged/],
     ["what is no zip", new TextEncoder().encode("<!doctype html> not a zip"), /not a zip/],

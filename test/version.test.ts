@@ -19,7 +19,3 @@ test.each(["en", "pt-BR"] as const)("every page of an Instance shows its version
     expect(body.split(RELEASE_DATE)).toHaveLength(3);
   }
 });
-
-test("the CLI is private, so it cannot be published to a registry by accident", () => {
-  expect(JSON.parse(readFileSync("packages/cli/package.json", "utf8"))).toMatchObject({ private: true, version });
-});

@@ -47,7 +47,7 @@ describe("bodies in R2", () => {
     const { json: d } = await call("POST", "/api/shares", { html: page("keep"), title: "t" });
     const before = objectCount();
     expect((await call("DELETE", `/api/shares/${d.slug}`)).status).toBe(204);
-    await new Promise((r) => setTimeout(r, 500));
+    await inst.settled();
     expect(objectCount()).toBe(before);
   });
 

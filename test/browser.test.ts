@@ -385,7 +385,8 @@ fetch("data.json").then((r) => r.json()).then((j) => { document.body.dataset.fet
       expect(await anonPage.evaluate(`document.body.dataset.module`)).toContain("yes");
       // A frame of the site's own page is refused: its parent is an opaque origin, which frame-ancestors 'self' does not
       // match. Measured in Chromium on 2026-10-09 and documented as a limit in docs/operator.md.
-      await anonPage.waitForTimeout(1500);
+      // The page's load event already waited for its frames; a message one sent is delivered before this one.
+      await anonPage.evaluate(`new Promise((done) => { addEventListener("message", (e) => e.data === "flush" && done()); postMessage("flush", "*"); })`);
       expect(await anonPage.evaluate(`document.body.dataset.nested ?? 'no'`)).toContain("no");
     } finally {
       await authCtx.close();

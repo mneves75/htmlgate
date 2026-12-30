@@ -24,6 +24,14 @@ if (process.env.CONTROL_CLOCK === "paced") {
     queueMicrotask(callback);
   };
 }
+if (scenario.startsWith("hang-")) {
+  // The deadline still fires, after a thirtieth of the time smoke asks for; the control records what it asked.
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  AbortSignal.timeout = (ms) => {
+    console.log("CONTROL " + JSON.stringify({ deadline: ms }));
+    return timeout(Math.ceil(ms / 30));
+  };
+}
 const fixtures = new Map();
 let next = 0;
 let navigation = "";
@@ -162,7 +170,7 @@ globalThis.fetch = async (url, init = {}) => {
 };
 `);
 
-interface Request { path: string; method: string; authenticated: boolean; redirect?: string; scheme?: string; open?: string; at: number }
+interface Request { path: string; method: string; authenticated: boolean; redirect?: string; scheme?: string; open?: string; at: number; deadline?: number }
 // The tools pace themselves under the zone rate rule (docs/operator.md); the controls turn that off unless they test it.
 async function execute(tool: "bench" | "smoke", scenario = "pass", url = "https://instance.example", paced = false, budget = "50", extraEnv: Record<string, string> = {}) {
   const args = tool === "bench" ? ["scripts/bench.ts", "--live", url, "--runs", "1"] : ["scripts/smoke.mjs", url];
@@ -276,6 +284,7 @@ test.concurrent.each(["hang-fetch", "hang-body"])("smoke bounds %s and still com
   expect(r.code, "the command must finish itself, before the fixture's process timeout").toBe(1);
   expect(Date.now() - start).toBeLessThan(20_000);
   expect(r.out).toMatch(/FAIL .*timeout|FAIL .*aborted/i);
+  expect(new Set(r.requests.flatMap((v) => v.deadline ?? []))).toEqual(new Set([10_000]));
   expect(r.requests.filter(v => v.method === "DELETE")).toHaveLength(4);
 });
 

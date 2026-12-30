@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { api, base, CLI as BUILT_CLI, mintToken, page } from "./helpers";
+import { api, base, CLI as BUILT_CLI, FAST_WAITS, mintToken, page } from "./helpers";
 
 const CLI = process.env.REVIEWER_CLI ?? BUILT_CLI;
 const TOKEN = "hg_" + "R".repeat(40);
@@ -351,17 +351,14 @@ describe("errors keep upstream's exit codes", () => {
     ]);
     const d1 = fresh("stall");
     const d2 = fresh("silent");
-    const t0 = Date.now();
-    const [r1, r2] = await Promise.all([
-      run(d1, { HOME: d1, HTMLGATE_URL: stalled.url, HTMLGATE_TOKEN: TOKEN }, ["list"], { timeout: 45_000 }),
-      run(d2, { HOME: d2, HTMLGATE_URL: silent.url, HTMLGATE_TOKEN: TOKEN }, ["list"], { timeout: 45_000 }),
-    ]);
-    expect(Date.now() - t0).toBeGreaterThan(25_000);
-    expect(Date.now() - t0).toBeLessThan(40_000);
+    const list = (d: string, url: string) =>
+      run(d, { HOME: d, HTMLGATE_URL: url, HTMLGATE_TOKEN: TOKEN, NODE_OPTIONS: FAST_WAITS, WAITS_LOG: join(d, "waits") }, ["list"], { timeout: 20_000 });
+    const [r1, r2] = await Promise.all([list(d1, stalled.url), list(d2, silent.url)]);
     expect(r1.err?.code).toBe("network_error");
     expect(r1.code).toBe(8);
     expect(r2.code).toBe(8);
-  }, 55_000);
+    for (const d of [d1, d2]) expect(readFileSync(join(d, "waits"), "utf8")).toBe("deadline 30000\n");
+  });
 
   test("usage: no command exits 7 with the help on stderr; --help and --version exit 0 on stdout; bad --output exits 7", async () => {
     const d = fresh("usage");

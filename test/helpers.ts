@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { request } from "node:http";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, inject } from "vitest";
 import { importJWK, SignJWT } from "jose";
 import { AUD, AUTHOR, settings, startInstance } from "./instance";
@@ -87,6 +88,9 @@ export function api(token: string | null, at = base) {
 }
 
 export const page = (html: string) => `<!doctype html><title>t</title><p>${html}</p>`;
+
+/** NODE_OPTIONS that make a child's deadlines and sleeps short and recorded (see the file). */
+export const FAST_WAITS = `--import=${pathToFileURL(join(process.cwd(), "test/fast-waits.mjs")).href}`;
 
 /** The htmlgate CLI, built from packages/cli by the global setup. */
 export const CLI = join(process.cwd(), "packages/cli/dist/bin.js");

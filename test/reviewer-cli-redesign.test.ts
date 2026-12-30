@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { execFile } from "node:child_process";
-import { api, base, CLI as BUILT_CLI, mintToken, page, type CliResult } from "./helpers";
+import { api, base, CLI as BUILT_CLI, FAST_WAITS, mintToken, page, type CliResult } from "./helpers";
 
 // REVIEWER_CLI points the same tests at a mutated build of the CLI.
 const CLI = process.env.REVIEWER_CLI ?? BUILT_CLI;
@@ -78,10 +78,11 @@ describe("the store's lock file", () => {
     const before = readFileSync(storePath(d), "utf8");
     const lock = storePath(d) + ".lock";
     writeFileSync(lock, "");
-    const started = Date.now();
-    const r = await htmlgate(d, { HOME: d }, ["login", s.url, "--token-stdin"], TOKEN);
+    const r = await htmlgate(d, { HOME: d, NODE_OPTIONS: FAST_WAITS, WAITS: "clock", WAITS_LOG: join(d, "waits") }, ["login", s.url, "--token-stdin"], TOKEN);
     expect(r.code, r.stderr).toBe(7);
-    expect(Date.now() - started).toBeGreaterThan(4_000);
+    const waited = Number(/^waited (\S+)$/m.exec(readFileSync(join(d, "waits"), "utf8"))?.[1]);
+    expect(waited).toBeGreaterThan(5_000);
+    expect(waited).toBeLessThanOrEqual(5_100);
     expect(readFileSync(storePath(d), "utf8")).toBe(before);
     expect(existsSync(lock)).toBe(true);
   });

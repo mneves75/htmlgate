@@ -3,10 +3,10 @@ import { expect, test } from "vitest";
 import { boardQuery, formatTagFilterParam, PAGE_SIZE_ITEMS } from "../src/ui/components/board-utils";
 import { parseUiSharesQuery, parseUiTokensQuery } from "../src/ui-api";
 
-test("board filters and sorting survive the browser-to-Worker round trip", () => {
+test("board filters and sorting survive the browser-to-Worker round trip", async () => {
   const text = fc.array(fc.constantFrom("a", " ", "ç", "=", "&", "+", "%", "#", ":", '"', "{", "}"), { maxLength: 30 })
     .map(chars => chars.join(""));
-  fc.assert(fc.property(fc.record({
+  await fc.assert(fc.property(fc.record({
     page: fc.integer({ min: 1, max: 999 }),
     pageSize: fc.constantFrom(...PAGE_SIZE_ITEMS.map(item => Number(item.value))),
     q: text,

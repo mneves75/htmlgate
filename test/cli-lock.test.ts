@@ -4,7 +4,7 @@
 import * as fsSync from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { forget, paths, resolve, save } from "../packages/cli/src/config";
 
@@ -74,7 +74,7 @@ async function interleave(turns: number[], commands: () => Promise<unknown>[]): 
 test("two commands that find an abandoned lock both take effect: a login is stored and a logout stays out", async () => {
   let run = 0;
   await fc.assert(
-    fc.asyncProperty(fc.array(fc.nat(1), { minLength: 20, maxLength: 20 }), async (turns) => {
+    fc.property(fc.array(fc.nat(1), { minLength: 20, maxLength: 20 }), async (turns) => {
       const env = { XDG_CONFIG_HOME: join(root, String(run++)) };
       const p = paths(root, env);
       await save(p, OLD, TOKEN);

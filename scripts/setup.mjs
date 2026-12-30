@@ -155,7 +155,6 @@ export function sh(cmd, args, opts = {}) {
  * result. Not `--file`: remotely that runs as an import, which can interrupt the Instance and returns no rows.
  */
 export function d1(sql, inst, { local, "persist-to": kept }, config = generatedConfig(inst), statements = 1) {
-  if (local && !kept) throw new Error("--local needs --persist-to <directory>.");
   const target = local ? ["--local", "--persist-to", kept, "-c", join(ROOT, "wrangler.jsonc")] : ["--remote", "-c", config];
   const results = JSON.parse(sh(WRANGLER, ["d1", "execute", local ? "htmlgate-dev" : `${inst.name}-db`, "--json", "--command", sql, ...target]));
   if (!Array.isArray(results) || results.length !== statements || results.some((r) => r?.success !== true || !Array.isArray(r.results))) {

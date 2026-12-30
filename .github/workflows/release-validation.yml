@@ -79,7 +79,8 @@ jobs:
       - run: pnpm test cli operator setup smoke storage-inventory workerd
       - run: pnpm run mutate --only "(macOS)"
 
-  # Installs the CLI on a clean Mac, as the README says. The tap is this repository, so this commit is tap and release in one.
+  # Installs the CLI on a clean Mac, as the README says. The tap is this repository: on main with the tag of the release,
+  # which is what people get, and in a pull request with this commit in its place.
   homebrew:
     runs-on: macos-15
     timeout-minutes: 15
@@ -91,7 +92,8 @@ jobs:
           persist-credentials: false
       - run: |
           git switch --quiet --force-create main
-          git tag --force "v$(node -p 'require("./package.json").version')"
+          tag="v$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then git fetch --quiet --depth 1 origin "refs/tags/$tag:refs/tags/$tag"; else git tag --force "$tag"; fi
           brew tap mneves75/htmlgate "$PWD"
           brew install mneves75/htmlgate/htmlgate
           brew test mneves75/htmlgate/htmlgate

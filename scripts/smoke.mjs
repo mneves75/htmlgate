@@ -50,7 +50,14 @@ async function visit(path, dest = "document") {
   must(res.statusCode === 200, `${path} answered a browser ${res.statusCode}`);
   let text = "";
   for await (const chunk of res.setEncoding("utf8")) text += chunk;
-  return text;
+  return { text, policy: res.headers["content-security-policy"] };
+}
+
+/** What the viewer frames: `body` and nothing else, under a policy that lets the viewer frame it. */
+async function framed(address, body) {
+  const { text, policy } = await visit(address, "iframe");
+  must(text === body, "a browser is sent another page than the one published: a Cloudflare feature changes it on the way");
+  must(policy === `${SANDBOX} ${base}` || (policy === SANDBOX && new URL(address, base).origin === base), `the viewer may not frame it: its policy is ${policy}`);
 }
 
 const get = (path, init) => paced(base + path, init);
@@ -156,9 +163,9 @@ try {
     must(raw.headers.get("x-content-type-options") === "nosniff", "no nosniff");
     must(raw.headers.get("cross-origin-resource-policy") === "same-origin", "no CORP");
     must((await raw.text()) === page("smoke"), "raw body differs");
-    const frame = /<iframe[^>]* src="([^"]+)"/.exec(await visit(`/p/${gated.slug}`))?.[1].replaceAll("&amp;", "&");
+    const frame = /<iframe[^>]* src="([^"]+)"/.exec((await visit(`/p/${gated.slug}`)).text)?.[1].replaceAll("&amp;", "&");
     must(frame, "the viewer frames nothing");
-    must((await visit(frame, "iframe")) === page("smoke"), "a browser is sent another page than the one published: a Cloudflare feature changes it on the way");
+    await framed(frame, page("smoke"));
     must((await get(`/P/${gated.slug}`)).status === 404, "upper-case path was served");
     must((await api("POST", `/api/shares/${gated.slug}/visibility`, { public: false })).status === 200, "visibility off failed");
     must((await get(`/p/${gated.slug}`)).status === 404, "still served after gating again");
@@ -179,11 +186,8 @@ try {
   });
 
   await check("a site publishes from a zip and its Public files carry the sandbox and no-referrer", async () => {
-    const enc = new TextEncoder();
-    const zip = writeZip([
-      { path: "index.html", data: enc.encode('<!doctype html><title>smoke site</title><link rel="stylesheet" href="css/s.css"><p>site</p>') },
-      { path: "css/s.css", data: enc.encode("p{color:rgb(1,2,3)}") },
-    ]);
+    const index = '<!doctype html><title>smoke site</title><link rel="stylesheet" href="css/s.css"><p>site</p>';
+    const zip = writeZip([{ path: "index.html", data: index }, { path: "css/s.css", data: "p{color:rgb(1,2,3)}" }]);
     const res = await paced(`${base}/api/shares?title=smoke%20site&metadata.smoke=1&expires_at=${soon()}`, {
       method: "POST", body: zip,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/zip", "user-agent": "htmlgate-smoke" },
@@ -196,6 +200,7 @@ try {
     const raw = await get(`/p/${d.slug}/raw`);
     const home = new URL(raw.headers.get("location") ?? "/", base);
     must(raw.status === 303 && home.pathname === `/p/${d.slug}/1/`, `raw answered ${raw.status} to ${raw.headers.get("location")}`);
+    await framed(home, index);
     const css = await paced(new URL("css/s.css", home));
     must(css.status === 200 && (await css.text()) === "p{color:rgb(1,2,3)}", `stylesheet answered ${css.status}`);
     must(sandboxed(css), `CSP was ${css.headers.get("content-security-policy")}`);

@@ -1,7 +1,11 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
 
-/** A script's arguments. The usage line that ends the answer to a wrong one is also where scripts/lint.mjs finds the flags it takes. */
+/** A script's arguments. The usage line that --help prints, and that ends the answer to a wrong one, is also where scripts/lint.mjs finds the flags it takes. */
 export function readArgs<const T extends ParseArgsConfig>(usage: string, config: T): ReturnType<typeof parseArgs<T>> {
+  if ((config.args ?? process.argv.slice(2)).some((arg) => arg === "--help" || arg === "-h")) {
+    console.log(usage);
+    process.exit(0);
+  }
   try {
     return parseArgs(config);
   } catch (e) {

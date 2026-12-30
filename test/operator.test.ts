@@ -577,8 +577,16 @@ describe("strict operator CLI flag and response validation", () => {
       .toEqual({ ...full, role: "slug_writer", share_slug: "AAAAAAAAAAAA", max_expiry_days: 7, ttl: 43_200_000, limited: true });
     for (const wrong of [
       "--role admin", "--slug AAAAAAAAAAAA", "--role slug_writer", "--role slug_writer --slug '", "--role publisher --slug '", "--expires 7", "--expires 0d", "--expires 3651d",
-      "--max-expiry-days 0", "--max-expiry-days 1.5", "--max-expiry-days 31", "--max-expiry-days x", "--allow-public-write --no-allow-public-write", "--roles full", "again",
+      "--max-expiry-days 0", "--max-expiry-days 1.5", "--max-expiry-days 31", "--max-expiry-days x", "--max-expiry-days 0x10", "--max-expiry-days 1e1", "--allow-public-write --no-allow-public-write", "--roles full", "again",
     ]) await expect(made(wrong, { maxExpiryDays: 30 }), wrong).rejects.toThrow();
+  });
+
+  test("a token command refuses what it would ignore: revoke-all --role admin ends every token, not those of one role", () => {
+    for (const line of [
+      "revoke-all --role admin", "revoke-all --slug AAAAAAAAAAAA", "revoke 0123456789ab --expires 1d", "list --attenuatable", "list extra", "revoke-all now", "revoke 0123456789ab now", "create ci now",
+      "revoke-all --local", "list --persist-to state", "mint", "",
+    ]) expect(() => readTokenArgs(line.split(" ").filter(Boolean)), line).toThrow(/^(?:.+\n)?Usage: pnpm run token /);
+    expect(readTokenArgs(["revoke", "0123456789ab", "--local", "--persist-to", "state"])).toMatchObject({ cmd: "revoke", arg: "0123456789ab", flags: { config: "instance.json", local: true, "persist-to": "state" } });
   });
 
   test("contentDomain reconciles /c/* Access overrides while preserving IdPs/policies and probes contentUrl gate", async () => {

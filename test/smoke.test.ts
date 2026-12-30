@@ -14,7 +14,7 @@ import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 https.get = (url, init, done) => {
-  fetch(url, init).then(async (res) => done(Object.assign(Readable.from([await res.text()]), { statusCode: res.status })));
+  fetch(url, init).then(async (res) => done(Object.assign(Readable.from([await res.text()]), { statusCode: res.status, headers: Object.fromEntries(res.headers) })));
   return { on() { return this; } };
 };
 syncBuiltinESMExports();
@@ -61,10 +61,10 @@ const GATES = {
   "gate-nested": "https://nested.team.cloudflareaccess.com/login",
   "gate-malformed": "not a URL",
 };
-// An Instance with a content host: bodies are framed by a page on another origin.
-const content = scenario === "content" ? "https://content.example" : "";
+// An Instance with a content host: bodies are framed by a page on another origin, which their policy has to name.
+const content = ["content", "unnamed"].includes(scenario) ? "https://content.example" : "";
 const RAW = {
-  "content-security-policy": "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'" + (content && " https://instance.example"), "referrer-policy": "no-referrer",
+  "content-security-policy": "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'" + (scenario === "content" ? " https://instance.example" : ""), "referrer-policy": "no-referrer",
   "cache-control": "private, no-cache, no-transform", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
 };
 globalThis.fetch = async (url, init = {}) => {
@@ -113,6 +113,7 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(share.html + added, { headers: RAW, status: scenario === "frame" && framed ? 503 : 200 });
   }
   if (rest === "1/css/s.css") return new Response("p{color:rgb(1,2,3)}", { headers: RAW });
+  if (rest === "1/") return scenario === "no-index" ? missing() : new Response('<!doctype html><title>smoke site</title><link rel="stylesheet" href="css/s.css"><p>site</p>', { headers: RAW });
   return new Response('<iframe class="share" src="' + content + '/p/' + first + '/raw?v=1&amp;o=0"></iframe>');
 };
 `);
@@ -151,6 +152,8 @@ test.concurrent.each([
   ["cleartext", /^FAIL {2}plain http serves nothing.*\/p\/AAAAAAAAAAAA over http answered 404/m],
   ["changed", /^FAIL {2}making a Share public.*a Cloudflare feature changes it on the way$/m],
   ["frame", /^FAIL {2}making a Share public.*answered a browser 503$/m],
+  ["unnamed", /^FAIL {2}making a Share public.*the viewer may not frame it: its policy is sandbox .*'self'$/m],
+  ["no-index", /^FAIL {2}a site publishes from a zip.*answered a browser 404$/m],
   ["visibility", /visibility on failed/], ["delete", /^FAIL {2}cleanup.*503/m],
 ] as const)("smoke fails on an Instance with %s, and still deletes what it made", async (scenario, finding) => {
   const { code, out, seen, deleted } = await smoke(scenario);

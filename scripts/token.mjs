@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs } from "../src/capability.ts";
 import { MAX_EXPIRY_DAYS } from "../src/config.ts";
-import { newToken, randomHex, sha256Hex, SLUG, TOKEN_ID } from "../src/ids.ts";
+import { newToken, POSITIVE, randomHex, sha256Hex, SLUG, TOKEN_ID } from "../src/ids.ts";
 import { readArgs } from "./lib.ts";
 import { bodiesBucket, cf, checkOwnership, checkSameAccount, d1, findDatabase, findGuestApp, generatedConfig, listApplications, listWorkers, matchesBucketJurisdiction, putTicketKey, readInstance, wranglerWho } from "./setup.mjs";
 
@@ -15,17 +15,23 @@ const USAGE = `Usage: pnpm run token create <name> [--role full|publisher|slug_w
        pnpm run token list | revoke <id> | revoke-all
 Each takes --config <path>, and --local --persist-to <directory> for the database of wrangler dev.`;
 
+/** How many arguments each command takes. */
+const COMMANDS = { create: 1, list: 0, revoke: 1, "revoke-all": 0 };
+
+/** Nothing given is ignored: `revoke-all --role admin` would end every token, not those of one role. */
 export function readTokenArgs(args) {
-  const text = { type: "string" }, yes = { type: "boolean", default: false };
-  const { values: flags, positionals: [cmd, arg, extra] } = readArgs(USAGE, {
-    args, allowPositionals: true,
-    options: {
-      config: { ...text, default: "instance.json" }, local: yes, "persist-to": text, role: { ...text, default: "full" }, slug: text, expires: text, "max-expiry-days": text,
-      "allow-public-write": yes, "no-allow-public-write": yes, attenuatable: yes,
-    },
+  const text = { type: "string" }, yes = { type: "boolean" };
+  const limits = { role: text, slug: text, expires: text, "max-expiry-days": text, "allow-public-write": yes, "no-allow-public-write": yes, attenuatable: yes };
+  const { values: flags, positionals: [cmd, ...given] } = readArgs(USAGE, {
+    args, allowPositionals: true, options: { config: { ...text, default: "instance.json" }, local: yes, "persist-to": text, ...limits },
   });
-  if (extra !== undefined) throw new Error(`Unexpected argument "${extra}".\n${USAGE}`);
-  return { cmd, arg, flags };
+  const wrong = (why) => new Error(`${why}\n${USAGE}`);
+  if (!Object.hasOwn(COMMANDS, cmd ?? "")) throw new Error(USAGE);
+  if (given.length > COMMANDS[cmd]) throw wrong(`Unexpected argument "${given[COMMANDS[cmd]]}".`);
+  const limit = Object.keys(limits).find((name) => flags[name] !== undefined);
+  if (limit && cmd !== "create") throw wrong(`--${limit} is for a new token.`);
+  if (Boolean(flags.local) !== Boolean(flags["persist-to"])) throw wrong("--local and --persist-to <directory> go together.");
+  return { cmd, arg: given[0], flags };
 }
 
 const CLOCK = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
@@ -104,19 +110,19 @@ function revokeSession(appId) {
 
 /** The new token, and its row: what it may do is decided here. */
 export async function newTokenRow(inst, flags, name) {
-  const { role, slug, expires, "max-expiry-days": days } = flags;
+  const { role = "full", slug, expires, "max-expiry-days": days } = flags;
   const ttl = expires === undefined ? null : parseTokenTtlMs(expires);
   const maxDays = days === undefined ? null : Number(days), mostDays = inst.maxExpiryDays ?? MAX_EXPIRY_DAYS;
   if (!name || !/^[A-Za-z0-9 ._-]{1,64}$/.test(name)) throw new Error("Give the token a name: 1 to 64 letters, digits, spaces, '.', '_' or '-'.");
   if (!isTokenRole(role)) throw new Error(`There is no role "${role}": use full, publisher or slug_writer.`);
   if (role === "slug_writer" ? !SLUG.test(slug ?? "") : slug !== undefined) throw new Error("--role slug_writer needs --slug <the Share's 12 characters>, and no other role takes one.");
   if (expires !== undefined && ttl === null) throw new Error(`--expires "${expires}" is not <n>m, <n>h or <n>d, from 1m to ${MAX_EXPIRY_DAYS}d.`);
-  if (maxDays !== null && !(Number.isInteger(maxDays) && maxDays >= 1 && maxDays <= mostDays)) throw new Error(`--max-expiry-days must be a whole number from 1 to ${mostDays}.`);
+  if (days !== undefined && !(POSITIVE.test(days) && maxDays <= mostDays)) throw new Error(`--max-expiry-days must be a whole number from 1 to ${mostDays}.`);
   if (flags["allow-public-write"] && flags["no-allow-public-write"]) throw new Error("Choose either --allow-public-write or --no-allow-public-write.");
 
   const now = Date.now();
   const id = randomHex(6);
-  const writesPublic = !flags["no-allow-public-write"] && (role === "full" || flags["allow-public-write"]);
+  const writesPublic = !flags["no-allow-public-write"] && (role === "full" || flags["allow-public-write"] === true);
   const root = flags.attenuatable ? await mintCapabilityRoot(id) : null;
   const token = root?.token ?? newToken();
   const limited = role !== "full" || ttl !== null || maxDays !== null || !writesPublic;
@@ -181,7 +187,7 @@ async function main() {
   if (cmd === "create") await createTokenCmd(inst, flags, arg);
   else if (cmd === "list") listTokensCmd(inst, flags);
   else if (cmd === "revoke") revokeSingleTokenCmd(inst, flags, arg);
-  else if (cmd === "revoke-all") {
+  else {
     let directory, targetConfig, appIds;
     try {
       revokeAll({
@@ -214,8 +220,6 @@ async function main() {
     } finally {
       if (directory) rmSync(directory, { recursive: true, force: true });
     }
-  } else {
-    throw new Error(USAGE);
   }
 }
 

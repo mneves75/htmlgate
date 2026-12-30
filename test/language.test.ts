@@ -74,7 +74,7 @@ describe("a pt-BR Instance", () => {
     expect((await get(`/p/${d.slug}`)).body).toContain("Entrar e tentar de novo");
     const home = await get("/", AUTHOR);
     expect(home.body).toMatch(/\d+ Shares · \d+ públicos?/);
-    expect(home.body).toContain("Versão </span>");
+    expect(home.body).toContain('data-l="Versão"');
     await get("/tokens", AUTHOR, form("name=revogar-me"));
     const id = (await call("GET", "/api/tokens")).json.data.find((x: { name: string }) => x.name === "revogar-me").id;
     const before = await get("/tokens", AUTHOR);

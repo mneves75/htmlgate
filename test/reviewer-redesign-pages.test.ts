@@ -144,7 +144,7 @@ describe("what every page must never contain", () => {
     const home = (await pages("en"))["home full"]!.body;
     expect(home).toContain(ESCAPED);
     const tokens = (await pages("pt-BR"))["tokens list"]!.body;
-    expect(tokens).toContain(`data-token-name="${ESCAPED}"`);
+    expect(tokens).toContain(`<strong>${ESCAPED}</strong>`);
     expect(tokens).toContain(`aria-label="Revogar ${ESCAPED}"`);
     const viewer = (await pages("en"))["viewer latest"]!.body;
     expect(viewer).toContain(`<title>${ESCAPED}</title>`);
@@ -179,7 +179,7 @@ describe("page structure", () => {
     const body = (await homePage(visitor("en"), list)).body;
     expect([...body.matchAll(/href="\/s\/(ZQshare\d+)"/g)].map((m) => m[1])).toEqual(list.shares.map((x) => x.slug));
     const viewer = (await pages("en"))["home viewer"]!.body;
-    for (const text of ['class="row"', "Shares ·", "/s/", 'href="/tokens"', 'class="board']) expect(withoutStyle(viewer), text).not.toContain(text);
+    for (const text of ['class="hg-data-row"', "Shares ·", "/s/", 'href="/tokens"', 'class="board']) expect(withoutStyle(viewer), text).not.toContain(text);
   });
 
   test("a row with no last Publisher prints no 'null' or 'undefined'", async () => {

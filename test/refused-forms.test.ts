@@ -42,7 +42,7 @@ test.each([320, 375, 1280])("at %i px a refused token or erase form is where it 
   await page.locator("#name").fill("one Share");
   await page.locator(".token-scope summary").click();
   await page.locator("#role").selectOption("slug_writer");
-  await refused("Create token", "Invalid token scope or expiry: choose a valid role, 12-character Share slug when pinned, expiry duration, or max Share days.", { "#name": "one Share", "#role": "slug_writer" });
+  await refused("Create token", "Check the role, the Share pin (12 characters), the expiry (such as 7d) and the max Share days.", { "#name": "one Share", "#role": "slug_writer" });
 
   await page.goto(base);
   for (const [typed, why] of [["my report", "Paste a Share's link, or its 12-character slug."], ["AAAAAAAAAAAA", "No Share with that link or slug on this Instance."]] as const) {

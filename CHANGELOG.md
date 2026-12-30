@@ -21,6 +21,7 @@ The same features with less than half the code. There is no migration.
 - A token form that was refused came back asking for a token that can do everything. It keeps what was chosen.
 - Two CLI commands that found an abandoned credential lock could both take it, which undid a logout or lost a login.
 - The CLI's warnings hide a token that stands in an address of the page.
+- The development tools brought a version of ws with a known hole, GHSA-rx28-c24h-x234. It is replaced. No Instance ever ran it.
 
 ### Changed
 

@@ -4,7 +4,7 @@ import { asked, board, BOARDS } from "../src/board";
 import { readConfig, type Env, type Language } from "../src/config";
 import { homePage, metricsPage, notFoundPage, readerPage, shareSettingsPage, tokensPage, viewerPage, type Page, type View, type Visitor } from "../src/pages";
 import type { TokenListItem, UiShare } from "../src/store";
-import { accessJwt, api, asPerson, mintToken, page } from "./helpers";
+import { accessJwt, api, asPerson, base, mintToken, page, signedIn } from "./helpers";
 import { AUD, AUTHOR, TICKET_KEY, VIEWER, settings, startInstance, type Instance } from "./instance";
 import { axe, newPage, sideways, still } from "./pw";
 
@@ -136,12 +136,26 @@ describe("every page, rendered from src/pages.ts in every state and both languag
     }
   });
 
-  test("every refusal is shorter than the text whose place it takes, though its letters are bold: the form below stays where it was", () => {
-    for (const lang of ["en", "pt-BR"] as const) {
-      const all = Object.entries(pages(lang)).flatMap(([name, p]) => [...p.body.matchAll(/<strong role="alert">([^<]+)<\/strong><span>([^<]+)</g)].map((m) => ({ name, refusal: m[1]!, text: m[2]! })));
-      expect(all).toHaveLength(10);
-      for (const { name, text, refusal } of all) expect(refusal.length * 1.1, `${lang} ${name}`).toBeLessThan(text.length);
-    }
+  test("no refusal is taller than the text whose place it takes, at any width and in wide letters too: the form below stays where it was", async () => {
+    const all = (["en", "pt-BR"] as const).flatMap((lang) => Object.entries(pages(lang)).flatMap(([name, p]) =>
+      [...p.body.matchAll(/<span class="over">(<strong role="alert">[^<]+<\/strong><span>[^<]+<\/span>)<\/span>/g)].map((m) => ({ name: `${lang} ${name}`, both: m[1]! }))));
+    expect(all).toHaveLength(20);
+    const tab = await newPage(await signedIn(AUTHOR));
+    await tab.goto(`${base}/tokens`);
+    // No system hands wider letters to `system-ui` than these two, which are as wide as each other.
+    expect(await tab.evaluate(`(${JSON.stringify(all)}).flatMap(({ name, both }) => ["", "Verdana, 'DejaVu Sans'"].flatMap((fontFamily) => {
+      const over = document.querySelector(".lead").appendChild(document.createElement("span"));
+      over.className = "over";
+      over.innerHTML = both;
+      Object.assign(over.style, { alignItems: "start", fontFamily });
+      const [refusal, text] = over.children, taller = [];
+      for (let width = 200; width <= 700; width += 2) {
+        over.style.width = width + "px";
+        if (refusal.offsetHeight > text.offsetHeight) taller.push(width);
+      }
+      over.remove();
+      return taller.length ? [name + ", " + (fontFamily || "the page's letters") + ": " + taller.join(" ")] : [];
+    }))`)).toEqual([]);
   });
 
   test("only the Author's app pages run a script; every page escapes its data, loads nothing remote and is one well-formed document", async () => {

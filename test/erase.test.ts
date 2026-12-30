@@ -160,7 +160,9 @@ describe("nobody else erases, and nothing else is erased", () => {
     const i = await inProcess();
     const { slug } = await publish(i);
     expect((await i.api("POST", `/api/shares/${slug}/visibility`, { public: true })).status).toBe(200);
-    for (const [path, as] of [[`/s/${slug}`, VIEWER], [`/p/${slug}`], [`/p/${slug}`, AUTHOR], ["/", VIEWER]] as const) expect(await read(i, path, as), `${path} ${as}`).not.toContain('action="/erase"');
+    for (const [path, as, shown] of [[`/s/${slug}`, AUTHOR, true], ["/", AUTHOR, true], [`/s/${slug}`, VIEWER, false], [`/p/${slug}`, "", false], [`/p/${slug}`, AUTHOR, false], ["/", VIEWER, false]] as const) {
+      expect((await read(i, path, as)).includes('action="/erase'), `${path} ${as}`).toBe(shown);
+    }
   });
 
   test("an unknown, malformed or oversized request erases nothing and says why", async () => {

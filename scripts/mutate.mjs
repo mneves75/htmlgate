@@ -467,7 +467,7 @@ const MUTATIONS = [
   ["a refused token form opens limits that nobody chose", "src/pages.ts", "class=\"token-scope\"${limited &&", "class=\"token-scope\"${typed &&", "test/refused-forms.test.ts"],
   ["why nothing was erased is off the screen", "src/pages.ts", "action=\"/erase#erase\" class=\"create\"", "action=\"/erase\" class=\"create\"", "test/refused-forms.test.ts"],
   ["a refused erase form comes back empty", "src/index.ts", "say(status, { error, typed })", "say(status, { error, typed: \"\" })", "test/refused-forms.test.ts"],
-  ["the text above a form is cut shorter than what takes its place", "src/pages.ts", " Dê um token para cada publicador e revogue o que não for mais de confiança.\"", "\"", "test/language.test.ts"],
+  ["a refusal needs one line more than the text whose place it takes, in wide letters", "src/pages.ts", "Check the role, the Share pin (12 characters), the expiry (such as 7d) and the max Share days.", "Invalid token scope or expiry: choose a valid role, 12-character Share slug when pinned, expiry duration, or max Share days.", "test/language.test.ts"],
   ["a refused token form comes back asking for full power", "src/index.ts", "refuse(400, wanted, typed)", "refuse(400, wanted)", "test/token-scopes.test.ts"],
   ["of two buttons pressed before an answer, one is lost", "src/ui/board.ts", "if (button) pressed.push([button, value]);", "if (button) pressed = [[button, value]];", "test/boards.test.ts"],
   ["grouping takes back the page on its way", "src/ui/board.ts", "!typing) ask(\"page\", pageOf());", "!typing) ask();", "test/boards.test.ts"],

@@ -256,6 +256,9 @@ describe("the page in a browser", () => {
     await tags().fill(await offered("region: north,south"));
     await button("Save settings").click();
     await says("Settings saved.");
+    // The script that comes with this answer takes the fields without it away as it starts, and leaves what the page says.
+    await expect.poll(() => page.locator(".hg-nojs").count(), { timeout: 10_000 }).toBe(0);
+    expect(await page.locator("#settings-status").textContent()).toBe("Settings saved.");
     expect((await settings(slug)).tags).toEqual({ team: "design", owner: "marcus", region: "north,south" });
     // Another session took a recipient out meanwhile. The page that says so shows the change it did not save, not a mix.
     missing = 1;
@@ -264,14 +267,14 @@ describe("the page in a browser", () => {
     expect((await call("PATCH", `/api/shares/${slug}/settings`, { emails: ["alice@example.test"] })).status).toBe(200);
     await button("Save settings").click();
     await says("Settings changed in another tab or session.");
-    expect(await page.locator("#settings-emails-list").innerText()).toContain("bob@example.test");
+    await expect.poll(() => page.locator("#settings-emails-list").innerText(), { timeout: 10_000 }).toContain("bob@example.test");
     expect(await tags().inputValue()).toBe("late");
   });
 
   test("with no script, a refused form stays the change it was: another session's is neither written over nor hidden by it", async () => {
     const { slug, path } = await share({ visibility: "restricted" });
     const plain = await newPage({ ...(await signedIn(AUTHOR)), javaScriptEnabled: false, viewport: { width: 375, height: 812 } });
-    const recipients = plain.locator("#settings-emails"), top = async (part: string) => (await plain.locator(part).boundingBox())!.y;
+    const recipients = plain.locator("#settings-emails"), top = async (part: string) => (await plain.locator(part).boundingBox())?.y ?? -1;
     const save = () => plain.getByRole("button", { name: "Save settings" }).click();
     /** What the page answers to a save, which has to be on the screen of who pressed the button. */
     const said = async (where = "#settings-banner") => {

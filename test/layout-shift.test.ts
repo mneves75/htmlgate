@@ -258,7 +258,7 @@ async function startLanding() {
 // The data a kind fixture leaves out: each value is one a person could publish, or the longest the Instance takes.
 const PUBLISHERS = ["bartholomew.fitzgerald@northwind-industries-holdings.example.com", "Aleksandra Wiśniewska-Kowalczyk’s MacBook Pro (work)", "ci"];
 const TITLES = [
-  "Quarterly reconciliation of every regional ledger, annotated for the audit committee and the external reviewers, with the restated figures for Northwind Industries Holdings and its subsidiaries (final)",
+  "Quarterly reconciliation of every regional ledger, annotated for the audit committee and the external reviewers, with restated figures for Northwind Industries Holdings and its subsidiaries (final v2)",
   "J",
   "Benachrichtigungseinstellungen_Q3_Board_Deck_FINAL_(revised)_v12_[approved_by_legal].pdf",
   "نور الهدى عبد الرحمن: التقرير الربعي",
@@ -281,25 +281,32 @@ beforeAll(async () => {
   // 60 Shares from three Publishers (a token writes 60 times a minute), a token to revoke at each width, and
   // enough others for a second page of tokens; one site. The names are the longest the Instance accepts.
   const tokens = await Promise.all([...PUBLISHERS, ...WIDTHS.map(([w]) => `revoke-${w}`), ...Array.from({ length: 5 }, (_, i) => `spare-${i}`)].map((name) => mintToken(name)));
-  const publish = (i: number, title: string, metadata: Record<string, string>) => api(tokens[i % 3]!)("POST", "/api/shares", { title, metadata, html: `<!doctype html><title>t</title><h1>Report ${i}</h1>` });
+  const publish = async (i: number, title: string, metadata: Record<string, string>) => {
+    const made = await api(tokens[i % 3]!)("POST", "/api/shares", { title, metadata, html: `<!doctype html><title>t</title><h1>Report ${i}</h1>` });
+    if (made.status !== 201) throw new Error(`the fixture "${title.slice(0, 40)}" was refused: ${JSON.stringify(made.json)}`);
+    return made;
+  };
   const made = await Promise.all(Array.from({ length: 54 }, (_, i) => publish(i, `Report ${String(i).padStart(2, "0")}`, i % 3 === 0 ? { team: "finance", env: "prod" } : i % 3 === 1 ? { team: "design" } : {})));
-  // The newest rows are the ones on screen: publish the hard ones last, in order.
-  for (const [i, title] of TITLES.entries()) made.push(await publish(i, title, i === 0 ? TAGS : i === 2 ? { team: "design" } : {}));
   big.slugs = made.map((r) => r.json.slug as string);
   const call = api(tokens[0]!);
   big.open = big.slugs[0]!;
-  await Promise.all([
+  const zip = writeZip([{ path: "index.html", data: new TextEncoder().encode("<!doctype html><link rel=stylesheet href=a.css><h1>Site</h1>") }, { path: "a.css", data: new TextEncoder().encode("h1{color:teal}") }]);
+  const [site] = await Promise.all([
+    fetch(`${base}/api/shares?title=Site`, { method: "POST", headers: { authorization: `Bearer ${tokens[1]}`, "content-type": "application/zip" }, body: zip }),
     call("POST", `/api/shares/${big.open}/visibility`, { public: true }),
     call("PATCH", `/api/shares/${big.slugs[3]}/settings`, { visibility: "private" }),
     call("PUT", `/api/shares/${big.slugs[6]}`, { html: "<!doctype html><title>t</title><h1>Revised</h1>", title: "Report 06" }),
-    call("PATCH", `/api/shares/${big.slugs.at(-1)}/settings`, { visibility: "restricted", emails: EMAILS }),
     ...WIDTHS.map((_, i) => call("PATCH", `/api/shares/${big.slugs[10 + i]}/settings`, { emails: EMAILS, tags: TAGS })),
-    // A count with four digits is out of reach here; these give a column of 0, 1 and 12.
-    ...Array.from({ length: 13 }, (_, i) => fetch(`${base}/s/${big.slugs.at(i < 12 ? -1 : -2)}`, { headers: { "cf-access-jwt-assertion": jwt, "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" } })),
   ]);
-  const zip = writeZip([{ path: "index.html", data: new TextEncoder().encode("<!doctype html><link rel=stylesheet href=a.css><h1>Site</h1>") }, { path: "a.css", data: new TextEncoder().encode("h1{color:teal}") }]);
-  const site = await fetch(`${base}/api/shares?title=Site`, { method: "POST", headers: { authorization: `Bearer ${tokens[1]}`, "content-type": "application/zip" }, body: zip });
   big.site = ((await site.json()) as { slug: string }).slug;
+  // The newest rows are the ones on screen: publish the hard ones last, in order.
+  const hard: string[] = [];
+  for (const [i, title] of TITLES.entries()) hard.push((await publish(i, title, i === 0 ? TAGS : i === 2 ? { team: "design" } : {})).json.slug as string);
+  await Promise.all([
+    call("PATCH", `/api/shares/${hard[3]}/settings`, { visibility: "restricted", emails: EMAILS }),
+    // A count with four digits is out of reach here; these give a column of 0, 1 and 12.
+    ...Array.from({ length: 13 }, (_, i) => fetch(`${base}/s/${hard[i < 12 ? 5 : 4]}`, { headers: { "cf-access-jwt-assertion": jwt, "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" } })),
+  ]);
 }, 60_000);
 
 afterAll(async () => {

@@ -1,4 +1,5 @@
-import type { TagFilterDict } from "./board-i18n";
+import { num, type TagFilterDict } from "./board-i18n";
+import { formatTagDisplay, formatTagFilterParam } from "./components/board-utils";
 import { bindFloatingDismiss, el, icoCheck, icoClose, icoDown, icoTag, replace, toggleNativePopover, uid } from "./dom";
 
 export interface TagFilterOption {
@@ -48,6 +49,25 @@ export function createTagSelection(onChange: (selected: string[], limitHit: bool
       limitHit = false;
     },
   };
+}
+
+/** The first three tags of a row, and a button for the rest: ten of them would bury the row. */
+export function rowTags(id: string, tags: Record<string, string>, sel: TagSelection, t: { filterByTag: (tag: string) => string; moreTags: (n: number) => string }, open: Set<string>, redraw: () => void): HTMLElement | null {
+  const entries = Object.entries(tags);
+  if (entries.length === 0) return null;
+  const shown = open.has(id) ? entries : entries.slice(0, 3);
+  const rest = entries.length - shown.length;
+  return el(
+    "div",
+    { class: "hg-row-tags-inline" },
+    ...shown.map(([k, v]) => {
+      const param = formatTagFilterParam(k, v);
+      const label = formatTagDisplay(k, v);
+      const active = sel.selected.includes(param);
+      return el("button", { type: "button", class: `hg-row-tag${active ? " is-active" : ""}`, title: label, "aria-pressed": String(active), "aria-label": t.filterByTag(label), onclick: () => sel.toggle(param) }, label);
+    }),
+    rest > 0 ? el("button", { type: "button", class: "hg-row-tag hg-row-more", "aria-label": t.moreTags(rest), onclick: () => { open.add(id); redraw(); } }, `+${rest}`) : null,
+  );
 }
 
 export function createTagFilterBar(
@@ -146,7 +166,7 @@ export function createTagFilterBar(
           el(
             "span",
             { class: "hg-popup-item-right" },
-            el("span", { class: "hg-item-count" }, opt.count),
+            el("span", { class: "hg-item-count" }, num(opt.count)),
             isSel ? el("span", { class: "hg-item-check", "aria-hidden": "true" }, icoCheck()) : null,
           ),
         );

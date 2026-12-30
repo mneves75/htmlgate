@@ -38,6 +38,11 @@ export type TokenError = "refused" | "too-large" | "bad-name" | "bad-scope" | "s
 export type EraseError = "refused" | "too-large" | "bad-share" | "no-share" | "stale-sign-in";
 export type HomeNote = { erased: string } | { error: EraseError } | { confirm: { slug: string; title: string } };
 
+/** Counts in the reader's own separators: 1,284 in English, 1.284 in Portuguese. */
+const EN = new Intl.NumberFormat("en").format;
+const PT = new Intl.NumberFormat("pt-BR").format;
+const num = (lang: Language) => (lang === "pt-BR" ? PT : EN);
+
 const en = {
   skip: "Skip to content",
   skipShare: "Skip to the Share",
@@ -51,7 +56,7 @@ const en = {
   restricted: "Restricted",
   public: "Public",
   homeTitle: "Your Shares",
-  counts: (n: number, p: number) => `${n} ${n === 1 ? "Share" : "Shares"} · ${p} public`,
+  counts: (n: number, p: number) => `${EN(n)} ${n === 1 ? "Share" : "Shares"} · ${EN(p)} public`,
   newToken: "New token",
   boardLabel: "Your Shares, most recently updated first",
   status: "Status",
@@ -80,7 +85,7 @@ const en = {
   viewerLead: "Open a Share with the link its Author sent you. This Instance keeps no list of Shares, so there is nothing to browse here.",
   cardLead: "Published with htmlgate, in its author's own Cloudflare account.",
   cardImageAlt: "The htmlgate mark and the address htmlgate.com.",
-  showingRange: (start: number, end: number, total: number) => `Showing ${start}–${end} of ${total}`,
+  showingRange: (start: number, end: number, total: number) => `Showing ${EN(start)}–${EN(end)} of ${EN(total)}`,
   metrics: "Metrics",
   metricsTitle: "Metrics",
   metricsLead: "How often each of this Instance's Shares was opened. The count happens on the server, from the request the browser already sends: no cookie, no script, and no visitor, address or identifier, so it says how often, never by whom.",
@@ -184,7 +189,7 @@ const ptBR: typeof en = {
   restricted: "Restrito",
   public: "Público",
   homeTitle: "Seus Shares",
-  counts: (n: number, p: number) => `${n} ${n === 1 ? "Share" : "Shares"} · ${p} ${p === 1 ? "público" : "públicos"}`,
+  counts: (n: number, p: number) => `${PT(n)} ${n === 1 ? "Share" : "Shares"} · ${PT(p)} ${p === 1 ? "público" : "públicos"}`,
   newToken: "Novo token",
   boardLabel: "Seus Shares, do atualizado mais recentemente ao mais antigo",
   status: "Situação",
@@ -213,7 +218,7 @@ const ptBR: typeof en = {
   viewerLead: "Abra um Share pelo link que o autor mandou. Esta Instância não mostra uma lista de Shares, então não há nada para navegar aqui.",
   cardLead: "Publicado com o htmlgate, na conta Cloudflare do próprio autor.",
   cardImageAlt: "A marca htmlgate e o endereço htmlgate.com.",
-  showingRange: (start: number, end: number, total: number) => `Mostrando ${start}–${end} de ${total}`,
+  showingRange: (start: number, end: number, total: number) => `Mostrando ${PT(start)}–${PT(end)} de ${PT(total)}`,
   metrics: "Métricas",
   metricsTitle: "Métricas",
   metricsLead: "Quantas vezes cada Share desta Instância foi aberto. A contagem é no servidor, a partir do pedido que o navegador já manda: sem cookie, sem script e sem visitante, endereço ou identificador, então ela diz quantas vezes, nunca por quem.",
@@ -827,7 +832,7 @@ export function metricsPage(
     const tagsAttr = useApp && d.tags && Object.keys(d.tags).length > 0 ? ` data-t="${escapeHtml(JSON.stringify(d.tags))}"` : "";
     const metaAttrs = useApp ? ` data-v="${vis}" data-u="${d.updated_at}"${tagsAttr}` : "";
     const count = (value: number, label: string) =>
-      `<span class="lbl">${label} </span><span${value === 0 ? ' class="zero"' : ""}>${value}</span>`;
+      `<span class="lbl">${label} </span><span${value === 0 ? ' class="zero"' : ""}>${num(v.lang)(value)}</span>`;
     return `<li class="metrics-row"${metaAttrs}>
 <span class="m-page"><a href="/s/${d.slug}"><span class="m-title">${escapeHtml(d.title)}</span></a><span class="m-slug">${d.slug}</span></span>
 <span class="m-views">${count(seen?.recent ?? 0, t.metricsViews)}</span>
@@ -939,7 +944,7 @@ ${header(v, "home")}
 <div class="settings">
 <div class="settings-head">
 <h1>${t.title}</h1>
-<p class="settings-sub">${meta?.title ? `<strong>${escapeHtml(meta.title)}</strong> · ` : ""}<a href="${path}">${t.open}</a> <code>${escapeHtml(slug)}</code> · <a href="/">${s.backToShares}</a></p>
+<p class="settings-sub">${meta?.title ? `<strong>${escapeHtml(meta.title)}</strong>` : ""}<span><a href="${path}">${t.open}</a> <code>${escapeHtml(slug)}</code></span><a href="/">${s.backToShares}</a></p>
 </div>
 <div id="htmlgate-settings-root">
 ${message}
@@ -991,7 +996,7 @@ ${header(v, "home")}
 <span class="c-state">${state(v.lang, vis)}</span>
 <span class="c-share"><a href="/s/${d.slug}">${escapeHtml(d.title)}</a>${useApp ? `<span class="c-share-sub">${slugAndSettings}</span>` : slugAndSettings}${ssrTags}</span>
 <span class="c-ver"><span class="lbl">${t.version} </span><span class="flap">v${d.latest_version}</span></span>
-<span class="c-views"><span class="lbl">${t.metricsViews} </span>${views?.get(d.slug)?.recent ?? 0}</span>
+<span class="c-views"><span class="lbl">${t.metricsViews} </span>${num(v.lang)(views?.get(d.slug)?.recent ?? 0)}</span>
 <span class="c-when"><span class="lbl">${t.updated} </span>${boardTime(d.updated_at)}</span>
 <span class="c-by">${d.changed_by_name === null ? "" : `<span class="lbl">${t.by} </span>${escapeHtml(d.changed_by_name)}`}</span>
 </li>`;

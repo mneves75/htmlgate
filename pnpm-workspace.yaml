@@ -7,5 +7,4 @@ allowBuilds:
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   - "@cloudflare/workers-types@5.20261223.1"
-  - "@tanstack/oracles@0.0.11"
   - "cf@1.4.0"

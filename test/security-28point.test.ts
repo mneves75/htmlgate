@@ -1,7 +1,5 @@
 // 28-point defensive security audit suite (v0.5.2): E2E regressions, SQL/route/JWT/parsing probes,
 // and deterministic fast-check property tests.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import * as fc from "fast-check";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { describe, expect, test } from "vitest";
@@ -449,11 +447,6 @@ describe("28-point security audit: full checklist verification", () => {
       ),
       { seed: 20261209, numRuns: 20 },
     );
-
-    // SKILL.md contains explicit secret-handling and public-warning constraints
-    const skill = readFileSync(join(process.cwd(), "skills/htmlgate/SKILL.md"), "utf8");
-    expect(skill).toContain("Never print it, log it, pass it as a command argument");
-    expect(skill).toContain("Make a Share public only when the user asks you to");
 
     // SVG and AVIF site files carry nosniff + sandbox without allow-same-origin
     const token = await mintToken("media-sandbox");

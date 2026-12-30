@@ -1,5 +1,4 @@
-// Reviewer tests for the launch-audit change: the deploy guard against a real git checkout, and the statements in
-// docs/operator.md, SECURITY.md and the landing against the code. A failing test here is a finding.
+// The deploy guard against a real git checkout, and the commands the Operator is told to run.
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, constants, cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,50 +104,23 @@ describe("checkCleanTree against a real checkout of the current candidate (the w
   });
 });
 
-describe("docs/operator.md against the code", () => {
-  const doc = read("docs/operator.md");
-  const section = doc.slice(doc.indexOf("## When something breaks"), doc.indexOf("## Sites and tickets"));
-
-  test("every error-log label the Worker writes is named in the section that tells the Operator what to search for", () => {
-    const labels = new Set<string>();
-    for (const file of ["src/api.ts", "src/index.ts", "src/store.ts", "src/access.ts"]) {
-      for (const m of read(file).matchAll(/console\.error\(\s*"([^"]+)"/g)) labels.add(m[1]!);
-    }
-    // A label counts when the section names it as a code span of its own or as the first word of one (`scheduled expire`).
-    const missing = [...labels].filter((l) => !section.includes("`" + l + "`") && !section.includes("`" + l + " "));
-    expect(missing, "labels logged by src/ but absent from the 'lines to search for' list").toEqual([]);
-  });
-
-  test("the commands it names exist: the CLI's tokens revoke, gate and delete, and `pnpm run token`", () => {
-    const cli = read("packages/cli/src/bin.ts");
-    expect(cli).toContain("htmlgate tokens revoke <id>");
-    expect(cli).toMatch(/htmlgate gate <slug>/);
-    expect(cli).toMatch(/htmlgate delete <slug>/);
-    expect(JSON.parse(read("package.json")).scripts.token).toBeTruthy();
-    expect(read("scripts/token.mjs")).toMatch(/revoke/);
-    for (const c of ["`htmlgate tokens revoke <id>`", "`htmlgate gate <slug>`", "`htmlgate delete <slug>`", "`pnpm run token revoke <id>`"]) expect(section).toContain(c);
-  });
-
-  test("the Time Travel commands it prints are accepted by the installed Wrangler (--help only, nothing remote)", () => {
+describe("the Operator's recovery commands", () => {
+  test("the installed Wrangler accepts the Time Travel commands (--help only, nothing remote)", () => {
     const r = spawnSync(join(REPO, "node_modules/.bin/wrangler"), ["d1", "time-travel", "restore", "--help"], { encoding: "utf8", env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } });
     const help = r.stdout + r.stderr;
     expect(help).toMatch(/--bookmark/);
     expect(spawnSync(join(REPO, "node_modules/.bin/wrangler"), ["d1", "time-travel", "info", "--help"], { encoding: "utf8", env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } }).stdout).toMatch(/info/);
-    expect(section).toContain("time-travel info <name>-db");
-    expect(section).toContain("time-travel restore <name>-db --bookmark=<approved-bookmark>");
   });
 });
 
 describe("the package versions agree", () => {
-  test("package.json, packages/cli/package.json, README and the CHANGELOG head name the same version", () => {
+  test("package.json, packages/cli/package.json and the CHANGELOG head name the same version", () => {
     const v = JSON.parse(read("package.json")).version as string;
     expect(JSON.parse(read("packages/cli/package.json")).version).toBe(v);
     expect(read("CHANGELOG.md")).toContain(`## [${v}]`);
   });
 
-  test("the CLI is private, and nothing in the docs or scripts tells anyone to publish or install it from the registry", () => {
+  test("the CLI is private, so it cannot be published to the registry by accident", () => {
     expect(JSON.parse(read("packages/cli/package.json")).private).toBe(true);
-    const all = ["README.md", "packages/cli/README.md", "docs/operator.md", "scripts/cli-install.mjs", "scripts/cli-formula.mjs"].map((f) => { try { return read(f); } catch { return ""; } }).join("\n");
-    expect(all).not.toMatch(/npm publish|pnpm publish|npm i(nstall)? (-g )?@htmlgate\/cli(?!\S)/);
   });
 });

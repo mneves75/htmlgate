@@ -94,7 +94,7 @@ describe("a site's zip is refused", () => {
     ["other flags in its own header", withIndex({ path: "a", local: { flags: 0x0801 } }), /local header disagrees/],
     ["another checksum in its own header", withIndex({ path: "a", local: { crc: 9999 } }), /local header disagrees/],
     ["no descriptor after its data", withIndex({ path: "a", data: "x", flags: 0x0808, local: { crc: 0, csize: 0, size: 0 } }), /data descriptor/],
-    ["a file inside the bytes of another", withIndex({ path: "a", data: writeZip([HIDDEN]).slice(0, 37) }, { ...HIDDEN, start: 71 + INDEX.data.length }), /"b" overlaps/],
+    ["a file inside the bytes of another", withIndex({ path: "a", data: writeZip([HIDDEN]).slice(0, 37), method: 0 }, { ...HIDDEN, last: 37 }), /"b" overlaps/],
     ["a size that runs past the files", withIndex({ path: "a", data: "hello", method: 8, csize: 100_000, local: { csize: 100_000 } }), /runs into/],
     ["bytes before the first entry", writeZip([INDEX], { before: "GIF89a" }), /belong to none/],
     ["bytes after the directory", writeZip([INDEX], { between: "hidden" }), /belong to none/],

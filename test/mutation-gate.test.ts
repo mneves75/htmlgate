@@ -15,7 +15,9 @@ let fixture: string;
 /** `sh` stands in for `vitest run <file>`: it writes the report and teardown marker FAKE_OUTCOME calls for. */
 const FAKE_VITEST = String.raw`#!/bin/sh
 echo $$ >> "$FAKE_LOG.pids"
-printf '%s %s %s\n' "$2" "$(diff -rq src "$FIXTURE/src" >/dev/null && echo pristine || echo planted)" "$(pwd -P)" >> "$FAKE_LOG"
+planted=$(diff -rq src "$FIXTURE/src" >/dev/null && echo pristine || echo planted)
+printf '%s %s %s\n' "$2" "$planted" "$(pwd -P)" >> "$FAKE_LOG"
+[ "$planted$CI" = pristine ] && exit $FAKE_CONTROL
 [ -n "$FAKE_SECONDS" ] && sleep "$FAKE_SECONDS"
 state=failed; status=1; unhandled='[]'; errors='[{"name":"AssertionError","message":"expected sandbox"}]'
 case "$FAKE_OUTCOME" in
@@ -60,7 +62,7 @@ afterAll(() => rmSync(fixture, { recursive: true, force: true }));
 function start(args: string[], env: Record<string, string> = {}) {
   const logFile = join(mkdtempSync(join(tmpdir(), "htmlgate-gate-log-")), "runs");
   const child = spawn(process.execPath, ["scripts/mutate.mjs", ...args], {
-    cwd: fixture, env: { ...process.env, ...env, FAKE_LOG: logFile, FIXTURE: fixture }, stdio: ["ignore", "pipe", "pipe"],
+    cwd: fixture, env: { ...process.env, CI: "1", ...env, FAKE_LOG: logFile, FIXTURE: fixture }, stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
   child.stdout.on("data", (d) => { out += d; });
@@ -96,6 +98,15 @@ describe("the gate", () => {
     expect(r.log[0]).toMatch(/^test\/viewer\.test\.ts planted .*\/\.scratch\/mutate\/\d+-1$/);
     expect(pristine()).toBe(true);
     expect(left()).toBe(false);
+  });
+
+  test("a run by hand starts with the tests as they are, and certifies nothing when they fail already", async () => {
+    const kinds = (log: string[]) => log.map((line) => line.split(" ")[1]);
+    const failing = await gate(["--only", SANDBOX], { CI: "", FAKE_CONTROL: "1" });
+    expect([failing.exit, names(failing.out), kinds(failing.log)]).toEqual([1, [], ["pristine"]]);
+    expect(failing.out).toContain("fail before anything is planted");
+    const passing = await gate(["--only", SANDBOX], { CI: "" });
+    expect([passing.exit, names(passing.out), kinds(passing.log)]).toEqual([0, [SANDBOX], ["pristine", "planted"]]);
   });
 
   test("a green run is MISSED and fails the gate", async () => {

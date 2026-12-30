@@ -20,8 +20,8 @@ export interface ZipFile extends Partial<Said> {
   stored?: (bytes: Buffer) => Uint8Array;
   /** What only the entry's own header says. */
   local?: Partial<Said>;
-  /** Has no bytes of its own: its record says that they are here. */
-  start?: number;
+  /** Has no bytes of its own: its record names the last this many of the entry before it. */
+  last?: number;
 }
 
 /** From the version of the format to the length of the extra field, which an entry's own header and its record both have. */
@@ -44,8 +44,8 @@ export function writeZip(files: ZipFile[], { before = "", between = "", comment 
     const stored = (file.stored ?? ((bytes) => bytes))(method === 8 ? deflated : data);
     const said: Said = { flags: 0x0800, crc: crc32(data), csize: stored.length, size: data.length, extra: new Uint8Array(), ...file };
     const own = { ...said, ...file.local };
-    const start = file.start ?? length(parts);
-    if (file.start === undefined) parts.push(Buffer.from("PK\x03\x04", "latin1"), fields(own, method), Buffer.from(own.path), own.extra, stored);
+    const start = length(parts) - (file.last ?? 0);
+    if (!file.last) parts.push(Buffer.from("PK\x03\x04", "latin1"), fields(own, method), Buffer.from(own.path), own.extra, stored);
     const rest = Buffer.alloc(14);
     rest.writeUInt16LE(file.disk ?? 0, 2);
     rest.writeUInt16LE(file.mode ?? 0o100644, 8);

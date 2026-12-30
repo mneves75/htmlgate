@@ -247,6 +247,7 @@ const MUTATIONS = [
   ["smoke accepts credentials or a port in an Access redirect","scripts/smoke.mjs","&& !to.username && !to.password && !to.port","","test/smoke.test.ts"],
   ["smoke leaves fetch and body reads unbounded", "scripts/lib.ts", ", signal: init.signal ?? AbortSignal.timeout(ms) }", " }", "test/smoke.test.ts"],
   ["the mutation reporter certifies mixed skipped controls","scripts/mutation-reporter.mjs",'!ended(t, "pending")', '!ended(t, "pending", "skipped")',"test/mutation-gate.test.ts"],
+  ["a run by hand certifies tests that fail already", "scripts/mutate.mjs", "if (control.status \x21== 0 && !interrupt.signal.aborted) throw", "if (false) throw", "test/mutation-gate.test.ts"],
   ["setup creates a database before R2 safety discovery","scripts/setup.mjs","  step(\"finding or creating the R2 bucket\");","  if (freshDb) sh(WRANGLER, [\"d1\", \"create\", dbName]);\n  step(\"finding or creating the R2 bucket\");","test/setup-ownership.test.ts"],
   ["setup ignores malformed competing Access destinations","scripts/setup.mjs","if (!validDestinations) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","if (false) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","test/setup-ownership.test.ts"],
   ["setup reads only the first R2 bucket page","scripts/setup.mjs","if (!buckets.length) return all;","return all.concat(buckets);","test/setup-ownership.test.ts"],
@@ -648,6 +649,11 @@ async function gate() {
   // Names of this run's own copies, so two gates in one checkout cannot take each other's.
   for (let i = 1; i <= workers; i++) copies.push(join(HOME, `${process.pid}-${i}`));
   for (const copy of copies) makeCopy(copy);
+  // A test that fails already would catch anything. On CI another job runs them all as they are.
+  if (only && !process.env.CI) {
+    const control = await execute("node_modules/.bin/vitest", ["run", ...new Set(chosen.map((m) => m[4]))], copies[0], process.env);
+    if (control.status !== 0 && !interrupt.signal.aborted) throw new Error(`These tests fail before anything is planted, so they would catch nothing:\n${control.stdout}${control.stderr}`);
+  }
   await Promise.all(copies.map(async (copy) => {
     while (queue.length && !interrupt.signal.aborted) {
       const mutation = queue.shift();

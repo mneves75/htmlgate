@@ -1,33 +1,20 @@
-import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterAll, describe, expect, test } from "vitest";
 import { attenuateCapability } from "../packages/cli/src/capability";
 import { mintCapabilityRoot } from "../src/capability";
 import { sha256Hex } from "../src/ids";
 import { AUTHOR, PAGE, startInstance, stopAccess } from "./reviewer-beta10-harness";
 import { AUTHOR as LIVE_AUTHOR } from "./instance";
-import { asPerson, base, CLI } from "./helpers";
+import { asPerson, base, htmlgate } from "./helpers";
 
-const runFile = promisify(execFile);
 const tempDirs: string[] = [];
 
 afterAll(async () => {
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
   await stopAccess();
 });
-
-async function runCli(args: string[], env: Record<string, string>) {
-  try {
-    const r = await runFile(process.execPath, [CLI, ...args], { env: { ...process.env, ...env }, encoding: "utf8" });
-    return { code: 0, stdout: r.stdout, stderr: r.stderr };
-  } catch (e: unknown) {
-    const err = e as { code?: number; stdout?: string; stderr?: string };
-    return { code: err.code ?? 1, stdout: err.stdout ?? "", stderr: err.stderr ?? "" };
-  }
-}
 
 describe("named-key idempotent upserts and ETag / If-Match optimistic concurrency", () => {
   test("by-key/:key creates once, updates live Share, refuses concurrent duplicates, and rotates slug after delete or expiry", async () => {
@@ -148,29 +135,27 @@ describe("named-key idempotent upserts and ETag / If-Match optimistic concurrenc
     tempDirs.push(dir);
     const htmlFile = join(dir, "report.html");
     writeFileSync(htmlFile, "<h1>V1</h1>");
-    const env = { HOME: dir, XDG_CONFIG_HOME: join(dir, ".xdg"), HTMLGATE_URL: base, HTMLGATE_TOKEN: token!, FORCE_AGENT_MODE: "1" };
+    const cli = (...args: string[]) => htmlgate(dir, { HOME: dir, HTMLGATE_URL: base, HTMLGATE_TOKEN: token! }, args);
 
-    const c1 = await runCli(["publish", htmlFile, "--key", "daily.build", "--title", "Daily"], env);
+    const c1 = await cli("publish", htmlFile, "--key", "daily.build", "--title", "Daily");
     expect(c1.code, c1.stderr).toBe(0);
-    const out1 = JSON.parse(c1.stdout) as { slug: string; created: boolean; latest_version: number; etag: string };
+    const out1 = c1.out as { slug: string; created: boolean; latest_version: number; etag: string };
     expect(out1.created).toBe(true);
     expect(out1.latest_version).toBe(1);
     expect(out1.etag).toBe(`"${out1.slug}-v1"`);
 
     writeFileSync(htmlFile, "<h1>V2</h1>");
-    const c2 = await runCli(["publish", htmlFile, "--key", "daily.build", "--if-match", out1.etag], env);
+    const c2 = await cli("publish", htmlFile, "--key", "daily.build", "--if-match", out1.etag);
     expect(c2.code, c2.stderr).toBe(0);
-    const out2 = JSON.parse(c2.stdout) as { slug: string; created: boolean; latest_version: number };
+    const out2 = c2.out as { slug: string; created: boolean; latest_version: number };
     expect(out2.slug).toBe(out1.slug);
     expect(out2.created).toBe(false);
     expect(out2.latest_version).toBe(2);
 
-    const stale = await runCli(["update", out1.slug, "--file", htmlFile, "--if-match", "1"], env);
-    expect(stale.code, stale.stderr).toBe(9);
-    expect(JSON.parse(stale.stderr).error.code).toBe("precondition_failed");
+    const stale = await cli("update", out1.slug, "--file", htmlFile, "--if-match", "1");
+    expect([stale.code, stale.err?.code]).toEqual([9, "precondition_failed"]);
 
-    const noTarget = await runCli(["publish", htmlFile, "--if-match", out1.etag], env);
-    expect(noTarget.code).not.toBe(0);
-    expect(JSON.parse(noTarget.stderr).error.code).toBe("invalid_arg");
+    const noTarget = await cli("publish", htmlFile, "--if-match", out1.etag);
+    expect([noTarget.code, noTarget.err?.code]).toEqual([7, "invalid_arg"]);
   });
 });

@@ -1,31 +1,16 @@
-import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterAll, describe, expect, test } from "vitest";
 import { attenuateCapability, sealCapabilityPop } from "../packages/cli/src/capability";
 import { AUTHOR } from "./instance";
-import { asPerson, base, CLI, localSql, page } from "./helpers";
+import { asPerson, base, htmlgate, localSql, page } from "./helpers";
 
-const runFile = promisify(execFile);
 const tempDirs: string[] = [];
 
 afterAll(() => {
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
-
-async function runCli(args: string[], env: Record<string, string>, stdin?: string) {
-  try {
-    const running = runFile(process.execPath, [CLI, ...args], { env: { ...process.env, ...env }, encoding: "utf8" });
-    if (stdin !== undefined) running.child.stdin?.end(stdin);
-    const r = await running;
-    return { code: 0, stdout: r.stdout, stderr: r.stderr };
-  } catch (e: unknown) {
-    const err = e as { code?: number; stdout?: string; stderr?: string };
-    return { code: err.code ?? 1, stdout: err.stdout ?? "", stderr: err.stderr ?? "" };
-  }
-}
 
 async function mintAttenuatableViaPage(params: Record<string, string> = {}) {
   const res = await fetch(`${base}/tokens`, await asPerson(AUTHOR, {
@@ -94,34 +79,33 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
     // 4. Offline CLI attenuation: root (full) -> pub (publisher) -> sw (slug_writer on s1, --bearer sealed)
     const dir = mkdtempSync(join(tmpdir(), "htmlgate-cap-cli-"));
     tempDirs.push(dir);
-    const env = { HOME: dir, XDG_CONFIG_HOME: join(dir, ".xdg"), HTMLGATE_URL: base, FORCE_AGENT_MODE: "1" };
+    const env = { HOME: dir, HTMLGATE_URL: base };
 
-    const hop1Res = await runCli(["tokens", "attenuate", "--token", "-", "--role", "publisher", "--expires", "7d"], env, rootCap);
+    const hop1Res = await htmlgate(dir, env, ["tokens", "attenuate", "--token", "-", "--role", "publisher", "--expires", "7d"], rootCap);
     expect(hop1Res.code, hop1Res.stderr).toBe(0);
-    const hop1 = JSON.parse(hop1Res.stdout) as { token: string; kind: string };
+    const hop1 = hop1Res.out as { token: string; kind: string };
     expect(hop1.kind).toBe("delegatable");
     expect(hop1.token).toMatch(/^hgcap1d\./);
-    const inArgs = await runCli(["tokens", "attenuate", "--token", rootCap, "--role", "publisher"], env, rootCap);
+    const inArgs = await htmlgate(dir, env, ["tokens", "attenuate", "--token", rootCap, "--role", "publisher"], rootCap);
     expect([inArgs.code, inArgs.stdout], "a token in the arguments, which other programs can read").toEqual([7, ""]);
 
-    const hop2Res = await runCli(["token", "attenuate", "--token", "-", "--role", "slug_writer", "--slug", s1, "--expires", "1h", "--bearer"], env, hop1.token);
+    const hop2Res = await htmlgate(dir, env, ["token", "attenuate", "--token", "-", "--role", "slug_writer", "--slug", s1, "--expires", "1h", "--bearer"], hop1.token);
     expect(hop2Res.code, hop2Res.stderr).toBe(0);
-    const hop2 = JSON.parse(hop2Res.stdout) as { token: string; kind: string };
+    const hop2 = hop2Res.out as { token: string; kind: string };
     expect(hop2.kind).toBe("bearer");
     expect(hop2.token).toMatch(/^hgcap1b\./);
 
     // Sealed bearer updates s1 via real CLI, and fails 403/404 when exceeding attenuated scope
     const hop2Env = { ...env, HTMLGATE_TOKEN: hop2.token };
-    const cliUpdate = await runCli(["update", s1, "--title", "Attenuated CLI title"], hop2Env);
+    const cliUpdate = await htmlgate(dir, hop2Env, ["update", s1, "--title", "Attenuated CLI title"]);
     expect(cliUpdate.code, cliUpdate.stderr).toBe(0);
 
-    const cliList = await runCli(["list"], hop2Env);
+    const cliList = await htmlgate(dir, hop2Env, ["list"]);
     expect(cliList.code, cliList.stderr).toBe(0);
-    const listed = JSON.parse(cliList.stdout) as { slug: string; title: string }[];
-    expect(listed.map((d) => [d.slug, d.title])).toEqual([[s1, "Attenuated CLI title"]]);
+    expect((cliList.out as { slug: string; title: string }[]).map((d) => [d.slug, d.title])).toEqual([[s1, "Attenuated CLI title"]]);
 
     // CLI redacts capability credentials on error/output
-    const badCli = await runCli(["tokens", "revoke", hop2.token], { ...env, HTMLGATE_TOKEN: hop2.token });
+    const badCli = await htmlgate(dir, hop2Env, ["tokens", "revoke", hop2.token]);
     expect(badCli.stdout + badCli.stderr).not.toContain(hop2.token);
     expect(badCli.stdout + badCli.stderr).toContain("hgcap1…");
 

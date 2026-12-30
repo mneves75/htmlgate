@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { afterAll, describe, expect, test } from "vitest";
 import { attenuateCapability, sealCapabilityPop } from "../packages/cli/src/capability";
@@ -11,7 +9,7 @@ import { sha256Hex, sha256HexBytes } from "../src/ids";
 import { readSite } from "../src/zip";
 import { AUTHOR, startInstance, stopAccess } from "./reviewer-beta10-harness";
 import { AUTHOR as LIVE_AUTHOR } from "./instance";
-import { asPerson, base, CLI } from "./helpers";
+import { asPerson, base, htmlgate } from "./helpers";
 import { aPage, full as fullToken } from "./model-world";
 
 type Inst = Awaited<ReturnType<typeof startInstance>>;
@@ -44,23 +42,12 @@ async function publisher(inst: Inst, letter: string): Promise<{ id: string; toke
   return { id, token };
 }
 
-const runFile = promisify(execFile);
 const tempDirs: string[] = [];
 
 afterAll(async () => {
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
   await stopAccess();
 });
-
-async function runCli(args: string[], env: Record<string, string>) {
-  try {
-    const r = await runFile(process.execPath, [CLI, ...args], { env: { ...process.env, ...env }, encoding: "utf8" });
-    return { code: 0, stdout: r.stdout, stderr: r.stderr };
-  } catch (e: unknown) {
-    const err = e as { code?: number; stdout?: string; stderr?: string };
-    return { code: err.code ?? 1, stdout: err.stdout ?? "", stderr: err.stderr ?? "" };
-  }
-}
 
 async function createTokenInWorkerd(name = "cas-live") {
   const res = await fetch(`${base}/tokens`, await asPerson(LIVE_AUTHOR, {
@@ -87,12 +74,12 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     writeFileSync(join(dir, "assets/app.css"), "body { color: oklch(20% 0.02 240); }");
     writeFileSync(join(dir, "assets/logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='4'/></svg>");
 
-    const env = { HOME: home, XDG_CONFIG_HOME: join(home, ".xdg"), HTMLGATE_URL: base, HTMLGATE_TOKEN: token, FORCE_AGENT_MODE: "1" };
+    const cli = (...args: string[]) => htmlgate(home, { HOME: home, HTMLGATE_URL: base, HTMLGATE_TOKEN: token }, args);
 
     // 1. Default folder publish uses site_cas delta sync
-    const p1 = await runCli(["publish", dir, "--title", "CAS Report", "--provenance", '{"commit":"abc123"}'], env);
+    const p1 = await cli("publish", dir, "--title", "CAS Report", "--provenance", '{"commit":"abc123"}');
     expect(p1.code, p1.stderr).toBe(0);
-    const out1 = JSON.parse(p1.stdout) as { slug: string; kind: string };
+    const out1 = p1.out as { slug: string; kind: string };
     expect(out1.kind).toBe("site_cas");
 
     // Gated files serve cleanly via ticketed viewer flow
@@ -119,12 +106,12 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     // 2. Edit CSS and add notes.txt, keep logo.svg unchanged -> update v2 & inspect 1-query diff
     writeFileSync(join(dir, "assets/app.css"), "body { color: oklch(40% 0.08 180); }");
     writeFileSync(join(dir, "assets/notes.txt"), "release notes");
-    const u2 = await runCli(["update", out1.slug, "--file", dir, "--title", "CAS Report v2"], env);
+    const u2 = await cli("update", out1.slug, "--file", dir, "--title", "CAS Report v2");
     expect(u2.code, u2.stderr).toBe(0);
 
-    const diffRes = await runCli(["diff", out1.slug, "1", "2"], env);
+    const diffRes = await cli("diff", out1.slug, "1", "2");
     expect(diffRes.code, diffRes.stderr).toBe(0);
-    const diff = JSON.parse(diffRes.stdout) as {
+    const diff = diffRes.out as {
       from: number; to: number;
       added: { path: string }[]; removed: { path: string }[]; modified: { path: string }[]; unchangedCount: number;
     };
@@ -136,10 +123,10 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect(diff.unchangedCount).toBe(2); // index.html + assets/logo.svg
 
     // 3. Make original Share Public, then clone via CLI -> cloned Share ALWAYS starts gated (public: false)
-    expect((await runCli(["public", out1.slug], env)).code).toBe(0);
-    const cl = await runCli(["clone", out1.slug, "--title", "Cloned Copy"], env);
+    expect((await cli("public", out1.slug)).code).toBe(0);
+    const cl = await cli("clone", out1.slug, "--title", "Cloned Copy");
     expect(cl.code, cl.stderr).toBe(0);
-    const cloned = JSON.parse(cl.stdout) as { slug: string; visibility: string };
+    const cloned = cl.out as { slug: string; visibility: string };
     expect(cloned.slug).not.toBe(out1.slug);
     expect(cloned.visibility).toBe("gated");
     expect((await fetch(`${base}/p/${cloned.slug}`, { redirect: "manual" })).status).toBe(404);

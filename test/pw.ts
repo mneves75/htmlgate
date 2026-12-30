@@ -9,9 +9,12 @@ export const launchTestBrowser = (): Promise<Browser> => chromium.launch({ chann
 let shared: Promise<Browser> | undefined;
 afterAll(async () => (await shared)?.close());
 
-/** A page in a context of its own, in this file's one browser. Both close when the file ends. */
+/**
+ * A page in a context of its own, in this file's one browser. Both close when the file ends. Nothing grows or slides in it
+ * unless a test asks for that: Playwright scrolls to reach a target that it finds moving, and then presses what is behind.
+ */
 export async function newPage(options: BrowserContextOptions = {}): Promise<Page> {
-  const context = await (await (shared ??= launchTestBrowser())).newContext(options);
+  const context = await (await (shared ??= launchTestBrowser())).newContext({ reducedMotion: "reduce", ...options });
   context.setDefaultTimeout(30_000);
   return context.newPage();
 }

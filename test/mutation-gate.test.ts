@@ -235,7 +235,7 @@ describe("the gate", () => {
 test.concurrent.each([
   ["assertion", "test('control', () => expect(1).toBe(2))", "CAUGHT", null],
   ["green", "test('control', () => expect(1).toBe(1))", "MISSED", null],
-  ["stopped", "test.concurrent('control', async () => expect(1).toBe(2)); test.concurrent('in flight', () => new Promise(() => {})); describe('later', () => test('not reached', () => { throw new TypeError() }))", "CAUGHT", null],
+  ["stopped", "test.concurrent('control', async () => expect(1).toBe(2)); test.concurrent('in flight', ({ signal }) => new Promise(() => signal.addEventListener('abort', () => void Promise.reject(new Error('closed'))))); describe('later', () => test('not reached', () => { throw new TypeError() }))", "CAUGHT", null],
   ["skipped", "test.skip('control', () => expect(1).toBe(2))", "BROKEN", null],
   ["mixed-skipped", "test.skip('missing control', () => expect(1).toBe(2)); test('assertion control', () => expect(1).toBe(2))", "BROKEN", null],
   ["pending", "test.todo('missing control'); test('assertion control', () => expect(1).toBe(2))", "BROKEN", null],

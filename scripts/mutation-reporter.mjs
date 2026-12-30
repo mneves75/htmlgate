@@ -27,11 +27,13 @@ export default class MutationReporter {
   }
 
   onTestRunEnd(modules, unhandledErrors, reason) {
+    // The stop breaks things by itself (a page closes under a request), so only a run without a failure answers for them.
+    const broken = (values) => (this.failures.size ? [] : errors(values));
     const report = {
-      reason, errors: errors(unhandledErrors),
+      reason, errors: broken(unhandledErrors),
       modules: modules.map((m) => ({
-        name: m.relativeModuleId, state: m.state(), errors: errors(m.errors()),
-        suites: [...m.children.allSuites()].map((s) => ({ name: s.fullName, state: s.state(), errors: errors(s.errors()) })),
+        name: m.relativeModuleId, state: m.state(), errors: broken(m.errors()),
+        suites: [...m.children.allSuites()].map((s) => ({ name: s.fullName, state: s.state(), errors: broken(s.errors()) })),
         tests: [...m.children.allTests()].map((t) => {
           const result = this.failures.get(t.id) ?? t.result();
           // The run's end left it unfinished: one skipped on purpose has a mode that says so.

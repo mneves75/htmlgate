@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { send } from "./lib.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
@@ -34,13 +35,20 @@ function parseLocationHint(raw, field) {
 
 export const generatedConfig = (inst) => join(ROOT, ".instance", `${inst.name}.wrangler.jsonc`);
 
+const SETTINGS = new Set([
+  "name", "authorEmail", "allowlist", "domain", "language", "expiryDays", "maxExpiryDays", "defaultVisibility", "storageLimitGB", "mfa", "guestAccess",
+  "contentDomain", "bodyCache", "d1Location", "r2Location", "r2Jurisdiction", "rateLimitNamespaceBase", "staging", "bootstrapStorage",
+]);
+
 export function readInstance(path) {
   let raw;
   try {
     raw = JSON.parse(readFileSync(path, "utf8"));
   } catch (e) {
-    throw new Error(`Cannot read ${path}: ${e.message}. Copy instance.example.json to instance.json and fill it in.`);
+    throw new Error(`Cannot read ${path}: ${e.message}. Copy instance.example.json to instance.json and fill it in.`, { cause: e });
   }
+  const unknown = Object.keys(raw).filter((key) => !SETTINGS.has(key));
+  if (unknown.length) throw new Error(`${path} has unknown settings: ${unknown.join(", ")}. The settings are ${[...SETTINGS].join(", ")}.`);
   const email = /^[^\s@,]+@[^\s@,]+$/;
   if (typeof raw.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,52}$/.test(raw.name)) {
     throw new Error("name must be 1 to 53 lowercase letters, digits or '-', starting with a letter or digit.");
@@ -73,6 +81,10 @@ export function readInstance(path) {
   const defaultVisibility = raw.defaultVisibility;
   if (defaultVisibility !== undefined && defaultVisibility !== "gated" && defaultVisibility !== "private") {
     throw new Error('defaultVisibility must be "gated" or "private" (default "gated").');
+  }
+  const { storageLimitGB } = raw;
+  if (storageLimitGB !== undefined && !(typeof storageLimitGB === "number" && storageLimitGB >= 0.001 && storageLimitGB <= 100_000)) {
+    throw new Error("storageLimitGB must be a number of gigabytes from 0.001 to 100000 (default 5).");
   }
   const mfa = raw.mfa === undefined ? false : raw.mfa;
   if (typeof mfa !== "boolean") throw new Error("mfa must be true or false (default false).");
@@ -114,6 +126,7 @@ export function readInstance(path) {
     name: raw.name, author, allowlist, domain, language, expiryDays, mfa, staging,
     ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}),
     ...(defaultVisibility !== undefined ? { defaultVisibility } : {}),
+    ...(storageLimitGB !== undefined ? { storageLimitGB } : {}),
     ...(raw.guestAccess ? { guestAccess: true } : {}),
     ...(d1Location !== undefined ? { d1Location } : {}),
     ...(r2Location !== undefined ? { r2Location } : {}),
@@ -130,6 +143,7 @@ export const instanceVars = (inst, teamUrl, aud, guestAud) => ({
   EXPIRY_DAYS: String(inst.expiryDays),
   ...(inst.maxExpiryDays !== undefined ? { MAX_EXPIRY_DAYS: String(inst.maxExpiryDays) } : {}),
   ...(inst.defaultVisibility !== undefined ? { DEFAULT_VISIBILITY: inst.defaultVisibility } : {}),
+  ...(inst.storageLimitGB !== undefined ? { STORAGE_LIMIT_BYTES: String(Math.round(inst.storageLimitGB * 1e9)) } : {}),
   ...(inst.bodyCache ? { BODY_CACHE_ENABLED: "1" } : {}),
   ...(inst.contentDomain ? { CONTENT_DOMAIN: inst.contentDomain, PRIMARY_DOMAIN: inst.domain } : {}),
   ...(guestAud ? { ACCESS_GUEST_AUD: guestAud } : {}),
@@ -139,11 +153,19 @@ export function sh(cmd, args, opts = {}) {
   try {
     return execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1" }, ...opts });
   } catch (e) {
-    throw new Error(`${cmd} ${args.slice(0, 4).join(" ")} failed:\n${(e.stderr || e.stdout || e.message).toString().slice(0, 2000)}`);
+    throw new Error(`${cmd} ${args.slice(0, 4).join(" ")} failed:\n${(e.stderr || e.stdout || e.message).toString().slice(0, 2000)}`, { cause: e });
   }
 }
 
-export const cf = (...args) => JSON.parse(sh(CF, args));
+/** cf answers a list with its first page and says nothing about the rest, and asks before it destroys, which no one can answer here. */
+export function cfArgs(args) {
+  if (args.includes("list") && !["--per-page", "--name", "--bucket-name"].some((flag) => args.includes(flag))) {
+    throw new Error(`cf ${args.join(" ")} may return only the first page. Read every page, or ask for one name.`);
+  }
+  return ["delete", "revoke-tokens"].some((verb) => args.includes(verb)) && !args.includes("--force") ? [...args, "--force"] : args;
+}
+
+export const cf = (...args) => JSON.parse(sh(CF, cfArgs(args)));
 
 const DEPLOYED = ["src", "site", "migrations", "packages/cli/src", "scripts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json"];
 const gitStatus = () => {
@@ -454,7 +476,7 @@ function readBootstrapReceipt(file) {
     if (!stat.isFile() || (stat.mode & 0o077)) throw new Error("expected a private regular file (0600)");
     return JSON.parse(readFileSync(fd, "utf8"));
   } catch (e) {
-    if (e.code !== "ENOENT") throw new Error(`Cannot read bootstrap storage receipt: ${e.message}`);
+    if (e.code !== "ENOENT") throw new Error(`Cannot read bootstrap storage receipt: ${e.message}`, { cause: e });
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -464,7 +486,7 @@ function writeBootstrapReceipt(file, proof) {
   try {
     writePrivateAtomic(file, JSON.stringify(proof, null, 2) + "\n", { fsyncDir: true });
   } catch (e) {
-    throw new Error(`Cannot save bootstrap storage receipt: ${e.message}. Before retrying, verify which resources were created and pin their identities in bootstrapStorage.`);
+    throw new Error(`Cannot save bootstrap storage receipt: ${e.message}. Before retrying, verify which resources were created and pin their identities in bootstrapStorage.`, { cause: e });
   }
 }
 
@@ -547,13 +569,13 @@ export async function gated(url, gate, { budgetMs = 180_000, pauseMs = 2000 } = 
     if (left <= 0) break;
     try {
       const signal = AbortSignal.timeout(Math.min(10_000, left));
-      home = await fetch(url + "/", { redirect: "manual", signal });
-      api = await fetch(url + "/api/shares", { redirect: "manual", signal });
-      files = await fetch(url + "/f/" + "A".repeat(64) + "/", { redirect: "manual", signal });
-      if (gate.guestAud) share = await fetch(url + "/s/guest-access-check/pdf", { redirect: "manual", signal });
+      home = await send(url + "/", { signal });
+      api = await send(url + "/api/shares", { signal });
+      files = await send(url + "/f/" + "A".repeat(64) + "/", { signal });
+      if (gate.guestAud) share = await send(url + "/s/guest-access-check/pdf", { signal });
       if (gate.contentUrl) {
-        cRaw = await fetch(gate.contentUrl + "/c/" + "A".repeat(64) + "/raw", { redirect: "manual", signal });
-        cFiles = await fetch(gate.contentUrl + "/f/" + "A".repeat(64) + "/", { redirect: "manual", signal });
+        cRaw = await send(gate.contentUrl + "/c/" + "A".repeat(64) + "/raw", { signal });
+        cFiles = await send(gate.contentUrl + "/f/" + "A".repeat(64) + "/", { signal });
       }
     } catch {
       ok = false;
@@ -584,9 +606,8 @@ export function reconcileManagementAccessApp(management, inst, workerId, orgMfa 
       mergedOverrides.push({ behavior: "public", path_pattern: p });
     }
   }
-  const dest = { ...(management?.destinations?.[0] ?? {}), type: "worker", worker_id: workerId, overrides: mergedOverrides };
-  const { destinations: _ignored, ...base } = accessApp(inst, workerId, orgMfa);
-  void _ignored;
+  const dest = { ...management?.destinations?.[0], type: "worker", worker_id: workerId, overrides: mergedOverrides };
+  const { destinations: _destinations, ...base } = accessApp(inst, workerId, orgMfa);
   const allowlistName = `htmlgate: ${inst.name} allowlist`;
   const existingPolicies = management?.policies;
   const policies = Array.isArray(existingPolicies) && existingPolicies.length > 0
@@ -617,7 +638,6 @@ export function accessApp(inst, workerId, orgMfa = []) {
   if (inst.mfa && !methods.length) {
     throw new Error("mfa is on, but the Zero Trust organization allows no second factor for web sign-in. In the dashboard: Zero Trust, Access controls, Access settings, Allow multi-factor authentication: choose Biometrics, Security key or Authenticator application, save, enrol yours at https://<team>.cloudflareaccess.com/AddMfaDevice, then run setup again.");
   }
-  const publicPaths = inst.contentDomain ? [...PUBLIC_PATHS, "/c/*"] : PUBLIC_PATHS;
   return {
     type: "self_hosted",
     name: `htmlgate: ${inst.name}`,
@@ -627,7 +647,7 @@ export function accessApp(inst, workerId, orgMfa = []) {
     same_site_cookie_attribute: "lax",
     http_only_cookie_attribute: true,
     app_launcher_visible: false,
-    destinations: [{ type: "worker", worker_id: workerId, overrides: publicPaths.map((p) => ({ behavior: "public", path_pattern: p })) }],
+    destinations: [{ type: "worker", worker_id: workerId, overrides: expectedPublicPaths(inst).map((p) => ({ behavior: "public", path_pattern: p })) }],
     policies: [{ name: `htmlgate: ${inst.name} allowlist`, decision: "allow", include: inst.allowlist.map((email) => ({ email: { email } })) }],
     ...(inst.mfa ? { mfa_config: { mfa_disabled: false, allowed_authenticators: methods, session_duration: "24h" } } : {}),
   };
@@ -681,7 +701,7 @@ export function guestAccessApp(inst, management) {
   }
   const mfa = guestMfa(management, "management");
   if (inst.mfa && !mfa) throw new Error("Guest Access requires the configured application MFA on management.");
-  const { destinations, ...app } = accessApp({ ...inst, mfa: false });
+  const { destinations: _destinations, ...app } = accessApp({ ...inst, mfa: false });
   return {
     ...app,
     name: guestName(inst),
@@ -849,11 +869,7 @@ function ensureStorage(inst, accountId, db, freshDb, dbName, owned) {
     ensureInstanceDir(instanceDir);
     const receiptFile = join(instanceDir, `${inst.name}.bootstrap.json`);
     const receipt = readBootstrapReceipt(receiptFile);
-    if (inst.r2Jurisdiction) {
-      if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt", inst.r2Jurisdiction);
-    } else {
-      if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt");
-    }
+    if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt", inst.r2Jurisdiction);
     if (owned.worker) return db;
 
     const adoption = inst.bootstrapStorage;
@@ -887,7 +903,7 @@ function ensureStorage(inst, accountId, db, freshDb, dbName, owned) {
   } catch (e) {
     if (!r2NotEnabled(e.message)) throw e;
     throw new Error("R2 is not enabled on this account. In the Cloudflare dashboard open Storage & databases, R2, Overview, and "
-      + "complete the checkout to add the R2 subscription (it includes a free monthly allowance), then run setup again.");
+      + "complete the checkout to add the R2 subscription (it includes a free monthly allowance), then run setup again.", { cause: e });
   }
 }
 

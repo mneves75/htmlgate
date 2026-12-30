@@ -9,6 +9,7 @@ import worker from "../src/index";
 import { person } from "../src/access";
 import { checkJsonShape, parseSettings } from "../src/api";
 import type { Config, Env } from "../src/config";
+import { foldEmail } from "../src/email";
 import { readShareSettingsForm } from "../src/share-settings";
 import { Store } from "../src/store";
 import { sha256Hex } from "../src/ids";
@@ -407,8 +408,8 @@ describe("28-point security audit: full checklist verification", () => {
     const cfg: Config = {
       teamUrl: "http://127.0.0.1:1",
       aud: "aud",
-      author: "k@example.com",
-      allowlist: new Set(["k@example.com"]),
+      author: foldEmail("k@example.com"),
+      allowlist: new Set([foldEmail("k@example.com")]),
       storageLimit: STORAGE_LIMIT,
       language: "en",
       ticketKey: TICKET_KEY,

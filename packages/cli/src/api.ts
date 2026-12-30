@@ -1,6 +1,6 @@
 import { gzipSync } from "node:zlib";
 import { sealCapabilityPop } from "./capability.js";
-import { CliError, exitCodeFor } from "./errors.js";
+import { CliError, known, type Code } from "./errors.js";
 import { readVerifiedCasBlob, zipCasRefs, type CasFolderRef, type Content } from "./files.js";
 import { userAgent } from "./useragent.js";
 
@@ -11,7 +11,7 @@ const COMPACT_CAS_HEADERS = { "x-htmlgate-compact-cas": "1" };
 const LEGACY_CHECK_BATCH = 250;
 const LEGACY_CHECK_MESSAGE = "hashes must be an array of 1 to 1000 SHA-256 digests.";
 const DEC = new TextDecoder();
-const STATUS_CODES: Record<number, string> = { 401: "unauthorized", 403: "forbidden", 404: "not_found", 412: "precondition_failed", 413: "html_too_large", 429: "rate_limited" };
+const STATUS_CODES: Record<number, Code> = { 401: "unauthorized", 403: "forbidden", 404: "not_found", 412: "precondition_failed", 413: "html_too_large", 429: "rate_limited" };
 
 export interface Share {
   slug: string;
@@ -167,10 +167,10 @@ function metaQuery(qs: URLSearchParams, metadata?: Record<string, string>): stri
 
 function httpError(status: number, parsed: unknown): CliError {
   const err = isObj(parsed) && isObj(parsed.error) ? parsed.error : undefined;
-  let code = typeof err?.code === "string" ? err.code : (STATUS_CODES[status] ?? (status >= 500 ? "server_error" : "bad_response"));
-  if (status >= 500 && exitCodeFor(code) === 1) code = "server_error";
+  const sent = typeof err?.code === "string" ? err.code : (STATUS_CODES[status] ?? (status >= 500 ? "server_error" : "bad_response"));
+  const code = status >= 500 && !known(sent) ? "server_error" : sent;
   const message = typeof err?.message === "string" ? err.message : `HTTP ${status}`;
-  return new CliError(code, message, { details: { status } });
+  return new CliError(code as Code, message, { details: { status } });
 }
 
 function parseBlobCheckResponse(checkRes: unknown, batch: string[], missingSet: Set<string>): boolean {

@@ -139,16 +139,14 @@ describe("a site zip that is accepted", () => {
   test("verification bounds each compressed write before the decoder allocates output", async () => {
     const Decoder = DecompressionStream;
     const writes: number[] = [];
-    vi.stubGlobal("DecompressionStream", class {
-      constructor(format: ConstructorParameters<typeof Decoder>[0]) {
-        const input = new TransformStream<Uint8Array, Uint8Array>({
-          transform(chunk, out) {
-            writes.push(chunk.byteLength);
-            out.enqueue(chunk);
-          },
-        });
-        return { writable: input.writable, readable: input.readable.pipeThrough(new Decoder(format)) };
-      }
+    vi.stubGlobal("DecompressionStream", function (format: ConstructorParameters<typeof Decoder>[0]) {
+      const input = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, out) {
+          writes.push(chunk.byteLength);
+          out.enqueue(chunk);
+        },
+      });
+      return { writable: input.writable, readable: input.readable.pipeThrough(new Decoder(format)) };
     });
     try {
       const data = new Uint8Array(3 * 1024 * 1024);

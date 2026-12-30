@@ -1,6 +1,7 @@
 import { purgeShareCache } from "./cache";
 import { parseCapabilityHeader, verifyCapabilityChain, type TokenScope } from "./capability";
 import type { Config, Env } from "./config";
+import { foldEmail } from "./email";
 import { contentTypeFor, fail, HttpError, json, noContent, readCapped, readCappedBytes, readStreamBytes, readStreamText, stream } from "./http";
 import { EMAIL, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids";
 import { shareVisibility } from "./share-visibility";
@@ -215,7 +216,7 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
       try {
         response = await route(req, store, cfg, effectiveToken, url, parts, prefetched, ctx);
       } finally {
-        ctx.waitUntil(store.emptyTrash().catch((e) => console.error("trash", e)));
+        ctx.waitUntil(store.emptyTrash().catch((e) => console.error("trash", e, "The hourly cleanup deletes these bodies instead.")));
       }
       result = { kind: classifyRouteResponse(response), response };
     } catch (error) {
@@ -335,10 +336,7 @@ async function handleShareVersionDetail(
   };
   if (v.kind === "site" || v.kind === "site_cas") return json(200, { ...common, files: listIndex(v.files ?? "{}") });
   const body = await store.body(v.body_key);
-  if (body === null) {
-    console.error("missing body", v.body_key);
-    return fail(404, "version_not_found", "That Version does not exist or is no longer kept.");
-  }
+  if (body === null) return fail(404, "version_not_found", "That Version does not exist or is no longer kept.");
   return json(200, { ...common, html: body });
 }
 
@@ -604,7 +602,7 @@ export function checkJsonShape(raw: string, maxStruct = MAX_JSON_STRUCT): void {
   }
 }
 
-async function readBody(req: Request, fieldsOnly = false, maxStruct = MAX_JSON_STRUCT): Promise<Record<string, unknown>> {
+export async function readBody(req: Request, fieldsOnly = false, maxStruct = MAX_JSON_STRUCT): Promise<Record<string, unknown>> {
   const raw = await readCapped(req, fieldsOnly ? MAX_FIELDS_BYTES : MAX_REQUEST_BYTES);
   if (raw === null) {
     throw fieldsOnly
@@ -662,7 +660,7 @@ export function parseSettings(body: Record<string, unknown>): Partial<ShareSetti
     const recipients = new Set<string>();
     for (const item of emails) {
       if (typeof item !== "string" || item.length > 254) throw invalid();
-      const email = item.replace(/^[ \t]+|[ \t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase());
+      const email = foldEmail(item);
       if (!EMAIL.test(email) || /[\p{Cc}\p{Cf}]/u.test(email)) throw invalid();
       recipients.add(email);
     }
@@ -1136,7 +1134,6 @@ async function zipOf(
     return stream(zipStream, "application/zip", { ...zipHeaders, "content-length": String(contentLength) });
   }
   const body = await store.bodyStream(v.body_key);
-  if (!body) console.error("missing body", v.body_key);
   if (!body) return fail(404, "version_not_found", "That Version's zip is gone.");
   return stream(body, "application/zip", zipHeaders);
 }

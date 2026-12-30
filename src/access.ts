@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { Config } from "./config";
+import { foldEmail, type Email } from "./email";
 
 const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
@@ -21,7 +22,7 @@ const CALLER_CAUSED = /^ERR_(JWT_|JWS_|JOSE_ALG_NOT_ALLOWED$|JOSE_NOT_SUPPORTED$
  */
 const MAX_JWT_BYTES = 8192;
 
-type Person = { email: string; issuedAt: number };
+type Person = { email: Email; issuedAt: number };
 
 export async function person(req: Request, cfg: Config): Promise<Person | null> {
   const signed = await signedPerson(req, cfg, cfg.aud);
@@ -43,16 +44,14 @@ async function signedPerson(req: Request, cfg: Config, audience: string): Promis
       requiredClaims: ["exp", "email"],
     });
     if (payload.type !== undefined && payload.type !== "app") return null;
-    // Fold only ASCII: trim() and toLowerCase() are Unicode-wide, so they would turn other legal mailboxes
-    // (U+212A KELVIN SIGN, NBSP around the address) into an Allowlisted one.
-    const email = typeof payload.email === "string" ? payload.email.replace(/^[ \t]+|[ \t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase()) : "";
+    const email = typeof payload.email === "string" ? foldEmail(payload.email) : null;
     // jose has checked that iat, when present, is a number. Without one the sign-in counts as issued at 0, the oldest.
     const issuedAt = typeof payload.iat === "number" ? payload.iat * 1000 : 0;
     return email ? { email, issuedAt: Number.isFinite(issuedAt) && issuedAt > 0 ? issuedAt : 0 } : null;
   } catch (e) {
     const code = String((e as { code?: unknown } | null)?.code ?? "");
     if (!CALLER_CAUSED.test(code)) {
-      console.error("access", code || (e instanceof Error ? e.name : "error"), e instanceof Error ? e.message : "");
+      console.error("access", code || (e instanceof Error ? e.name : "error"), e instanceof Error ? e.message : "", "Nobody can sign in until the team's keys can be read.");
     }
     return null;
   }

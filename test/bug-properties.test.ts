@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, describe, expect, test } from "vitest";
 import { readConfig, type Env } from "../src/config";
+import { foldEmail } from "../src/email";
 import { readCapped, readCappedBytes } from "../src/http";
 import { TOKEN } from "../src/ids";
 import { homePage, metricsPage, notFoundPage, SHARE_SANDBOX, tokensPage, viewerPage } from "../src/pages";
@@ -94,7 +95,7 @@ describe("property tests for historical htmlgate bug classes", () => {
     const setExpiry = inst.fake.sqlite.prepare("UPDATE shares SET expires_at = ?, expiry_set = 1 WHERE slug = ?");
     for (const method of ["PUT", "PATCH"]) {
       for (const cap of [1, rng.int(2, 90), 3650]) {
-        inst.env.MAX_EXPIRY_DAYS = String(cap);
+        inst.env = { ...inst.env, MAX_EXPIRY_DAYS: String(cap) };
         for (const offset of [null, -rng.int(1, day - 1), -1, 0, 1, rng.int(2, day)]) {
           const before = Date.now() + cap * day;
           const previous = offset === null ? null : before + offset;
@@ -124,7 +125,7 @@ describe("property tests for historical htmlgate bug classes", () => {
       const cfg = readConfig(BASE_ENV({ AUTHOR_EMAIL: mixed, ALLOWLIST: `${mixed}, ${base.toUpperCase()}` }));
       expect(cfg).not.toBeNull();
       expect(cfg!.author).toBe(base);
-      expect(cfg!.allowlist.has(base)).toBe(true);
+      expect(cfg!.allowlist.has(foldEmail(base))).toBe(true);
 
       // Replacing an ASCII letter with a Unicode confusable must NEVER fold to the ASCII address.
       const [asciiChar, uniChar] = rng.pick(confusables);
@@ -132,7 +133,7 @@ describe("property tests for historical htmlgate bug classes", () => {
       const spoof = `${local}${uniChar}@${domain}`;
       const cfg2 = readConfig(BASE_ENV({ AUTHOR_EMAIL: target, ALLOWLIST: target }));
       expect(cfg2).not.toBeNull();
-      expect(cfg2!.allowlist.has(spoof)).toBe(false);
+      expect(cfg2!.allowlist.has(foldEmail(spoof))).toBe(false);
       // Embedded NBSP inside an email must never pass validation.
       const nbspCfg = readConfig(BASE_ENV({ AUTHOR_EMAIL: `${local}\u00a0@${domain}` }));
       expect(nbspCfg).toBeNull();

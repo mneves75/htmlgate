@@ -33,6 +33,7 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Audit, UI bundle, lint, models, mutation anchors, types and oracles
         run: |
+          git fetch --quiet --depth 1 origin +refs/heads/main:refs/remotes/origin/main # the ceilings' ratchet compares with it
           pids=()
           pnpm audit --audit-level high & pids+=($!)
           (pnpm run build:ui --check && pnpm run lint) & pids+=($!)

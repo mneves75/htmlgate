@@ -1,5 +1,5 @@
 // GET /api/shares/:slug/versions answers only for the Author's own live Share. Its Share check now runs alongside the
-// versions read (docs/perf/PLAN.md W3); a Share of another author, a deleted or expired one, or none stays a 404 even
+// versions read; a Share of another author, a deleted or expired one, or none stays a 404 even
 // though the versions read itself does not filter by author.
 import { afterAll, describe, expect, test } from "vitest";
 import { AUTHOR, PAGE, startInstance, stopAccess } from "./reviewer-beta10-harness";

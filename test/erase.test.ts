@@ -249,7 +249,7 @@ describe("nobody else erases, and nothing else is erased", () => {
     expect(held(i, other, keysOf(i, other))).toEqual({ share: 1, versions: 1, trash: 0, objects: 1 });
     expect(held(i, "FOREIGN00001", ["foreign-key"])).toEqual({ share: 1, versions: 1, trash: 0, objects: 1 });
     // Each layer holds on its own: the lookup and the erase both refuse another Author's Share.
-    expect((await i.store.erasePreflight(AUTHOR, "FOREIGN00001", Date.now())).target).toBeNull();
+    expect((await i.store.eraseTarget(AUTHOR, "FOREIGN00001", Date.now(), 1, "2026-01-01")).target).toBeNull();
     expect(await i.store.eraseShare(AUTHOR, "FOREIGN00001", Date.now())).toBe("not-found");
     expect(held(i, "FOREIGN00001", ["foreign-key"])).toEqual({ share: 1, versions: 1, trash: 0, objects: 1 });
   });

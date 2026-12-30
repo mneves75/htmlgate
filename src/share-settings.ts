@@ -1,19 +1,16 @@
-import { checkJsonShape } from "./api";
-import { readCappedBytes, redirect, text } from "./http";
-import { notFoundPage, shareSettingsPage, type Visitor } from "./pages";
-
+// The settings page of one Share, for a browser without script. The page's own script saves through /ui/api instead.
+import { checkJsonShape, parseSettings } from "./api";
+import { purgeShares } from "./cache";
+import type { Incoming } from "./config";
+import { html, HttpError, readCappedBytes, redirect, sameOrigin } from "./http";
+import { shareSettingsPage, type Visitor } from "./pages";
 import type { ShareVisibility } from "./share-visibility";
-import type { TagFacet } from "./store";
 
 export interface ShareSettings {
   visibility: ShareVisibility;
   emails: string[];
   tags: Record<string, string>;
 }
-
-export type ShareSettingsRead =
-  | ShareSettings
-  | { title?: string; settings: ShareSettings; suggestedTags?: TagFacet[]; revision?: string };
 
 // The shared settings validator owns email normalization and metadata constraints.
 export async function readShareSettingsForm(req: Request): Promise<{
@@ -55,68 +52,30 @@ export async function readShareSettingsForm(req: Request): Promise<{
   };
 }
 
-type FormFields = Exclude<Awaited<ReturnType<typeof readShareSettingsForm>>, number>;
+const STATUS = { saved: 200, invalid: 400, stale: 403, conflict: 409, large: 413 } as const;
 
-type SettingsWriteOutcome = "saved" | "invalid" | "stale" | "conflict" | "missing" | { status: "stale" | "conflict"; current: ShareSettingsRead };
-
-async function applySettingsPost(
-  req: Request,
-  issuedAt: number,
-  write: (fields: FormFields, issuedAt: number) => Promise<SettingsWriteOutcome>,
-): Promise<{ status: number; note: Parameters<typeof shareSettingsPage>[3]; prefetched?: ShareSettingsRead } | "saved" | "missing"> {
-  const form = await readShareSettingsForm(req);
-  if (typeof form === "number") return { status: form, note: form === 413 ? "large" : "invalid" };
-  const result = await write(form, issuedAt);
-  const outcome = typeof result === "string" ? result : result.status;
-  if (outcome === "saved" || outcome === "missing") return outcome;
-  return {
-    status: outcome === "stale" ? 403 : outcome === "conflict" ? 409 : 400,
-    note: outcome,
-    ...(typeof result !== "string" ? { prefetched: result.current } : {}),
-  };
+/** Null when the Author has no such Share. */
+export async function serveShareSettings(q: Incoming, visitor: Visitor, slug: string, issuedAt: number): Promise<Response | null> {
+  const { req, url, cfg, store } = q;
+  const posted = req.method === "POST";
+  if (posted ? !sameOrigin(req, url) : req.method !== "GET") return null;
+  const note = posted ? await save(q, slug, issuedAt) : url.searchParams.get("saved") === "1" ? "saved" : undefined;
+  if (note === "missing") return null;
+  if (posted && note === "saved") return redirect(`/shares/${slug}/settings?saved=1`);
+  const now = await store.getSettingsWithMeta(cfg.author, slug);
+  return now && html(note ? STATUS[note] : 200, shareSettingsPage(visitor, slug, now.settings, note, now));
 }
 
-export async function serveShareSettings(
-  req: Request,
-  visitor: Visitor,
-  slug: string,
-  issuedAt: number,
-  sameOrigin: boolean,
-  settings: {
-    read: () => Promise<ShareSettingsRead | null>;
-    write: (fields: FormFields, issuedAt: number) => Promise<SettingsWriteOutcome>;
-  },
-): Promise<Response> {
-  const page = async (status: number, result: ReturnType<typeof shareSettingsPage>) => {
-    const { body, csp } = await result;
-    return text(status, body, "text/html; charset=utf-8", { "content-security-policy": csp, "x-frame-options": "DENY" });
-  };
-  const missing = () => page(404, notFoundPage(visitor.lang));
-  if (!visitor.isAuthor || (req.method !== "GET" && req.method !== "POST")) return missing();
-  if (req.method === "POST" && !sameOrigin) return missing();
-
-  let status = 200;
-  let note: Parameters<typeof shareSettingsPage>[3];
-  let prefetched: ShareSettingsRead | undefined;
-  if (req.method === "POST") {
-    if (!Number.isFinite(issuedAt) || issuedAt <= 0) {
-      status = 403;
-      note = "stale";
-    } else {
-      const post = await applySettingsPost(req, issuedAt, settings.write);
-      if (post === "saved") return redirect(`/shares/${encodeURIComponent(slug)}/settings?saved=1`);
-      if (post === "missing") return missing();
-      status = post.status;
-      note = post.note;
-      prefetched = post.prefetched;
-    }
-  } else if (new URL(req.url).searchParams.get("saved") === "1") {
-    note = "saved";
+async function save({ req, ctx, cfg, store }: Incoming, slug: string, issuedAt: number) {
+  const form = await readShareSettingsForm(req);
+  if (typeof form === "number") return form === 413 ? "large" : "invalid";
+  const { revision, ...rest } = form;
+  try {
+    const { status } = await store.updateSettingsAtomic(cfg.author, slug, parseSettings(rest), issuedAt, Date.now(), Number(revision));
+    if (status === "saved") purgeShares(ctx, cfg, [slug]);
+    return status;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 400) return "invalid";
+    throw e;
   }
-  const current = prefetched ?? await settings.read();
-  if (!current) return missing();
-  if ("settings" in current) {
-    return page(status, shareSettingsPage(visitor, slug, current.settings, note, { title: current.title, suggestedTags: current.suggestedTags, revision: current.revision }));
-  }
-  return page(status, shareSettingsPage(visitor, slug, current, note));
 }

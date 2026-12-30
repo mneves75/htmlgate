@@ -170,7 +170,8 @@ describe("28-point security audit: failing-first regressions & hardening", () =>
     env.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?)").run(now + 1000);
 
     for (const badAt of [Infinity, -Infinity, NaN, 0, -1]) {
-      expect(await store.isSignInStale(badAt)).toBe(true);
+      expect((await store.eraseTarget(AUTHOR, "InfFence0001", badAt, 1, "2026-01-01")).stale).toBe(true);
+      expect(await store.updateSettingsAtomic(AUTHOR, "InfFence0001", { tags: {} }, badAt, now + 2000)).toEqual({ status: "stale" });
       expect(await store.createToken("tok333333333", AUTHOR, "t3", "d3", now + 2000, badAt)).toBe(false);
       expect(await store.revokeTokenFromSignIn(AUTHOR, "tok222222222", now + 2000, badAt)).toBe("stale-sign-in");
       expect(await store.eraseShare(AUTHOR, "InfFence0001", badAt)).toBe("stale-sign-in");

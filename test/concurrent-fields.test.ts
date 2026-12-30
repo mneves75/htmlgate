@@ -64,7 +64,8 @@ test.each(["PATCH", "PUT"])("a delayed %s preserves concurrent omitted fields", 
   const ctx = { waitUntil: (p: Promise<unknown>) => tasks.push(p) } as unknown as ExecutionContext;
   const request = (verb: string, body: unknown) => {
     const url = new URL(`https://instance.example/api/shares/${slug}`);
-    return handleApi(new Request(url.href, { method: verb, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) }), env, ctx, cfg, url);
+    const req = new Request(url.href, { method: verb, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    return handleApi({ req, url, env, ctx, cfg, store });
   };
   try {
     await store.createToken("abcdefabcdef", cfg.author, "test", await sha256Hex(token), Date.now(), Date.now());

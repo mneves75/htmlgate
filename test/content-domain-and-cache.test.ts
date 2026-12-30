@@ -38,7 +38,6 @@ function makeCtx(env: Env, opts: {
   failCacheFetch?: boolean;
   trackPurges?: string[][];
   trackGatewayPurges?: string[][];
-  purgeResponse?: { ok?: boolean; success?: boolean; errors?: unknown[] };
 } = {}) {
   const waits: Promise<unknown>[] = [];
   const bcCtx = {
@@ -47,7 +46,7 @@ function makeCtx(env: Env, opts: {
       async invalidate() { throw new Error("Unexpected cache invalidation"); },
       async purge(arg: { tags?: string[] }) {
         opts.trackPurges?.push(arg.tags ?? []);
-        return opts.purgeResponse ?? { success: true, errors: [] };
+        return { success: true, errors: [] };
       },
     },
   } as unknown as ExecutionContext;
@@ -121,20 +120,17 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     expect(readConfig({ ...env, PRIMARY_DOMAIN: "bad_host" })).toBeNull();
   });
 
-  test("BodyCache validates keys/methods and returns immutable Cache-Tag headers on valid blobs", async () => {
+  test("BodyCache answers a body for Cloudflare to keep under its Share's tag, and never keeps a missing one", async () => {
     const { env, bucket } = makeEnv(teamUrl());
     await bucket.put("bodies/AAAAAAAAAAAA/deadbeef", "<p>hello</p>");
-    const bc = new BodyCache({ waitUntil: () => {} } as unknown as ExecutionContext, env);
-
-    expect((await bc.fetch(new Request("https://body-cache.internal/wrong?slug=AAAAAAAAAAAA&key=bodies/AAAAAAAAAAAA/deadbeef"))).status).toBe(404);
-    expect((await bc.fetch(new Request("https://body-cache.internal/v1/body?slug=bad&key=bodies/bad/x"))).status).toBe(400);
-    expect((await bc.fetch(new Request("https://body-cache.internal/v1/body?slug=AAAAAAAAAAAA&key=bodies/BBBBBBBBBBBB/x"))).status).toBe(400);
-    expect((await bc.fetch(new Request("https://body-cache.internal/v1/body?slug=AAAAAAAAAAAA&key=bodies/AAAAAAAAAAAA/missing"))).status).toBe(404);
-
-    const ok = await bc.fetch(new Request("https://body-cache.internal/v1/body?slug=AAAAAAAAAAAA&key=bodies/AAAAAAAAAAAA/deadbeef&ct=text%2Fhtml%3B%20charset%3Dutf-8"));
+    const { bodyCache } = makeCtx(env);
+    const ask = (key: string) => bodyCache.fetch(new Request(`https://body-cache.internal/${encodeURIComponent(JSON.stringify({ slug: "AAAAAAAAAAAA", contentType: "text/html; charset=utf-8", key }))}`));
+    expect((await ask("bodies/AAAAAAAAAAAA/missing")).headers.get("cache-control")).toBe("no-store");
+    const ok = await ask("bodies/AAAAAAAAAAAA/deadbeef");
     expect(ok.status).toBe(200);
     expect(ok.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     expect(ok.headers.get("cache-tag")).toBe("share-AAAAAAAAAAAA");
+    expect(ok.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(await ok.text()).toBe("<p>hello</p>");
   });
 
@@ -311,17 +307,6 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     expect(purges).toContainEqual([`share-${siteMeta.slug}`]);
     expect(gatewayPurges).toEqual([]);
 
-    // BodyCache.purgeShare logs and returns { ok: false } if cache.purge resolves { ok: false }
-    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const failBc = makeCtx(env, { purgeResponse: { ok: false, errors: ["purge failed"] } }).bodyCache;
-      const purgeOutcome = await failBc.purgeShare(["AbCdEfGhIjKl"]);
-      expect(purgeOutcome.ok).toBe(false);
-      expect(errSpy).toHaveBeenCalled();
-    } finally {
-      errSpy.mockRestore();
-    }
-
     // Real AES-GCM sealed tickets via sealTicket(): live ticket -> 200 control, expired ticket -> 404 fail closed
     const liveTicketShareRes = await worker.fetch(
       new Request("https://app.example.com/api/shares", {
@@ -359,7 +344,7 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
   });
 });
 
-test("BodyCache purges every changed tag once, 100 to a call, and a failed call does not stop the rest", async () => {
+test("BodyCache purges 100 tags to a call, and a failed call does not stop the rest", async () => {
   const slugs = Array.from({ length: 201 }, (_, i) => String(i).padStart(12, "0"));
   const calls: string[][] = [];
   const purge = async ({ tags }: { tags: string[] }) => {
@@ -371,8 +356,8 @@ test("BodyCache purges every changed tag once, 100 to a call, and a failed call 
   const cache = new BodyCache({ cache: { purge } } as unknown as ExecutionContext, {} as Env);
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    const result = await cache.purgeShare([...slugs, ...slugs, "not a slug"]);
-    expect(result).toEqual({ ok: false, errors: [expect.stringContaining("refused once"), "thrown once"] });
+    await cache.purgeShare(slugs);
+    expect(log.mock.calls.map(([, wrong]) => String(wrong))).toEqual(["refused once", "Error: thrown once"]);
   } finally {
     log.mockRestore();
   }

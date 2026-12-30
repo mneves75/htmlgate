@@ -67,11 +67,14 @@ function shell(text) {
 const cloudflare = () => new Set(["commands", "hand-written-commands"].flatMap((file) =>
   JSON.parse(readFileSync(join(ROOT, `node_modules/cf/dist/_meta/${file}.json`), "utf8")).commands.map(({ fullPath }) => fullPath.join(" "))));
 
-/** A command, or a flag of one, that a document or the landing shows and nobody can run. */
+/** The commands of a workflow: one string each. */
+const steps = (text) => text.split(/\n|&|;|\(/).map((line) => line.replace(/^[\s-]*(?:run: )?/, "").trim());
+
+/** A command, or a flag of one, that a document, the landing or a workflow shows and nobody can run. */
 function* commands(root, files) {
   const { scripts } = JSON.parse(read(root, "package.json"));
-  for (const file of files.filter((f) => (DOCUMENT.test(f) && f !== "CHANGELOG.md") || /^site\/public\/.*\.html$/.test(f))) {
-    for (const line of shell(read(root, file))) {
+  for (const file of files.filter((f) => (DOCUMENT.test(f) && f !== "CHANGELOG.md") || /^site\/public\/.*\.html$|^\.github\/.*\.yml$/.test(f))) {
+    for (const line of (file.endsWith(".yml") ? steps : shell)(read(root, file))) {
       const [, script, dashes] = /^(?:\w+=\S+ )*pnpm run ([\w:-]+)(?: (--)(?= ))?/.exec(line) ?? [];
       const [, cf] = /^(?:pnpm exec )?cf ((?:[a-z][a-z0-9-]*(?: |$))+)/.exec(line) ?? [];
       const [, verb] = /^htmlgate ([a-z]\S*|(?=-))/.exec(line) ?? [];

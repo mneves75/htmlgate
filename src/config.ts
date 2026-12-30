@@ -1,5 +1,6 @@
 import { foldEmail, type Email } from "./email";
 import { EMAIL } from "./ids";
+import type { Store } from "./store";
 import { isTicketKey } from "./ticket";
 
 export interface Env {
@@ -42,6 +43,9 @@ export interface Config {
   contentDomain?: string;
   primaryDomain?: string;
 }
+
+/** One request, and what answering it takes. */
+export interface Incoming { req: Request; url: URL; env: Env; ctx: ExecutionContext; cfg: Config; store: Store }
 
 const DEFAULT_STORAGE_LIMIT = 5 * 1000 * 1000 * 1000;
 const DEFAULT_EXPIRY_DAYS = 30;

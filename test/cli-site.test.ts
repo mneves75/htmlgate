@@ -103,6 +103,13 @@ describe("what cannot work in a Share is said before it is sent", () => {
     ]);
   });
 
+  test("whether it may have scripts, which only a browser can run", async () => {
+    const scripted = async (name: string, files: Record<string, string>) => (await loadPublishable(folder(name, files))).scripted;
+    expect(await scripted("unscripted", { "index.html": "<!-- <script>a()</script> --><p>javascript" })).toBe(false);
+    expect(await scripted("elsewhere", { "index.html": "<p>x</p><SCRIPT src='https://example.com/a.js'></SCRIPT>" })).toBe(true);
+    expect(await scripted("file", { "index.html": "<p>x", "js/app.js": "draw()" })).toBe(true);
+  });
+
   test("five of them, and how many more", async () => {
     const links = Array.from({ length: 8 }, (_, n) => `<img src="/${n}.png">`).join("");
     const { warnings } = await loadPublishable(folder("many", { "index.html": links }));

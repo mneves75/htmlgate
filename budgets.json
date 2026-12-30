@@ -43,11 +43,11 @@
     "CHANGELOG.md": 4804,
     "CLAUDE.md": 11,
     "CODE_OF_CONDUCT.md": 1189,
-    "CONTRIBUTING.md": 1054,
-    "README.md": 5484,
+    "CONTRIBUTING.md": 1001,
+    "README.md": 5411,
     "SECURITY.md": 563,
-    "docs/operator.md": 9837,
-    "docs/privacy.md": 4050,
-    "packages/cli/README.md": 4818
+    "docs/operator.md": 9682,
+    "docs/privacy.md": 3967,
+    "packages/cli/README.md": 4884
   }
 }

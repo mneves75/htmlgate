@@ -108,15 +108,17 @@ async function readAll(path: string, shown: string, cap: number): Promise<Buffer
   return Buffer.concat(pieces);
 }
 
-/** What to publish, and what in it cannot work in a Share. */
-export async function loadPublishable(file: string): Promise<{ path: string; content: Content; warnings: string[] }> {
+/** What to publish. `warnings` is what in it cannot work in a Share; `scripted`, whether it may have scripts, which nothing here runs. */
+export interface Loaded { path: string; content: Content; warnings: string[]; scripted: boolean }
+
+export async function loadPublishable(file: string): Promise<Loaded> {
   const path = resolve(file);
   const fh = await openShown(path, file);
   if ((await fh.stat().finally(() => fh.close())).isDirectory()) {
-    const { files, warnings } = await scanFolder(path, file);
-    return { path, content: { kind: "site_cas", files }, warnings };
+    const { files, ...found } = await scanFolder(path, file);
+    return { path, content: { kind: "site_cas", files }, ...found };
   }
-  if (/\.zip$/i.test(path)) return { path, content: { kind: "site", zip: new Uint8Array(await readAll(path, file, LIMITS.zipBytes)) }, warnings: [] };
+  if (/\.zip$/i.test(path)) return { path, content: { kind: "site", zip: new Uint8Array(await readAll(path, file, LIMITS.zipBytes)) }, warnings: [], scripted: true };
   const bytes = await readAll(path, file, LIMITS.htmlBytes);
   let html: string;
   try {
@@ -125,11 +127,12 @@ export async function loadPublishable(file: string): Promise<{ path: string; con
     throw new CliError("file_unreadable", `${file} is not UTF-8 text.`, { hint: "Save it as UTF-8, so that no letter is lost.", cause });
   }
   const name = basename(path);
-  return { path, content: { kind: "page", html }, warnings: warningsFor([name], [[name, needs("html", html)]], "Publish its folder instead of the page alone.") };
+  const asked = needs("html", html);
+  return { path, content: { kind: "page", html }, warnings: warningsFor([name], [[name, asked]], "Publish its folder instead of the page alone."), scripted: asked.scripted };
 }
 
 /** Lists a folder's files with their digests, holding one file's text at most. */
-export async function scanFolder(root: string, shown: string): Promise<{ files: SiteFile[]; warnings: string[] }> {
+export async function scanFolder(root: string, shown: string): Promise<{ files: SiteFile[]; warnings: string[]; scripted: boolean }> {
   const files: SiteFile[] = [];
   const needed: [string, Needs][] = [];
   let total = 0;
@@ -177,10 +180,10 @@ export async function scanFolder(root: string, shown: string): Promise<{ files: 
   if (!files.some((f) => f.path === "index.html")) {
     throw new CliError("site_invalid", `${shown} has no index.html at its top.`, { hint: "A site opens at its index.html." });
   }
-  return { files, warnings: warningsFor(files.map((f) => f.path), needed) };
+  return { files, warnings: warningsFor(files.map((f) => f.path), needed), scripted: needed.some(([, { scripted }]) => scripted) };
 }
 
-interface Needs { base: string; links: string[]; storage: string | undefined }
+interface Needs { base: string; links: string[]; storage: string | undefined; scripted: boolean }
 
 /** What a page does not ask for by itself: what is in a comment, and what a script may write. */
 const UNREAD = /<!--[\s\S]*?(?:-->|$)|(<script\b[^<>]*>)([\s\S]*?)(?:<\/script|$)/gi;
@@ -191,13 +194,15 @@ const STORAGE = /\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\.cooki
 /** What a page, a style or a script asks for: other files, from where its addresses start, and the browser's storage. */
 function needs(type: string, text: string): Needs {
   let scripts = type.endsWith("js") ? text : "";
+  let scripted = scripts !== "";
   const markup = scripts ? "" : text.replace(UNREAD, (_, tag = "", script = "") => {
     scripts += script + "\n";
+    scripted ||= tag !== "";
     return tag;
   });
   const base = BASE.exec(markup);
   const links = [...markup.replace(base?.[0] ?? "", "").matchAll(LINK)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4])!);
-  return { base: base?.[1] ?? "", links: [...new Set(links)], storage: STORAGE.exec(scripts)?.[0] };
+  return { base: base?.[1] ?? "", links: [...new Set(links)], storage: STORAGE.exec(scripts)?.[0], scripted };
 }
 
 /** Where the files are taken to be, so that an address that climbs out of the Share is seen to. */

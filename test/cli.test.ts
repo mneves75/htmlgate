@@ -79,6 +79,15 @@ describe("the htmlgate CLI against an Instance", () => {
     expect(text.stdout).toBe(`${base}/s/${r.out.slug}\n`);
   });
 
+  test("the answer lists what cannot work and says that nobody ran the scripts; a person is told only the first", async () => {
+    writeFileSync(join(dir, "chart.html"), '<img src="/logo.png"><script>draw()</script>');
+    const { out } = await cli("publish", "chart.html");
+    expect(out).toMatchObject({ warnings: [expect.stringContaining("/logo.png")], unchecked: expect.stringContaining("The scripts were not run.") });
+    expect((await cli("update", out.slug, "--file", "page.html")).out).toEqual({ url: out.url, slug: out.slug, mode: "put", latest_version: 2 });
+    const text = await runCli(dir, env(), ["publish", "chart.html"], { json: false });
+    expect(text.stderr).toMatch(/^warning: chart\.html refers to \/logo\.png[^\n]*\n$/);
+  });
+
   test("public and gate move the gate; list --public and --gated filter by it; url follows it", async () => {
     const help = await cli("public", "--help");
     expect(help.code, help.stderr).toBe(0);

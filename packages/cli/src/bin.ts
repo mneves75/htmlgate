@@ -6,7 +6,7 @@ import { attenuateCapability } from "./capability.ts";
 import { GLOBAL, help, isCommand, OPTIONS, PUBLIC_SCOPE } from "./commands.ts";
 import { checkToken, checkWritable, forget, instanceOrigin, paths, resolve, save, selectInstance, type Paths } from "./config.ts";
 import { CliError, exitCodeFor } from "./errors.ts";
-import { loadPublishable, parseExpires, parseMetadata } from "./files.ts";
+import { loadPublishable, parseExpires, parseMetadata, type Loaded } from "./files.ts";
 import { readHidden, readStdin } from "./prompt.ts";
 import { setAgent, VERSION } from "./useragent.ts";
 
@@ -46,10 +46,15 @@ function emit(payload: unknown, text: () => string, stream: NodeJS.WriteStream =
   stream.write(redactSecrets(json ? safeJson(payload) + "\n" : printable(text())));
 }
 
-/** What may not work once published: beside the answer in JSON, before it for a person. */
-function warned(warnings: string[]): { warnings?: string[] } {
+const NOT_RUN = 'The scripts were not run. A Share has an opaque origin and no storage: open the page in a browser inside <iframe sandbox="allow-scripts"> to see that they work.';
+
+/**
+ * What may not work once published: beside the answer in JSON, before it for a person. An agent takes a list of
+ * problems for all of them, so the JSON also says what nobody looked at.
+ */
+function warned({ warnings, scripted }: Pick<Loaded, "warnings" | "scripted">): { warnings?: string[]; unchecked?: string } {
   if (!json) for (const w of warnings) process.stderr.write(printable(`warning: ${cell(w)}\n`));
-  return warnings.length ? { warnings } : {};
+  return { ...(warnings.length ? { warnings } : {}), ...(scripted ? { unchecked: NOT_RUN } : {}) };
 }
 
 function die(err: unknown): never {
@@ -213,7 +218,7 @@ async function resolveUpsertTarget(api: InstanceApi, metadata: Record<string, st
 async function publish(p: Paths, args: string[], v: Values) {
   const { file, slug, publishKey, metadata, hasMeta, rawIfMatch, given, fields } = parsePublishFlags(args, v);
   const upfrontIfMatch = rawIfMatch !== undefined && slug === undefined && !v.upsert ? parseIfMatchFlag(rawIfMatch) : undefined;
-  const { path, content, warnings } = await loadPublishable(file);
+  const { path, content, ...found } = await loadPublishable(file);
   const api = await connect(p);
 
   if (publishKey !== undefined) {
@@ -223,7 +228,7 @@ async function publish(p: Paths, args: string[], v: Values) {
       ...(hasMeta ? { metadata } : {}),
     }, upfrontIfMatch);
     emit(
-      { url: res.share.url, slug: res.share.slug, key: publishKey, created: res.created, latest_version: res.share.latest_version, etag: `"${res.share.slug}-v${res.share.latest_version}"`, kind: content.kind, expires_at: res.share.expires_at, ...warned(warnings) },
+      { url: res.share.url, slug: res.share.slug, key: publishKey, created: res.created, latest_version: res.share.latest_version, etag: `"${res.share.slug}-v${res.share.latest_version}"`, kind: content.kind, expires_at: res.share.expires_at, ...warned(found) },
       () => cell(res.share.url) + "\n" + (process.stdout.isTTY ? `${res.created ? "created" : "updated"} v${res.share.latest_version}\n` : ""),
     );
     return;
@@ -239,7 +244,7 @@ async function publish(p: Paths, args: string[], v: Values) {
   const d = target
     ? await api.replace(target, content, matched ? fields : { ...fields, ...(hasMeta ? { metadata } : {}) }, ifMatch)
     : await api.publish(content, { ...fields, title: given || defaultTitle(path), ...(hasMeta ? { metadata } : {}) });
-  emit({ url: d.url, slug: d.slug, kind: content.kind, expires_at: d.expires_at, ...(matched !== undefined ? { matched } : {}), ...warned(warnings) },
+  emit({ url: d.url, slug: d.slug, kind: content.kind, expires_at: d.expires_at, ...(matched !== undefined ? { matched } : {}), ...warned(found) },
     () => cell(d.url) + "\n" + (process.stdout.isTTY ? `expires: ${expiresText(d.expires_at)}\n` : ""));
 }
 
@@ -262,7 +267,7 @@ async function update(p: Paths, args: string[], v: Values) {
   if (!file && Object.keys(fields).length === 0) {
     throw new CliError("invalid_arg", "update needs --file, --title, --description, --metadata, --clear-metadata or --expires.");
   }
-  const { content, warnings } = file ? await loadPublishable(file) : { content: undefined, warnings: [] };
+  const { content, ...found } = file ? await loadPublishable(file) : { content: undefined, warnings: [], scripted: false };
   if ((content?.kind === "site" || content?.kind === "site_cas") && v["clear-metadata"]) {
     throw new CliError("invalid_arg", "--clear-metadata cannot go with a site's --file.", { hint: "Run update --clear-metadata on its own first." });
   }
@@ -271,7 +276,7 @@ async function update(p: Paths, args: string[], v: Values) {
   const api = await connect(p);
   const d = content !== undefined ? await api.replace(slug, content, fields, ifMatch) : await api.patch(slug, fields);
   const mode = content !== undefined ? "put" : "patch";
-  emit({ url: d.url, slug: d.slug, mode, latest_version: d.latest_version, ...warned(warnings) }, () => `${mode === "put" ? "updated (new version)" : "patched"}: ${cell(d.url)}\n`);
+  emit({ url: d.url, slug: d.slug, mode, latest_version: d.latest_version, ...warned(found) }, () => `${mode === "put" ? "updated (new version)" : "patched"}: ${cell(d.url)}\n`);
 }
 
 const MAX_LIST_PAGES = 500;

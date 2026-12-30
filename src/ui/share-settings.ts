@@ -1,5 +1,4 @@
 import type { ShareVisibility } from "../share-visibility";
-import { classifyShareSettingsClientError } from "../state-machines";
 import { fetchUiShareSettings, saveUiShareSettings, UiApiError, type ShareSettingsPatch } from "./api";
 import { expireSession, parseSsrTags } from "./boot";
 import { emailChips, tagChips, tagOptions } from "./chips.ts";
@@ -110,11 +109,12 @@ export function mountShareSettings(t: SettingsDict): void {
 
   const failed = (err: unknown, op: "save" | "reload") => {
     busy = false;
-    const next = classifyShareSettingsClientError(err instanceof UiApiError ? { status: err.status, code: err.code } : { status: null, code: null }, op);
-    // The private values leave the page with everything else on it.
-    if (next.kind === "expire_and_clear") return expireSession();
-    conflict ||= next.kind === "show_conflict";
-    say(next.kind === "show_stale" ? t.staleError : next.kind === "show_conflict" ? t.conflictError : t.saveError);
+    const { status, code } = err instanceof UiApiError ? err : { status: null, code: null };
+    // An expired session always clears: the private values leave the page with everything else on it.
+    if (status === 401 || code === "session_expired") return expireSession();
+    const clash = op === "save" && (status === 409 || code === "conflict");
+    conflict ||= clash;
+    say(code === "stale_sign_in" ? t.staleError : clash ? t.conflictError : t.saveError);
     sync();
   };
   const reload = () => {

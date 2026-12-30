@@ -81,10 +81,10 @@ describe("expiry", () => {
     await store.createShare(page(a, now));
     sqlite.prepare("UPDATE shares SET expires_at = ? WHERE slug = ?").run(now - 1, a);
     expect(await store.share(AUTHOR, a)).toBeNull();
-    expect((await store.listShares(AUTHOR, { tags: [], sort: "updated_at", page: 1, pageSize: 50 })).total).toBe(0);
-    expect(await store.recentShares(AUTHOR, 50)).toEqual({ total: 0, publicTotal: 0, shares: [] });
-    expect(await store.viewableVersion(AUTHOR, a, false, null, { email: AUTHOR, member: true })).toBeNull();
-    expect(await store.versions(AUTHOR, a)).toEqual([]);
+    expect((await store.useTokenWithShares("d", AUTHOR, { tags: [], sort: "updated_at", page: 1, pageSize: 50 }, now)).total).toBe(0);
+    expect(await store.recentSharesWithViews(AUTHOR, 50, "2026-01-01")).toMatchObject({ total: 0, publicTotal: 0, shares: [] });
+    expect(await store.viewableVersion(AUTHOR, a, null, { email: AUTHOR, member: true })).toBeNull();
+    expect(await store.useTokenWithVersions("d", AUTHOR, a, now)).toMatchObject({ share: null, versions: [] });
     expect(await store.version(AUTHOR, a, 1)).toBeNull();
     expect(await store.addVersion(version(a, now))).toBe("gone");
     await store.updateFields(AUTHOR, a, { title: "changed" }, "tok", now);
@@ -207,19 +207,19 @@ describe("sites", () => {
     const now = Date.now();
     const { input } = await site(store, a, now);
     expect(await store.createShare(input)).toBe("written");
-    expect(await store.viewableVersion(AUTHOR, a, false, null, { email: AUTHOR, member: true })).toMatchObject({ n: 1, kind: "site" });
+    expect(await store.viewableVersion(AUTHOR, a, null, { email: AUTHOR, member: true })).toMatchObject({ n: 1, kind: "site" });
 
-    const css = await store.siteFile(AUTHOR, a, false, 1, "css/style.css", { email: AUTHOR, member: true });
+    const css = await store.siteFile(AUTHOR, a, 1, "css/style.css", { email: AUTHOR, member: true });
     expect(css).not.toBeNull();
     const obj = await store.siteBytes(css!);
     expect(await new Response(obj).text()).toBe("p{color:red}");
 
-    expect(await store.siteFile(AUTHOR, a, false, 1, "CSS/style.css", { email: AUTHOR, member: true })).toBeNull();
-    expect(await store.siteFile(AUTHOR, a, false, 1, "missing.css", { email: AUTHOR, member: true })).toBeNull();
-    expect(await store.siteFile(AUTHOR, a, false, 2, "css/style.css", { email: AUTHOR, member: true })).toBeNull();
-    expect(await store.siteFile(AUTHOR, a, true, 1, "css/style.css")).toBeNull();
+    expect(await store.siteFile(AUTHOR, a, 1, "CSS/style.css", { email: AUTHOR, member: true })).toBeNull();
+    expect(await store.siteFile(AUTHOR, a, 1, "missing.css", { email: AUTHOR, member: true })).toBeNull();
+    expect(await store.siteFile(AUTHOR, a, 2, "css/style.css", { email: AUTHOR, member: true })).toBeNull();
+    expect(await store.siteFile(AUTHOR, a, 1, "css/style.css", null)).toBeNull();
     await store.setPublic(AUTHOR, a, true, "tok", now);
-    expect(await store.siteFile(AUTHOR, a, true, 1, "css/style.css")).not.toBeNull();
+    expect(await store.siteFile(AUTHOR, a, 1, "css/style.css", null)).not.toBeNull();
   });
 
   test("a site Version that leaves the window queues its one zip for deletion", async () => {
@@ -231,6 +231,6 @@ describe("sites", () => {
     const first = one<{ body_key: string }>("SELECT body_key FROM versions WHERE slug = ? AND n = 1", a).body_key;
     for (let i = 0; i < KEEP_VERSIONS; i++) await store.addVersion(version(a, now + i + 1));
     expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM trash WHERE body_key = ?", first).n).toBe(1);
-    expect(await store.siteFile(AUTHOR, a, false, 1, "css/style.css", { email: AUTHOR, member: true })).toBeNull();
+    expect(await store.siteFile(AUTHOR, a, 1, "css/style.css", { email: AUTHOR, member: true })).toBeNull();
   });
 });

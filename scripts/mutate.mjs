@@ -2,56 +2,56 @@
 // The mutation gate: each entry below plants one violation in a throwaway copy of the tracked files and runs the test
 // that guards it there; the tracked source is never written. Several copies under .scratch/mutate/ run at once.
 import { execFileSync, spawn } from "node:child_process";
-import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { classifyMutation } from "./mutation-reporter.mjs";
 
 const MUTATIONS = [
   ["the Author loses private Share access", "src/store.ts", "(? = d.author OR d.read_scope IS NULL)", "(? = d.author AND d.read_scope IS NULL)", "test/share-settings.test.ts"],
-  ["settings refuse the signed-in Author", "src/share-settings.ts", 'if (!visitor.isAuthor || (req.method', 'if (!visitor.isAuthor || req.method === "GET" || (req.method', "test/share-settings.test.ts"],
-  ["settings reject a same-origin save", "src/share-settings.ts", 'if (req.method === "POST" && !sameOrigin)', 'if (req.method === "POST")', "test/share-settings-ui.test.ts"],
-  ["non-Author reaches Author UI API", "src/index.ts", '  if (path.startsWith("/ui/api/")) {\n    if (!isAuthor) return lost();', '  if (path.startsWith("/ui/api/")) {\n    if (false) return lost();', "test/ui-app.test.ts"],
-  ["UI settings API skips same-origin CSRF check", "src/ui-api.ts", 'if (!sameOrigin) return fail(403, "refused", "This change did not come from this Instance\'s own page.");', 'if (false) return fail(403, "refused", "This change did not come from this Instance\'s own page.");', "test/ui-app.test.ts"],
+  ["settings refuse the signed-in Author", "src/share-settings.ts", ": req.method !== \"GET\") return null;", ": true) return null;", "test/share-settings.test.ts"],
+  ["settings reject a same-origin save", "src/share-settings.ts", "if (posted ? !sameOrigin(req, url) :", "if (posted ? true :", "test/share-settings.test.ts"],
+  ["non-Author reaches Author UI API", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/ui-app.test.ts"],
+  ["UI settings API skips same-origin CSRF check", "src/ui-api.ts", "if (!sameOrigin(req, url)) return fail(", "if (false) return fail(", "test/ui-app.test.ts"],
   ["UI settings API skips stale sign-in check", "src/ui-api.ts", 'if (result.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");', 'if (false) return fail(403, "stale_sign_in", "Sign in again to save settings.");', "test/ui-app.test.ts"],
-  ["UI settings atomic revision check is skipped", "src/store.ts", "    const checkedRevision =\n      expectedRevision !== undefined\n        ? expectedRevision\n        : settings.visibility !== undefined || settings.emails !== undefined\n          ? -1\n          : undefined;", "    const checkedRevision = undefined;", "test/ui-app.test.ts"],
-  ["a guest Site ticket loses its audience", "src/index.ts", "instanceSignIn ? cfg.aud : guestTicketAudience(cfg)", "instanceSignIn ? cfg.aud : null", "test/sites.test.ts"],
+  ["UI settings atomic revision check is skipped", "src/store.ts", "const checkedRevision = expectedRevision ?? (settings.visibility !== undefined || settings.emails !== undefined ? -1 : undefined);", "const checkedRevision = undefined;", "test/ui-app.test.ts"],
+  ["a guest Site ticket loses its audience", "src/serve.ts", "(own ? cfg.aud : `${cfg.aud} guest ${cfg.guestAud}`)", "(own ? cfg.aud : cfg.aud)", "test/sites.test.ts"],
   ["distinct guest audiences are rejected", "src/config.ts", "if (guestAud === aud) return null;", "if (guestAud) return null;", "test/config.test.ts"],
   ["publication retains the previous narrow scope", "src/store.ts", "read_scope = CASE WHEN ? THEN ? ELSE read_scope END", "read_scope = CASE WHEN ? AND NOT COALESCE(?1, public) THEN ? ELSE read_scope END", "test/share-settings.test.ts"],
-  ["shares lose the sandbox header", "src/index.ts", "const RAW_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX}; frame-ancestors 'self'`,", "const RAW_HEADERS = {\n  \"content-security-policy\": `frame-ancestors 'self'`,", "test/viewer.test.ts"],
+  ["shares lose the sandbox header", "src/serve.ts", "const RAW_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX}; frame-ancestors 'self'`,", "const RAW_HEADERS = {\n  \"content-security-policy\": `frame-ancestors 'self'`,", "test/viewer.test.ts"],
   ["the sandbox allows same-origin", "src/pages.ts", '"allow-scripts allow-popups allow-popups-to-escape-sandbox"', '"allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"', "test/viewer.test.ts"],
   ["responses become cacheable", "src/http.ts", '"cache-control": "no-store"', '"cache-control": "public, max-age=60"', "test/viewer.test.ts"],
   ["the JWT signature is not checked", "src/access.ts", "const { payload } = await jwtVerify(token, keys(cfg.teamUrl), {", "const payload = JSON.parse(atob(token.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/'))); void ({", "test/viewer.test.ts"],
   ["the audience is not checked", "src/access.ts", "audience,", "", "test/viewer.test.ts"],
   ["the Allowlist is not checked", "src/access.ts", "return signed && cfg.allowlist.has(signed.email) ? signed : null;", "return signed;", "test/viewer.test.ts"],
-  ["a request without Fetch Metadata skips the Origin check", "src/index.ts", 'return req.headers.get("origin") === url.origin;', "return true;", "test/viewer.test.ts"],
-  ["public paths serve Gated Shares", "src/index.ts", "serveShare(env, cfg, url, \"p\", view[2]!, mode, null)", "serveShare(env, cfg, url, \"s\", view[2]!, mode, null)", "test/viewer.test.ts"],
+  ["a request without Fetch Metadata skips the Origin check", "src/http.ts", "return req.headers.get(\"origin\") === url.origin;", "return true;", "test/viewer.test.ts"],
+  ["public paths serve Gated Shares", "src/index.ts", "serveShare(q, view[2]!, mode(view[3]), null)", "serveShare(q, view[2]!, mode(view[3]), { email: cfg.author, member: true, own: true })", "test/viewer.test.ts"],
   ["paths match loosely", "src/index.ts", "const VIEW = /^\\/(s|p)\\/([A-Za-z0-9]{12})(\\/raw|\\/pdf)?$/;", "const VIEW = /^\\/+(s|p)\\/([A-Za-z0-9]{12})(\\/raw|\\/pdf)?\\/?/i;", "test/viewer.test.ts"],
-  ["a deleted Share's body stays viewable", "src/store.ts", "AND ${live(\"d.\")} ${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "test/viewer.test.ts"],
-  ["a deleted Share's viewer page stays viewable", "src/store.ts", "AND ${live(\"d.\")} ${publicOnly ? \"AND d.public = 1\" : READER} ORDER BY", "${publicOnly ? \"AND d.public = 1\" : READER} ORDER BY", "test/viewer.test.ts"],
-  ["a Gated Share's body is served on /p/", "src/store.ts", "${live(\"d.\")} ${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "${live(\"d.\")} ${publicOnly ? \"\" : READER}`)\n      .bind(n, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "test/viewer.test.ts"],
-  ["a Gated Share's viewer page is served on /p/", "src/store.ts", '${publicOnly ? "AND d.public = 1" : READER} ORDER BY', '${publicOnly ? "" : READER} ORDER BY', "test/viewer.test.ts"],
+  ["a deleted Share's body stays viewable", "src/store.ts", "AND ${live(\"d.\")} ${readable.sql}`)\n      .bind(n, slug, author, ...readable.args)", "${readable.sql}`)\n      .bind(n, slug, author, ...readable.args)", "test/viewer.test.ts"],
+  ["a deleted Share's viewer page stays viewable", "src/store.ts", "AND ${live(\"d.\")} ${readable.sql} ORDER BY", "${readable.sql} ORDER BY", "test/viewer.test.ts"],
+  ["a Gated Share's body is served on /p/", "src/store.ts", "  async viewableVersion(author: string, slug: string, n: number | null, reader: ShareReader | null) {\n    const readable = readableBy(reader);", "  async viewableVersion(author: string, slug: string, n: number | null, reader: ShareReader | null) {\n    const readable = reader ? readableBy(reader) : { sql: \"\", args: [] };", "test/viewer.test.ts"],
+  ["a Gated Share's viewer page is served on /p/", "src/store.ts", "  async viewableWithVersions(author: string, slug: string, reader: ShareReader | null) {\n    const readable = readableBy(reader);", "  async viewableWithVersions(author: string, slug: string, reader: ShareReader | null) {\n    const readable = reader ? readableBy(reader) : { sql: \"\", args: [] };", "test/viewer.test.ts"],
   ["a restricted recipient loses access to the Share", "src/store.ts", "d.read_scope = 'restricted' AND EXISTS", "d.read_scope IS NULL AND d.read_scope = 'restricted' AND EXISTS", "test/share-settings.test.ts"],
   ["saving Private loses retained recipient settings", "src/store.ts", "ELSE COALESCE(?, recipient_emails) END", "ELSE COALESCE(?, '[]') END", "test/share-settings.test.ts"],
   ["a restricted Share ignores the recipient email", "src/store.ts", "FROM json_each(d.recipient_emails) WHERE value = ?", "FROM json_each(d.recipient_emails) WHERE ? IS NOT NULL", "test/share-settings.test.ts"],
   ["a revoked Author sign-in can still save settings", "src/store.ts", 'const fence = authority.kind === "token" ? LIVE_TOKEN : NOT_REVOKED_SINCE;', 'const fence = authority.kind === "token" ? LIVE_TOKEN : "? IS NOT NULL";', "test/share-settings.test.ts"],
-  ["a token can mint tokens", "src/api.ts", 'if (b === undefined && method === "GET") {', 'if (b === undefined && method === "POST") { return json(201, { token: "hg_" }); }\n      if (b === undefined && method === "GET") {', "test/api.test.ts"],
+  ["a token can mint tokens", "src/api.ts", "  route(\"DELETE /api/tokens/:id", "  route(\"POST /api/tokens\", tokenOnly, () => json(201, { token: \"hg_\" })),\n  route(\"DELETE /api/tokens/:id", "test/api.test.ts"],
   ["revoked tokens keep working", "src/store.ts", "WHERE digest IN (?, ?) AND revoked_at IS NULL", "WHERE digest IN (?, ?)", "test/api.test.ts"],
-  ["a Viewer reaches the token page", "src/index.ts", 'if (!isAuthor) return lost();\n    if (req.method === "GET" && path === "/tokens") return html(200, tokensPage(visitor, await store.listTokens(cfg.author), undefined, undefined, true));', 'if (req.method === "GET" && path === "/tokens") return html(200, tokensPage(visitor, await store.listTokens(cfg.author), undefined, undefined, true));', "test/viewer.test.ts"],
+  ["a Viewer reaches the token page", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/viewer.test.ts"],
   ["minted token page loads Author UI scripts", "src/pages.ts", "const useApp = interactive && v.isAuthor && tokens.length > 0 && !created && !error;", "const useApp = v.isAuthor && tokens.length > 0;", "test/ui-app.test.ts"],
-  ["a Viewer's home lists Shares", "src/index.ts", "isAuthor ? store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29)) : null", "store.recentSharesWithViews(cfg.author, HOME_SHARES, dayFrom(Date.now(), -29))", "test/home.test.ts"],
+  ["a Viewer's home lists Shares", "src/index.ts", "  if (!visitor.isAuthor) return html(200, homePage(visitor, null));\n", "", "test/home.test.ts"],
   ["the home lists deleted Shares", "src/store.ts", " AND ${live(\"d.\")} ORDER BY d.updated_at DESC", " ORDER BY d.updated_at DESC", "test/home.test.ts"],
   ["the home lists another Author's Shares", "src/store.ts", "WHERE d.author = ?1 AND ", "WHERE ", "test/home.test.ts"],
   ["the home counts another Author's Shares", "src/store.ts", "(SELECT COUNT(*) FROM shares WHERE author = ?1 AND ${live()}) AS total", "(SELECT COUNT(*) FROM shares WHERE ${live()}) AS total", "test/home.test.ts"],
-  ["a Share title on the home is not escaped", "src/pages.ts", '<a href="/s/${d.slug}">${escapeHtml(d.title)}</a>', '<a href="/s/${d.slug}">${d.title}</a>', "test/home.test.ts"],
-  ["a Publisher name on the home is not escaped", "src/pages.ts", "${escapeHtml(d.changed_by_name)}", "${d.changed_by_name}", "test/home.test.ts"],
-  ["a cross-site request passes the Fetch Metadata check", "src/index.ts", 'if (site !== null) return site === "same-origin";', "if (site !== null) return true;", "test/browser.test.ts"],
-  ["raw Shares send a referrer", "src/index.ts", 'const RAW_HEADERS = {\n  "content-security-policy": `sandbox ${SHARE_SANDBOX}; frame-ancestors \'self\'`,\n  "referrer-policy": "no-referrer",\n};', 'const RAW_HEADERS = {\n  "content-security-policy": `sandbox ${SHARE_SANDBOX}; frame-ancestors \'self\'`,\n};', "test/viewer.test.ts"],
+  ["a Share title on the home is not escaped", "src/ui/table.ts", ": String(p).replace(/[&<>\"']/g, (c) => ESC[c]!);", ": String(p);", "test/home.test.ts"],
+  ["a cross-site request passes the Fetch Metadata check", "src/http.ts", "if (site !== null) return site === \"same-origin\";", "if (site !== null) return true;", "test/browser.test.ts"],
+  ["raw Shares send a referrer", "src/serve.ts", "const RAW_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX}; frame-ancestors 'self'`,\n  \"referrer-policy\": \"no-referrer\",\n};", "const RAW_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX}; frame-ancestors 'self'`,\n};", "test/viewer.test.ts"],
   ["raw Shares lose Cross-Origin-Resource-Policy", "src/http.ts", '"cross-origin-resource-policy": "same-origin",', "", "test/viewer.test.ts"],
   ["responses lose nosniff", "src/http.ts", '"x-content-type-options": "nosniff",', "", "test/viewer.test.ts"],
   ["plain http is served", "src/index.ts", "  const insecure = cleartext(req, url);\n  if (insecure) return insecure;\n", "", "test/transport.test.ts"],
-  ["an API request over plain http is redirected, not refused", "src/index.ts", 'if (url.pathname === "/api" || url.pathname.startsWith("/api/") || (req.method !== "GET" && req.method !== "HEAD")) {', "if (false) {", "test/transport.test.ts"],
-  ["a change over plain http is redirected, not refused", "src/index.ts", ' || (req.method !== "GET" && req.method !== "HEAD")) {', ") {", "test/transport.test.ts"],
+  ["an API request over plain http is redirected, not refused", "src/index.ts", "if (url.pathname === \"/api\" || url.pathname.startsWith(\"/api/\") || !reads(req)) {", "if (false) {", "test/transport.test.ts"],
+  ["a change over plain http is redirected, not refused", "src/index.ts", " || !reads(req)) {", ") {", "test/transport.test.ts"],
   ["bare /api over plain http is redirected, not refused", "src/index.ts", 'if (url.pathname === "/api" || url.pathname.startsWith("/api/")', 'if (url.pathname.startsWith("/api/")', "test/transport.test.ts"],
   ["the https redirect keeps a plain http port", "src/index.ts", '  secure.port = "";\n', "", "test/transport.test.ts"],
   ["a hostname that starts like loopback passes as loopback", "src/index.ts", "LOOPBACK.has(url.hostname)", "[...LOOPBACK].some((h) => url.hostname.startsWith(h))", "test/transport.test.ts"],
@@ -72,16 +72,16 @@ const MUTATIONS = [
   ["bench --live sends its API requests back to back", "scripts/bench.ts", "  await pace(1);\n  return request(", "  return request(", "test/reviewer-release-tools.test.ts"],
   ["smoke accepts an Instance that answers plain http", "scripts/smoke.mjs", 'must(upgraded || (p === "/api/shares" && r.status === 403)', "must(true", "test/reviewer-release-tools.test.ts"],
   ["the not-found page is not sandboxed", "src/pages.ts", "</main>`, { sandbox: true });", "</main>`);", "test/viewer.test.ts"],
-  ["a token of another Author is accepted", "src/api.ts", 'if (token.author !== cfg.author) return fail(401, "unauthorized", "This token belongs to no Author on this Instance.");', "", "test/operator.test.ts"],
+  ["a token of another Author is accepted", "src/api.ts", 'if (row.author !== cfg.author) return fail(401, "unauthorized", "This token belongs to no Author on this Instance.");', "", "test/api-versions-owner.test.ts"],
   ["pruned bodies stay in R2", "src/store.ts", "await this.bodies.delete(rows.map((r) => r.body_key));", "", "test/storage.test.ts"],
   ["publishing can carry the gate field", "src/api.ts", 'if (key === "public") throw new HttpError(400, "invalid_arg", "Publishing never changes the gate. Use POST /api/shares/:slug/visibility.");', 'if (key === "public") continue;', "test/api.test.ts"],
   ["the size cap counts characters", "src/api.ts", "const size = new TextEncoder().encode(body.html).length;", "const size = body.html.length;", "test/api.test.ts"],
   ["the Version window is not enforced", "src/store.ts", "AND n <= (SELECT latest_version FROM shares WHERE slug = ?) - ${KEEP_VERSIONS}", "AND n <= (SELECT latest_version FROM shares WHERE slug = ?) - 1000", "test/api.test.ts"],
   ["missing settings fail open", "src/config.ts", "if (!teamUrl || !TEAM_URL.test(teamUrl) || !URL.canParse(teamUrl) || !aud || !author || !EMAIL.test(author)) return null;", "", "test/limits.test.ts"],
   ["the team URL may be plain http anywhere", "src/config.ts", "const TEAM_URL = /^(https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+|http:\\/\\/(127\\.0\\.0\\.1|localhost)(:[0-9]{1,5})?)$/i;", "const TEAM_URL = /^https?:\\/\\/[^/]+$/;", "test/limits.test.ts"],
-  ["API paths under a Share match loosely", "src/api.ts", "} else if (SLUG.test(b) && parts.length <= 4) {", "} else if (SLUG.test(b)) {", "test/api.test.ts"],
+  ["API paths under a Share match loosely", "src/api.ts", 'VALUES[name] ?? "([^/]*)")}$`)', 'VALUES[name] ?? "([^/]*)")}/?$`)', "test/api.test.ts"],
   ["a request body is read to its end before the cap", "src/http.ts", "    if (size > max) return null;\n", "", "test/limits.test.ts"],
-  ["the token form has no size cap", "src/index.ts", "const raw = await readCapped(req, MAX_FORM_BYTES);", "const raw = await readCapped(req, 1e12);", "test/viewer.test.ts"],
+  ["the token form has no size cap", "src/index.ts", "const form = await readCapped(req, MAX_FORM_BYTES);", "const form = await readCapped(req, 1e12);", "test/viewer.test.ts"],
   ["a refused publish uploads anyway", "src/store.ts", "    if (!reserved.meta.changes) return null;\n", "", "test/storage.test.ts"],
   ["a written Version leaves its upload in the ledger", "src/store.ts", "const results = await this.db.batch([...statements, claim]);", "const results = await this.db.batch([...statements]);", "test/limits.test.ts"],
   ["an expired reservation can be claimed", "src/store.ts", "due_at > ${CLOCK}", "due_at > 0", "test/store-expiry.test.ts"],
@@ -106,7 +106,7 @@ const MUTATIONS = [
   ["setup accepts a deploy that left workers.dev on beside the domain", "scripts/setup.mjs", "if (dev) throw", "if (false) throw", "test/operator.test.ts"],
   ["an Instance records every request", "scripts/setup.mjs", "invocation_logs: false", "invocation_logs: true", "test/operator.test.ts"],
   ["an Instance records traces", "scripts/setup.mjs", "traces: { enabled: false }", "traces: { enabled: true }", "test/operator.test.ts"],
-  ["no rate limit", "src/api.ts", "else if ((await env.WRITE_LIMIT.limit({ key: token.id })).success)", "else if (true)", "test/limits.test.ts"],
+  ["no rate limit", "src/api.ts", "else if (!(await limit.limit({ key: c.token.id })).success)", "else if (false)", "test/limits.test.ts"],
   ["the CLI follows redirects with its token", "packages/cli/src/api.ts", 'redirect: "manual",', 'redirect: "follow",', "test/cli-safety.test.ts"],
   ["the CLI sends plain http beyond loopback", "packages/cli/src/config.ts", 'if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK.has(u.hostname))) {', "if (false) {", "test/cli-safety.test.ts"],
   ["the CLI reads an answer of any size", "packages/cli/src/api.ts", "if (size > MAX_RESPONSE_BYTES) break;", "", "test/cli-safety.test.ts"],
@@ -114,7 +114,7 @@ const MUTATIONS = [
   ["a server's error message forges a hint line", "packages/cli/src/bin.ts", "`error: ${cell(e.message)}", "`error: ${e.message}", "test/cli-safety.test.ts"],
   ["publish follows a link on the way to the file (macOS)", "packages/cli/src/files.ts", "open(real, flags | O_NOFOLLOW_ANY)", "open(real, flags)", "test/cli-safety.test.ts", "darwin"],
   ["publish follows a link on the way to the file (Linux)", "packages/cli/src/files.ts", "if (resolved !== path) {", "if (false) {", "test/cli-safety.test.ts", "linux"],
-  ["a token name may carry control characters", "src/index.ts", "if (!name || name.length > 64 || /(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}]/u.test(name)) {", "if (!name || name.length > 64) {", "test/viewer.test.ts"],
+  ["a token name may carry control characters", "src/index.ts", "if (!name || name.length > 64 || /(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}]/u.test(name)) return \"bad-name\";", "if (!name || name.length > 64) return \"bad-name\";", "test/viewer.test.ts"],
   ["the token command prints control characters", "scripts/token.mjs", 'const name = t.name.replace(/(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}]/gu, "");', "const name = t.name;", "test/workerd.test.ts"],
   ["the CLI prints tokens", "packages/cli/src/bin.ts", 'const redact = (s: string) => s.replace(/hg_[A-Za-z0-9]{40}/g, "hg_…");', "const redact = (s: string) => s;", "test/cli-safety.test.ts"],
   ["an environment token goes to the Instance a project file names", "packages/cli/src/config.ts", "if (!env.HTMLGATE_URL?.trim()) {", "if (false) {", "test/cli.test.ts"],
@@ -124,39 +124,39 @@ const MUTATIONS = [
   ["the credential store is readable by others", "packages/cli/src/config.ts", 'const fh = await open(tmp, "wx", 0o600);', 'const fh = await open(tmp, "wx", 0o644);', "test/cli.test.ts"],
   ["login writes through a symlink", "packages/cli/src/config.ts", "if (st.isSymbolicLink()) throw", "if (false) throw", "test/cli.test.ts"],
   ["a matched upsert drops the Share's other tags", "packages/cli/src/bin.ts", "matched ? fields : { ...fields, ...(hasMeta ? { metadata } : {}) }", "{ ...fields, ...(hasMeta ? { metadata } : {}) }", "test/cli.test.ts"],
-  ["the CLI waits forever on a stalled answer", "packages/cli/src/api.ts", "        signal: AbortSignal.timeout(TIMEOUT_MS),\n", "", "test/reviewer-cli-fork.test.ts"],
+  ["the CLI waits forever on a stalled answer", "packages/cli/src/api.ts", "        signal: AbortSignal.timeout(TIMEOUT_MS),\n", "", "test/cli-safety.test.ts"],
   ["a relative XDG_CONFIG_HOME puts credentials in the project", "packages/cli/src/config.ts", "env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME) ?", "env.XDG_CONFIG_HOME ?", "test/cli.test.ts"],
-  ["a loose credentials directory stays loose", "packages/cli/src/config.ts", "  await chmod(dir, 0o700);", "  void chmod;", "test/reviewer-cli-fork.test.ts"],
+  ["a loose credentials directory stays loose", "packages/cli/src/config.ts", "  await chmod(dir, 0o700);", "  void chmod;", "test/cli-safety.test.ts"],
   ["login sends the environment's token to any Instance", "packages/cli/src/bin.ts", "envToken && envUrl && instanceOrigin(envUrl) === origin)", "envToken)", "test/cli.test.ts"],
-  ["a stored origin is trusted as written", "packages/cli/src/config.ts", 'if (typeof token !== "string" || !isOrigin(origin)) throw damaged();', 'if (typeof token !== "string") throw damaged();', "test/reviewer-cli-redesign.test.ts"],
+  ["a stored origin is trusted as written", "packages/cli/src/config.ts", 'if (typeof token !== "string" || !isOrigin(origin)) throw damaged();', 'if (typeof token !== "string") throw damaged();', "test/cli-safety.test.ts"],
   ["text output passes terminal escapes through", "packages/cli/src/bin.ts", 'const printable = (s: string) => s.replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, "");', "const printable = (s: string) => s;", "test/cli-safety.test.ts"],
   ["upsert updates the first of several matches", "packages/cli/src/bin.ts", "if (found.total > 1) {", "if (false) {", "test/cli.test.ts"],
   ["the landing loses its CSP", "site/src/worker.ts", `  "content-security-policy": "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",\n`, "", "test/site.test.ts"],
   ["the landing preview is indexable", "site/src/worker.ts", 'if (url.hostname !== site.hostname) res.headers.set("x-robots-tag", "noindex");', 'if (false) res.headers.set("x-robots-tag", "noindex");', "test/site.test.ts"],
   ["the landing loses HSTS", "site/src/worker.ts", '"strict-transport-security": "max-age=31536000; includeSubDomains",', "", "test/site.test.ts"],
-  ["a visitor off the Allowlist gets a not-found unlike a Viewer's", "src/index.ts", 'if (!signedIn) return notFound(cfg.language, { home: "viewer" });', 'if (!signedIn) return notFound(cfg.language, { home: "author" });', "test/viewer.test.ts"],
+  ["a visitor off the Allowlist gets a not-found unlike a Viewer's", "src/index.ts", "  if (!signedIn) return lost();", "  if (!signedIn) return html(404, notFoundPage(cfg.language, { home: \"author\" }));", "test/viewer.test.ts"],
   ["pages allow any inline style", "src/pages.ts", "style-src 'sha256-${await styleHash()}'", "style-src 'unsafe-inline'", "test/viewer.test.ts"],
   ["an unknown page language is accepted", "src/config.ts", '  if (language !== "en" && language !== "pt-BR") return null;\n', "", "test/language.test.ts"],
-  ["anyone signed in can erase a Share", "src/index.ts", "if (!isAuthor || req.method !== \"POST\") return lost();\n    const again", "if (req.method !== \"POST\") return lost();\n    const again", "test/erase.test.ts"],
-  ["erasing answers a GET", "src/index.ts", "if (!isAuthor || req.method !== \"POST\") return lost();\n    const again", "if (!isAuthor) return lost();\n    const again", "test/erase.test.ts"],
-  ["erasing skips the Origin check", "src/index.ts", "    if (!sameOrigin(req, url)) return again(403, { error: \"refused\" });\n", "", "test/erase.test.ts"],
-  ["the erase form takes any size", "src/index.ts", "    if (form === null) return again(413, { error: \"too-large\" });\n", "", "test/erase.test.ts"],
-  ["erasing leaves the bodies to the hourly cleanup", "src/index.ts", "    ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error(\"erase cleanup\", e, \"The hourly cleanup deletes these bodies instead.\")));\n", "", "test/erase.test.ts"],
+  ["anyone signed in can erase a Share", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/erase.test.ts"],
+  ["erasing answers a GET", "src/index.ts", "if (path === \"/erase\" && req.method === \"POST\") return", "if (path === \"/erase\") return", "test/erase.test.ts"],
+  ["erasing skips the Origin check", "src/index.ts", "const own = sameOrigin(req, url);", "const own = true;", "test/erase.test.ts"],
+  ["the erase form takes any size", "src/index.ts", "  if (form === null) return say(413, { error: \"too-large\" });\n", "", "test/erase.test.ts"],
+  ["erasing leaves the bodies to the hourly cleanup", "src/index.ts", "  ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error(\"erase cleanup\", e, \"The hourly cleanup deletes these bodies instead.\")));\n", "", "test/erase.test.ts"],
   ["an erased Share keeps its Versions", "src/store.ts", "this.db.prepare(`DELETE FROM versions WHERE slug IN (${own})`)", "this.db.prepare(`DELETE FROM versions WHERE 0 AND slug IN (${own})`)", "test/erase.test.ts"],
   ["erasing reaches another Author's Versions", "src/store.ts", "const own = `SELECT slug FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`;", "const own = `SELECT slug FROM shares WHERE slug = ? AND ? IS NOT NULL AND ${NOT_REVOKED_SINCE}`;", "test/erase.test.ts"],
   ["erasing reaches another Author's Share", "src/store.ts", "this.db.prepare(`DELETE FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`).bind(slug, author, signedInAt),", "this.db.prepare(`DELETE FROM shares WHERE slug = ? AND ? IS NOT NULL AND ${NOT_REVOKED_SINCE}`).bind(slug, author, signedInAt),", "test/erase.test.ts"],
   ["a pre-revocation sign-in can erase a Share", "src/store.ts", "const own = `SELECT slug FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`;", "const own = `SELECT slug FROM shares WHERE slug = ? AND author = ? AND (? IS NOT NULL)`;", "test/erase.test.ts"],
   ["a pre-revocation sign-in can delete the shares row on erase", "src/store.ts", "this.db.prepare(`DELETE FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`).bind(slug, author, signedInAt),", "this.db.prepare(`DELETE FROM shares WHERE slug = ? AND author = ? AND (? IS NOT NULL)`).bind(slug, author, signedInAt),", "test/erase.test.ts"],
-  ["every visitor sees the Erase control", "src/index.ts", "const erase = instanceSignIn && reader?.email === cfg.author;", "const erase = true;", "test/erase.test.ts"],
-  ["the home's form erases without asking", "src/index.ts", "    if (fields.get(\"confirm\") !== \"1\") return again(200, { confirm: { slug, title: target.title } });\n", "", "test/erase.test.ts"],
+  ["every visitor sees the Erase control", "src/serve.ts", "isAuthor && reader.own, url.origin", "true, url.origin", "test/erase.test.ts"],
+  ["the home's form erases without asking", "src/index.ts", "  if (fields.get(\"confirm\") !== \"1\") return say(200, { confirm: { slug, title: target.title } });\n", "", "test/erase.test.ts"],
   ["erasing keeps the legacy bodies", "src/store.ts", "      ...(legacy ? [this.db.prepare(`DELETE FROM versions_d1_legacy WHERE slug IN (${own})`).bind(slug, author, signedInAt)] : []),\n", "", "test/erase.test.ts"],
   ["erasing skips the R2 prefix sweep", "src/store.ts", "      for (const o of page.objects) found.set(o.key, Math.max(o.size, VERSION_FLOOR));\n", "", "test/erase.test.ts"],
   ["erasing sweeps every Share's bodies", "src/store.ts", "const page = await this.bodies.list({ prefix: `bodies/${slug}/`, cursor });", "const page = await this.bodies.list({ prefix: \"bodies/\", cursor });", "test/erase.test.ts"],
-  ["the erase lookup ignores the Author", "src/store.ts", "WHERE d.slug = ? AND d.author = ?\")\n      .bind(slug, author)\n      .all<{ title: string; body_key: string | null }>", "WHERE d.slug = ? AND ? IS NOT NULL\")\n      .bind(slug, author)\n      .all<{ title: string; body_key: string | null }>", "test/erase.test.ts"],
+  ["the erase lookup ignores the Author", "src/store.ts", "ON v.slug = d.slug WHERE d.slug = ? AND d.author = ?\").bind(slug, author),", "ON v.slug = d.slug WHERE d.slug = ? AND ? IS NOT NULL\").bind(slug, author),", "test/erase.test.ts"],
   ["the home's erase question does not escape the title", "src/pages.ts", "<p>${t.eraseAsk(escapeHtml(note.confirm.title))} <code>", "<p>${t.eraseAsk(note.confirm.title)} <code>", "test/reviewer-erase.test.ts"],
   ["the Share page's erase question does not escape the title", "src/pages.ts", "<p>${t.eraseAsk(escapeHtml(d.title))}</p>", "<p>${t.eraseAsk(d.title)}</p>", "test/reviewer-erase.test.ts"],
-  ["the erased note shows any text from the link", "src/index.ts", "const asked = isAuthor && erased !== null && SLUG.test(erased);", "const asked = isAuthor && erased !== null;", "test/reviewer-erase.test.ts"],
-  ["a link makes the home say a live Share was erased", "src/index.ts", "asked && !target ? { erased } : undefined", "asked ? { erased } : undefined", "test/reviewer-erase.test.ts"],
+  ["the erased note shows any text from the link", "src/index.ts", "erased !== null && SLUG.test(erased) ? erased : undefined", "erased ?? undefined", "test/reviewer-erase.test.ts"],
+  ["a link makes the home say a live Share was erased", "src/index.ts", "slug && !recent.asked ?", "slug ?", "test/reviewer-erase.test.ts"],
   ["any www host redirects to the landing", "site/src/worker.ts", "if (url.hostname === `www.${site.hostname}`) {", 'if (url.hostname.startsWith("www.")) {', "test/site.test.ts"],
   ["omitted metadata overwrites a concurrent change", "src/store.ts", "COALESCE(?, tags)", "COALESCE(?, '{}')", "test/concurrent-fields.test.ts"],
   ["omitted description overwrites a concurrent change", "src/store.ts", "CASE WHEN ? = 1 THEN ? ELSE description END", "CASE WHEN ? = 1 THEN ? ELSE 'lost' END", "test/concurrent-fields.test.ts"],
@@ -176,19 +176,19 @@ const MUTATIONS = [
   ["the benchmark measures a browser's slow first sandboxed loads", "scripts/bench.ts", "const WARMUP = 10;", "const WARMUP = 3;", "test/reviewer-release-tools.test.ts"],
   ["a mutation accepts an incomplete global teardown", "scripts/mutate.mjs", 'if (teardown \x21== "complete")', "if (false)", "test/mutation-gate.test.ts"],
   ["a mutation accepts a late runner close error", "scripts/mutation-reporter.mjs", '  if (stderr.trim()) return broken(`runner stderr must be diagnosed: ${stderr.trim().slice(0, 1000)}`);\n', "", "test/mutation-gate.test.ts"],
-  ["site files lose the sandbox header", "src/index.ts", "const SITE_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX}; frame-ancestors 'self'`,", "const SITE_HEADERS = {\n  \"content-security-policy\": `frame-ancestors 'self'`,", "test/sites.test.ts"],
-  ["site files send a referrer", "src/index.ts", '  "access-control-allow-origin": "*",\n  "referrer-policy": "no-referrer",\n', '  "access-control-allow-origin": "*",\n', "test/sites.test.ts"],
-  ["errors under /f/ send a referrer", "src/index.ts", "  headers.set(\"referrer-policy\", \"no-referrer\");\n", "", "test/sites.test.ts"],
-  ["a Gated site's files are served on /p/", "src/store.ts", "${live(\"d.\")} ${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, path, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "${live(\"d.\")} ${publicOnly ? \"\" : READER}`)\n      .bind(n, path, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "test/sites.test.ts"],
-  ["a deleted Share's site files stay readable", "src/store.ts", "AND ${live(\"d.\")} ${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, path, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, path, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "test/sites.test.ts"],
-  ["an expired ticket still opens files", "src/index.ts", "  if (t.exp <= now) {", "  if (false) {", "test/sites.test.ts"],
-  ["a ticket outlives its person's place on the Allowlist", "src/index.ts", "own && !member ? null : { t, reader: { email, member } }", "{ t, reader: { email, member: true } }", "test/sites.test.ts"],
-  ["a ticket opens another Version", "src/index.ts", "serveSiteFile(env, cfg, t.slug, t.n, rest, false, reader)", "serveSiteFile(env, cfg, t.slug, 1, rest, false, reader)", "test/sites.test.ts"],
-  ["pdf export drops the sandbox header", "src/index.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,", "const PRINT_HEADERS = {\n  \"content-security-policy\": \"frame-ancestors 'none'\",", "test/pdf-export.test.ts"],
-  ["pdf export allows framing", "src/index.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors *`,", "test/pdf-export.test.ts"],
-  ["pdf export sends a referrer", "src/index.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,\n  \"referrer-policy\": \"no-referrer\",\n};", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,\n};", "test/pdf-export.test.ts"],
-  ["pdf export skips print helper injection", "src/index.ts", "return body === null ? null : text(200, withPrintHelper(body), \"text/html; charset=utf-8\", PRINT_HEADERS);", "return body === null ? null : text(200, body, \"text/html; charset=utf-8\", PRINT_HEADERS);", "test/pdf-export.test.ts"],
-  ["site pdf export drops base href", "src/index.ts", "return baseHref === null ? null : text(200, withPrintHelper(doc, baseHref), \"text/html; charset=utf-8\", PRINT_HEADERS);", "return baseHref === null ? null : text(200, withPrintHelper(doc), \"text/html; charset=utf-8\", PRINT_HEADERS);", "test/pdf-export.test.ts"],
+  ["site files lose the sandbox header", "src/serve.ts", "const SITE_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX}; frame-ancestors 'self'`,", "const SITE_HEADERS = {\n  \"content-security-policy\": `frame-ancestors 'self'`,", "test/sites.test.ts"],
+  ["site files send a referrer", "src/serve.ts", "  \"access-control-allow-origin\": \"*\",\n  \"referrer-policy\": \"no-referrer\",\n", "  \"access-control-allow-origin\": \"*\",\n", "test/sites.test.ts"],
+  ["errors under /f/ send a referrer", "src/index.ts", "    if (/^\\/[fc]\\//.test(url.pathname)) res.headers.set(\"referrer-policy\", \"no-referrer\");\n", "", "test/sites.test.ts"],
+  ["a Gated site's files are served on /p/", "src/store.ts", "    const readable = readableBy(reader);\n    const row = await this.db", "    const readable = reader ? readableBy(reader) : { sql: \"\", args: [] };\n    const row = await this.db", "test/sites.test.ts"],
+  ["a deleted Share's site files stay readable", "src/store.ts", "AND ${live(\"d.\")} ${readable.sql}`)\n      .bind(n, quotable", "${readable.sql}`)\n      .bind(n, quotable", "test/sites.test.ts"],
+  ["an expired ticket still opens files", "src/serve.ts", "  if (t.exp > now) return", "  return", "test/sites.test.ts"],
+  ["a ticket outlives its person's place on the Allowlist", "src/serve.ts", "own && !member ? null : { t, reader: { email, member } }", "{ t, reader: { email, member: true } }", "test/sites.test.ts"],
+  ["a ticket opens another Version", "src/serve.ts", "serveSiteFile(q, t.slug, t.n, rest, reader)", "serveSiteFile(q, t.slug, 1, rest, reader)", "test/sites.test.ts"],
+  ["pdf export drops the sandbox header", "src/serve.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,", "const PRINT_HEADERS = {\n  \"content-security-policy\": \"frame-ancestors 'none'\",", "test/pdf-export.test.ts"],
+  ["pdf export allows framing", "src/serve.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors *`,", "test/pdf-export.test.ts"],
+  ["pdf export sends a referrer", "src/serve.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,\n  \"referrer-policy\": \"no-referrer\",\n};", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,\n};", "test/pdf-export.test.ts"],
+  ["pdf export skips print helper injection", "src/serve.ts", "ok(withPrintHelper(doc, base), HTML", "ok(doc, HTML", "test/pdf-export.test.ts"],
+  ["site pdf export drops base href", "src/serve.ts", "withPrintHelper(doc, base)", "withPrintHelper(doc)", "test/pdf-export.test.ts"],
   ["erase drops persistent erase_sweeps ledger", "src/store.ts", "      this.db.prepare(`INSERT INTO erase_sweeps (slug, due_at) SELECT slug, ${CLOCK} FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}\n        ON CONFLICT (slug) DO UPDATE SET due_at = excluded.due_at`).bind(slug, author, signedInAt),\n", "", "test/erase.test.ts"],
   ["a ticket is not bound to its Instance", "src/ticket.ts", "`htmlgate ticket 1 ${aud}`", "`htmlgate ticket 1`", "test/sites.test.ts"],
   ["an encoded slash passes in a site's path", "src/zip.ts", "  if (decoded.some((p) => p.includes(\"/\"))) return null;\n", "", "test/sites.test.ts"],
@@ -200,7 +200,7 @@ const MUTATIONS = [
   ["a site file serves past its size", "src/zip.ts", "if (chunk.byteLength > left) {", "if (false) {", "test/zip.test.ts"],
   ["an Instance without a ticket key runs", "src/config.ts", "  if (!isTicketKey(ticketKey)) return null;\n", "", "test/config.test.ts"],
   ["the CLI publishes a folder's dotfiles", "packages/cli/src/files.ts", "entry.name.startsWith(\".\") || (dir === root", "(entry.name.startsWith(\".\") && entry.name !== \".fixture-note\") || (dir === root", "test/cli-site.test.ts"],
-  ["an expired Share's body stays viewable", "src/store.ts", "${live(\"d.\")} ${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "d.deleted_at IS NULL ${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "test/expiry.test.ts"],
+  ["an expired Share's body stays viewable", "src/store.ts", "${live(\"d.\")} ${readable.sql}`)\n      .bind(n, slug, author, ...readable.args)", "d.deleted_at IS NULL ${readable.sql}`)\n      .bind(n, slug, author, ...readable.args)", "test/expiry.test.ts"],
   ["an expired Share stays readable through the API", "src/store.ts", "WHERE d.slug = ? AND d.author = ? AND ${scope.sql} AND ${live(\"d.\")}`)\n      .bind(slug, author, ...scope.args)\n      .first<ShareRow>();", "WHERE d.slug = ? AND d.author = ? AND ${scope.sql} AND d.deleted_at IS NULL`)\n      .bind(slug, author, ...scope.args)\n      .first<ShareRow>();", "test/store-sites-expiry.test.ts"],
   ["an expired Share stays readable through the batched API read", "src/store.ts", "  async useTokenWithShare(digestOrLookup: string | TokenLookup, author: string, slug: string, now: number): Promise<{ token: TokenRow | null; share: ShareRow | null }> {\n    const lookup = asLookup(digestOrLookup);\n    const auth = scopedShareAuth(lookup, author, \"d.\");\n    const { token, extra } = await this.useTokenBatch(lookup, now, [\n      this.db.prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by\n        WHERE d.slug = ? AND d.author = ? AND ${live(\"d.\")} AND ${auth.sql}`)", "  async useTokenWithShare(digestOrLookup: string | TokenLookup, author: string, slug: string, now: number): Promise<{ token: TokenRow | null; share: ShareRow | null }> {\n    const lookup = asLookup(digestOrLookup);\n    const auth = scopedShareAuth(lookup, author, \"d.\");\n    const { token, extra } = await this.useTokenBatch(lookup, now, [\n      this.db.prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by\n        WHERE d.slug = ? AND d.author = ? AND d.deleted_at IS NULL AND ${auth.sql}`)", "test/expiry.test.ts"],
   ["an expired Share's version stays readable through the batched API read", "src/store.ts", "          FROM shares d LEFT JOIN versions v ON v.slug = d.slug AND v.n = ?\n          WHERE d.slug = ? AND d.author = ? AND ${live(\"d.\")} AND ${auth.sql}`)", "          FROM shares d LEFT JOIN versions v ON v.slug = d.slug AND v.n = ?\n          WHERE d.slug = ? AND d.author = ? AND d.deleted_at IS NULL AND ${auth.sql}`)", "test/expiry.test.ts"],
@@ -210,7 +210,7 @@ const MUTATIONS = [
   ["an expired Share can still be made public", "src/store.ts", "UPDATE shares SET public = ?1, read_scope = CASE WHEN ?1 THEN NULL ELSE read_scope END,\n        recipient_emails = CASE WHEN ?1 THEN '[]' ELSE recipient_emails END, changed_by = ?, changed_at = MAX(?, changed_at + 1)\n        WHERE slug = ? AND author = ? AND (? IS NULL OR ? > ${CLOCK}) AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)", "UPDATE shares SET public = ?1, read_scope = CASE WHEN ?1 THEN NULL ELSE read_scope END,\n        recipient_emails = CASE WHEN ?1 THEN '[]' ELSE recipient_emails END, changed_by = ?, changed_at = MAX(?, changed_at + 1)\n        WHERE slug = ? AND author = ? AND (? IS NULL OR ? > ${CLOCK}) AND deleted_at IS NULL AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)", "test/store-sites-expiry.test.ts"],
   ["an expired Share's fields still change", "src/store.ts", "updated_at = ?, changed_by = ?, changed_at = MAX(?, changed_at + 1) WHERE slug = ? AND author = ? AND ${scope.sql} AND (? IS NULL OR ? > ${CLOCK}) AND ${PUBLIC_WRITE_GUARD} AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)\n      .bind(title ?? null, description !== undefined ? 1 : 0, description ?? null, tags ?? null,\n        set,", "updated_at = ?, changed_by = ?, changed_at = MAX(?, changed_at + 1) WHERE slug = ? AND author = ? AND ${scope.sql} AND (? IS NULL OR ? > ${CLOCK}) AND ${PUBLIC_WRITE_GUARD} AND deleted_at IS NULL AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)\n      .bind(title ?? null, description !== undefined ? 1 : 0, description ?? null, tags ?? null,\n        set,", "test/store-sites-expiry.test.ts"],
   ["an expired Share is still listed", "src/store.ts", "const where = [\"d.author = ?\", live(\"d.\")];", "const where = [\"d.author = ?\", \"d.deleted_at IS NULL\"];", "test/expiry.test.ts"],
-  ["an expired ticket's navigation is not sent back through the gate", "src/index.ts", "    return redirect(`/s/${t.slug}`);", "    return notFound(cfg.language);", "test/sites.test.ts"],
+  ["an expired ticket's navigation is not sent back through the gate", "src/serve.ts", "  return redirect(`${url.hostname === cfg.contentDomain", "  return null; redirect(`${url.hostname === cfg.contentDomain", "test/sites.test.ts"],
   ["a zip may hide data after its directory", "src/zip.ts", "  if (cdStart + cdSize < eocd) throw invalid(", "  if (false) throw invalid(", "test/zip.test.ts"],
   ["an encrypted zip entry is accepted", "src/zip.ts", "    if (flags & 0x41) throw invalid(", "    if (false) throw invalid(", "test/zip.test.ts"],
   ["a zip's local header may disagree with its directory", "src/zip.ts", "    if (u16(start + 8) !== method || localName.length !== nameBytes.length || !localName.every((b, k) => b === nameBytes[k])) {", "    if (false) {", "test/zip.test.ts"],
@@ -226,7 +226,7 @@ const MUTATIONS = [
   ["Homebrew installs when brew is absent", "scripts/cli-install.mjs", "if (available.error || available.status !== 0) {", "if (false) {", "test/cli-brew.test.ts"],
   ["Homebrew installs without the release tag in its tap", "scripts/cli-install.mjs", '      command("git", ["-C", repository, "rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`]);', '', "test/cli-brew.test.ts"],
   ["Homebrew accepts a formula/archive candidate mismatch", "scripts/cli-install.mjs", "if (!archive.equals(expectedArchive) || source !== selectedSource || verified.version !== version) {", "if (false) {", "test/cli-brew.test.ts"],
-  ["an Instance without its write limit takes changes", "src/api.ts", 'if (!env.WRITE_LIMIT) limit = { kind: "missing_binding" };', 'if (!env.WRITE_LIMIT) limit = { kind: "allowed" };', "test/launch-audit.test.ts"],
+  ["an Instance without its write limit takes changes", "src/api.ts", "if (!limit) res = fail(", "if (!limit) return answer(); if (!limit) res = fail(", "test/launch-audit.test.ts"],
   ["a request of fields alone may be as large as a page", "src/api.ts", "fieldsOnly ? MAX_FIELDS_BYTES : MAX_REQUEST_BYTES", "MAX_REQUEST_BYTES", "test/launch-audit.test.ts"],
   ["a failed purge stops the trash from being emptied", "src/index.ts", "        failures.push(e);\n", "        throw e;\n", "test/launch-audit.test.ts"],
   ["a sign-in failure logs the token", "src/access.ts", "\"Nobody can sign in until the team's keys can be read.\");", "token);", "test/launch-audit.test.ts"],
@@ -261,31 +261,31 @@ const MUTATIONS = [
   ["Homebrew accepts a release tag with different candidate inputs","scripts/cli-install.mjs","      command(\"git\", [\"-C\", repository, \"diff\", \"--exit-code\", `refs/tags/${tag}^{commit}`, \"--\",\n        \"Formula/htmlgate.rb\", `Formula/sources/${verified.archive}`, ...CLI_INPUTS.map((name) => `packages/cli/${name}`)]);","","test/cli-brew.test.ts"],
   ["Homebrew accepts duplicate formula metadata","scripts/cli-archive.mjs","if (lines.length !== 1 || declarations !== expected) throw new Error(","if (false) throw new Error(","test/cli-brew.test.ts"],
   ["setup accepts a project inside another Git checkout","scripts/setup.mjs","if (realpathSync(root) !== realpathSync(ROOT)) {","if (false) {","test/reviewer-launch-audit-docs.test.ts"],
-  ["a Viewer reads the page counts","src/index.ts",'  if (path === "/metrics") {\n    if (!isAuthor) return lost();','  if (path === "/metrics") {',"test/metrics.test.ts"],
-  ["raw bytes count as a view","src/index.ts",'  if (raw || res.status !== 200) return res;','  if (res.status !== 200) return res;',"test/metrics.test.ts"],
-  ["a prefetch counts as a view","src/index.ts",'  if (req.headers.get("sec-fetch-dest") !== "document" || req.headers.has("sec-purpose")) return res;','  if (req.headers.get("sec-fetch-dest") !== "document") return res;',"test/metrics.test.ts"],
+  ["a Viewer reads the page counts", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/metrics.test.ts"],
+  ["raw bytes count as a view", "src/serve.ts", "  if (mode === \"raw\") return", "  if (mode === \"raw\") countView(q, slug);\n  if (mode === \"raw\") return", "test/metrics.test.ts"],
+  ["a prefetch counts as a view", "src/serve.ts", " || req.headers.has(\"sec-purpose\")) return;", ") return;", "test/metrics.test.ts"],
   ["a count outlives the Share it belongs to","src/store.ts",'        WHERE EXISTS (SELECT 1 FROM shares WHERE slug = ?1 AND ${live()})','        WHERE 1',"test/store-sites-expiry.test.ts"],
   ["a Gated Share's link unfurls too","src/pages.ts",'prefix === "p" && d.public === 1 && origin !== ""','origin !== ""',"test/social.test.ts"],
-  ["the card image ignores the Share's visibility","src/index.ts",'const share = await new Store(env.DB, env.BODIES).viewableVersion(cfg.author, card[1]!, true, null);','const share = await new Store(env.DB, env.BODIES).viewableVersion(cfg.author, card[1]!, false, null, { email: cfg.author, member: true });',"test/social.test.ts"],
+  ["the card image ignores the Share's visibility", "src/index.ts", "store.viewableVersion(cfg.author, card[1]!, null, null)", "store.viewableVersion(cfg.author, card[1]!, null, { email: cfg.author, member: true })", "test/social.test.ts"],
   ["robots.txt opens the whole Instance","src/index.ts",'const ROBOTS = "User-agent: *\\nAllow: /p/\\nDisallow: /\\n";','const ROBOTS = "User-agent: *\\nAllow: /\\n";',"test/api.test.ts"],
   ["the robots application gates robots.txt","scripts/setup.mjs",'policies: [{ name: `htmlgate: ${inst.name} robots bypass`, decision: "bypass", include: [{ everyone: {} }] }],','policies: [{ name: `htmlgate: ${inst.name} robots bypass`, decision: "allow", include: [{ everyone: {} }] }],',"test/operator.test.ts"],
   ["an expired Share keeps its counts","src/store.ts",'      this.db.prepare(`DELETE FROM share_views WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),\n      this.db.prepare(`DELETE FROM versions WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),','      this.db.prepare(`DELETE FROM versions WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),\n      this.db.prepare(`DELETE FROM share_views WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),',"test/store-sites-expiry.test.ts"],
-  ["anonymous views skip the view limit","src/index.ts","    if (!(await limit.limit({ key })).success) return;\n","","test/views-limit.test.ts"],
-  ["the view limit ignores the address","src/index.ts","  const key = `${network(req.headers.get(\"cf-connecting-ip\") ?? \"\")} ${slug}`;","  const key = slug;","test/views-limit.test.ts"],
-  ["the view limit ignores the Share","src/index.ts","  const key = `${network(req.headers.get(\"cf-connecting-ip\") ?? \"\")} ${slug}`;","  const key = network(req.headers.get(\"cf-connecting-ip\") ?? \"\");","test/views-limit.test.ts"],
+  ["anonymous views skip the view limit", "src/serve.ts", "if ((await limit.limit({ key })).success) await", "await", "test/views-limit.test.ts"],
+  ["the view limit ignores the address", "src/serve.ts", "  const key = `${network(req.headers.get(\"cf-connecting-ip\") ?? \"\")} ${slug}`;", "  const key = slug;", "test/views-limit.test.ts"],
+  ["the view limit ignores the Share", "src/serve.ts", "  const key = `${network(req.headers.get(\"cf-connecting-ip\") ?? \"\")} ${slug}`;", "  const key = network(req.headers.get(\"cf-connecting-ip\") ?? \"\");", "test/views-limit.test.ts"],
   ["the cap forgets a stored site's index","src/store.ts","const COST = `MAX(size + LENGTH(CAST(COALESCE(files, '') AS BLOB)), ${VERSION_FLOOR})`;","const COST = `MAX(size, ${VERSION_FLOOR})`;","test/storage-cost.test.ts"],
   ["stored empty Versions count nothing","src/store.ts","const COST = `MAX(size + LENGTH(CAST(COALESCE(files, '') AS BLOB)), ${VERSION_FLOOR})`;","const COST = `(size + LENGTH(CAST(COALESCE(files, '') AS BLOB)))`;","test/storage-cost.test.ts"],
   ["a publish reserves room for its zip alone","src/store.ts","const costOf = (size: number, files: string | null) => Math.max(size + new TextEncoder().encode(files ?? \"\").length, VERSION_FLOOR);","const costOf = (size: number, files: string | null) => Math.max(size, VERSION_FLOOR);","test/storage-cost.test.ts"],
   ["an empty publish reserves no room","src/store.ts","const costOf = (size: number, files: string | null) => Math.max(size + new TextEncoder().encode(files ?? \"\").length, VERSION_FLOOR);","const costOf = (size: number, files: string | null) => size + new TextEncoder().encode(files ?? \"\").length;","test/storage-cost.test.ts"],
   ["revoke-all leaves Access sign-ins open","scripts/token.mjs","[[\"Account\", checkAccount], [\"Access sign-ins\", revokeSessions], [\"Tokens\", revokeTokens], [\"Ticket key\", rotateTicketKey]]","[[\"Account\", checkAccount], [\"Tokens\", revokeTokens], [\"Ticket key\", rotateTicketKey]]","test/token-revoke-all.test.ts"],
-  ["the view limit keys IPv6 by full address","src/index.ts","  if (!address.includes(\":\")) return address;","  return address;","test/views-limit.test.ts"],
+  ["the view limit keys IPv6 by full address", "src/serve.ts", "  if (!address.includes(\":\")) return address;", "  return address;", "test/views-limit.test.ts"],
   ["revoke-all ends Access sign-ins last","scripts/token.mjs","[[\"Account\", checkAccount], [\"Access sign-ins\", revokeSessions], [\"Tokens\", revokeTokens], [\"Ticket key\", rotateTicketKey]]","[[\"Account\", checkAccount], [\"Tokens\", revokeTokens], [\"Ticket key\", rotateTicketKey], [\"Access sign-ins\", revokeSessions]]","test/token-revoke-all.test.ts"],
   ["revoke-all skips the account check","scripts/token.mjs","[[\"Account\", checkAccount], [\"Access sign-ins\", revokeSessions], [\"Tokens\", revokeTokens], [\"Ticket key\", rotateTicketKey]]","[[\"Access sign-ins\", revokeSessions], [\"Tokens\", revokeTokens], [\"Ticket key\", rotateTicketKey]]","test/token-revoke-all.test.ts"],
   ["revoke-all's account step checks nothing", "scripts/token.mjs", 'const accountId = checkSameAccount(wranglerWho(), cf("auth", "whoami"), process.env);', 'const accountId = "account-control";', "test/setup-ownership.test.ts"],
   ["setup adopts unknown bootstrap storage", "scripts/setup.mjs", "if ((db && !proof.databaseId) || (existingBucket && !proof.bucket)) {", "if (false) {", "test/setup-ownership.test.ts"],
   ["setup trusts a stale bootstrap receipt", "scripts/setup.mjs", "    if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, \"receipt\", inst.r2Jurisdiction);\n", "", "test/setup-ownership.test.ts"],
   ["revoke-all ignores the active Access audience", "scripts/token.mjs", "requireAppAudience: true, guestAudience:", "requireAppAudience: false, guestAudience:", "test/setup-ownership.test.ts"],
-  ["single revocation reports unknown IDs as revoked", "scripts/token.mjs", 'else throw new Error(`No token ${arg} exists.`);', 'else console.log(`Token ${arg} revoked.`);', "test/operator.test.ts"],
+  ["single revocation reports unknown IDs as revoked", "scripts/token.mjs", 'else throw new Error(`No token ${arg} exists.`);', 'else console.log(`Token ${arg} revoked.`);', "test/workerd.test.ts"],
   ["Instance ownership ignores the bucket jurisdiction", "scripts/setup.mjs", 'jurisdiction === undefined || jurisdiction === "default";', 'true;', "test/setup-ownership.test.ts"],
   ["revoke-all accepts an unexpected Access acknowledgement", "scripts/token.mjs", "Object.keys(result).length !== 0", "result.success === false", "test/setup-ownership.test.ts"],
   ["revoke-all accepts a missing D1 change count", "scripts/token.mjs", "!Number.isSafeInteger(count) || count < 0", "false", "test/setup-ownership.test.ts"],
@@ -296,8 +296,8 @@ const MUTATIONS = [
   ["a zip may smuggle an Info-ZIP Unicode Path extra header", "src/zip.ts", "if (id === EXTRA_UNICODE_PATH)", "if (false)", "test/zip.test.ts"],
   ["MIME lookup uses a pollutable object prototype", "src/http.ts", "const TYPES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {", "const TYPES: Record<string, string> = Object.assign({}, {", "test/sites.test.ts"],
   ["responses lose Cross-Origin-Opener-Policy", "src/http.ts", '"cross-origin-opener-policy": "same-origin",', "", "test/viewer.test.ts"],
-  ["pages lose X-Frame-Options", "src/index.ts", '{ "content-security-policy": p.csp, "x-frame-options": "DENY" }', '{ "content-security-policy": p.csp }', "test/viewer.test.ts"],
-  ["deeply nested JSON skips shape validation", "src/api.ts", "  checkJsonShape(raw);\n", "", "test/api.test.ts"],
+  ["pages lose X-Frame-Options", "src/http.ts", "\"content-security-policy\": csp, \"x-frame-options\": \"DENY\" }", "\"content-security-policy\": csp }", "test/viewer.test.ts"],
+  ["deeply nested JSON skips shape validation", "src/api.ts", "  checkJsonShape(raw, maxStruct);\n", "", "test/api.test.ts"],
   ["the CLI reads a symlinked project config", "packages/cli/src/config.ts", "  await refuseLink(dirname(path));\n  await refuseLink(path);\n", "", "test/cli-safety.test.ts"],
   ["expired trash rows drop VERSION_FLOOR in quota calculation", "src/store.ts", "COALESCE(SUM(CASE WHEN body_key LIKE 'blobs/%' THEN size ELSE MAX(size, ${VERSION_FLOOR}) END), 0) FROM trash", "COALESCE(SUM(size), 0) FROM trash", "test/storage-cost.test.ts"],
   ["a revoked token's new Share still lands", "src/store.ts", "WHERE (? IS NULL OR ? > ${CLOCK}) AND ${RESERVED} AND ${LIVE_TOKEN}${pk.fence}`)", "WHERE (? IS NULL OR ? > ${CLOCK}) AND ${RESERVED} AND (? IS NOT NULL)${pk.fence}`)", "test/revoke-in-flight.test.ts"],
@@ -308,7 +308,7 @@ const MUTATIONS = [
   ["a sign-in from before revoke-all still mints a token", "src/store.ts", "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${NOT_REVOKED_SINCE}`)", "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (? IS NOT NULL)`)", "test/revoke-in-flight.test.ts"],
   ["revoke-all records its time after revoking the tokens", "scripts/token.mjs", "    `INSERT INTO revocations (id, at) VALUES (1, ${CLOCK}) ON CONFLICT (id) DO UPDATE SET at = MAX(at, excluded.at)`,\n    `UPDATE tokens SET revoked_at = ${now} WHERE revoked_at IS NULL`,", "    `UPDATE tokens SET revoked_at = ${now} WHERE revoked_at IS NULL`,\n    `INSERT INTO revocations (id, at) VALUES (1, ${CLOCK}) ON CONFLICT (id) DO UPDATE SET at = MAX(at, excluded.at)`,", "test/revoke-in-flight.test.ts"],
   ["revoke-all never records its time on the deployed database", "scripts/token.mjs", "          d1(marker, inst, flags, targetConfig);\n", "", "test/setup-ownership.test.ts"],
-  ["a sign-in without an issue time mints a token before any revoke-all", "src/store.ts", "if (signedInAt <= 0) return false;", "", "test/revoke-in-flight.test.ts"],
+  ["a sign-in without an issue time mints a token before any revoke-all", "src/store.ts", "=> !Number.isFinite(signedInAt) || signedInAt <= 0;", "=> !Number.isFinite(signedInAt);", "test/revoke-in-flight.test.ts"],
   ["setup accepts a configured email whose non-ASCII capital orphans its 0.1.24 rows", "scripts/setup.mjs", "if (folded !== folded.toLowerCase()) throw", "if (false) throw", "test/operator.test.ts"],
   ["a failed local revoke-all's retry targets the deployed Instance", "scripts/token.mjs", '${local ? ` --local --persist-to ${quote(persistTo)}` : ""}', "", "test/token-revoke-all.test.ts"],
   ["revoke-all trusts a new ticket key while an old version stays deployed", "scripts/token.mjs", "if (trigger !== \"secret\" || after.length !== 1 || after[0].percentage !== 100 || before.has(after[0].version_id)) {", "if (false) {", "test/setup-ownership.test.ts"],
@@ -321,9 +321,9 @@ const MUTATIONS = [
   ["a sign-in email folds Unicode onto an Allowlisted address", "src/email.ts", "raw.replace(/^[ \\t]+|[ \\t]+$/g, \"\").replace(/[A-Z]/g, (letter) => letter.toLowerCase()) as Email", "raw.trim().toLowerCase() as Email", "test/reviewer-identity.test.ts"],
   ["a sign-in without an issue time counts as new", "src/access.ts", 'typeof payload.iat === "number" ? payload.iat * 1000 : 0', 'typeof payload.iat === "number" ? payload.iat * 1000 : Number.MAX_SAFE_INTEGER', "test/revoke-in-flight.test.ts"],
   ["a revoked token can still revoke another token", "src/store.ts", "AND (? IS NULL OR ${LIVE_TOKEN})", "AND (? IS NULL OR ? IS NOT NULL)", "test/revoke-in-flight.test.ts"],
-  ["a failed write by a revoked token reports its cause", "src/state-machines.ts", '? { kind: "fail_401_revoked" }', "? resolveLiveFailure(state.pending)", "test/revoke-in-flight.test.ts"],
-  ["an empty PATCH tells a live token whether the Share exists", "src/api.ts", '  if (Object.keys(f).length === 0) throw new HttpError(400, "invalid_arg", "PATCH needs title, description, metadata or expires_at.");\n  const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };\n', '  await mustShare(store, cfg, slug);\n  if (Object.keys(f).length === 0) throw new HttpError(400, "invalid_arg", "PATCH needs title, description, metadata or expires_at.");\n  const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };\n', "test/revoke-in-flight.test.ts"],
-  ["a revoked token's write reports its cause when the token check fails", "src/state-machines.ts", '? { kind: "fail_503_recheck_busy" }', "? resolveLiveFailure(state.pending)", "test/revoke-in-flight.test.ts"],
+  ["a failed write by a revoked token reports its cause", "src/api.ts", '  if (!live || (c.token.expiresAt !== null && c.token.expiresAt <= Date.now())) return fail(401, "unauthorized", "This token was revoked.");\n  return failure();', "  return failure();", "test/revoke-in-flight.test.ts"],
+  ["an empty PATCH tells a live token whether the Share exists", "src/api.ts", '  if (Object.keys(f).length === 0) throw new HttpError(400, "invalid_arg", "PATCH needs title, description, metadata or expires_at.");\n  const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };\n', '  found(await store.share(cfg.author, slug));\n  if (Object.keys(f).length === 0) throw new HttpError(400, "invalid_arg", "PATCH needs title, description, metadata or expires_at.");\n  const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };\n', "test/revoke-in-flight.test.ts"],
+  ["a revoked token's write reports its cause when the token check fails", "src/api.ts", 'if (live === null) return fail(503, "busy", "The Instance could not check this token. Try again.");', "if (live === null) return failure();", "test/revoke-in-flight.test.ts"],
   ["one long cell pads every row of the CLI table", "packages/cli/src/bin.ts", "Math.min((r[i] ?? \"\").length, MAX_COLUMN_WIDTH)", "(r[i] ?? \"\").length", "test/cli-safety.test.ts"],
   ["the CLI list keeps rows without a total cap", "packages/cli/src/bin.ts", "if (chars > MAX_LIST_CHARS) throw", "if (false) throw", "test/cli-safety.test.ts"],
   ["the CLI accepts nested Share metadata", "packages/cli/src/api.ts", "if (v.metadata !== undefined && !isStringRecord(v.metadata)) throw badShape(\"a Share\");", "", "test/cli-safety.test.ts"],
@@ -334,8 +334,7 @@ const MUTATIONS = [
   ["Store pagination allows overflowing OFFSET or unbounded LIMIT", "src/store.ts", "  return { limit: safeSize, offset: (safePage - 1) * safeSize };", "  return { limit: pageSize, offset: (page - 1) * pageSize };", "test/security-28point.test.ts"],
   ["UI settings API accepts unsafe >MAX_SAFE_INTEGER revision", "src/ui-api.ts", "  if (!Number.isSafeInteger(expectedRevision)) throw invalid(\"Invalid expectedRevision.\");\n", "", "test/security-28point.test.ts"],
   ["SSR settings form accepts unsafe >MAX_SAFE_INTEGER revision", "src/share-settings.ts", "  if (!/^[0-9]{1,16}$/.test(revision) || !Number.isSafeInteger(Number(revision))) return 400;", "  if (!/^[0-9]{1,16}$/.test(revision)) return 400;", "test/security-28point.test.ts"],
-  ["non-finite signedInAt bypasses revocations fence on token mint", "src/store.ts", "    if (!Number.isFinite(signedInAt)) return false;\n    if (signedInAt <= 0) return false;", "    if (signedInAt <= 0) return false;", "test/security-28point.test.ts"],
-  ["non-finite signedInAt bypasses revocations fence on share erase", "src/store.ts", '    if (!Number.isFinite(signedInAt) || signedInAt <= 0) return "stale-sign-in";', '    if (signedInAt <= 0) return "stale-sign-in";', "test/security-28point.test.ts"],
+  ["non-finite signedInAt bypasses revocations fence on token mint", "src/store.ts", "=> !Number.isFinite(signedInAt) || signedInAt <= 0;", "=> signedInAt <= 0;", "test/security-28point.test.ts"],
   ["maximum expiry days ceiling is ignored in the API", "src/api.ts", "const maxMs = maxDays !== undefined ? maxDays * DAY_MS : MAX_EXPIRY_MS;", "const maxMs = MAX_EXPIRY_MS;", "test/instance-policy.test.ts"],
   ["never expiry passes when maximum expiry days is set", "src/api.ts", "const badNull = at === null && maxDays !== undefined;", "const badNull = false;", "test/instance-policy.test.ts"],
   ["defaultVisibility private creates a gated Share instead", "src/api.ts", 'const readScope = cfg.defaultVisibility === "private" ? "private" : null;', "const readScope = null;", "test/instance-policy.test.ts"],
@@ -349,7 +348,7 @@ const MUTATIONS = [
   ["a scoped token updates an already-Public Share without allowPublicWrite", "src/store.ts", "AND (public = 0 OR ?)", "AND (public = 0 OR ? IS NOT NULL)", "test/token-scopes.test.ts"],
   ["an expired token still passes auth", "src/store.ts", "const find = this.db.prepare(`SELECT ${cols} FROM tokens WHERE digest IN (?, ?) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK})`).bind(bareDigest, scopedDigest);", "const find = this.db.prepare(`SELECT ${cols} FROM tokens WHERE digest IN (?, ?) AND revoked_at IS NULL`).bind(bareDigest, scopedDigest);", "test/token-scopes.test.ts"],
   ["an expired token still fails-open at commit", "src/store.ts", "const LIVE_TOKEN = `EXISTS (SELECT 1 FROM tokens WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK}))`;", "const LIVE_TOKEN = `EXISTS (SELECT 1 FROM tokens WHERE id = ? AND revoked_at IS NULL)`;", "test/token-scopes.test.ts"],
-  ["a slug_writer token probes another Share's existence", "src/api.ts", "if (token.role === \"slug_writer\" && slug !== token.shareSlug) throw notFound();", "if (token.role === \"slug_writer\" && slug !== token.shareSlug) throw new HttpError(403, \"forbidden\", \"Denied.\");", "test/token-scopes.test.ts"],
+  ["a slug_writer token probes another Share's existence", "src/api.ts", "at[0] !== c.token.shareSlug) throw notFound();", "at[0] !== c.token.shareSlug) throw new HttpError(403, \"forbidden\", \"Denied.\");", "test/token-scopes.test.ts"],
   ["a capability chain skips Ed25519 link verification", "src/capability.ts", "if (!(await crypto.subtle.verify({ name: \"Ed25519\" }, currentPk, linkSig, msg))) return null;", "", "test/capability-tokens.test.ts"],
   ["a capability skips leaf signature verification", "src/capability.ts", "if (!(await crypto.subtle.verify({ name: \"Ed25519\" }, currentPk, parsed.sigBytes, terminalMsg))) return null;", "", "test/capability-tokens.test.ts"],
   ["raw delegatable capability key is accepted directly over HTTP", "src/capability.ts", "if (rawToken.startsWith(\"hgcap1d.\")) return { ok: false, delegatableRefused: true };", "", "test/capability-tokens.test.ts"],
@@ -359,43 +358,53 @@ const MUTATIONS = [
   ["cloned Share skips gated read_scope and stays open to source public flag", "src/store.ts", "    return this.db.prepare(`INSERT INTO shares (created_by_token_id, slug, author, title, description, tags, public, read_scope, latest_version,\n        created_at, updated_at, changed_by, changed_at, expires_at, expiry_set) SELECT ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?, ?, ?, ? WHERE ${WROTE}`)", "    return this.db.prepare(`INSERT INTO shares (created_by_token_id, slug, author, title, description, tags, public, read_scope, latest_version,\n        created_at, updated_at, changed_by, changed_at, expires_at, expiry_set) SELECT ?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?, ?, ?, ?, ? WHERE ${WROTE}`)", "test/cas-blobs.test.ts"],
   ["addVersion ignores If-Match expectedVersion fence", "src/store.ts", "    return `WHERE slug = ? AND author = ? AND (? IS NULL OR latest_version = ?) AND ${scopeSql} AND (public = 0 OR ?) AND (? IS NULL OR ? > ${CLOCK})`;", "    return `WHERE slug = ? AND author = ? AND (? IS NULL OR 1 = ?) AND ${scopeSql} AND (public = 0 OR ?) AND (? IS NULL OR ? > ${CLOCK})`;", "test/named-keys-and-etag.test.ts"],
   ["by-key skips live check on share_keys resolution", "src/store.ts", "WHERE sk.author = ? AND sk.publish_key = ? AND ${live(\"d.\")}`)", "WHERE sk.author = ? AND sk.publish_key = ?`)", "test/named-keys-and-etag.test.ts"],
-  ["X-Htmlgate-Meta smuggling bypasses public field check", "src/api.ts", "const f = parseFields(metaObj, [\"title\", \"description\", \"metadata\", \"expires_at\", \"provenance\"], cfg);", "const f = metaObj as Fields;", "test/raw-html-and-inventory.test.ts"],
-  ["contentDomain allows management routes", "src/index.ts", "  if (cfg.contentDomain && url.hostname.toLowerCase() === cfg.contentDomain) {\n    return handleContentDomain(req, env, ctx, cfg, url);\n  }", "", "test/content-domain-and-cache.test.ts"],
-  ["contentDomain frame-ancestors drop primaryDomain", "src/index.ts", "  cfg.contentDomain && cfg.primaryDomain\n    ? { ...base, \"content-security-policy\": `${base[\"content-security-policy\"]} https://${cfg.primaryDomain}` }\n    : base;", "  base;", "test/content-domain-and-cache.test.ts"],
-  ["BodyCache ignores BODY_CACHE_ENABLED flag", "src/index.ts", "const bodyCache = cfg.bodyCacheEnabled === true ? (ctx?.exports as ExportsWithCache | undefined)?.BodyCache : undefined;", "const bodyCache = (ctx?.exports as ExportsWithCache | undefined)?.BodyCache;", "test/content-domain-and-cache.test.ts"],
-  ["eraseShare skips cache tag purge", "src/index.ts", "    purgeShareCache(ctx, slug, cfg.bodyCacheEnabled === true);\n    ctx.waitUntil(store.eraseBodies(slug, target.keys)", "    ctx.waitUntil(store.eraseBodies(slug, target.keys)", "test/content-domain-and-cache.test.ts"],
+  ["X-Htmlgate-Meta smuggling bypasses public field check", "src/api.ts", "const f = parseFields(metaObj, [\"title\", \"description\", \"metadata\", \"expires_at\", \"provenance\"], policy);", "const f = metaObj as Fields;", "test/raw-html-and-inventory.test.ts"],
+  ["contentDomain allows management routes", "src/index.ts", "  if (onContentHost) return (await contentHost(q)) ?? html(404, notFoundPage(cfg.language));\n", "", "test/content-domain-and-cache.test.ts"],
+  ["contentDomain frame-ancestors drop primaryDomain", "src/serve.ts", "  cfg.contentDomain ? { ...headers, \"content-security-policy\": `${headers[\"content-security-policy\"]} https://${cfg.primaryDomain}` } : headers;", "  headers;", "test/content-domain-and-cache.test.ts"],
+  ["BodyCache ignores BODY_CACHE_ENABLED flag", "src/cache.ts", "  cfg.bodyCacheEnabled ? (ctx.exports as { BodyCache?: Pick<BodyCache, \"fetch\" | \"purgeShare\"> } | undefined)?.BodyCache : undefined;", "  (ctx.exports as { BodyCache?: Pick<BodyCache, \"fetch\" | \"purgeShare\"> } | undefined)?.BodyCache;", "test/content-domain-and-cache.test.ts"],
+  ["eraseShare skips cache tag purge", "src/index.ts", "  purgeShares(ctx, cfg, [slug]);\n", "", "test/content-domain-and-cache.test.ts"],
   ["publisher delegated to slug_writer drops ownerTokenOnly", "src/capability.ts", "  const ownerTokenOnly = parent.ownerTokenOnly || role === \"publisher\";", "  const ownerTokenOnly = false;", "test/capability-tokens.test.ts"],
   ["restricted token mounts out-of-scope CAS blob", "src/store.ts", "    const sql = `(SELECT COUNT(*) FROM blobs b JOIN json_each(?) j ON b.author = ? AND b.sha256 = json_extract(j.value, '$.s') AND b.r2_key = json_extract(j.value, '$.k') WHERE (b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND ${BLOB_LEASE}))${scopeFilter}) = ?`;\n    return [sql, [uniqueJson, author, ...scopeArgs, uniqueCount]];", "    const sql = `(SELECT COUNT(*) FROM blobs b JOIN json_each(?) j ON b.author = ? AND b.sha256 = json_extract(j.value, '$.s') AND b.r2_key = json_extract(j.value, '$.k') WHERE (b.ref_count > 0 OR EXISTS (SELECT 1 FROM trash t WHERE t.body_key = b.r2_key AND ${BLOB_LEASE}))) = ?`;\n    return [sql, [uniqueJson, author, uniqueCount]];", "test/cas-blobs.test.ts"],
   ["named-key If-Match accepts cross-slug bare version", "src/api.ts", "return im.tags.some((t) => t.version === currentVersion && (t.slug === slug || (!requireSlug && t.slug === null)));", "return im.tags.some((t) => t.version === currentVersion && (t.slug === slug || t.slug === null));", "test/named-keys-and-etag.test.ts"],
   ["scoped token stored with legacy bare digest", "src/store.ts", "if (!isRestrictedOrdinaryTokenScope(scope)) return digest;\n  return digest.startsWith(SCOPED_DIGEST_PREFIX) ? digest : `${SCOPED_DIGEST_PREFIX}${digest}`;", "return digest;", "test/token-scopes.test.ts"],
   ["a scoped token patches an already-Public Share without allowPublicWrite", "src/store.ts", "const PUBLIC_WRITE_GUARD = \"(public = 0 OR ? = 1)\";", "const PUBLIC_WRITE_GUARD = \"(public = 0 OR ? IS NOT NULL)\";", "test/token-scopes.test.ts"],
+  ["past: a version commit no longer re-checks the token", "src/store.ts", "FROM shares ${this.versionTargetGuard(scope.sql)} AND ${live()} AND ${RESERVED} AND ${LIVE_TOKEN}`)", "FROM shares ${this.versionTargetGuard(scope.sql)} AND ${live()} AND ${RESERVED} AND (${LIVE_TOKEN} OR 1)`)", "test/past-bugs.test.ts"],
+  ["past: publishing or unpublishing no longer re-checks the token", "src/store.ts", "WHERE slug = ? AND author = ? AND (? IS NULL OR ? > ${CLOCK}) AND ${live()} AND ${LIVE_TOKEN} RETURNING ${SHARE_RETURNING}`)\n      .bind(value ? 1 : 0", "WHERE slug = ? AND author = ? AND (? IS NULL OR ? > ${CLOCK}) AND ${live()} AND (${LIVE_TOKEN} OR 1) RETURNING ${SHARE_RETURNING}`)\n      .bind(value ? 1 : 0", "test/past-bugs.test.ts"],
+  ["past: the cap is not checked", "src/store.ts", "+ ? <= ?`;", "+ ? * 0 <= ?`;", "test/past-bugs.test.ts"],
+  ["past: expiry cleanup keeps the view counts", "src/store.ts", "      this.db.prepare(`DELETE FROM share_views WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),\n", "", "test/past-bugs.test.ts"],
+  ["past: a signed-out visitor is served a Share that is not Public", "src/store.ts", ": { sql: \"AND d.public = 1\", args: [] };", ": { sql: \"\", args: [] };", "test/past-bugs.test.ts"],
+  ["past: an email is folded beyond ASCII", "src/email.ts", ".replace(/[A-Z]/g, (letter) => letter.toLowerCase())", ".toLowerCase()", "test/past-bugs.test.ts"],
+  ["past: a blank lifetime policy is ignored", "src/config.ts", "if (env.MAX_EXPIRY_DAYS !== undefined) {", "if (env.MAX_EXPIRY_DAYS?.trim()) {", "test/past-bugs.test.ts"],
+  ["past: a write does not clamp an older expiry to the policy", "src/api.ts", "const maxAt = policy.maxExpiryDays !== undefined ? now + policy.maxExpiryDays * DAY_MS : undefined;", "const maxAt: number | undefined = undefined;", "test/past-bugs.test.ts"],
+  ["past: an email with a control character is accepted", "src/api.ts", "if (!EMAIL.test(email) || /[\\p{Cc}\\p{Cf}]/u.test(email)) throw invalid();", "if (!EMAIL.test(email)) throw invalid();", "test/past-bugs.test.ts"],
+  ["past: updated_at moves on any settings edit", "src/store.ts", "updated_at = CASE WHEN ? THEN ? ELSE updated_at END", "updated_at = CASE WHEN ? OR 1 THEN ? ELSE updated_at END", "test/past-bugs.test.ts"],
+  ["past: the board searches the stored tags text", "src/store.ts", "EXISTS (SELECT 1 FROM json_each(d.tags) j WHERE LOWER(j.key) LIKE ? ESCAPE '\\\\' OR LOWER(CAST(j.value AS TEXT)) LIKE ? ESCAPE '\\\\'))", "LOWER(d.tags) LIKE ? ESCAPE '\\\\' OR LOWER(d.tags) LIKE ? ESCAPE '\\\\')", "test/past-bugs.test.ts"],
+  ["past: a multi-byte email's ticket is refused", "src/ticket.ts", "const SEALED = /^[A-Za-z0-9_-]{40,1536}$/;", "const SEALED = /^[A-Za-z0-9_-]{40,1024}$/;", "test/past-bugs.test.ts"],
+  ["past: a non-canonical spelling is a ticket key", "src/ticket.ts", "return TICKET_KEY_FORMAT.test(raw) && fromCanonicalBase64url(raw)?.length === 32;", "return TICKET_KEY_FORMAT.test(raw);", "test/past-bugs.test.ts"],
+  ["past: a capped reader returns a body over the cap", "src/http.ts", "if (size > max) return null;", "if (size > max * 2) return null;", "test/past-bugs.test.ts"],
+  ["past: a dotfile takes a content type from its name", "src/http.ts", "dot > slash + 1 ?", "dot > slash ?", "test/past-bugs.test.ts"],
+  ["past: the print tag lands inside a quoted attribute", "src/print.ts", "(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", "[^>]*>", "test/past-bugs.test.ts"],
+  ["past: a zip may hide bytes between its entries", "src/zip.ts", "    if (byStart[i]!.start > byStart[i - 1]!.end) throw invalid(\"The zip has unreferenced data between its entries.\");\n", "", "test/past-bugs.test.ts"],
+  ["past: a file that is also a folder is accepted", "src/zip.ts", "if (finalPaths.has(parent)) {", "if (false) {", "test/past-bugs.test.ts"],
+  ["past: the wrapper folder counts against a path's length", "src/zip.ts", "const maxBytes = enforceLimit ? SITE_LIMITS.pathBytes : SITE_LIMITS.pathBytes * 2;", "const maxBytes = SITE_LIMITS.pathBytes;", "test/past-bugs.test.ts"],
+  ["past: a request path is not normalized", "src/zip.ts", "const path = decoded.join(\"/\").normalize(\"NFC\");", "const path = decoded.join(\"/\");", "test/past-bugs.test.ts"],
+  ["past: the CLI prints a server's control characters", "packages/cli/src/bin.ts", "const printable = (s: string) => s.replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, \"\");", "const printable = (s: string) => s;", "test/past-bugs.test.ts"],
+  ["past: a server's newline starts another line of CLI output", "packages/cli/src/bin.ts", "const cell = (s: string) => s.replace(/[\\t\\n]/g, \" \");", "const cell = (s: string) => s;", "test/past-bugs.test.ts"],
+  ["past: an attenuation may outlive the link before it", "src/capability.ts", "    if (expiresAt !== null && link.exp > expiresAt) return null;\n    expiresAt = expiresAt === null ? link.exp : Math.min(expiresAt, link.exp);", "    expiresAt = link.exp;", "test/past-bugs.test.ts"],
+  ["past: a stale lock is removed without a second look", "packages/cli/src/config.ts", "if ((await isAbandoned(lock)) && (await removeAbandoned(lock, claim))) continue;", "if (await isAbandoned(lock)) {\n        await unlink(lock).catch(() => {});\n        continue;\n      }", "test/cli-lock.test.ts"],
 ];
 
-function parseShard(argv) {
-  let raw;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--only" || a === "--jobs") {
-      i++;
-      continue;
-    }
-    if (a === "--shard") {
-      if (raw !== undefined || i + 1 >= argv.length) return { error: "Invalid --shard: expected <index>/<total>." };
-      raw = argv[++i];
-    } else if (a.startsWith("--shard=")) {
-      if (raw !== undefined) return { error: "Duplicate --shard flag." };
-      raw = a.slice("--shard=".length);
-    }
+const USAGE = "Usage: node scripts/mutate.mjs [--check] [--only <text>] [--shard <index>/<total>] [--jobs <n>]";
+
+/** Every argument is one of these, or nothing is read, copied or run. */
+function options(args) {
+  try {
+    const string = { type: "string" };
+    return parseArgs({ args, options: { check: { type: "boolean" }, only: string, shard: { type: "string", multiple: true }, jobs: string } }).values;
+  } catch (e) {
+    console.error(`${e.message}\n${USAGE}`);
+    process.exit(2);
   }
-  if (raw === undefined) return null;
-  const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
-  if (!m) return { error: `Invalid --shard "${raw}": expected <index>/<total> with positive integers.` };
-  const index = Number(m[1]);
-  const total = Number(m[2]);
-  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(total) || index < 1 || index > total) {
-    return { error: `Invalid --shard "${raw}": index must be between 1 and ${total}.` };
-  }
-  return { index, total };
 }
 
 function fail(message) {
@@ -403,15 +412,22 @@ function fail(message) {
   process.exit(1);
 }
 
-const flag = (name) => {
-  const at = process.argv.indexOf(name);
-  return at > 0 ? process.argv[at + 1] ?? "" : undefined;
-};
+function parseShard(given) {
+  if (given === undefined) return null;
+  if (given.length > 1) fail("Duplicate --shard flag.");
+  const [raw] = given;
+  const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
+  if (!m) fail(`Invalid --shard "${raw}": expected <index>/<total> with positive integers.`);
+  const index = Number(m[1]);
+  const total = Number(m[2]);
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(total) || index > total) fail(`Invalid --shard "${raw}": index must be between 1 and ${total}.`);
+  return { index, total };
+}
 
-const shard = parseShard(process.argv);
-if (shard && "error" in shard) fail(shard.error);
+const flags = options(process.argv.slice(2));
+const shard = parseShard(flags.shard);
 // Each job is a whole Vitest run, some with a browser or a `wrangler dev`: more than eight contend more than they help.
-const jobs = Number(flag("--jobs") ?? Math.min(availableParallelism(), 8));
+const jobs = Number(flags.jobs ?? Math.min(availableParallelism(), 8));
 if (!Number.isSafeInteger(jobs) || jobs < 1) fail("Invalid --jobs: expected a positive integer.");
 
 // Rough seconds of a test file's run, for balancing shards and starting the long ones first. Others are short.
@@ -435,7 +451,7 @@ function shardMutations(matched, total, index) {
   return buckets[index - 1].items.sort((a, b) => a.idx - b.idx).map((e) => e.m);
 }
 
-const only = flag("--only") ?? "";
+const only = flags.only ?? "";
 // A mutation of platform-specific code names its platform and runs only there.
 const matched = MUTATIONS.filter(([name, , , , , platform = process.platform]) => name.includes(only) && platform === process.platform);
 if (matched.length === 0) throw new Error(`No mutation name contains "${only}".`);
@@ -445,7 +461,7 @@ if (chosen.length === 0) fail(`Shard ${shard ? `${shard.index}/${shard.total}` :
 
 const anchors = (source, from) => source.split(from).length - 1;
 
-if (process.argv.includes("--check")) {
+if (flags.check) {
   let invalid = 0;
   for (const [name, file, from] of chosen) {
     const count = anchors(readFileSync(file, "utf8"), from);
@@ -455,18 +471,38 @@ if (process.argv.includes("--check")) {
   process.exit(invalid ? 1 : 0);
 }
 
-// The violation is planted in a throwaway copy, never in the tracked source. A signal stops the running tests (their
-// process groups, which a terminal's Ctrl-C does not reach), starts nothing more, and removes the copies.
+// The violation is planted in a throwaway copy, never in the tracked source. Each run of Vitest has its own process
+// group, which a terminal's Ctrl-C does not reach, so however this process ends it takes those groups and its copies
+// with it. Only SIGKILL gets past that: the next start removes what such a death left.
+const HOME = join(".scratch/mutate");
 const interrupt = new AbortController();
 const running = new Set();
+const copies = [];
 const signalGroup = (child, signal) => { try { process.kill(-child.pid, signal); } catch {} };
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => {
-    if (interrupt.signal.aborted) return;
-    interrupt.abort();
-    for (const child of running) signalGroup(child, "SIGINT");
-    setTimeout(() => { for (const child of running) signalGroup(child, "SIGKILL"); }, 15_000).unref();
-  });
+const remove = (path) => rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+function cleanUp() {
+  for (const child of running) signalGroup(child, "SIGKILL");
+  for (const copy of copies) remove(copy);
+  try { rmdirSync(HOME); } catch {}
+}
+function stop() {
+  if (interrupt.signal.aborted) return;
+  interrupt.abort();
+  for (const child of running) signalGroup(child, "SIGINT");
+  setTimeout(() => { for (const child of running) signalGroup(child, "SIGKILL"); }, 15_000).unref();
+}
+// An uncaught exception ends in "exit" too.
+process.on("exit", cleanUp);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);
+// A closed pipe (`| head`) is an error on the stream: nobody is listening, so stop.
+for (const stream of [process.stdout, process.stderr]) stream.on("error", stop);
+
+function removeAbandonedCopies() {
+  if (!existsSync(HOME)) return;
+  for (const name of readdirSync(HOME)) {
+    const pid = Number(/^(\d+)-\d+$/.exec(name)?.[1]);
+    try { if (pid) process.kill(pid, 0); } catch (e) { if (e.code === "ESRCH") remove(join(HOME, name)); }
+  }
 }
 
 /** Runs a command in its own process group and answers as spawnSync would, without blocking the other jobs. */
@@ -547,33 +583,28 @@ async function gate() {
   const started = Date.now();
   const queue = longestFirst(chosen).map((e) => e.m);
   const workers = Math.min(jobs, queue.length);
-  const home = join(".scratch/mutate");
-  // Names of this run's own copies, so two gates in one checkout cannot take each other's.
-  const copies = Array.from({ length: workers }, (_, i) => join(home, `${process.pid}-${i + 1}`));
   const notCaught = [];
   let completed = 0;
-  try {
-    mkdirSync(home, { recursive: true });
-    for (const copy of copies) makeCopy(copy);
-    await Promise.all(copies.map(async (copy) => {
-      while (queue.length && !interrupt.signal.aborted) {
-        const mutation = queue.shift();
-        const [name, , , , testFile] = mutation;
-        const begun = Date.now();
-        const result = await runMutation(copy, mutation);
-        if (interrupt.signal.aborted) break;
-        completed++;
-        console.log([
-          `${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason} [${((Date.now() - begun) / 1000).toFixed(1)} s]`,
-          ...result.failed.map((test) => `  ${test.name}: ${test.errors.map((e) => `${e.name}: ${e.message}`).join("; ") || "(no error recorded)"}`),
-        ].join("\n"));
-        if (result.state !== "CAUGHT") notCaught.push(`${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason}`);
-      }
-    }));
-  } finally {
-    for (const copy of copies) rmSync(copy, { recursive: true, force: true, maxRetries: 3 });
-    try { rmdirSync(home); } catch {}
-  }
+  removeAbandonedCopies();
+  mkdirSync(HOME, { recursive: true });
+  // Names of this run's own copies, so two gates in one checkout cannot take each other's.
+  for (let i = 1; i <= workers; i++) copies.push(join(HOME, `${process.pid}-${i}`));
+  for (const copy of copies) makeCopy(copy);
+  await Promise.all(copies.map(async (copy) => {
+    while (queue.length && !interrupt.signal.aborted) {
+      const mutation = queue.shift();
+      const [name, , , , testFile] = mutation;
+      const begun = Date.now();
+      const result = await runMutation(copy, mutation);
+      if (interrupt.signal.aborted) break;
+      completed++;
+      console.log([
+        `${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason} [${((Date.now() - begun) / 1000).toFixed(1)} s]`,
+        ...result.failed.map((test) => `  ${test.name}: ${test.errors.map((e) => `${e.name}: ${e.message}`).join("; ") || "(no error recorded)"}`),
+      ].join("\n"));
+      if (result.state !== "CAUGHT") notCaught.push(`${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason}`);
+    }
+  }));
   if (interrupt.signal.aborted) {
     console.log(`Interrupted after ${completed} of ${chosen.length}: the gate did not complete.`);
     return 130;

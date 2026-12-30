@@ -14,6 +14,7 @@ let fixture: string;
 
 /** `sh` stands in for `vitest run <file>`: it writes the report and teardown marker FAKE_OUTCOME calls for. */
 const FAKE_VITEST = String.raw`#!/bin/sh
+echo $$ >> "$FAKE_LOG.pids"
 printf '%s %s %s\n' "$2" "$(cmp -s src/index.ts "$FIXTURE/src/index.ts" && echo pristine || echo planted)" "$(pwd -P)" >> "$FAKE_LOG"
 [ -n "$FAKE_SECONDS" ] && sleep "$FAKE_SECONDS"
 state=failed; status=1; unhandled='[]'; errors='[{"name":"AssertionError","message":"expected sandbox"}]'
@@ -64,10 +65,11 @@ function start(args: string[], env: Record<string, string> = {}) {
   let out = "";
   child.stdout.on("data", (d) => { out += d; });
   child.stderr.on("data", (d) => { out += d; });
-  const log = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean) : []);
-  const done = new Promise<{ exit: number | null; out: string; log: string[] }>((resolve) => {
+  const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean) : []);
+  const log = () => lines(logFile);
+  const done = new Promise<{ exit: number | null; out: string; log: string[]; pids: number[] }>((resolve) => {
     child.on("close", (exit) => {
-      resolve({ exit, out, log: log() });
+      resolve({ exit, out, log: log(), pids: lines(`${logFile}.pids`).map(Number) });
       rmSync(dirname(logFile), { recursive: true, force: true });
     });
   });
@@ -77,6 +79,12 @@ const gate = (args: string[], env?: Record<string, string>) => start(args, env).
 const names = (out: string) => [...out.matchAll(/^CAUGHT\s+(.+?) \(test\/[^)]+\):/gm)].map((m) => m[1]!);
 const pristine = () => readFileSync(join(fixture, "src/index.ts"), "utf8") === readFileSync(join(ROOT, "src/index.ts"), "utf8");
 const left = () => existsSync(join(fixture, ".scratch/mutate"));
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function running(run: ReturnType<typeof start>) {
+  const deadline = Date.now() + 30_000;
+  while (run.log().length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+}
+const LONG = ["--only", "a mutation accepts", "--jobs", "1"];
 
 describe("the gate", () => {
   test("an assertion is CAUGHT with its test name; the violation is planted in a copy, which is removed", async () => {
@@ -120,17 +128,56 @@ describe("the gate", () => {
     expect(bad.log).toHaveLength(1);
   });
 
-  test.each(["SIGINT", "SIGTERM"] as const)("%s stops the running test, plants nothing more, removes the copies and exits 130", async (signal) => {
-    const run = start(["--only", "a mutation accepts", "--jobs", "1"], { FAKE_SECONDS: "30" });
-    const deadline = Date.now() + 30_000;
-    while (run.log().length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+  test.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("%s stops the running test, plants nothing more, removes the copies and exits 130", async (signal) => {
+    const run = start(LONG, { FAKE_SECONDS: "30" });
+    await running(run);
     run.child.kill(signal);
     const r = await run.done;
     expect(r.exit, r.out).toBe(130);
     expect(r.log).toHaveLength(1);
     expect(r.out).toContain("Interrupted");
     expect(r.out).not.toContain("CAUGHT");
+    await expect.poll(() => r.pids.filter(alive)).toEqual([]);
     expect(pristine()).toBe(true);
+    expect(left()).toBe(false);
+  });
+
+  test("a closed stdout stops the gate: nothing keeps running and the copies are removed", async () => {
+    const run = start(LONG, { FAKE_SECONDS: "1" });
+    await running(run);
+    run.child.stdout.destroy();
+    const r = await run.done;
+    expect(r.exit, r.out).toBe(130);
+    expect(r.log.length).toBeLessThan(3);
+    await expect.poll(() => r.pids.filter(alive)).toEqual([]);
+    expect(left()).toBe(false);
+  });
+
+  test("an uncaught exception takes the running test and the copies with it", async () => {
+    const boom = `data:text/javascript,${encodeURIComponent("setTimeout(()=>{throw new Error('boom')},2000)")}`;
+    const r = await gate(LONG, { FAKE_SECONDS: "30", NODE_OPTIONS: `--import=${boom}` });
+    expect(r.exit, r.out).toBe(1);
+    expect(r.out).toContain("boom");
+    expect(r.pids.length).toBeGreaterThan(0);
+    await expect.poll(() => r.pids.filter(alive)).toEqual([]);
+    expect(left()).toBe(false);
+  });
+
+  test("the next start removes the copies of a gate that was killed, and no live gate's", async () => {
+    const dead = join(fixture, ".scratch/mutate/999999999-1");
+    const live = join(fixture, `.scratch/mutate/${process.pid}-1`);
+    for (const copy of [dead, live]) mkdirSync(copy, { recursive: true });
+    expect((await gate(["--only", SANDBOX])).exit).toBe(0);
+    expect(existsSync(dead)).toBe(false);
+    expect(existsSync(live)).toBe(true);
+    rmSync(join(fixture, ".scratch/mutate"), { recursive: true, force: true });
+  });
+
+  test.each([["--help"], ["--onyl", "x"], ["x"], ["--shard"], ["--shard", "-1/6"], ["--check=yes"]])("an argument it does not know (%j) exits 2 with the usage line and runs nothing", async (...argv) => {
+    const r = await gate(argv);
+    expect(r.exit, r.out).toBe(2);
+    expect(r.out).toContain("Usage: node scripts/mutate.mjs");
+    expect(r.log).toEqual([]);
     expect(left()).toBe(false);
   });
 
@@ -158,7 +205,7 @@ describe("the gate", () => {
   }, 240_000);
 
   test.each([
-    [["--shard"]], [["--shard", "0/6"]], [["--shard", "7/6"]], [["--shard", "-1/6"]], [["--shard", "1/0"]], [["--shard", "1.5/6"]],
+    [["--shard", "0/6"]], [["--shard", "7/6"]], [["--shard", "1/0"]], [["--shard", "1.5/6"]],
     [["--shard", "abc/6"]], [["--shard", "1/6/2"]], [["--shard=1/6", "--shard=2/6"]], [["--jobs", "0"]],
   ])("an invalid %j fails closed with exit 1", async (argv) => {
     const r = await gate(argv);

@@ -1,4 +1,3 @@
-import { decideBoardRequestFailure } from "../state-machines";
 import { UiApiError } from "./api";
 import { expireSession } from "./boot";
 
@@ -473,13 +472,12 @@ export function createRequestController<T>(
       } catch (err) {
         if (mySeq !== seq) return;
         if (timer !== null) { clearTimeout(timer); timer = null; }
-        const decision = decideBoardRequestFailure(err instanceof UiApiError ? err.status : null, remaining);
-        if (decision === "expire") {
+        if (err instanceof UiApiError && err.status === 401) {
           cache.clear();
           expireSession();
           return;
         }
-        if (decision === "retry") {
+        if (remaining > 0) {
           timer = setTimeout(() => void attempt(0), 1_000);
         } else {
           onUpdate({ data: lastData, isFetching: false, isError: true });

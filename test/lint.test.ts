@@ -44,6 +44,7 @@ const planted: [file: string, text: string | ((was: string) => string), findings
     /^SECURITY\.md shows `pnpm run nope`, which package\.json/, /^SECURITY\.md shows `pnpm run setup --nope`, but scripts\/setup\.mjs has no --nope/,
     /^SECURITY\.md shows `htmlgate nope`, which is not a command/, /^SECURITY\.md shows `htmlgate list --nope`, but the command has no --nope/,
   ]],
+  [".github/workflows/release-validation.yml", (was) => was.replace("- run: pnpm run bench", "- run: pnpm run nope"), [/^\.github\/workflows\/release-validation\.yml shows .pnpm run nope., which package\.json/]],
   [".cursorrules", "Be careful.\n", [/^\.cursorrules is not a document/]],
   ["README.md", (was) => was + "word ".repeat(20_000), [/^README\.md is \d+ B, over its \d+ B ceiling/]],
   ["site/public/index.html", (was) => was + `<!--${" ".repeat(9000)}-->`, [/^site\/public\/index\.html is \d+ B, over its 18000 B/]],

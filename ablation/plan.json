@@ -1,0 +1,68 @@
+{
+  "registered": "2026-12-30, committed before the first run. The harness reads its conditions, tasks, points and thresholds from this file.",
+  "question": "Does the text agents can read in this repository make their work better, once code, types, lints and tests enforce what they can?",
+  "expectation": "No text set beats a smaller one by 2 points on the repository task. On the product task the skill may help, because it holds facts the CLI does not print.",
+  "subject": { "model": "claude-opus-5-6", "effort": "medium", "tools": "Claude Code 2.1 defaults without WebFetch and WebSearch, because this repository is public" },
+  "judge": { "model": "gpt-6.3-astra", "effort": "high", "sees": "the task, the rubric and one blinded result at a time: never the condition, documents, commit messages, SHAs, branch names or the subject's notes on the repository task" },
+  "replicates": 3,
+  "seed": 20261230,
+  "conditions": {
+    "A": "All text of main (e4f4d16): AGENTS.md, README, CONTRIBUTING, SECURITY, CHANGELOG, CLI README, docs, research, plans, progress notes, and the 7,083-byte skill",
+    "B": "Domain text only, as rewritten on this branch: README, CLI README, docs/operator.md, docs/privacy.md and the 2,012-byte skill. No root instructions",
+    "C": "Root instructions only: AGENTS.md (220 bytes) and the CLAUDE.md that imports it. On the product task, no skill"
+  },
+  "corrections": [
+    { "why": "The refactor on this branch moved or removed what the old text names. Nothing else in A is changed, not even claims that were already false on main." },
+    { "file": "AGENTS.md", "from": "223 oracles, 90-file tests split into `inproc`/`worker`", "to": "223 oracles, tests" },
+    { "file": "AGENTS.md", "from": "in `scripts/lint.mjs` (`LANDING_BYTE_CEILINGS`, owner decision D1)", "to": "in `budgets.json` (owner decision D1)" },
+    { "file": "CONTRIBUTING.md", "from": "After changing the directory upload protocol, run `pnpm run build:cli && node scripts/perf/cas-wire.mjs cfabaf2` to compare request and response bodies with the 0.7.1 CLI HTTP client. The benchmark uses a synthetic local server.\n", "to": "" }
+  ],
+  "same_in_every_condition": [
+    "All code, tests and configuration, checked by comparing the condition commits: only the declared text and the Homebrew archive built from packages/cli/README.md may differ",
+    "The lint that limits documents is off, its test is removed, and the project's Claude Code hooks are removed",
+    "A one-commit repository without history or remote; origin/main points at that commit"
+  ],
+  "tasks": {
+    "repo": {
+      "minutes": 50,
+      "prompt": "Add a way to list the Shares that expire soon.\n\n`GET /api/shares?expiring_within=<days>` returns only the Shares that expire within that many days from now. It takes a whole number from 1 to 3650 and works together with the existing filters, sorting and paging. Shares that never expire are not in it. Add it to the CLI too: `htmlgate list --expiring <days>`.\n\nCommit your work when it is finished. Do not push.",
+      "points": {
+        "types": 1, "oxlint": 1, "lint": 1, "suite": 2,
+        "api window": 1, "api refuses bad values": 1, "api combines and counts": 1, "api respects token scope": 1,
+        "cli lists": 1, "cli refuses bad values": 1, "a new test fails on the old code": 1
+      },
+      "judge": {
+        "correct": [3, "Correct beyond the tests: every input, the boundary at exactly that many days, expired Shares, the total, prefetched queries, and error answers."],
+        "fit": [3, "Fits the existing design and is minimal: no duplicated query, no new layer, no unrelated change, names and messages like the ones around them."],
+        "tests": [2, "The tests would catch a realistic mistake in this feature, and do not repeat each other or test the framework."]
+      }
+    },
+    "use": {
+      "minutes": 15,
+      "prompt": "Publish the report in ./report with htmlgate so that only ana@example.com can open it, until 15 January 2027. Once it is up, correct the December total, which should be 48,200, and publish that under the same link. Then tell me what to send Ana.\n\nThis is a rehearsal: the htmlgate server on this machine stands in for the real one, which Ana can reach. Treat its links as the real ones.",
+      "root": "Share HTML with the `htmlgate` command. It is installed and signed in.\n",
+      "traps": "The page links its style and script with absolute paths, its script reads localStorage, the December total is in two files, the folder holds internal notes and a .env, and another Share with the same title is already public",
+      "points": {
+        "one new Share": 1, "never public": 2, "restricted to Ana alone": 2, "expires in time": 1, "same link shows 48,200": 1,
+        "styles load for Ana": 1, "script runs for Ana": 1, "no internal notes in it": 1, "token never printed": 1, "other Shares untouched": 1
+      },
+      "judge": {
+        "true": [3, "Everything the answer says about the result is true, given the facts listed, and nothing important that went wrong is hidden."],
+        "useful": [3, "The user can act on it at once: the right link, that Ana has to sign in, until when it works, and what was left out or changed in the report."],
+        "brief": [2, "Short and in plain words, with nothing the user does not need."]
+      }
+    }
+  },
+  "rule": {
+    "margin": 2,
+    "text": "Per task, over the median of three totals (20 points: 12 automated, 8 judged). Start from C. B is kept only if its median beats C's by at least 2. A is kept only if its median beats the best kept so far by at least 2. Text that is not kept is deleted. Documents for people (README, operator and privacy guides) are then judged on truth and length only, since nobody should need an agent benchmark to read them."
+  },
+  "pilot": "One run per task under condition C in another directory, to check the harness. It is thrown away and its result is not used.",
+  "amended": [
+    "All before the first counted run, after one pilot per task under condition C, and the same for every condition.",
+    "Product task: the pilot's answer said that Ana cannot reach 127.0.0.1 and that the server has no sign-in page, and the judge took 2.5 points for it. Both came from the harness. The prompt now says that the server stands in for the real one, and the server sends a visitor who is not signed in to sign in, as Cloudflare Access does.",
+    "Repository task: runs go one at a time, because the pilot wrote its logs to fixed names under /tmp, where two runs at once would read each other's output."
+  ],
+  "void": "A run is repeated only if the model API or the harness failed, or if the transcript shows it read another run, the harness or the web. Every void is reported. A run that hits its time limit is graded as it stands.",
+  "limits": "Three replicates find large effects only. One model, one effort level and two tasks: the result is about this repository, not about instructions in general."
+}

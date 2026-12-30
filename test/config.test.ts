@@ -15,7 +15,7 @@ test("the optional guest audience is distinct and participates in config caching
 });
 
 describe("the ticket key", () => {
-  test.each([undefined, "", "short", "a".repeat(44), "a".repeat(42) + "/"])("%j refuses everything", (key) => {
+  test.each([undefined, "", "short", "a".repeat(44), "a".repeat(42) + "/", "A".repeat(42) + "B"])("%j refuses everything", (key) => {
     expect(read({ TICKET_KEY: key })).toBeNull();
   });
   test("a 43-character key is kept", () => {

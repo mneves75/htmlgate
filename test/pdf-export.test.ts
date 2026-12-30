@@ -59,8 +59,7 @@ describe("header HTML-to-PDF export for all Share content", () => {
     expect(body).toContain("data-htmlgate-print");
     expect(body).not.toContain('rel="expect"');
     expect(body).toContain("window.print()");
-    expect(body).toContain(`var s = "</body>";</script><p>Tail</p><style data-htmlgate-print>`);
-    expect(body.endsWith("</body></html>")).toBe(true);
+    expect(body).toMatch(/^<!doctype html><html><body>.*<p>Tail<\/p><\/body><\/html><style data-htmlgate-print>.*<\/script>$/s);
 
     // /raw must NEVER gain allow-modals or print injection
     const raw = await i.call(`/s/${slug}/raw?v=1`, { as: VIEWER });

@@ -458,7 +458,7 @@ describe("pt-BR", () => {
   });
 });
 
-describe("the privacy notice against the code and docs/privacy.md", () => {
+describe("the privacy notice against the code", () => {
   const pt = readFileSync("site/public/privacidade/index.html", "utf8");
   const en = readFileSync("site/public/en/privacy/index.html", "utf8");
   const text = (h: string) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
@@ -473,13 +473,13 @@ describe("the privacy notice against the code and docs/privacy.md", () => {
     expect(readFileSync("site/public/style.css", "utf8")).not.toMatch(/@import|url\(\s*["']?https?:/);
   });
 
-  test("the numbers agree with the code and docs: 30 days default, 3 and 7 days of logs, Cloudflare only", () => {
+  test("the numbers agree with the code: 30 days default, 3 and 7 days of logs, Cloudflare only", () => {
     expect(readFileSync("src/config.ts", "utf8")).toMatch(/DEFAULT_EXPIRY_DAYS = 30/);
     expect(text(pt)).toMatch(/30 dias/);
     expect(text(en)).toMatch(/30 days/);
     expect(text(pt)).toMatch(/3 dias \(7 no plano pago/);
     expect(text(en)).toMatch(/3 days \(7 on/);
-    expect(readFileSync("docs/privacy.md", "utf8")).toMatch(/3 days on Workers Free and 7 days on Workers Paid/);
+
     expect(readFileSync("site/wrangler.jsonc", "utf8")).toMatch(/"observability": \{ "enabled": true \}/);
   });
 
@@ -524,8 +524,7 @@ describe("the privacy notice against the code and docs/privacy.md", () => {
     expect(text(en)).toMatch(/When a Share is public, anyone with a \/p\/ link can open any retained Version/);
   });
 
-  test("[finding] the notice names the backups (D1 Time Travel, 7 or 30 days) that docs/privacy.md says outlive an erase", () => {
-    expect(readFileSync("docs/privacy.md", "utf8")).toMatch(/Time Travel/);
+  test("[finding] the notice names the backups (D1 Time Travel, 7 or 30 days) that outlive an erase", () => {
     expect(text(pt)).toMatch(/Estados anteriores do banco podem ser recuperados pelo Time Travel do D1 por 7 dias \(30 no plano pago\)/);
     expect(text(en)).toMatch(/Earlier database states remain recoverable through D1 Time Travel for 7 days \(30 on the paid plan\)/);
   });

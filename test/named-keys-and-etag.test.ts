@@ -168,7 +168,7 @@ describe("named-key idempotent upserts and ETag / If-Match optimistic concurrenc
     expect(out2.latest_version).toBe(2);
 
     const stale = await runCli(["update", out1.slug, "--file", htmlFile, "--if-match", "1"], env);
-    expect(stale.code).not.toBe(0);
+    expect(stale.code, stale.stderr).toBe(9);
     expect(JSON.parse(stale.stderr).error.code).toBe("precondition_failed");
 
     const noTarget = await runCli(["publish", htmlFile, "--if-match", out1.etag], env);

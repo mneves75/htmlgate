@@ -1,5 +1,5 @@
 ---------------------------- MODULE Cas ----------------------------
-\* invariants: LiveBytes NoBorrow NoOrphan
+\* invariants: LiveBytes NoBorrow NoOrphan ReferencedNotLedgered
 \* One content-addressed blob (src/store.ts) and two tokens: 1 has the full role, 2 is a publisher, which may
 \* see and reference only what it uploaded or what its own Shares hold. Each uploads the content once
 \* (reserve and put, then the commit batch), resolves it, commits a Share that references it, and the Author
@@ -115,6 +115,8 @@ Alias == [sees |-> <<Usable, sh[2] = "live" \/ (grant /\ Usable)>>]
 
 \* The publisher never holds content it did not send.
 NoBorrow == sh[2] = "live" => up[2] # "idle"
+\* So emptyTrash never holds a referenced blob: its `ref_count = 0` guard is a second line of defence.
+ReferencedNotLedgered == Refs > 0 => owner # 0 /\ row[owner] = "none"
 \* Every object is the blob's, or something will still delete it.
 NoOrphan == \A t \in T : obj[t] => owner = t \/ row[t] # "none"
 =============================================================================

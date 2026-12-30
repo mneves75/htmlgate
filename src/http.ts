@@ -34,6 +34,17 @@ export function fail(status: number, code: ErrorCode | PageErrorCode, message: s
   return json(status, { error: { code, message } }, extra);
 }
 
+/** One of our own pages. */
+export async function html(status: number, page: { body: string; csp: string } | Promise<{ body: string; csp: string }>): Promise<Response> {
+  const { body, csp } = await page;
+  return new Response(body, { status, headers: { ...BASE, "content-type": "text/html; charset=utf-8", "content-security-policy": csp, "x-frame-options": "DENY" } });
+}
+
+/** A body that is neither JSON nor one of our pages. */
+export function ok(body: BodyInit, contentType: string, extra: Record<string, string> = {}): Response {
+  return new Response(body, { headers: { ...BASE, "content-type": contentType, ...extra } });
+}
+
 export function redirect(location: string, status: 301 | 303 = 303): Response {
   return new Response(null, { status, headers: { ...BASE, location } });
 }
@@ -42,24 +53,15 @@ export function noContent(): Response {
   return new Response(null, { status: 204, headers: BASE });
 }
 
-export function notModified(extra: Record<string, string> = {}): Response {
-  return new Response(null, { status: 304, headers: { ...BASE, ...extra } });
-}
-
-export function text(status: number, body: string, contentType: string, extra: Record<string, string> = {}): Response {
-  return new Response(body, { status, headers: { ...BASE, "content-type": contentType, ...extra } });
-}
-
-export function stream(body: ReadableStream<Uint8Array>, contentType: string, extra: Record<string, string> = {}): Response {
-  return new Response(body, { status: 200, headers: { ...BASE, "content-type": contentType, ...extra } });
-}
-
-export function bytes(body: Uint8Array | ArrayBuffer, contentType: string, extra: Record<string, string> = {}): Response {
-  return new Response(body, { status: 200, headers: { ...BASE, "content-type": contentType, ...extra } });
-}
-
-export function copyResponse(res: Response, headers: Headers): Response {
-  return new Response(res.body, { status: res.status, headers });
+/**
+ * A change made with the person's sign-in must come from this Instance's own page.
+ * Browsers set Sec-Fetch-Site and no page can forge it, so it decides when present: a Share runs in an
+ * opaque origin and its requests are "cross-site". Without it, the Origin must be exactly ours.
+ */
+export function sameOrigin(req: Request, url: URL): boolean {
+  const site = req.headers.get("sec-fetch-site");
+  if (site !== null) return site === "same-origin";
+  return req.headers.get("origin") === url.origin;
 }
 
 const TYPES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {

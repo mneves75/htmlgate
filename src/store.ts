@@ -18,7 +18,6 @@ import {
   type CasFileEntry,
   type SiteEntry,
 } from "./zip";
-import { decideEraseShareOutcome, decideShareSettingsOutcome } from "./state-machines";
 
 export const KEEP_VERSIONS = 20;
 export const ERASE_SWEEP_BATCH = 10;
@@ -201,7 +200,13 @@ type SettingsAuthority = { kind: "token"; id: string } | { kind: "author"; issue
 type SettingsRow = ShareScope & { recipient_emails: string; tags: string };
 type SettingsRevRow = SettingsRow & { changed_at: number };
 type SettingsMetaRow = SettingsRevRow & { title: string };
-export type ShareReader = { email: Email; member: boolean };
+/** A person who signed in, and whether they are on the Allowlist. Where a reader is null anyone may be asking, so only a Public Share answers. */
+export interface ShareReader { email: Email; member: boolean }
+
+/** Where a body is in R2: an object of its own, whose size is known when it may be empty, or a slice of a site's zip. */
+export interface StoredBody { key: string; size?: number; entry?: SiteEntry }
+
+const rows = <T>(r: D1Result | undefined) => (r?.results ?? []) as T[];
 
 const SETTINGS_COLUMNS = "public, read_scope, recipient_emails, tags";
 
@@ -220,7 +225,9 @@ const READER = `AND (
     SELECT 1 FROM json_each(d.recipient_emails) WHERE value = ?
   ))
 )`;
-const readerArgs = (reader: ShareReader | undefined) => [reader?.member ? 1 : 0, reader?.email ?? "", reader?.email ?? ""];
+const readableBy = (reader: ShareReader | null) => reader
+  ? { sql: READER, args: [reader.member ? 1 : 0, reader.email, reader.email] }
+  : { sql: "AND d.public = 1", args: [] };
 
 const SHARE_COLUMNS = `d.slug, d.author, d.title, d.description, d.tags, d.public, d.read_scope, d.latest_version,
   d.created_at, d.updated_at, d.changed_by, t.name AS changed_by_name, d.changed_at, d.expires_at`;
@@ -336,6 +343,9 @@ export const CLEANUP_BATCH = 50;
 
 export type Written = "written" | "full" | "gone";
 
+/** Revoke-all ends a sign-in by when it was issued, so one without a usable time changes nothing. */
+const undated = (signedInAt: number) => !Number.isFinite(signedInAt) || signedInAt <= 0;
+
 export class Store {
   private knownLegacy?: boolean;
   constructor(private db: D1Database, private bodies: R2Bucket) {}
@@ -419,11 +429,10 @@ export class Store {
     return (await this.object(key))?.body ?? null;
   }
 
-  async expire(now: number, expiredSlugs?: Set<string>): Promise<number> {
+  async expire(now: number, expired?: Set<string>): Promise<number> {
     const due = "SELECT slug FROM shares WHERE expires_at <= ? AND slug IN (SELECT slug FROM versions) ORDER BY expires_at, slug LIMIT ?";
-    const off = expiredSlugs ? 1 : 0;
-    const results = await this.db.batch([
-      ...(expiredSlugs ? [this.db.prepare(due).bind(now, CLEANUP_BATCH)] : []),
+    const [found, ...results] = await this.db.batch([
+      this.db.prepare(due).bind(now, CLEANUP_BATCH),
       this.db.prepare(`UPDATE blobs SET ref_count = ref_count - (
           SELECT COUNT(*) FROM version_blobs vb JOIN shares d2 ON d2.slug = vb.slug
           WHERE vb.sha256 = blobs.sha256 AND d2.author = blobs.author AND vb.slug IN (${due})
@@ -452,10 +461,8 @@ export class Store {
       this.db.prepare(`DELETE FROM versions WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),
       this.db.prepare("UPDATE shares SET deleted_at = COALESCE(deleted_at, expires_at), expires_at = NULL, title = '', description = NULL, tags = '{}', recipient_emails = '[]', read_scope = NULL WHERE slug IN (SELECT slug FROM shares WHERE expires_at <= ? AND slug NOT IN (SELECT slug FROM versions) ORDER BY expires_at, slug LIMIT ?)").bind(now, CLEANUP_BATCH),
     ]);
-    if (expiredSlugs) {
-      for (const row of (results[0]?.results ?? []) as { slug: string }[]) expiredSlugs.add(row.slug);
-    }
-    return Math.max(results[6 + off]?.meta.changes ?? 0, results[9 + off]?.meta.changes ?? 0);
+    for (const { slug } of rows<{ slug: string }>(found)) expired?.add(slug);
+    return Math.max(results[6]!.meta.changes, results[9]!.meta.changes);
   }
 
   async useToken(digestOrLookup: string | TokenLookup, now: number): Promise<TokenRow | null> {
@@ -601,11 +608,6 @@ export class Store {
     };
   }
 
-  async isSignInStale(signedInAt: number): Promise<boolean> {
-    if (!Number.isFinite(signedInAt) || signedInAt <= 0) return true;
-    return (await this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt).first()) !== null;
-  }
-
   async tokenLive(id: string, effectiveExpiresAt: number | null = null): Promise<boolean> {
     return (await this.db
       .prepare(`SELECT 1 AS n FROM tokens WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK}) AND (? IS NULL OR ? > ${CLOCK})`)
@@ -628,8 +630,7 @@ export class Store {
     out?: { tokens?: TokenListItem[] },
     scope: CreateTokenScope = {},
   ): Promise<boolean> {
-    if (!Number.isFinite(signedInAt)) return false;
-    if (signedInAt <= 0) return false;
+    if (undated(signedInAt)) return false;
     const role: TokenRole = scope.role ?? "full";
     const expiresAt = scope.expiresAt ?? null;
     const shareSlug = role === "slug_writer" ? (scope.shareSlug ?? null) : null;
@@ -659,15 +660,7 @@ export class Store {
   }
 
   /** `by` is the token that asked, when a token asked rather than the Author's signed-in page. */
-  async revokeToken(author: string, id: string, now: number, by: string | null = null, signedInAt?: number, effExpiresAt: number | null = null): Promise<boolean> {
-    if (by === null && signedInAt !== undefined) {
-      if (!Number.isFinite(signedInAt) || !(signedInAt > 0)) return false;
-      const r = await this.db
-        .prepare(`UPDATE tokens SET revoked_at = ? WHERE id = ? AND author = ? AND revoked_at IS NULL AND ${NOT_REVOKED_SINCE}`)
-        .bind(now, id, author, signedInAt)
-        .run();
-      return r.meta.changes > 0;
-    }
+  async revokeToken(author: string, id: string, now: number, by: string | null = null, effExpiresAt: number | null = null): Promise<boolean> {
     const r = await this.db
       .prepare(`UPDATE tokens SET revoked_at = ? WHERE id = ? AND author = ? AND revoked_at IS NULL AND (? IS NULL OR ? > ${CLOCK}) AND (? IS NULL OR ${LIVE_TOKEN})`)
       .bind(now, id, author, effExpiresAt, effExpiresAt, by, by)
@@ -676,7 +669,7 @@ export class Store {
   }
 
   async revokeTokenFromSignIn(author: string, id: string, now: number, signedInAt: number): Promise<"revoked" | "not-found" | "stale-sign-in"> {
-    if (!Number.isFinite(signedInAt) || !(signedInAt > 0)) return "stale-sign-in";
+    if (undated(signedInAt)) return "stale-sign-in";
     const results = await this.db.batch([
       this.db
         .prepare(`UPDATE tokens SET revoked_at = ? WHERE id = ? AND author = ? AND revoked_at IS NULL AND ${NOT_REVOKED_SINCE}`)
@@ -889,12 +882,6 @@ export class Store {
     return true;
   }
 
-  async getSettings(author: string, slug: string): Promise<ShareSettings | null> {
-    const row = await this.db.prepare(`SELECT ${SETTINGS_COLUMNS} FROM shares WHERE author = ? AND slug = ? AND ${live()}`)
-      .bind(author, slug).first<SettingsRow>();
-    return row ? settingsFromRow(row) : null;
-  }
-
   private tagFacetsStatement(author: string) {
     return this.db
       .prepare(`SELECT j.key AS key, CAST(j.value AS TEXT) AS value, COUNT(*) AS count
@@ -911,10 +898,8 @@ export class Store {
       this.db.prepare(`SELECT title, changed_at, ${SETTINGS_COLUMNS} FROM shares WHERE author = ? AND slug = ? AND ${live()}`).bind(author, slug),
       this.tagFacetsStatement(author),
     ]);
-    const row = (results[0]?.results?.[0] ?? null) as SettingsMetaRow | null;
-    if (!row) return null;
-    const suggestedTags = ((results[1]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }));
-    return { title: row.title, settings: settingsFromRow(row), suggestedTags, revision: String(row.changed_at) };
+    const row = rows<SettingsMetaRow>(results[0])[0];
+    return row ? { title: row.title, settings: settingsFromRow(row), suggestedTags: rows<TagFacet>(results[1]), revision: String(row.changed_at) } : null;
   }
 
   private updateSettingsStatement(
@@ -976,49 +961,20 @@ export class Store {
     issuedAt: number,
     now: number,
     expectedRevision?: number,
-    includeMeta = false,
-  ): Promise<
-    | { status: "saved"; settings: ShareSettings; revision: string }
-    | { status: "conflict"; current: ShareSettings; revision: string; title?: string; suggestedTags?: TagFacet[] }
-    | { status: "stale"; current?: ShareSettings; revision?: string; title?: string; suggestedTags?: TagFacet[] }
-    | { status: "missing" }
-  > {
-    if (!Number.isFinite(issuedAt) || issuedAt <= 0) return { status: "stale" };
+  ): Promise<{ status: "saved" | "conflict"; settings: ShareSettings; revision: string } | { status: "stale" | "missing" }> {
+    if (undated(issuedAt)) return { status: "stale" };
     // Access edits always require an expected revision; fail closed with an impossible revision if omitted.
-    const checkedRevision =
-      expectedRevision !== undefined
-        ? expectedRevision
-        : settings.visibility !== undefined || settings.emails !== undefined
-          ? -1
-          : undefined;
-    const results = await this.db.batch([
+    const checkedRevision = expectedRevision ?? (settings.visibility !== undefined || settings.emails !== undefined ? -1 : undefined);
+    const [saved, revoked, current] = await this.db.batch([
       this.updateSettingsStatement(author, slug, settings, { kind: "author", issuedAt }, now, checkedRevision),
       this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(issuedAt),
-      this.db.prepare(`SELECT title, ${SETTINGS_COLUMNS}, changed_at FROM shares WHERE slug = ? AND author = ? AND ${live()}`).bind(slug, author),
-      ...(includeMeta ? [this.tagFacetsStatement(author)] : []),
+      this.db.prepare(`SELECT ${SETTINGS_COLUMNS}, changed_at FROM shares WHERE slug = ? AND author = ? AND ${live()}`).bind(slug, author),
     ]);
-    const updated = results[0]?.results?.[0] as SettingsRevRow | undefined;
-    const existing = results[2]?.results?.[0] as SettingsMetaRow | undefined;
-    const outcome = decideShareSettingsOutcome(Boolean(updated), results[1]?.results?.length ?? 0, Boolean(existing));
-    if (outcome === "saved" && updated) return { status: "saved", settings: settingsFromRow(updated), revision: String(updated.changed_at) };
-    const suggestedTags = includeMeta
-      ? ((results[3]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }))
-      : undefined;
-    if (outcome === "stale") {
-      if (includeMeta && existing) {
-        return { status: "stale", current: settingsFromRow(existing), title: existing.title, revision: String(existing.changed_at), suggestedTags };
-      }
-      return { status: "stale" };
-    }
-    if (outcome === "conflict" && existing) {
-      return {
-        status: "conflict",
-        current: settingsFromRow(existing),
-        revision: String(existing.changed_at),
-        ...(includeMeta ? { title: existing.title, suggestedTags } : {}),
-      };
-    }
-    return { status: "missing" };
+    const updated = rows<SettingsRevRow>(saved)[0];
+    // A stale sign-in is told before a conflict or a missing Share, so a revoked session cannot probe a Share's state.
+    if (!updated && rows(revoked).length) return { status: "stale" };
+    const row = updated ?? rows<SettingsRevRow>(current)[0];
+    return row ? { status: updated ? "saved" : "conflict", settings: settingsFromRow(row), revision: String(row.changed_at) } : { status: "missing" };
   }
 
   async deleteShare(author: string, slug: string, tokenId: string, now: number, effExpiresAt: number | null = null): Promise<boolean> {
@@ -1036,7 +992,7 @@ export class Store {
   }
 
   async eraseShare(author: string, slug: string, signedInAt: number): Promise<"erased" | "not-found" | "stale-sign-in"> {
-    if (!Number.isFinite(signedInAt) || signedInAt <= 0) return "stale-sign-in";
+    if (undated(signedInAt)) return "stale-sign-in";
     const own = `SELECT slug FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`;
     const legacy = this.knownLegacy ?? await this.hasLegacyD1BodiesTable();
     const results = await this.db.batch([
@@ -1063,42 +1019,25 @@ export class Store {
       this.db.prepare(`DELETE FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`).bind(slug, author, signedInAt),
       this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt),
     ]);
-    return decideEraseShareOutcome(results.at(-2)!.meta.changes, results.at(-1)!.results?.length ?? 0);
+    if (results.at(-2)!.meta.changes > 0) return "erased";
+    return results.at(-1)!.results?.length ? "stale-sign-in" : "not-found";
   }
 
-  async eraseTarget(author: string, slug: string): Promise<{ title: string; keys: string[] } | null> {
-    const rows = (await this.db
-      .prepare("SELECT d.title, CASE WHEN v.kind = 'site_cas' THEN NULL ELSE v.body_key END AS body_key FROM shares d LEFT JOIN versions v ON v.slug = d.slug WHERE d.slug = ? AND d.author = ?")
-      .bind(slug, author)
-      .all<{ title: string; body_key: string | null }>()).results;
-    if (rows.length === 0) return null;
-    return { title: rows[0]!.title, keys: rows.flatMap((r) => (r.body_key === null ? [] : [r.body_key])) };
-  }
-
-  async eraseStep1(author: string, slug: string, signedInAt: number, limit: number, sinceDay: string) {
-    const results = await this.db.batch([
-      this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt),
-      this.db.prepare("SELECT title FROM shares WHERE slug = ? AND author = ?").bind(slug, author),
-      this.recentSharesStatement(author, limit, sinceDay),
-    ]);
-    const stale = (results[0]?.results?.length ?? 0) > 0;
-    const title = (results[1]?.results[0] as { title: string } | undefined)?.title;
-    const recent = this.parseRecentShares((results[2]?.results ?? []) as RecentShareRow[]);
-    return { stale, target: title !== undefined ? { title } : null, recent };
-  }
-
-  async erasePreflight(author: string, slug: string, signedInAt: number) {
-    const results = await this.db.batch([
+  /** The Share the erase form names, with the home that form is shown on. */
+  async eraseTarget(author: string, slug: string, signedInAt: number, limit: number, sinceDay: string) {
+    const [revoked, legacy, versions, recent] = await this.db.batch([
       this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt),
       this.db.prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'versions_d1_legacy'"),
       this.db.prepare("SELECT d.title, CASE WHEN v.kind = 'site_cas' THEN NULL ELSE v.body_key END AS body_key FROM shares d LEFT JOIN versions v ON v.slug = d.slug WHERE d.slug = ? AND d.author = ?").bind(slug, author),
+      this.recentSharesStatement(author, limit, sinceDay),
     ]);
-    const stale = (results[0]?.results?.length ?? 0) > 0;
-    const legacy = (results[1]?.results?.length ?? 0) > 0;
-    this.knownLegacy = legacy;
-    const rows = (results[2]?.results ?? []) as { title: string; body_key: string | null }[];
-    const target = rows.length === 0 ? null : { title: rows[0]!.title, keys: rows.flatMap((r) => (r.body_key === null ? [] : [r.body_key])) };
-    return { stale, target };
+    this.knownLegacy = rows(legacy).length > 0;
+    const found = rows<{ title: string; body_key: string | null }>(versions);
+    return {
+      stale: undated(signedInAt) || rows(revoked).length > 0,
+      target: found.length ? { title: found[0]!.title, keys: found.flatMap((v) => v.body_key ?? []) } : null,
+      recent: this.parseRecentShares(rows(recent)),
+    };
   }
 
   async eraseBodies(slug: string, keys: string[]): Promise<void> {
@@ -1173,29 +1112,6 @@ export class Store {
     return { w: where.join(" AND "), args };
   }
 
-  async listShares(
-    author: string,
-    q: { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number },
-    token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">,
-  ) {
-    const { w, args } = this.listWhere(author, q);
-    const scope = effectiveScopePredicate(token, "d.");
-    const { limit, offset } = paginationBounds(q.page, q.pageSize, 200);
-    const [count, rows] = await this.db.batch<{ n: number } & ShareRow>([
-      this.db.prepare(`SELECT COUNT(*) AS n FROM shares d WHERE ${w} AND ${scope.sql}`).bind(...args, ...scope.args),
-      this.db
-        .prepare(`SELECT ${SHARE_COLUMNS} FROM shares d LEFT JOIN tokens t ON t.id = d.changed_by
-          WHERE ${w} AND ${scope.sql} ORDER BY d.${q.sort} DESC, d.slug LIMIT ? OFFSET ?`)
-        .bind(...args, ...scope.args, limit, offset),
-    ]);
-    return { total: count?.results[0]?.n ?? 0, rows: (rows?.results ?? []) as ShareRow[] };
-  }
-
-  async recentShares(author: string, limit: number) {
-    const { total, publicTotal, shares } = await this.recentSharesWithViews(author, limit, "9999-99-99");
-    return { total, publicTotal, shares };
-  }
-
   private recentSharesStatement(author: string, limit: number, sinceDay: string) {
     return this.db
       .prepare(`WITH top AS (
@@ -1240,26 +1156,14 @@ export class Store {
     };
   }
 
-  async recentSharesWithViews(author: string, limit: number, sinceDay: string) {
-    const results = await this.db.batch([
+  /** The newest Shares with their views, the tags in use and, when asked about one Share, whether it exists. */
+  async recentSharesWithViews(author: string, limit: number, sinceDay: string, slug?: string) {
+    const [recent, tags, asked] = await this.db.batch([
       this.recentSharesStatement(author, limit, sinceDay),
       this.tagFacetsStatement(author),
+      ...(slug ? [this.db.prepare("SELECT 1 AS found FROM shares WHERE slug = ? AND author = ?").bind(slug, author)] : []),
     ]);
-    const rows = (results[0]?.results ?? []) as RecentShareRow[];
-    const allTags = ((results[1]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }));
-    return this.parseRecentShares(rows, allTags);
-  }
-
-  async homeWithErased(author: string, limit: number, sinceDay: string, erasedSlug: string) {
-    const results = await this.db.batch([
-      this.db.prepare("SELECT 1 AS found FROM shares WHERE slug = ? AND author = ?").bind(erasedSlug, author),
-      this.recentSharesStatement(author, limit, sinceDay),
-      this.tagFacetsStatement(author),
-    ]);
-    const exists = (results[0]?.results?.length ?? 0) > 0;
-    const allTags = ((results[2]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }));
-    const recent = this.parseRecentShares((results[1]?.results ?? []) as RecentShareRow[], allTags);
-    return [exists, recent] as const;
+    return { ...this.parseRecentShares(rows(recent), rows(tags)), asked: rows(asked).length > 0 };
   }
 
   private uiSharesWhere(author: string, q: UiSharesQuery): { where: string; args: (string | number)[] } {
@@ -1424,17 +1328,6 @@ export class Store {
     };
   }
 
-  async versions(author: string, slug: string, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">) {
-    const scope = effectiveScopePredicate(token, "d.");
-    const r = await this.db
-      .prepare(`SELECT v.n, v.kind, v.size, v.created_at, v.token_id, t.name AS token_name FROM versions v
-        JOIN shares d ON d.slug = v.slug AND d.author = ? AND ${scope.sql} AND ${live("d.")}
-        LEFT JOIN tokens t ON t.id = v.token_id WHERE v.slug = ? ORDER BY v.n DESC`)
-      .bind(author, ...scope.args, slug)
-      .all<{ n: number; kind: Kind; size: number; created_at: number; token_id: string; token_name: string | null }>();
-    return r.results;
-  }
-
   async versionMeta(author: string, slug: string, n: number, token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "ownerTokenOnly">): Promise<VersionMetaRow | null> {
     const scope = effectiveScopePredicate(token, "d.");
     return this.db
@@ -1453,57 +1346,49 @@ export class Store {
     return body === null ? null : { ...meta, body, files: null };
   }
 
-  async viewableVersion(author: string, slug: string, publicOnly: boolean, n: number | null, reader?: ShareReader) {
+  async viewableVersion(author: string, slug: string, n: number | null, reader: ShareReader | null) {
+    const readable = readableBy(reader);
     return this.db
       .prepare(`SELECT v.n, v.kind, v.body_key,
           CASE WHEN v.kind IN ('site', 'site_cas') THEN json_extract(v.files, '$."index.html"') END AS index_entry
         FROM shares d JOIN versions v ON v.slug = d.slug AND v.n = COALESCE(?, d.latest_version)
-        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : READER}`)
-      .bind(n, slug, author, ...(publicOnly ? [] : readerArgs(reader)))
+        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${readable.sql}`)
+      .bind(n, slug, author, ...readable.args)
       .first<{ n: number; kind: Kind; body_key: string; index_entry: string | null }>();
   }
 
-  async viewableWithVersions(author: string, slug: string, publicOnly: boolean, reader?: ShareReader) {
+  /** A Share's page needs which Versions are kept, newest first, and what each one is. */
+  async viewableWithVersions(author: string, slug: string, reader: ShareReader | null) {
+    const readable = readableBy(reader);
     const r = await this.db
       .prepare(`SELECT d.slug, d.title, d.description, d.public, d.read_scope, d.latest_version, d.updated_at, d.expires_at, v.n, v.kind
         FROM shares d
         JOIN versions v ON v.slug = d.slug
-        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : READER} ORDER BY v.n DESC`)
-      .bind(slug, author, ...(publicOnly ? [] : readerArgs(reader)))
+        WHERE d.slug = ? AND d.author = ? AND ${live("d.")} ${readable.sql} ORDER BY v.n DESC`)
+      .bind(slug, author, ...readable.args)
       .all<ShareScope & { slug: string; title: string; description: string | null; latest_version: number; updated_at: number; expires_at: number | null; n: number; kind: Kind }>();
     const first = r.results[0];
-    return first ? { share: first, kept: r.results.map((x) => x.n), kinds: new Map(r.results.map((x) => [x.n, x.kind])) } : null;
+    return first ? { share: first, kinds: new Map(r.results.map((x) => [x.n, x.kind])) } : null;
   }
 
-  async siteFile(
-    author: string,
-    slug: string,
-    publicOnly: boolean,
-    n: number,
-    path: string,
-    reader?: ShareReader,
-  ): Promise<{ kind: "site"; key: string; entry: SiteEntry } | { kind: "site_cas"; key: string; size: number; contentType: string } | null> {
-    const rawPath = path;
-    const safe = !path.includes('"') && !path.includes("\\");
-    // Bind `$."..."` directly to avoid `json_each` virtual-table overhead (still linear in SQLite text JSON); preserve `.bind(n, path, slug, author)` for mutation anchors.
-    if (safe) path = `$."${path}"`;
+  /** Where one file of a site is. A `site_cas` manifest names its type; the names in a zip only suggest one. */
+  async siteFile(author: string, slug: string, n: number, path: string, reader: ShareReader | null): Promise<(StoredBody & { contentType?: string }) | null> {
+    // A quoted JSON path is quicker than walking the index with `json_each`, and it cannot name every file.
+    const quotable = !path.includes('"') && !path.includes("\\");
+    const readable = readableBy(reader);
     const row = await this.db
-      .prepare(`SELECT v.kind, v.body_key, ${safe ? "json_extract(v.files, ?2)" : "(SELECT j.value FROM json_each(v.files) j WHERE j.key = ?2)"} AS entry
+      .prepare(`SELECT v.kind, v.body_key, ${quotable ? "json_extract(v.files, ?2)" : "(SELECT j.value FROM json_each(v.files) j WHERE j.key = ?2)"} AS entry
         FROM shares d JOIN versions v ON v.slug = d.slug AND v.n = ?1 AND v.kind IN ('site', 'site_cas')
-        WHERE d.slug = ?3 AND d.author = ?4 AND ${live("d.")} ${publicOnly ? "AND d.public = 1" : READER}`)
-      .bind(n, path, slug, author, ...(publicOnly ? [] : readerArgs(reader)))
+        WHERE d.slug = ?3 AND d.author = ?4 AND ${live("d.")} ${readable.sql}`)
+      .bind(n, quotable ? `$."${path}"` : path, slug, author, ...readable.args)
       .first<{ kind: "site" | "site_cas"; body_key: string; entry: string | null }>();
     if (row?.entry == null) return null;
-    if (row.kind === "site_cas") {
-      const [key, size, contentType] = decodeCasEntry(row.entry);
-      return { kind: "site_cas", key, size, contentType };
-    }
-    return { kind: "site", key: row.body_key, entry: decodeEntry(rawPath, row.entry) };
+    if (row.kind === "site") return { key: row.body_key, entry: decodeEntry(path, row.entry) };
+    const [key, size, contentType] = decodeCasEntry(row.entry);
+    return { key, size, contentType };
   }
 
-  async siteBytes(
-    f: { key: string; entry?: SiteEntry; size?: number },
-  ): Promise<ReadableStream<Uint8Array> | null> {
+  async siteBytes(f: StoredBody): Promise<ReadableStream<Uint8Array> | null> {
     if (f.entry) {
       // An empty file has no bytes to read, and R2 has no zero-length range.
       if (f.entry.csize === 0) return new Blob([]).stream();

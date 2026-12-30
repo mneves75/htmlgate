@@ -1,7 +1,5 @@
 // 28-point defensive security audit suite (v0.5.2): E2E regressions, SQL/route/JWT/parsing probes,
 // and deterministic fast-check property tests.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import * as fc from "fast-check";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { describe, expect, test } from "vitest";
@@ -106,12 +104,12 @@ describe("28-point security audit: failing-first regressions & hardening", () =>
         sortDir: "desc",
       })).resolves.toMatchObject({ total: 1 });
 
-      await expect(store.listShares(AUTHOR, {
+      await expect(store.useTokenWithShares("d1", AUTHOR, {
         tags: [],
         sort: "updated_at",
         page: badPage,
         pageSize: 50,
-      })).resolves.toMatchObject({ total: 3 });
+      }, now)).resolves.toMatchObject({ total: 3 });
     }
 
     const clampedSize = await store.uiSharesPage(AUTHOR, {
@@ -172,7 +170,8 @@ describe("28-point security audit: failing-first regressions & hardening", () =>
     env.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?)").run(now + 1000);
 
     for (const badAt of [Infinity, -Infinity, NaN, 0, -1]) {
-      expect(await store.isSignInStale(badAt)).toBe(true);
+      expect((await store.eraseTarget(AUTHOR, "InfFence0001", badAt, 1, "2026-01-01")).stale).toBe(true);
+      expect(await store.updateSettingsAtomic(AUTHOR, "InfFence0001", { tags: {} }, badAt, now + 2000)).toEqual({ status: "stale" });
       expect(await store.createToken("tok333333333", AUTHOR, "t3", "d3", now + 2000, badAt)).toBe(false);
       expect(await store.revokeTokenFromSignIn(AUTHOR, "tok222222222", now + 2000, badAt)).toBe("stale-sign-in");
       expect(await store.eraseShare(AUTHOR, "InfFence0001", badAt)).toBe("stale-sign-in");
@@ -449,11 +448,6 @@ describe("28-point security audit: full checklist verification", () => {
       ),
       { seed: 20261209, numRuns: 20 },
     );
-
-    // SKILL.md contains explicit secret-handling and public-warning constraints
-    const skill = readFileSync(join(process.cwd(), "skills/htmlgate/SKILL.md"), "utf8");
-    expect(skill).toContain("Never print it, log it, pass it as a command argument");
-    expect(skill).toContain("Make a Share public only when the user asks you to");
 
     // SVG and AVIF site files carry nosniff + sandbox without allow-same-origin
     const token = await mintToken("media-sandbox");

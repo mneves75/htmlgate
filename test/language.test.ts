@@ -75,7 +75,7 @@ describe("a pt-BR Instance", () => {
     expect((await get(`/p/${d.slug}`)).body).toContain("Entrar e tentar de novo");
     const home = await get("/", AUTHOR);
     expect(home.body).toMatch(/\d+ Shares · \d+ públicos?/);
-    expect(home.body).toContain("Versão </span>");
+    expect(home.body).toContain('data-l="Versão"');
     await get("/tokens", AUTHOR, form("name=revogar-me"));
     const id = (await call("GET", "/api/tokens")).json.data.find((x: { name: string }) => x.name === "revogar-me").id;
     const before = await get("/tokens", AUTHOR);
@@ -254,7 +254,7 @@ describe("every page, rendered from src/pages.ts in every state and both languag
     expect((await pages("pt-BR"))["tokens list"]!.body).toContain(`aria-label="Revogar ${ESCAPED}"`);
     // The list keeps the order given; a Viewer's home has no row, count or Share link; a public viewer none into the gate.
     expect([...en["home full"]!.body.matchAll(/href="\/s\/(ZQshare\d+)"/g)].map((m) => m[1])).toEqual(["ZQshare00003", "ZQshare00001", "ZQshare00002"]);
-    for (const text of ['class="row"', "Shares ·", "/s/", 'href="/tokens"']) expect(bare(en["home viewer"]!.body), text).not.toContain(text);
+    for (const text of ['class="hg-data-row"', "Shares ·", "/s/", 'href="/tokens"']) expect(bare(en["home viewer"]!.body), text).not.toContain(text);
     for (const text of ['href="/"', 'href="/tokens"', "ZQ-author", "/s/"]) expect(bare(en["viewer public"]!.body), text).not.toContain(text);
   });
 });

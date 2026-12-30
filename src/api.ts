@@ -1,8 +1,8 @@
-import { purgeShareCache } from "./cache";
+import { purgeShares } from "./cache";
 import { parseCapabilityHeader, verifyCapabilityChain, type ParsedCapabilityHeader, type TokenScope } from "./capability";
-import type { Config, Env } from "./config";
+import type { Config, Incoming } from "./config";
 import { foldEmail } from "./email";
-import { contentTypeFor, fail, HttpError, json, noContent, readCapped, readCappedBytes, readStreamBytes, readStreamText, stream } from "./http";
+import { contentTypeFor, fail, HttpError, json, noContent, readCapped, readCappedBytes, ok, readStreamBytes, readStreamText } from "./http";
 import { EMAIL, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids";
 import { shareVisibility } from "./share-visibility";
 import { KEEP_VERSIONS, Store, type Body, type EffectiveToken, type Expiry, type ShareRow, type TokenLookup, type TokenRow, type VersionMetaRow } from "./store";
@@ -59,12 +59,7 @@ type IfMatchTag = { slug: string | null; version: number };
 type IfMatch = { kind: "any" } | { kind: "tags"; tags: IfMatchTag[] } | { kind: "none" };
 
 /** One request from a live token. */
-interface Call {
-  req: Request;
-  url: URL;
-  store: Store;
-  cfg: Config;
-  ctx: ExecutionContext;
+interface Call extends Incoming {
   token: EffectiveToken;
   /** The values in the path, in order. On a Share's requests the first is its slug. */
   at: string[];
@@ -123,9 +118,9 @@ const UNKNOWN = {
   path: /^/,
 };
 
-export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, cfg: Config, url: URL): Promise<Response> {
+export async function handleApi(q: Incoming): Promise<Response> {
+  const { req, url, ctx, cfg, store } = q;
   if (url.pathname === "/api/onboard" && req.method === "GET") return onboard(url, cfg);
-  const store = new Store(env.DB, env.BODIES);
   const now = Date.now();
   const sent = await credential(req, now);
   if ("refused" in sent) return fail(401, "unauthorized", sent.refused);
@@ -138,7 +133,7 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
   const scope = await scopeOf(row, sent.cap, req.method, url.pathname, now, store, ctx);
   if (!scope) return fail(401, "unauthorized", "This token is invalid or has expired.");
 
-  const c: Call = { req, url, store, cfg, ctx, at, token: { id: row.id, author: row.author, name: row.name, ...scope } };
+  const c: Call = { ...q, at, token: { id: row.id, author: row.author, name: row.name, ...scope } };
   const answer = async () => {
     try {
       // To a token pinned to one Share, every other Share does not exist.
@@ -149,19 +144,20 @@ export async function handleApi(req: Request, env: Env, ctx: ExecutionContext, c
       throw e;
     }
   };
-  return req.method === "GET" ? answer() : write(env, c, answer);
+  return req.method === "GET" ? answer() : write(c, answer);
 }
 
 /**
  * Each write decides at commit whether its token is live. One that did not land answers 401 if the token is now revoked or
  * expired, whatever else went wrong, so an invalid token learns nothing else; if that check fails, 503.
  */
-async function write(env: Env, c: Call, answer: () => Promise<Response>): Promise<Response> {
+async function write(c: Call, answer: () => Promise<Response>): Promise<Response> {
   let failure: () => Response;
   try {
     let res: Response;
-    if (!env.WRITE_LIMIT) res = fail(503, "server_misconfigured", "This Instance is missing its write limit. The Operator must run setup.");
-    else if (!(await env.WRITE_LIMIT.limit({ key: c.token.id })).success) res = fail(429, "rate_limited", "Too many changes from this token. Wait a minute.", { "retry-after": "60" });
+    const limit = c.env.WRITE_LIMIT;
+    if (!limit) res = fail(503, "server_misconfigured", "This Instance is missing its write limit. The Operator must run setup.");
+    else if (!(await limit.limit({ key: c.token.id })).success) res = fail(429, "rate_limited", "Too many changes from this token. Wait a minute.", { "retry-after": "60" });
     else {
       try {
         res = await answer();
@@ -226,7 +222,7 @@ function found<T>(row: T | null | undefined): T {
   return row;
 }
 
-const purge = ({ ctx, cfg }: Call, slug: string) => purgeShareCache(ctx, slug, cfg.bodyCacheEnabled === true);
+const purge = ({ ctx, cfg }: Call, slug: string) => purgeShares(ctx, cfg, [slug]);
 
 /** Why a change to fields found nothing: a Public Share this token may not touch, or no Share. */
 async function whyUnchanged({ store, cfg, token }: Call, slug: string): Promise<HttpError> {
@@ -835,11 +831,11 @@ async function versionZip({ store, at: [slug, n] }: Call, { shareFound, version:
     if (contentLength > SITE_LIMITS.zipBytes) {
       return fail(413, "site_too_large", `A site's zip is at most ${SITE_LIMITS.zipBytes} bytes.`);
     }
-    return stream(zipStream, "application/zip", { ...zipHeaders, "content-length": String(contentLength) });
+    return ok(zipStream, "application/zip", { ...zipHeaders, "content-length": String(contentLength) });
   }
   const body = await store.bodyStream(v.body_key);
   if (!body) return fail(404, "version_not_found", "That Version's zip is gone.");
-  return stream(body, "application/zip", zipHeaders);
+  return ok(body, "application/zip", zipHeaders);
 }
 
 async function checkBlobs({ req, store, cfg, token }: Call): Promise<Response> {
@@ -983,7 +979,7 @@ function mayManageTokens({ token }: Call) {
 async function revokeToken(c: Call) {
   const { store, cfg, token, at: [id = ""] } = c;
   mayManageTokens(c);
-  if (await store.revokeToken(cfg.author, id, Date.now(), token.id, undefined, token.expiresAt)) return noContent();
+  if (await store.revokeToken(cfg.author, id, Date.now(), token.id, token.expiresAt)) return noContent();
   throw new HttpError(404, "not_found", "No live token has that id.");
 }
 

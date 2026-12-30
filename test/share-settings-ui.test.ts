@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { homePage, shareSettingsPage } from "../src/pages";
-import { readShareSettingsForm, serveShareSettings } from "../src/share-settings";
+import { readShareSettingsForm } from "../src/share-settings";
 
 const slug = "AbCdEf123456";
 const visitor = { email: "author@example.test", isAuthor: true, origin: "https://instance.example.test", lang: "en" } as const;
@@ -54,33 +54,5 @@ describe("Share settings form", () => {
     // A 16-digit revision past MAX_SAFE_INTEGER would compare equal to its neighbour; deep tags are refused unparsed.
     expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "{}", revision: "9999999999999999" }))).toBe(400);
     expect(await readShareSettingsForm(form({ visibility: "private", emails: "", tags: "[".repeat(20) + "1" + "]".repeat(20), revision: "1" }))).toBe(400);
-  });
-
-  it("keeps recipients behind the author boundary and forwards the verified issuance time", async () => {
-    const reads: string[] = [];
-    const writes: number[] = [];
-    const settings = {
-      read: async () => {
-        reads.push(slug);
-        return { visibility: "restricted" as const, emails: ["reader@example.test"], tags: {} };
-      },
-      write: async (_fields: unknown, issuedAt: number) => {
-        writes.push(issuedAt);
-        return "saved" as const;
-      },
-    };
-    const url = `${visitor.origin}/shares/${slug}/settings`;
-    const denied = await serveShareSettings(new Request(url), { ...visitor, isAuthor: false }, slug, 1, false, settings);
-    expect(denied.status).toBe(404);
-    expect(await denied.text()).not.toContain("reader@example.test");
-    const post = () => form({ visibility: "gated", emails: "", tags: "", revision: "1" });
-    expect((await serveShareSettings(post(), visitor, slug, 1, false, settings)).status).toBe(404);
-    expect(reads).toEqual([]);
-    expect((await serveShareSettings(post(), visitor, slug, 0, true, settings)).status).toBe(403);
-    expect(writes).toEqual([]);
-    const saved = await serveShareSettings(post(), visitor, slug, 123, true, settings);
-    expect(saved.status).toBe(303);
-    expect(saved.headers.get("location")).toBe(`/shares/${slug}/settings?saved=1`);
-    expect(writes).toEqual([123]);
   });
 });

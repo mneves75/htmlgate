@@ -1,58 +1,17 @@
-import type { ShareVisibility } from "../share-visibility";
-import type { BoardCommonDict } from "./board-i18n";
-import { formatBoardTime, PAGE_SIZE_ITEMS, type BoardSort } from "./components/board-utils";
-import {
-  createPopover,
-  createSelect,
-  el,
-  icoClose,
-  icoCols,
-  icoDown,
-  icoLeft,
-  icoRight,
-  icoSearch,
-  icoSort,
-  replace,
-  type Child,
-  type SelectOptionItem,
-} from "./dom";
+import type { BoardDict } from "./board-i18n";
+import { PAGE_SIZE_ITEMS, type BoardSort } from "./components/board-utils";
+import { createPopover, createSelect, el, icoClose, icoCols, icoLeft, icoRight, icoSearch, replace, type SelectOptionItem } from "./dom";
+import { table, type Column, type Rows } from "./table";
 
-function pageItems(page: number, totalPages: number): (number | "l" | "r")[] {
-  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
-  const out: (number | "l" | "r")[] = [1];
-  const start = Math.max(2, page - 1);
-  const end = Math.min(totalPages - 1, page + 1);
-  if (start > 2) out.push("l");
-  for (let i = start; i <= end; i++) out.push(i);
-  if (end < totalPages - 1) out.push("r");
-  out.push(totalPages);
-  return out;
+/** Seven places whatever the page, so going to the next page moves no button. */
+function pageItems(page: number, pages: number): (number | null)[] {
+  if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
+  const mid = Math.min(Math.max(page, 4), pages - 3);
+  return [1, mid > 4 ? null : 2, mid - 1, mid, mid + 1, mid < pages - 3 ? null : pages - 1, pages];
 }
 
-export function timeCell(ms: number): HTMLElement {
-  const s = formatBoardTime(ms);
-  return el(
-    "time",
-    { class: "hg-time-cell", datetime: s.iso },
-    el("span", { class: "flap hg-time-flap" }, s.hm),
-    el("span", { class: "hg-time-date" }, s.date),
-  );
-}
-
-export function visibilityBadge(vis: ShareVisibility, label: string): HTMLElement {
-  return el("span", { class: `state state-${vis === "public" ? "public" : "gated"}` }, label);
-}
-
-export interface BoardColumn<T> {
-  id: string;
-  header: string;
-  size: number;
-  minSize: number;
-  maxSize: number;
-  sort?: "asc" | "desc";
-  fixed?: boolean;
-  cell: (row: T) => Child;
-}
+const MIN_COL = 64;
+const MAX_COL = 640;
 
 export interface BoardState {
   search: string;
@@ -68,29 +27,24 @@ export interface BoardState {
 }
 
 export interface BoardOptions<T> {
-  t: BoardCommonDict;
+  t: BoardDict & { noun: (n: number) => string };
+  /** The page's own board, drawn by the Worker: its rows are kept and its empty places are filled. */
+  root: HTMLElement;
+  rows: Rows<T>;
   searchId: string;
   searchLabel: string;
   searchPlaceholder: string;
   debounceMs: number;
   filterLabel: string;
   filterItems: SelectOptionItem[];
-  defaultFilter: string;
   groupItems: SelectOptionItem[];
   groupTriggerPrefix?: string;
   defaultSort: NonNullable<BoardSort>;
   initialPageSize: number;
   groupBy: (mode: string) => ((row: T) => string) | null;
-  getColumns: () => BoardColumn<T>[];
-  rowId: (row: T) => string;
-  rowClassName?: (row: T) => string;
   emptyTitle: string;
   emptyLead: string;
-  captionId: string;
-  captionText: string;
-  groupCountText: (n: number) => string;
   paginationLabel: string;
-  showingRange: (start: number, end: number, total: number) => string;
   tagFilterNode?: HTMLElement;
   onQueryChange: (state: BoardState) => void;
   onRetry: () => void;
@@ -99,7 +53,8 @@ export interface BoardOptions<T> {
 }
 
 export interface BoardController<T> {
-  root: HTMLElement;
+  /** Where the rows are: a click in a cell is heard here. */
+  slot: HTMLElement;
   state: BoardState;
   renderData: (rows: T[], filteredTotal: number, totalPages: number, isFetching: boolean, isError: boolean) => void;
   refreshView: () => void;
@@ -107,11 +62,13 @@ export interface BoardController<T> {
 }
 
 export function createBoard<T>(opts: BoardOptions<T>): BoardController<T> {
-  const { t } = opts;
+  const { t, rows: def } = opts;
+  const shell = opts.root.firstElementChild as HTMLElement;
+  const [toolbarSlot, statusBar, pagerSlot, slot] = [...shell.children] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
   const state: BoardState = {
     search: "",
     debouncedSearch: "",
-    filter: opts.defaultFilter,
+    filter: "all",
     groupMode: "none",
     sort: { ...opts.defaultSort },
     pageIndex: 0,
@@ -125,16 +82,12 @@ export function createBoard<T>(opts: BoardOptions<T>): BoardController<T> {
   let curTotal = 0;
   let curFetching = false;
   let curError = false;
-  let searchTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const hasActiveFilters = () =>
-    state.search.trim() !== "" ||
-    state.filter !== opts.defaultFilter ||
-    state.groupMode !== "none" ||
-    Object.keys(state.columnSizing).length > 0 ||
-    hasExtraFilters();
+  let drawn = false;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
   const hasExtraFilters = opts.hasExtraFilters ?? (() => false);
+  const sized = () => Object.keys(state.columnSizing).length > 0;
+  const hasActiveFilters = () => state.search.trim() !== "" || state.filter !== "all" || state.groupMode !== "none" || sized() || hasExtraFilters();
 
   const searchInput = el("input", {
     id: opts.searchId,
@@ -144,44 +97,22 @@ export function createBoard<T>(opts: BoardOptions<T>): BoardController<T> {
     autocomplete: "off",
     autocapitalize: "none",
     spellcheck: "false",
-  }) as HTMLInputElement;
-
-  const clearBtn = el(
-    "button",
-    {
-      type: "button",
-      class: "hg-input-clear",
-      "aria-label": t.clearSearch,
-      onclick: () => {
-        searchInput.value = "";
-        state.search = "";
-        clearBtn.hidden = true;
-        if (searchTimer !== null) clearTimeout(searchTimer);
-        state.debouncedSearch = "";
-        state.pageIndex = 0;
-        syncReset();
-        opts.onQueryChange(state);
-      },
-    },
-    icoClose(),
-  );
-  clearBtn.hidden = true;
-
-  searchInput.addEventListener("input", () => {
-    const val = searchInput.value.slice(0, 200);
-    if (searchInput.value !== val) searchInput.value = val;
-    state.search = val;
-    clearBtn.hidden = !val;
-    syncReset();
-    if (searchTimer !== null) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      if (state.debouncedSearch !== val) {
-        state.debouncedSearch = val;
-        state.pageIndex = 0;
-        opts.onQueryChange(state);
-      }
-    }, opts.debounceMs);
+    enterkeyhint: "search",
   });
+  const search = (val: string, wait: number) => {
+    state.search = val;
+    syncReset();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      if (state.debouncedSearch === val) return;
+      state.debouncedSearch = val;
+      state.pageIndex = 0;
+      opts.onQueryChange(state);
+    }, wait);
+  };
+  searchInput.addEventListener("input", () => search(searchInput.value, opts.debounceMs));
+  // The button keeps its place when there is nothing to clear: the style sheet hides it, so typing resizes nothing.
+  const clearBtn = el("button", { type: "button", class: "hg-input-clear", "aria-label": t.clearSearch, onclick: () => { searchInput.value = ""; search("", 0); searchInput.focus(); } }, icoClose());
 
   const filterSel = createSelect({
     items: opts.filterItems,
@@ -215,67 +146,35 @@ export function createBoard<T>(opts: BoardOptions<T>): BoardController<T> {
     title: t.columnsTitle,
     description: t.columnsDesc,
     align: "end",
-    renderBody(close) {
-      const cols = orderedCols().filter((c) => !c.fixed);
-      const checks = el(
+    renderBody: (close) => [
+      el(
         "div",
         { class: "hg-col-checks" },
-        ...cols.map((col) => {
-          const cb = el("input", {
-            type: "checkbox",
-            class: "hg-checkbox",
-            checked: state.visibility[col.id] ?? true,
-          }) as HTMLInputElement;
+        ...def.cols.filter((c) => !c.fixed).map((col) => {
+          const cb = el("input", { type: "checkbox", class: "hg-checkbox", checked: state.visibility[col.id] ?? true });
           cb.addEventListener("change", () => {
             state.visibility[col.id] = cb.checked;
             renderTable();
           });
-          return el("label", { class: "hg-check-row" }, cb, el("span", null, col.header));
+          return el("label", { class: "hg-check-row" }, cb, el("span", null, col.head));
         }),
-      );
-      const resetWidths = Object.keys(state.columnSizing).length > 0
-        ? el(
-            "button",
-            {
-              type: "button",
-              class: "hg-text-btn hg-reset-widths",
-              onclick: () => {
-                state.columnSizing = {};
-                syncReset();
-                renderTable();
-                close(true);
-              },
-            },
-            t.resetWidths,
-          )
-        : null;
-      return [checks, resetWidths];
-    },
+      ),
+      sized() && el("button", { type: "button", class: "hg-text-btn hg-reset-widths", onclick: () => { state.columnSizing = {}; syncReset(); renderTable(); close(true); } }, t.resetWidths),
+    ],
   });
 
-  const resetBtn = el(
-    "button",
-    {
-      type: "button",
-      class: "hg-btn-ghost",
-      disabled: true,
-      onclick: () => resetAll(),
-    },
-    t.resetView,
-  ) as HTMLButtonElement;
-
+  const resetBtn = el("button", { type: "button", class: "hg-btn-ghost", disabled: true, onclick: () => resetAll() }, t.resetView);
   const syncReset = () => {
     resetBtn.disabled = !hasActiveFilters();
   };
 
   const resetAll = () => {
-    if (searchTimer !== null) clearTimeout(searchTimer);
+    clearTimeout(searchTimer);
     searchInput.value = "";
     state.search = "";
     state.debouncedSearch = "";
-    clearBtn.hidden = true;
-    state.filter = opts.defaultFilter;
-    filterSel.setValue(opts.defaultFilter);
+    state.filter = "all";
+    filterSel.setValue("all");
     state.groupMode = "none";
     groupSel.setValue("none");
     state.columnSizing = {};
@@ -289,24 +188,12 @@ export function createBoard<T>(opts: BoardOptions<T>): BoardController<T> {
 
   const toolbar = el(
     "search",
-    { class: "hg-toolbar" },
-    el(
-      "div",
-      { class: "hg-toolbar-primary" },
-      el("label", { for: opts.searchId, class: "lbl" }, opts.searchLabel),
-      el(
-        "div",
-        { class: "hg-search-group" },
-        el("span", { class: "hg-input-lead", "aria-hidden": "true" }, icoSearch()),
-        searchInput,
-        clearBtn,
-      ),
-      el("div", { class: "hg-toolbar-controls" }, filterSel.root, groupSel.root, colPopover, resetBtn),
-    ),
-    opts.tagFilterNode ?? null,
+    { class: toolbarSlot.className },
+    el("label", { for: opts.searchId, class: "lbl" }, opts.searchLabel),
+    el("div", { class: "hg-search-group" }, el("span", { class: "hg-input-lead", "aria-hidden": "true" }, icoSearch()), searchInput, clearBtn),
+    el("div", { class: "hg-toolbar-controls" }, filterSel.root, groupSel.root, colPopover, resetBtn),
+    opts.tagFilterNode,
   );
-
-  const statusBar = el("div", { class: "hg-board-status", role: "status" });
 
   const sizeSel = createSelect({
     items: PAGE_SIZE_ITEMS,
@@ -314,314 +201,180 @@ export function createBoard<T>(opts: BoardOptions<T>): BoardController<T> {
     ariaLabel: t.rowsPerPage,
     triggerClassName: "hg-select-trigger hg-size-trigger",
     onChange(val) {
-      const size = Number(val);
-      if (Number.isFinite(size) && size > 0) {
-        state.pageSize = size;
-        state.pageIndex = 0;
-        opts.onQueryChange(state);
-      }
+      state.pageSize = Number(val);
+      state.pageIndex = 0;
+      opts.onQueryChange(state);
     },
   });
 
   const pagerNav = el("nav", { "aria-label": opts.paginationLabel });
-  const pager = el(
-    "div",
-    { class: "hg-pager" },
-    el("div", { class: "hg-pager-size" }, el("span", { class: "hg-pager-label" }, t.rowsPerPage), sizeSel.root),
-    pagerNav,
-  );
+  const pager = el("div", { class: "hg-pager" }, el("div", { class: "hg-pager-size" }, el("span", { class: "hg-pager-label" }, t.rowsPerPage), sizeSel.root), pagerNav);
 
-  const contentSlot = el("div");
-  const root = el("div", { class: "hg-board-shell" }, toolbar, statusBar, pager, contentSlot);
-
-  const orderedCols = () => {
-    const cols = opts.getColumns();
+  const visibleCols = () => {
     const g = opts.groupBy(state.groupMode) ? state.groupMode : null;
+    const cols = def.cols.filter((c) => state.visibility[c.id] ?? true);
     return g ? [...cols.filter((c) => c.id === g), ...cols.filter((c) => c.id !== g)] : cols;
   };
-  const visibleCols = () => orderedCols().filter((c) => state.visibility[c.id] ?? true);
-  const sizeOf = (col: BoardColumn<T>) => Math.min(Math.max(col.minSize, state.columnSizing[col.id] ?? col.size), col.maxSize);
 
   const renderStatus = () => {
+    statusBar.classList.toggle("hg-query-error", curError);
+    statusBar.setAttribute("role", curError ? "alert" : "status");
     if (curError) {
-      statusBar.className = "hg-board-status hg-query-error";
-      statusBar.setAttribute("role", "alert");
-      replace(
-        statusBar,
-        el("span", null, t.loadError),
-        el("button", { type: "button", onclick: () => opts.onRetry() }, t.retry),
-      );
+      replace(statusBar, el("span", null, t.loadError), el("button", { type: "button", onclick: () => opts.onRetry() }, t.retry));
       return;
     }
-    statusBar.className = "hg-board-status";
-    statusBar.setAttribute("role", "status");
-    const start = curTotal === 0 ? 0 : state.pageIndex * state.pageSize + 1;
-    const end = Math.min(curTotal, (state.pageIndex + 1) * state.pageSize);
-    replace(
-      statusBar,
-      el("span", null, opts.showingRange(start, end, curTotal)),
-      curFetching ? el("span", { class: "hg-fetching" }, t.loading) : null,
-    );
+    const start = state.pageIndex * state.pageSize + 1;
+    const end = Math.min(curTotal, start + state.pageSize - 1);
+    replace(statusBar, el("span", null, curTotal === 0 ? `0 ${t.noun(0)}` : t.showing(start, end, curTotal)), curFetching && el("span", { class: "hg-fetching" }, t.loading));
   };
 
   const renderPager = () => {
-    const totalPages = Math.max(1, Math.ceil(Math.max(1, curTotal) / state.pageSize));
-    const current = Math.min(state.pageIndex + 1, totalPages);
-    const items = pageItems(current, totalPages);
-    const goPage = (p: number) => {
-      state.pageIndex = p;
+    const pages = Math.max(1, Math.ceil(curTotal / state.pageSize));
+    const current = Math.min(state.pageIndex + 1, pages);
+    const go = (page: number) => {
+      state.pageIndex = page - 1;
       opts.onQueryChange(state);
     };
-    const ul = el(
-      "ul",
-      { class: "hg-pagination-list" },
+    // The pager is drawn again with every page: the control in use keeps the focus, or hands it to the current page.
+    const held = pagerNav.contains(document.activeElement) ? document.activeElement!.className : null;
+    const step = (cls: string, label: string, to: number, ...content: Node[]) =>
+      el("li", null, el("button", { type: "button", class: `hg-page-btn ${cls}`, "aria-label": label, disabled: to < 1 || to > pages, onclick: () => go(to) }, ...content));
+    replace(
+      pagerNav,
       el(
-        "li",
-        null,
-        el(
-          "button",
-          {
-            type: "button",
-            class: "hg-page-btn",
-            "aria-label": t.prevPage,
-            disabled: current <= 1,
-            "data-disabled": current <= 1 ? "" : undefined,
-            onclick: () => goPage(Math.max(0, current - 2)),
-          },
-          icoLeft(),
-          el("span", { class: "hg-page-step-text" }, t.prevPage),
+        "ul",
+        { class: "hg-pagination-list" },
+        ...pageItems(current, pages).map((item) =>
+          el(
+            "li",
+            { class: "hg-page-slot" },
+            item === null
+              ? el("span", { class: "hg-page-ellipsis", "aria-hidden": "true" }, "…")
+              : el("button", { type: "button", class: "hg-page-btn hg-page-num", "aria-current": item === current && "page", onclick: () => go(item) }, t.num(item)),
+          ),
         ),
-      ),
-      ...items.map((item) =>
-        typeof item === "number"
-          ? el(
-              "li",
-              null,
-              el(
-                "button",
-                {
-                  type: "button",
-                  class: "hg-page-btn hg-page-num",
-                  "aria-current": item === current ? "page" : undefined,
-                  "data-current": item === current ? "" : undefined,
-                  onclick: () => goPage(item - 1),
-                },
-                item,
-              ),
-            )
-          : el("li", null, el("span", { class: "hg-page-ellipsis", "aria-hidden": "true" }, "…")),
-      ),
-      el(
-        "li",
-        null,
-        el(
-          "button",
-          {
-            type: "button",
-            class: "hg-page-btn",
-            "aria-label": t.nextPage,
-            disabled: current >= totalPages,
-            "data-disabled": current >= totalPages ? "" : undefined,
-            onclick: () => goPage(Math.min(totalPages - 1, current)),
-          },
-          el("span", { class: "hg-page-step-text" }, t.nextPage),
-          icoRight(),
-        ),
+        el("li", { class: "hg-page-of", "aria-hidden": "true" }, t.pageOf(current, pages)),
+        step("hg-page-prev", t.prevPage, current - 1, icoLeft(), el("span", { class: "hg-page-step-text" }, t.prevPage)),
+        step("hg-page-next", t.nextPage, current + 1, el("span", { class: "hg-page-step-text" }, t.nextPage), icoRight()),
       ),
     );
-    replace(pagerNav, ul);
+    if (held) [...pagerNav.querySelectorAll("button")].find((b) => !b.disabled && (b.className === held || b.ariaCurrent))?.focus({ preventScroll: true });
   };
 
-  let drag: { col: string; pointer: number; origin: number; th: HTMLElement; sep: HTMLElement; table: HTMLTableElement } | null = null;
-
-  const applyWidth = (col: BoardColumn<T>, nextW: number, th?: HTMLElement, sep?: HTMLElement, table?: HTMLTableElement) => {
-    const clamped = Math.min(col.maxSize, Math.max(col.minSize, nextW));
-    state.columnSizing[col.id] = clamped;
+  /** A width set by hand turns every column into one: until then the style sheet lays them out. */
+  const resize = (col: Column<T>, by: number | null) => {
+    if (by === null) delete state.columnSizing[col.id];
+    else {
+      if (!sized()) for (const th of slot.querySelectorAll<HTMLElement>("th")) state.columnSizing[th.dataset.col!] = th.offsetWidth;
+      state.columnSizing[col.id] = Math.min(MAX_COL, Math.max(MIN_COL, (state.columnSizing[col.id] ?? MIN_COL) + by));
+    }
     syncReset();
-    if (th && sep && table) {
-      th.style.width = `${clamped}px`;
-      sep.setAttribute("aria-valuenow", String(Math.round(clamped)));
-      const cols = visibleCols();
-      const idx = cols.findIndex((c) => c.id === col.id);
-      const totalW = Math.max(cols.reduce((s, c) => s + sizeOf(c), 0), 680);
-      table.style.width = `${totalW}px`;
-      for (const tr of table.tBodies[0]?.rows ?? []) {
-        if (tr.classList.contains("hg-data-row") && idx >= 0 && tr.cells[idx]) {
-          tr.cells[idx]!.style.width = `${clamped}px`;
-        }
-      }
-    } else {
-      renderTable();
-    }
+    applySizes();
   };
 
-  const renderTable = () => {
-    if (curRows.length === 0) {
-      replace(
-        contentSlot,
-        el(
-          "section",
-          { class: "board hg-empty-board" },
-          el(
-            "div",
-            { class: "empty" },
-            el("h2", null, opts.emptyTitle),
-            el("p", null, opts.emptyLead),
-            hasActiveFilters() ? el("div", null, el("button", { type: "button", class: "button", onclick: () => resetAll() }, t.clearAllFilters)) : null,
-          ),
-        ),
-      );
-      return;
+  const applySizes = () => {
+    const tableEl = slot.querySelector("table");
+    if (!tableEl) return;
+    let total = 0;
+    for (const th of tableEl.querySelectorAll<HTMLElement>("th")) {
+      const width = state.columnSizing[th.dataset.col!];
+      th.style.width = width ? `${width}px` : "";
+      total += width ?? 0;
+      th.lastElementChild!.setAttribute("aria-valuenow", String(width ?? th.offsetWidth));
     }
+    tableEl.style.width = sized() ? `${total}px` : "";
+    tableEl.parentElement!.classList.toggle("is-sized", sized());
+  };
 
-    const vis = visibleCols();
-    const gFn = opts.groupBy(state.groupMode);
-    const grouped = gFn ? state.groupMode : null;
-    const tableW = Math.max(vis.reduce((s, c) => s + sizeOf(c), 0), 680);
-    const table = el("table", { class: "hg-table", style: `width:${tableW}px` });
-    table.appendChild(el("caption", { id: opts.captionId, class: "lbl" }, opts.captionText));
-
-    const headRow = el("tr");
-    for (const col of vis) {
-      const sz = sizeOf(col);
-      const sorted = state.sort?.id === col.id ? (state.sort.desc ? "desc" : "asc") : false;
-      const th = el("th", {
-        scope: "col",
-        style: `width:${sz}px`,
-        "aria-sort": sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined,
-        class: `hg-th hg-col-${col.id}${col.sort ? " is-sortable" : ""}`,
-      });
-      if (col.sort) {
-        const dir = col.sort;
-        th.appendChild(
-          el(
-            "button",
-            {
-              type: "button",
-              class: "hg-sort-btn",
-              onclick: () => {
-                state.sort = !sorted ? { id: col.id, desc: dir === "desc" } : sorted !== dir ? null : { id: col.id, desc: sorted === "asc" };
-                state.pageIndex = 0;
-                opts.onQueryChange(state);
-              },
-            },
-            el("span", null, col.header),
-            icoSort(sorted),
-          ),
-        );
-      } else {
-        th.appendChild(el("span", { class: "hg-th-plain" }, col.header));
-      }
-
-      const sep = el("div", {
-        role: "separator",
-        "aria-orientation": "vertical",
-        "aria-label": t.resizeColumn(col.header),
-        "aria-valuenow": String(Math.round(sz)),
-        "aria-valuemin": String(col.minSize),
-        "aria-valuemax": String(col.maxSize),
-        tabindex: "0",
-        class: "hg-resizer",
-      });
+  /** What only a script can give the rows the Worker or `table` wrote: a handle on each heading to resize its column. */
+  const decorate = () => {
+    const cols = visibleCols();
+    slot.querySelectorAll("th").forEach((th, i) => {
+      const col = cols[i]!;
+      th.dataset.col = col.id;
+      let origin = 0;
+      const sep = el("div", { role: "separator", "aria-orientation": "vertical", "aria-label": t.resizeColumn(col.head), "aria-valuemin": MIN_COL, "aria-valuemax": MAX_COL, tabindex: "0", class: "hg-resizer" });
       sep.addEventListener("pointerdown", (e) => {
         if (!e.isPrimary || e.button !== 0) return;
         sep.setPointerCapture(e.pointerId);
-        sep.classList.add("is-resizing");
-        drag = { col: col.id, pointer: e.pointerId, origin: e.clientX - sizeOf(col), th, sep, table };
+        origin = e.clientX;
       });
       sep.addEventListener("pointermove", (e) => {
-        if (drag && drag.pointer === e.pointerId && drag.col === col.id) {
-          applyWidth(col, e.clientX - drag.origin, drag.th, drag.sep, drag.table);
-        }
+        if (!sep.hasPointerCapture(e.pointerId)) return;
+        resize(col, e.clientX - origin);
+        origin = e.clientX;
       });
-      sep.addEventListener("lostpointercapture", () => {
-        sep.classList.remove("is-resizing");
-        drag = null;
-      });
-      sep.addEventListener("dblclick", () => {
-        delete state.columnSizing[col.id];
-        syncReset();
-        renderTable();
-      });
+      sep.addEventListener("dblclick", () => resize(col, null));
       sep.addEventListener("keydown", (e) => {
-        const step = e.shiftKey ? 32 : 20;
-        if (e.key === "ArrowRight") { e.preventDefault(); applyWidth(col, sizeOf(col) + step, th, sep, table); }
-        else if (e.key === "ArrowLeft") { e.preventDefault(); applyWidth(col, sizeOf(col) - step, th, sep, table); }
-        else if (e.key === "Home") { e.preventDefault(); delete state.columnSizing[col.id]; syncReset(); renderTable(); }
+        const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : e.key === "Home" ? 0 : null;
+        if (by === null) return;
+        e.preventDefault();
+        resize(col, by === 0 ? null : by * (e.shiftKey ? 32 : 20));
       });
-      th.appendChild(sep);
-      headRow.appendChild(th);
-    }
-    table.appendChild(el("thead", null, headRow));
-
-    const tbody = el("tbody");
-    const addDataRow = (row: T) => {
-      const extra = opts.rowClassName ? opts.rowClassName(row) : "";
-      const tr = el("tr", { class: `hg-data-row${extra ? ` ${extra}` : ""}`, "data-id": opts.rowId(row) });
-      for (const col of vis) {
-        const td = el("td", {
-          style: `width:${sizeOf(col)}px`,
-          class: `hg-td hg-col-${col.id}`,
-          "data-label": col.header,
-        });
-        if (col.id !== grouped) {
-          const child = col.cell(row);
-          if (child !== null && child !== undefined && child !== false) {
-            td.appendChild(typeof child === "string" || typeof child === "number" ? document.createTextNode(String(child)) : child);
-          }
-        }
-        tr.appendChild(td);
-      }
-      tbody.appendChild(tr);
-    };
-
-    if (gFn) {
-      const groups = new Map<string, T[]>();
-      for (const r of curRows) {
-        const lbl = gFn(r);
-        const list = groups.get(lbl);
-        if (list) list.push(r);
-        else groups.set(lbl, [r]);
-      }
-      for (const [label, list] of groups) {
-        const id = `${grouped}:${label}`;
-        const open = state.expanded === true || state.expanded[id] === true;
-        const btn = el(
-          "button",
-          {
-            type: "button",
-            class: "hg-group-toggle",
-            "aria-expanded": String(open),
-            "aria-label": t.expandGroup(label),
-            onclick: () => {
-              const next: Record<string, boolean> = {};
-              if (state.expanded === true) for (const k of groups.keys()) next[`${grouped}:${k}`] = true;
-              else Object.assign(next, state.expanded);
-              if (open) delete next[id];
-              else next[id] = true;
-              state.expanded = next;
-              renderTable();
-            },
-          },
-          open ? icoDown() : icoRight(),
-          el("span", { class: "hg-group-label" }, label),
-          el("span", { class: "hg-group-count" }, opts.groupCountText(list.length)),
-        );
-        const td = el("td", { colspan: String(vis.length) }, btn);
-        tbody.appendChild(el("tr", { class: "hg-group-row" }, td));
-        if (open) for (const r of list) addDataRow(r);
-      }
-    } else {
-      for (const r of curRows) addDataRow(r);
-    }
-    table.appendChild(tbody);
-
-    const wrap = el("div", { class: "board hg-table-wrap", role: "region", "aria-labelledby": opts.captionId, tabindex: "0" }, table);
-    replace(contentSlot, wrap);
+      th.append(sep);
+    });
+    applySizes();
   };
 
+  /** Called before the rows change: the shell keeps the height it has, up to one screen, so fewer rows pull nothing
+   *  up from below it. */
+  const hold = () => {
+    shell.style.minBlockSize = `${Math.min(shell.offsetHeight, innerHeight)}px`;
+  };
+
+  const renderTable = () => {
+    hold();
+    if (curRows.length === 0) {
+      replace(
+        slot,
+        el(
+          "section",
+          { class: "board hg-empty-board" },
+          el("div", { class: "empty" }, el("h2", null, opts.emptyTitle), el("p", null, opts.emptyLead), hasActiveFilters() && el("button", { type: "button", class: "button", onclick: () => resetAll() }, t.clearAllFilters)),
+        ),
+      );
+    } else {
+      // The control in use is drawn again with the rows: it keeps the focus.
+      const held = document.activeElement instanceof HTMLElement && slot.contains(document.activeElement) ? document.activeElement : null;
+      const key = (n: HTMLElement) => `${n.closest("tr")?.dataset.id}|${n.className.replace(" is-active", "")}|${n.dataset.sort ?? n.dataset.group ?? n.textContent}`;
+      const mode = state.groupMode;
+      const of = opts.groupBy(mode);
+      // `table` escapes every value it is given: see `html` in table.ts.
+      slot.innerHTML = table(def, curRows, {
+        sort: state.sort,
+        cols: visibleCols(),
+        group: of ? { col: mode, of, open: (label) => state.expanded === true || state.expanded[`${mode}:${label}`] === true, count: (n) => `${t.num(n)} ${t.noun(n)}`, toggle: t.expandGroup } : undefined,
+      }).s;
+      if (held) [...slot.querySelectorAll<HTMLElement>("button,a")].find((n) => key(n) === key(held))?.focus({ preventScroll: true });
+      decorate();
+    }
+  };
+
+  slot.addEventListener("click", (e) => {
+    const hit = (e.target as Element).closest<HTMLElement>(".hg-sort-btn,.hg-group-toggle");
+    if (!hit) return;
+    const { sort, group } = hit.dataset;
+    if (sort) {
+      const first = def.cols.find((c) => c.id === sort)!.sort === "desc";
+      const now = state.sort?.id === sort ? state.sort.desc : null;
+      state.sort = now === null ? { id: sort, desc: first } : now === first ? { id: sort, desc: !first } : null;
+      state.pageIndex = 0;
+      opts.onQueryChange(state);
+    } else if (group !== undefined) {
+      const id = (label = group) => `${state.groupMode}:${label}`;
+      const next = state.expanded === true ? Object.fromEntries([...slot.querySelectorAll<HTMLElement>(".hg-group-toggle")].map((b) => [id(b.dataset.group), true])) : { ...state.expanded };
+      if (next[id()]) delete next[id()];
+      else next[id()] = true;
+      state.expanded = next;
+      renderTable();
+    }
+  });
+
+  toolbarSlot.replaceWith(toolbar);
+  pagerSlot.replaceWith(pager);
+
   return {
-    root,
+    slot,
     state,
     renderData(rows, filteredTotal, totalPages, isFetching, isError) {
       curRows = rows;
@@ -637,7 +390,11 @@ export function createBoard<T>(opts: BoardOptions<T>): BoardController<T> {
       syncReset();
       renderStatus();
       renderPager();
-      renderTable();
+      // The first rows are the ones the Worker wrote into the page: they are kept as they are.
+      if (drawn) renderTable();
+      else decorate();
+      drawn = true;
+      opts.root.dataset.uiMounted = "true";
     },
     refreshView() {
       syncReset();

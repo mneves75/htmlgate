@@ -148,7 +148,7 @@ describe("accessibility of every page, in light and dark", () => {
             rows.every(row => {
               const cell = row.querySelector('.hg-col-views_total');
               const number = cell?.querySelector('.hg-views-num');
-              return cell?.getAttribute('data-label') === 'All time' &&
+              return cell?.getAttribute('data-l') === 'All time' &&
                 /^\\d+$/.test(number?.textContent.trim() ?? '') && number.checkVisibility({ visibilityProperty: true });
             });
         })()`), "each phone metrics row shows a labeled all-time count").toBe("true");
@@ -268,9 +268,9 @@ describe("the token page in a real browser", () => {
   test("the Author revokes a token with its button, and it stops working", async () => {
     const token = await pwCreateToken("browser revoke");
     // Revoking takes two steps: open the row's Revoke control, then confirm.
-    await pwPage.locator('details[data-token-name="browser revoke"] summary').click();
-    await pwPage.locator('details[data-token-name="browser revoke"]').getByText("stop working on their next request").waitFor();
     await pwPage.getByRole("button", { name: "Revoke browser revoke" }).click();
+    await pwPage.locator(":popover-open").getByText("stop working on their next request").waitFor();
+    await pwPage.getByRole("button", { name: "Confirm revoke" }).click();
     // After POST /tokens/:id/revoke redirects to GET /tokens, the interactive tokens board renders the revoked row.
     await waitForExpr(
       pwPage,

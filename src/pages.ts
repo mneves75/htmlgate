@@ -5,6 +5,10 @@ import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-
 import type { TagFacet } from "./store";
 import { UI_ROUTE_ASSETS, type UiRouteKey } from "./ui/generated-assets.ts";
 import { RELEASE_DATE, VERSION } from "./version.ts";
+import { BOARD_EN, BOARD_PT, HOME_EN, HOME_PT, METRICS_EN, METRICS_PT, SHARE_EN, SHARE_PT, TOKENS_EN, TOKENS_PT } from "./ui/board-i18n.ts";
+import { homeBoard, metricsBoard, tokensBoard } from "./ui/rows.ts";
+import { table, type Safe } from "./ui/table.ts";
+import type { UiShare } from "./ui/types";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
 
@@ -41,7 +45,6 @@ export type HomeNote = { erased: string } | { error: EraseError } | { confirm: {
 /** Counts in the reader's own separators: 1,284 in English, 1.284 in Portuguese. */
 const EN = new Intl.NumberFormat("en").format;
 const PT = new Intl.NumberFormat("pt-BR").format;
-const num = (lang: Language) => (lang === "pt-BR" ? PT : EN);
 
 const en = {
   skip: "Skip to content",
@@ -311,6 +314,24 @@ const ptBR: typeof en = {
 
 const STRINGS: Record<Language, typeof en> = { en, "pt-BR": ptBR };
 
+
+/** What the boards say: the words their script draws them with, so the first paint reads the same. */
+const BOARDS = {
+  en: { home: { ...BOARD_EN, ...SHARE_EN, ...HOME_EN }, metrics: { ...BOARD_EN, ...SHARE_EN, ...METRICS_EN }, tokens: { ...BOARD_EN, ...TOKENS_EN } },
+  "pt-BR": { home: { ...BOARD_PT, ...SHARE_PT, ...HOME_PT }, metrics: { ...BOARD_PT, ...SHARE_PT, ...METRICS_PT }, tokens: { ...BOARD_PT, ...TOKENS_PT } },
+};
+
+/** A board whose script is coming: the toolbar and the pager already have their height, and the rows are the ones
+ *  the script would write. With no script, the rows alone. */
+function shell(id: "shares" | "metrics" | "tokens", rows: Safe, live: false | { lang: Language; shown: number; total: number; tagged?: boolean }): string {
+  if (!live) return rows.s;
+  return `<div id="htmlgate-${id}-root"><div class="hg-board-shell">
+<div class="hg-toolbar${live.tagged ? " has-tags" : ""}"></div>
+<div class="hg-board-status" role="status"><span>${BOARDS[live.lang].home.showing(1, live.shown, live.total)}</span></div>
+<div class="hg-pager"></div>
+<div>${rows.s}</div>
+</div></div>`;
+}
 const BASE_CSS = `
 :root {
   color-scheme: light dark;
@@ -417,7 +438,74 @@ const PANEL_CSS = `
 @media (forced-colors: active) { .panel { border: 1px solid CanvasText; } }
 `;
 
-const ROWS_CSS = `.rows { list-style: none; margin: 0; padding: 0; }`;
+/* A board: rows in a table on a wide screen, one card a row on a narrow one. The Worker's first paint and the script
+   write the same markup (src/ui/table.ts) and both take every size from here, so nothing moves when the script starts. */
+const ROWS_CSS = `
+/* Split-flap cells: one flap per character (1ch plus the letter-spacing), the hinge through the middle.
+   The trailing letter-spacing would show a sliver of a next flap, so it is clipped and its space taken back. */
+.flap {
+  --ls: .3ch;
+  display: inline-block; padding: .1em 0 .1em calc((var(--ls) - .1ch) / 2); margin-right: calc(-1 * (var(--ls) + .1ch) / 2);
+  font-family: var(--mono); line-height: 1.5; letter-spacing: var(--ls); font-variant-numeric: tabular-nums;
+  background:
+    linear-gradient(transparent calc(50% - .5px), var(--hinge) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)),
+    repeating-linear-gradient(90deg, var(--cell) 0 calc(1ch + var(--ls) - .1ch), transparent 0 calc(1ch + var(--ls)));
+  clip-path: inset(0 calc((var(--ls) + .1ch) / 2) 0 0);
+}
+.ui-ico { display: block; flex: none; width: .9rem; height: .9rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.hg-board-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; align-content: start; container-type: inline-size; }
+.board { --focus: var(--signal); background: var(--board); color: var(--board-ink); border: 1px solid var(--board-edge); border-radius: 6px; }
+/* A board of one row is as tall as the board that says nothing matched: searching it moves nothing below. */
+.hg-table-wrap, .hg-empty-board { min-block-size: 12rem; }
+.hg-table { inline-size: 100%; table-layout: fixed; border-spacing: 0; }
+.hg-th { position: relative; block-size: 2.5rem; padding: 0 .85rem; text-align: start; font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--board-dim); border-bottom: 1px solid var(--board-rule); }
+.hg-th-plain, .hg-sort-btn span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The columns that hold a fixed kind of thing have a fixed width, in rem so it follows the reader's text size and
+   never a font's own widths. The Share or the token takes what is left. */
+.hg-th.hg-col-visibility { inline-size: 9.75rem; }
+.hg-th:is(.hg-col-latest_version, .hg-col-views_recent, .hg-col-views_total) { inline-size: 7.25rem; }
+.hg-th:is(.hg-col-updated_at, .hg-col-created_at, .hg-col-last_used_at) { inline-size: 9rem; }
+.hg-th.hg-col-changed_by_name { inline-size: 8.5rem; }
+.hg-th.hg-col-status { inline-size: 10.5rem; }
+.hg-th.hg-col-actions { inline-size: 9.5rem; }
+.hg-data-row td { padding: .75rem .85rem; border-top: 1px solid var(--board-rule); overflow-wrap: anywhere; }
+.hg-data-row:first-child td { border-top: 0; }
+.hg-cell-share { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; justify-items: start; }
+.hg-share-title, .hg-token-name { font-weight: 650; unicode-bidi: isolate; }
+.hg-share-title { display: inline-flex; align-items: center; min-height: 1.5rem; min-width: 1.5rem; text-decoration: none; }
+@media (hover: hover) and (pointer: fine) { .hg-share-title:hover { text-decoration: underline; } }
+.hg-share-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .75rem; max-width: 100%; }
+.hg-share-sub .flap { font-size: .75rem; color: var(--board-dim); }
+.hg-settings-link { display: inline-flex; align-items: center; min-height: 1.5rem; font-size: .8125rem; font-weight: 600; color: var(--signal); }
+@media (pointer: coarse) { .hg-share-title, .hg-settings-link { min-height: 2.25rem; } }
+td > time { display: inline-grid; gap: .1rem; justify-items: start; white-space: nowrap; }
+td > time .flap, .hg-col-latest_version .flap { font-size: .875rem; }
+.date { font-size: .75rem; color: var(--board-dim); }
+.hg-views-num { font-size: .9375rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+/* A Share with no opening yet: the zero is there, quieter, so the column never looks broken. */
+.hg-zero { color: var(--board-dim); font-weight: 500; }
+/* A 64-character name is cut after two lines; its title attribute has all of it. */
+.hg-by-cell { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: .875rem; color: var(--board-dim); unicode-bidi: isolate; }
+@container (max-width: 55rem) {
+  .hg-table, .hg-table tbody, .hg-data-row td, .hg-group-row, .hg-group-row td { display: block; }
+  .hg-table thead { display: none; }
+  /* Two equal tracks that a long value cannot squeeze, each label above its value. */
+  .hg-data-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; align-items: start; gap: .6rem .75rem; padding: .85rem .95rem; border-top: 1px solid var(--board-rule); }
+  .hg-data-row:first-child { border-top: 0; }
+  .hg-data-row td { padding: 0; border: 0; }
+  .hg-data-row td:is(.hg-col-title, .hg-col-name, .hg-col-actions, .hg-col-changed_by_name) { grid-column: 1 / -1; }
+  .hg-data-row td:empty { display: none; }
+  .hg-data-row td:not(.hg-col-visibility, .hg-col-title, .hg-col-name, .hg-col-status, .hg-col-actions)::before { content: attr(data-l); display: block; margin-bottom: .15rem; font-size: .6875rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--board-dim); }
+}
+/* What a board asks or offers over the page. */
+.hg-popup { padding: .35rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--ground); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 8%, transparent), 0 10px 24px -8px oklch(0% 0 0 / .24), 0 2px 6px -2px oklch(0% 0 0 / .12); }
+.hg-popup-title { margin: 0; padding: .35rem .5rem .1rem; font-size: .9375rem; font-weight: 700; }
+.hg-popup-desc { margin: 0; padding: 0 .5rem .45rem; font-size: .8125rem; color: var(--muted); }
+@media (forced-colors: active) {
+  .board, .hg-popup { border: 1px solid CanvasText; }
+  .flap { background: none; clip-path: none; margin-right: 0; }
+}
+`;
 
 const FORM_CSS = `
 code, pre { font-family: var(--mono); font-size: .875em; }
@@ -459,7 +547,10 @@ details.confirm .ask { position: absolute; right: 0; top: calc(100% + .4rem); z-
 
 const HOME_CSS = `
 .heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem 1.5rem; }
-.notes { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
+/* auto-fill, not auto-fit: the columns then depend on the width alone. With auto-fit a panel that is still arriving
+   on a slow connection is one column fewer, and the panels already painted jump when it lands. */
+.notes { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); }
+@media (min-width: 48rem) { .notes.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .steps { margin: 0; padding-left: 1.25rem; display: grid; gap: .8rem; }
 .steps li { padding-left: .2rem; min-width: 0; }
 .steps li::marker { font-weight: 750; }
@@ -467,84 +558,18 @@ pre { --focus: var(--signal); margin: .45rem 0 0; padding: .65rem .9rem; backgro
 .legend { display: grid; gap: .9rem; margin: 0; }
 .legend div { display: grid; gap: .35rem; justify-items: start; }
 .legend dd { margin: 0; color: var(--muted); font-size: .9375rem; }
-/* Split-flap cells: one flap per character (1ch plus the letter-spacing), the hinge through the middle.
-   The trailing letter-spacing would show a sliver of a next flap, so it is clipped and its space taken back. */
-.flap {
-  --ls: .3ch;
-  display: inline-block; padding: .1em 0 .1em calc((var(--ls) - .1ch) / 2); margin-right: calc(-1 * (var(--ls) + .1ch) / 2);
-  font-family: var(--mono); line-height: 1.5; letter-spacing: var(--ls); font-variant-numeric: tabular-nums;
-  background:
-    linear-gradient(transparent calc(50% - .5px), var(--hinge) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)),
-    repeating-linear-gradient(90deg, var(--cell) 0 calc(1ch + var(--ls) - .1ch), transparent 0 calc(1ch + var(--ls)));
-  clip-path: inset(0 calc((var(--ls) + .1ch) / 2) 0 0);
-}
-/* The Shares board */
-.board { --focus: var(--signal); background: var(--board); color: var(--board-ink); border: 1px solid var(--board-edge); border-radius: 6px; container-type: inline-size; }
-.board-head, .row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) 4.5rem 4.5rem 10.5rem minmax(0, 8rem); gap: 0 1.1rem; align-items: center; padding: .75rem 1.2rem; }
-.board-head { font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--board-dim); border-bottom: 1px solid var(--board-rule); }
-/* A streamed Settings link can add a third line after the status has painted. */
-.board:not(.hg-ssr-board) .c-state { align-self: start; }
-.row + .row { border-top: 1px solid var(--board-rule); }
-.c-share { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; min-width: 0; max-width: 100%; }
-.c-share a { justify-self: start; display: inline-flex; align-items: center; min-height: 1.5rem; min-width: 1.5rem; font-weight: 650; text-decoration: none; overflow-wrap: anywhere; }
-@media (hover: hover) and (pointer: fine) { .c-share a:hover { text-decoration: underline; } }
-.c-share a, .c-by { unicode-bidi: isolate; }
-.c-share .flap { font-size: .8125rem; color: var(--board-dim); justify-self: start; }
-.c-ver .flap, .c-when .flap { font-size: .9375rem; color: var(--board-ink); }
-.c-when time { display: inline-grid; gap: .1rem; justify-items: start; }
-.c-when .date { font-size: .75rem; }
-.c-views { color: var(--board-ink); font-size: .9375rem; font-variant-numeric: tabular-nums; font-weight: 600; }
-.c-when, .c-by { color: var(--board-dim); font-size: .875rem; min-width: 0; overflow-wrap: anywhere; }
+/* The board of an Instance with no Share yet: how to publish the first one. */
 .board .empty { padding: 1.4rem 1.35rem 1.6rem; display: grid; gap: .55rem; }
 .board .empty > p { color: var(--board-dim); max-width: 60ch; }
 .board .steps { margin-top: .5rem; }
 .board pre { background: var(--cell); }
 .board :not(pre) > code { background: var(--cell); }
-@container (max-width: 40rem) {
-  .board-head { display: none; }
-  .row { grid-template-columns: auto auto; grid-template-areas: "state ver" "share share" "views views" "when when" "by by"; justify-content: space-between; gap: .45rem .75rem; padding: .9rem 1rem; }
-  .c-state { grid-area: state; } .c-ver { grid-area: ver; justify-self: end; } .c-share { grid-area: share; } .c-views { grid-area: views; } .c-when { grid-area: when; } .c-by { grid-area: by; }
-  .row .lbl { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
-}
 /* The home asks which Share a pasted link names before erasing it: the danger button, and a quiet way back. */
 .notice .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .75rem; }
-@media (forced-colors: active) {
-  .board { border: 1px solid CanvasText; }
-  .flap { background: none; clip-path: none; margin-right: 0; }
-}
 `;
 
-/* Metrics: one row per Share, a name then two numbers and the way in. The numbers are always a number, so a Share
-   nobody opened yet reads as 0 rather than as an empty cell; the count columns line up with their headings. */
 const METRICS_CSS = `
-.metrics { border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; container-type: inline-size; }
-.metrics-head, .metrics-row { display: grid; grid-template-columns: minmax(0, 1fr) 5rem 5rem 6.5rem; gap: .75rem; align-items: center; padding: .6rem .9rem; }
-.metrics-head { background: var(--board); color: var(--board-dim); font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
-.metrics-head .m-views, .metrics-head .m-total { text-align: right; }
-.metrics-row { border-top: 1px solid var(--rule); }
-.metrics-row .m-page { display: grid; gap: .1rem; min-width: 0; }
-.metrics-row .m-title { display: inline-block; min-height: 1.5rem; font-weight: 650; overflow-wrap: anywhere; unicode-bidi: isolate; }
-.metrics-row .m-slug { font-family: var(--mono); font-size: .75rem; color: var(--muted); overflow-wrap: anywhere; }
-.metrics-row .m-views, .metrics-row .m-total { text-align: right; font-variant-numeric: tabular-nums; font-size: 1.0625rem; font-weight: 650; }
-.metrics-row .m-total { color: var(--muted); }
-/* A Share with no opening yet: the zero is there, quieter, so the column never looks broken. */
-.metrics-row .zero { color: var(--muted); font-weight: 500; }
-.metrics-row .button.quiet { min-height: 2rem; padding: .2rem .6rem; font-size: .8125rem; }
-.metrics-row .button svg { width: .9rem; height: .9rem; }
-@container (max-width: 40rem) {
-  /* A phone keeps both counts: the all-time figure moves under the 30-day one rather than leaving the table for
-     sighted and screen-reader readers alike. */
-  .metrics-head { grid-template-columns: minmax(0, 1fr) 4rem auto; }
-  .metrics-head .m-total { visibility: hidden; }
-  .metrics-row { grid-template-columns: minmax(0, 1fr) 4rem auto; grid-template-areas: "page views open" "page total open"; }
-  .metrics-row .m-page { grid-area: page; } .metrics-row .m-views { grid-area: views; }
-  .metrics-row .m-total { grid-area: total; font-size: .8125rem; }
-  /* Stacked under the 30-day count, the all-time figure needs its own label: the token list reveals its labels the
-     same way on narrow screens. */
-  .metrics-row .m-total .lbl { position: static; width: auto; height: auto; overflow: visible; clip-path: none; font-size: .75rem; }
-  .metrics-row .m-open { grid-area: open; }
-  .metrics-row { gap: 0 .6rem; padding: .6rem .7rem; }
-}
+.hg-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .75rem; }
 `;
 
 const TOKENS_CSS = `
@@ -557,27 +582,21 @@ const TOKENS_CSS = `
   .reveal { transition: opacity .2s cubic-bezier(.23, 1, .32, 1), translate .2s cubic-bezier(.23, 1, .32, 1); }
   @starting-style { .reveal { opacity: 0; translate: 0 6px; } }
 }
-/* Tokens list: columns on wide screens, stacked fields on narrow ones */
-.list { display: grid; gap: .6rem; container-type: inline-size; }
-.list-head, .token { display: grid; grid-template-columns: minmax(0, 1fr) 11rem 11rem 11rem 6rem; gap: 0 1rem; align-items: start; }
-.list-head { padding-bottom: .5rem; border-bottom: 1px solid var(--rule); font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
-.tokens { list-style: none; margin: 0; padding: 0; }
-.token { padding: .85rem 0; }
-.token + .token { border-top: 1px solid var(--rule); }
-.token.revoked { color: var(--muted); }
-.t-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; unicode-bidi: isolate; }
-.t-name .id { display: block; font-family: var(--mono); font-size: .75rem; font-weight: 400; color: var(--muted); }
-.t-created, .t-used, .t-state { font-size: .9375rem; font-variant-numeric: tabular-nums; }
-.t-action { justify-self: end; }
-.t-state time { display: block; }
+.list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+/* A token on the board: its name, what it may do, and whether it still works. */
+.is-revoked .hg-token-name { color: var(--board-dim); text-decoration: line-through; }
+.hg-token-scope { max-width: 100%; padding: .1rem .4rem; border: 1px solid var(--board-rule); border-radius: 3px; background: var(--cell); color: var(--board-dim); font-family: var(--mono); font-size: .75rem; overflow-wrap: anywhere; }
 .on { display: inline-flex; align-items: center; gap: .4rem; font-weight: 650; }
 .on::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
-@container (max-width: 44rem) {
-  .list-head { display: none; }
-  .token { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name action" "created created" "used used" "state state"; gap: .3rem 1rem; }
-  .t-name { grid-area: name; } .t-created { grid-area: created; } .t-used { grid-area: used; } .t-state { grid-area: state; } .t-action { grid-area: action; }
-  .token .lbl { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--muted); }
-}
+.on + time, .off { font-size: .875rem; color: var(--board-dim); }
+.hg-btn-danger-ghost { min-height: 2rem; padding: .25rem .65rem; border: 1px solid color-mix(in oklab, var(--board-danger) 55%, var(--board-rule)); background: none; color: var(--board-danger); font-size: .8125rem; }
+@media (hover: hover) and (pointer: fine) { .hg-btn-danger-ghost:hover { background: color-mix(in oklab, var(--board-danger) 16%, transparent); } }
+@media (pointer: coarse) { .hg-btn-danger-ghost { min-height: 2.75rem; } }
+/* Revoking asks first, in the middle of the screen and over everything else. */
+.hg-revoke-popover { inline-size: min(20rem, calc(100vw - 2rem)); padding: .85rem .95rem; }
+.hg-revoke-popover::backdrop { background: oklch(0% 0 0 / .4); }
+.hg-revoke-popover form { display: flex; justify-content: flex-end; margin-top: .55rem; }
+.hg-revoke-popover strong { unicode-bidi: isolate; overflow-wrap: anywhere; }
 p.empty { color: var(--muted); }
 details.token-scope { margin-top: .75rem; border: 1px solid var(--rule); border-radius: var(--radius); padding: .35rem .85rem; }
 details.token-scope summary { display: flex; align-items: center; min-height: 2.25rem; cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--muted); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
@@ -587,7 +606,6 @@ details.token-scope summary { display: flex; align-items: center; min-height: 2.
 .scope-check { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.25rem; font-size: .9rem; cursor: pointer; }
 @media (pointer: coarse) { details.token-scope summary, .scope-check { min-height: 2.75rem; } }
 .scope-check input[type="checkbox"] { width: 1.5rem; height: 1.5rem; min-width: 24px; min-height: 24px; margin: 0; accent-color: var(--signal); flex: 0 0 auto; }
-.t-meta { display: block; font-size: .75rem; color: var(--muted); font-family: var(--mono); margin-top: .15rem; overflow-wrap: anywhere; }
 @media (forced-colors: active) { .pass, #new-token { border: 1px solid CanvasText; } }
 `;
 
@@ -643,7 +661,7 @@ p.ver { margin: 0; color: var(--muted); font-family: var(--mono); font-size: .75
 const HOME_VIEWER_CSS = minifyCss(BASE_CSS + CHROME_CSS);
 const HOME_AUTHOR_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + QUIET_BUTTON_CSS + DANGER_BUTTON_CSS + PANEL_CSS + FORM_CSS + STATE_CSS + TIME_CSS + ROWS_CSS + HOME_CSS);
 const METRICS_PAGE_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + QUIET_BUTTON_CSS + PANEL_CSS + STATE_CSS + TIME_CSS + ROWS_CSS + METRICS_CSS);
-const TOKENS_PAGE_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + DANGER_BUTTON_CSS + PANEL_CSS + FORM_CSS + CONFIRM_CSS + STATE_CSS + TIME_CSS + TOKENS_CSS);
+const TOKENS_PAGE_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + DANGER_BUTTON_CSS + PANEL_CSS + FORM_CSS + STATE_CSS + TIME_CSS + ROWS_CSS + TOKENS_CSS);
 const VIEWER_PAGE_CSS = minifyCss(BASE_CSS + STATE_CSS + TIME_CSS + VIEWER_CSS);
 const VIEWER_ERASE_CSS = minifyCss(BASE_CSS + STATE_CSS + TIME_CSS + BUTTON_CSS + DANGER_BUTTON_CSS + CONFIRM_CSS + VIEWER_CSS + VIEWER_CONFIRM_CSS);
 const NOT_FOUND_CSS = minifyCss(BASE_CSS + BUTTON_CSS + LOST_CSS);
@@ -781,7 +799,6 @@ const skip = (lang: Language) => `<a class="skip" href="#main">${STRINGS[lang].s
 const iso = (ms: number) => new Date(ms).toISOString();
 const when = (ms: number) => iso(ms).replace("T", " ").slice(0, 16) + " UTC";
 const timeTag = (ms: number, prefix = "") => `<time datetime="${iso(ms)}">${prefix}${when(ms)}</time>`;
-const boardTime = (ms: number) => `<time datetime="${iso(ms)}"><span class="flap">${iso(ms).slice(11, 16)}</span> <span class="date">${iso(ms).slice(0, 10)} UTC</span></time>`;
 const state = (lang: Language, visibility: ShareVisibility) =>
   `<span class="state state-${visibility === "public" ? "public" : "gated"}">${STRINGS[lang][visibility]}</span>`;
 
@@ -826,24 +843,13 @@ export function metricsPage(
 ): Promise<PageResult> {
   const t = STRINGS[v.lang];
   const useApp = Boolean(meta?.interactive) && v.isAuthor && shares.length > 0;
-  const rows = shares.map((d) => {
-    const seen = views.get(d.slug);
-    const vis = shareVisibility(d);
-    const tagsAttr = useApp && d.tags && Object.keys(d.tags).length > 0 ? ` data-t="${escapeHtml(JSON.stringify(d.tags))}"` : "";
-    const metaAttrs = useApp ? ` data-v="${vis}" data-u="${d.updated_at}"${tagsAttr}` : "";
-    const count = (value: number, label: string) =>
-      `<span class="lbl">${label} </span><span${value === 0 ? ' class="zero"' : ""}>${num(v.lang)(value)}</span>`;
-    return `<li class="metrics-row"${metaAttrs}>
-<span class="m-page"><a href="/s/${d.slug}"><span class="m-title">${escapeHtml(d.title)}</span></a><span class="m-slug">${d.slug}</span></span>
-<span class="m-views">${count(seen?.recent ?? 0, t.metricsViews)}</span>
-<span class="m-total">${count(seen?.total ?? 0, t.metricsTotal)}</span>
-<span class="m-open"><a class="button quiet" href="/s/${d.slug}">${t.metricsOpen}${ARROW}</a></span>
-</li>`;
-  }).join("\n");
+  const rows = shares.length > 0 && table(
+    metricsBoard(BOARDS[v.lang].metrics),
+    shares.map((d): UiShare => ({ slug: d.slug, title: d.title, visibility: shareVisibility(d), tags: (useApp && d.tags) || {}, updated_at: d.updated_at, views_recent: views.get(d.slug)?.recent ?? 0, views_total: views.get(d.slug)?.total ?? 0 })),
+    useApp ? { sort: { id: "updated_at", desc: true } } : undefined,
+  );
   const total = meta?.total ?? shares.length;
   const publicTotal = meta?.publicTotal ?? shares.filter((d) => d.public === 1).length;
-  const ssrStatus = t.showingRange(1, Math.min(shares.length, HOME_SHARES, total), total);
-  const ssrTagCls = (meta?.allTags?.length ?? 0) > 0 ? " has-tags" : "";
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
         // Compact keys keep inline boot HTML minimal: t=total, p=publicTotal, s=pageSize, a=allTags tuples.
@@ -862,14 +868,7 @@ ${header(v, "metrics")}
 <p class="lead">${t.metricsLead}</p>
 </div>
 ${rows
-    ? `<div id="htmlgate-metrics-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar${ssrTagCls}" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${ssrStatus}</span></div>\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>` : ""}
-<div class="metrics${useApp ? " hg-ssr-metrics" : ""}">
-<div class="metrics-head" aria-hidden="true"><span>${t.metricsShare}</span><span class="m-views">${t.metricsViews}</span><span class="m-total">${t.metricsTotal}</span><span></span></div>
-<ol class="rows">
-${rows}
-</ol>
-</div>${useApp ? `\n</div>` : ""}
-</div>`
+    ? shell("metrics", rows, useApp && { lang: v.lang, shown: Math.min(shares.length, total), total, tagged: (meta?.allTags?.length ?? 0) > 0 })
     : `<section class="panel quiet"><div class="empty">
 <h2>${t.metricsEmpty}</h2>
 <p>${t.metricsEmptyLead}</p>
@@ -984,35 +983,15 @@ ${header(v, "home")}
 </main>`, { css: HOME_VIEWER_CSS });
   }
   const useApp = interactive && v.isAuthor && list.shares.length > 0;
-  const rows = list.shares.map((d) => {
-    const vis = shareVisibility(d);
-    const tagEntries = useApp ? Object.entries(d.tags ?? {}) : [];
-    const ssrTags = tagEntries.length > 0
-      ? `<div class="hg-row-tags-inline" aria-hidden="true">${tagEntries.map(([k, val]) => `<span class="hg-row-tag">${escapeHtml(val === "" ? k : `${k}: ${val}`)}</span>`).join("")}</div>`
-      : "";
-    const rowAttrs = useApp ? ` data-v="${vis}"${tagEntries.length > 0 ? ` data-t="${escapeHtml(JSON.stringify(d.tags))}"` : ""}` : "";
-    const slugAndSettings = `<span class="flap">${d.slug}</span>${v.isAuthor ? `<a href="/shares/${d.slug}/settings" aria-label="${SETTINGS[v.lang].link} · ${escapeHtml(d.title)}">${SETTINGS[v.lang].link}</a>` : ""}`;
-    return `<li class="row"${rowAttrs}>
-<span class="c-state">${state(v.lang, vis)}</span>
-<span class="c-share"><a href="/s/${d.slug}">${escapeHtml(d.title)}</a>${useApp ? `<span class="c-share-sub">${slugAndSettings}</span>` : slugAndSettings}${ssrTags}</span>
-<span class="c-ver"><span class="lbl">${t.version} </span><span class="flap">v${d.latest_version}</span></span>
-<span class="c-views"><span class="lbl">${t.metricsViews} </span>${num(v.lang)(views?.get(d.slug)?.recent ?? 0)}</span>
-<span class="c-when"><span class="lbl">${t.updated} </span>${boardTime(d.updated_at)}</span>
-<span class="c-by">${d.changed_by_name === null ? "" : `<span class="lbl">${t.by} </span>${escapeHtml(d.changed_by_name)}`}</span>
-</li>`;
-  }).join("\n");
-  const ssrHomeStatus = t.showingRange(1, Math.min(list.shares.length, HOME_SHARES, list.total), list.total);
-  const ssrHomeTagCls = (list.allTags?.length ?? 0) > 0 ? " has-tags" : "";
-  const board = rows
-    ? `<div id="htmlgate-shares-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar${ssrHomeTagCls}" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${ssrHomeStatus}</span></div>\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>` : ""}
-<div class="board${useApp ? " hg-ssr-board" : ""}">
-<div class="board-head" aria-hidden="true"><span>${t.status}</span><span>${t.share}</span><span>${t.version}</span><span>${t.metricsViews}</span><span>${t.updated}</span><span>${t.by}</span></div>
-<ol class="rows" aria-label="${t.boardLabel}">
-${rows}
-</ol>
-</div>${list.total > list.shares.length ? `\n<p class="hint">${t.truncated(list.shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : ""}${useApp ? `\n</div>` : ""}
-</div>`
-    : "";
+  const shares = list.shares.map((d): UiShare => ({ slug: d.slug, title: d.title, visibility: shareVisibility(d), tags: (useApp && d.tags) || {}, latest_version: d.latest_version, updated_at: d.updated_at, changed_by_name: d.changed_by_name, views_recent: views?.get(d.slug)?.recent ?? 0 }));
+  const board = shares.length === 0 ? "" : shell(
+    "shares",
+    table(homeBoard(BOARDS[v.lang].home), shares, useApp ? { sort: { id: "updated_at", desc: true } } : undefined),
+    useApp && { lang: v.lang, shown: Math.min(shares.length, list.total), total: list.total, tagged: (list.allTags?.length ?? 0) > 0 },
+  );
+  // With its script the board pages through every Share, so this is said only where no script runs: it never leaves a gap.
+  const cut = list.total > shares.length ? `<p class="hint">${t.truncated(shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : "";
+  const truncated = cut && (useApp ? `\n<noscript>${cut}</noscript>` : `\n${cut}`);
   const bootScript = useApp
     ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
         // Compact keys keep inline boot HTML minimal: t=total, p=publicTotal, s=pageSize, a=allTags tuples.
@@ -1029,7 +1008,7 @@ ${rows}
 <li>${t.step2}<pre tabindex="0" role="region" aria-label="${t.step2Label}"><code>${escapeHtml(config)}</code></pre></li>
 <li>${t.step3}<pre tabindex="0" role="region" aria-label="${t.step3Label}"><code>${escapeHtml(t.publishExample)}</code></pre></li>
 </ol>`;
-  const lead = board || `<section class="board" aria-labelledby="publish"><div class="empty">
+  const lead = (board && board + truncated) || `<section class="board" aria-labelledby="publish"><div class="empty">
 <h2 id="publish">${t.empty}</h2>
 <p>${t.emptyLead}</p>
 ${steps}
@@ -1053,7 +1032,7 @@ ${note === undefined ? "" : "erased" in note
 <form method="post" action="/erase" class="actions"><input type="hidden" name="share" value="${escapeHtml(note.confirm.slug)}"><input type="hidden" name="confirm" value="1"><button class="danger" type="submit">${t.eraseConfirm}</button><a class="button quiet" href="/">${t.keep}</a></form>
 </section>\n`
       : `<div class="notice err" role="alert"><p><strong>${t.eraseErrors[note.error]}</strong></p></div>\n`}${lead}
-<div class="notes">
+<div class="notes${board ? "" : " two"}">
 ${board ? `<section class="panel quiet" aria-labelledby="publish">
 <h2 id="publish">${t.publishTitle}</h2>
 ${steps}
@@ -1133,38 +1112,11 @@ export function tokensPage(
         s: HOME_SHARES,
       })}</script>`
     : "";
-  const items = normalized.map((k) => {
-    const name = escapeHtml(k.name);
-    const isRevoked = k.revoked_at !== null;
-    const isExpired = !isRevoked && k.expires_at !== null && k.expires_at <= now;
-    const live = !isRevoked && !isExpired;
-    const action = !isRevoked
-      ? `<details class="confirm" data-token-name="${name}">
-<summary>${t.revoke}</summary>
-<div class="ask">
-<p>${t.revokeAsk(name)}</p>
-<form method="post" action="/tokens/${k.id}/revoke"><button class="danger" type="submit" aria-label="${t.revokeNamed(name)}">${t.revokeNamed(name)}</button></form>
-</div>
-</details>`
-      : "";
-    const roleLabel = k.role === "publisher" ? t.rolePublisher : k.role === "slug_writer" ? t.roleSlugWriter : t.roleFull;
-    const metaParts = [roleLabel, ...(k.share_slug ? [escapeHtml(k.share_slug)] : []), ...(k.attenuatable ? ["Ed25519"] : [])];
-    const stateHtml = isRevoked
-      ? `${t.revoked} ${timeTag(k.revoked_at!)}`
-      : isExpired
-        ? `${t.expired} ${timeTag(k.expires_at!)}`
-        : `<span class="on">${t.active}</span>`;
-    const attrs = useApp
-      ? `${k.role !== "full" ? ` data-r="${k.role}"` : ""}${k.share_slug ? ` data-sl="${escapeHtml(k.share_slug)}"` : ""}${k.attenuatable ? " data-at" : ""}${k.revoked_at !== null ? ` data-rv="${k.revoked_at}"` : ""}${k.expires_at !== null ? ` data-ex="${k.expires_at}"` : ""}`
-      : "";
-    return `<li class="token${live ? "" : " revoked"}"${attrs}>
-<span class="t-name">${name}<span class="id">${k.id}</span><span class="t-meta">${metaParts.join(" · ")}</span></span>
-<span class="t-created"><span class="lbl">${t.createdLabel} </span>${timeTag(k.created_at)}</span>
-<span class="t-used"><span class="lbl">${t.lastUsed} </span>${k.last_used_at === null ? t.never : timeTag(k.last_used_at)}</span>
-<span class="t-state">${stateHtml}</span>
-<span class="t-action">${action}</span>
-</li>`;
-  }).join("\n");
+  const rows = normalized.length > 0 && table(
+    tokensBoard(BOARDS[v.lang].tokens, now),
+    useApp ? normalized.slice(0, HOME_SHARES) : normalized,
+    useApp ? { sort: { id: "created_at", desc: true } } : undefined,
+  );
   return layout(v.lang, `${t.tokensTitle} · htmlgate`, `${skip(v.lang)}
 ${header(v, "tokens")}
 <main id="main" class="page">
@@ -1202,13 +1154,8 @@ ${created ? `<div class="pass reveal" role="status">
 </section>
 <section class="list" aria-labelledby="yours">
 <h2 id="yours">${t.yours}</h2>
-${items
-    ? `<div id="htmlgate-tokens-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${t.showingRange(1, Math.min(tokens.length, HOME_SHARES), tokens.length)}</span></div>\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>` : ""}
-<div class="list-head" aria-hidden="true"><span>${t.name}</span><span>${t.createdLabel}</span><span>${t.lastUsed}</span><span>${t.state}</span><span></span></div>
-<ul class="tokens">
-${items}
-</ul>${useApp ? `\n</div>` : ""}
-</div>`
+${rows
+    ? shell("tokens", rows, useApp && { lang: v.lang, shown: Math.min(normalized.length, HOME_SHARES), total: normalized.length })
     : `<p class="empty">${t.noTokens}</p>`}
 </section>${bootScript}
 </main>`, { css: TOKENS_PAGE_CSS, app: useApp ? "tokens" : false });

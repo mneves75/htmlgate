@@ -1,7 +1,8 @@
 // What the Author's own pages read and change: the API's twin for a signed-in browser, which holds no token.
 import { MAX_TAGS, parseSettings, readBody, TAG_KEY } from "./api";
-import { purgeShareCache } from "./cache";
-import { fail, HttpError, json } from "./http";
+import { purgeShares } from "./cache";
+import type { Incoming } from "./config";
+import { fail, HttpError, json, sameOrigin } from "./http";
 import { POSITIVE } from "./ids";
 import { shareVisibility } from "./share-visibility";
 import { dayFrom, type Store, type UiSharesQuery, type UiTokensQuery } from "./store";
@@ -90,16 +91,8 @@ function parsePatch({ expectedRevision: raw, ...settings }: Record<string, unkno
 }
 
 /** Null when the path is not one of these. */
-export async function handleUiApi(
-  req: Request,
-  url: URL,
-  author: string,
-  issuedAt: number,
-  sameOrigin: boolean,
-  store: Store,
-  ctx?: ExecutionContext,
-  bodyCacheEnabled = false,
-): Promise<Response | null> {
+export async function handleUiApi({ req, url, ctx, cfg, store }: Incoming, issuedAt: number): Promise<Response | null> {
+  const { author } = cfg;
   try {
     if (url.pathname === "/ui/api/shares" && req.method === "GET") return await listShares(url, author, store);
     if (url.pathname === "/ui/api/tokens" && req.method === "GET") return await listTokens(url, author, store);
@@ -113,22 +106,21 @@ export async function handleUiApi(
       return json(200, { slug, title, visibility, emails, tags, suggestedTags, revision });
     }
     if (req.method !== "PATCH") return null;
-    if (!sameOrigin) return fail(403, "refused", "This change did not come from this Instance's own page.");
-    if (!Number.isFinite(issuedAt) || issuedAt <= 0) return fail(403, "stale_sign_in", "Sign in again to save settings.");
+    if (!sameOrigin(req, url)) return fail(403, "refused", "This change did not come from this Instance's own page.");
     const { expectedRevision, fields } = parsePatch(await readBody(req, true));
     if ((fields.visibility !== undefined || fields.emails !== undefined) && expectedRevision === undefined) {
       return fail(400, "invalid_arg", "expectedRevision is required for access changes.");
     }
     const result = await store.updateSettingsAtomic(author, slug, fields, issuedAt, Date.now(), expectedRevision);
     if (result.status === "saved") {
-      purgeShareCache(ctx, slug, bodyCacheEnabled);
+      purgeShares(ctx, cfg, [slug]);
       return json(200, { ...result.settings, revision: result.revision });
     }
     if (result.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");
     if (result.status === "conflict") {
       return json(409, {
         error: { code: "conflict", message: "Settings changed in another session." },
-        current: result.current,
+        current: result.settings,
         revision: result.revision,
       });
     }

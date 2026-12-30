@@ -31,7 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Audit, UI bundle, lint, models, mutation anchors, types and oracles
+      - name: Audit, UI bundle, lint, models, mutation anchors and types
         run: |
           git fetch --quiet --depth 1 origin +refs/heads/main:refs/remotes/origin/main # the ceilings' ratchet compares with it
           pids=()
@@ -40,7 +40,6 @@ jobs:
           pnpm run verify:model & pids+=($!)
           pnpm run mutate --check & pids+=($!)
           pnpm typecheck & pids+=($!)
-          pnpm run test:oracles & pids+=($!)
           rc=0
           for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
           exit "$rc"

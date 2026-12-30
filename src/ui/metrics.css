@@ -1,5 +1,0 @@
-#htmlgate-metrics-root { min-width: 0; max-width: 100%; }
-@media (min-width: 44rem) { #htmlgate-metrics-root { min-block-size: max(46.75rem, calc(100dvh - 12rem)); } }
-.hg-ssr-metrics .metrics-row { padding-block: 1.02rem; }
-.hg-zero { color: var(--board-dim); }
-.hg-row-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 0.75rem; }

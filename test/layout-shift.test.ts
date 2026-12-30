@@ -30,10 +30,10 @@ declare const __ls: { begin: (step: string, after?: string, within?: string, qui
 const PROBE = String.raw`(() => {
   const KEYS = "a[href],button,input,select,textarea,summary,time,h1,h2,h3,th,p,pre,iframe,video,table,section,footer,.state,.flap,.panel,.notice,.pass,[role=status],[role=alert]";
   const NAMED = {
-    toolbar: ".hg-toolbar", status: ".hg-board-status", pager: ".hg-pager", board: ".board,.metrics,ul.tokens",
-    head: ".board-head,.metrics-head,.list-head,thead", row: "li.row,li.metrics-row,li.token,tr.hg-data-row",
+    toolbar: ".hg-toolbar", status: ".hg-board-status", pager: ".hg-pager", board: ".board",
+    head: "thead", row: "tr.hg-data-row",
   };
-  const ROWS = "tbody,ol.rows,ul.tokens";
+  const ROWS = "tbody";
   const shifts = [];
   let step = "load", anchor = null, within = "", pending = 0, quiet = 60, quietSince = performance.now();
   // What the person asked to move: everything after the anchor in document order, or everything inside "within".
@@ -83,7 +83,7 @@ const PROBE = String.raw`(() => {
     for (const [name, sel] of Object.entries(NAMED)) for (const el of document.querySelectorAll(sel)) add(el, name, true);
     for (const el of document.querySelectorAll(KEYS)) {
       const id = el.id || el.getAttribute("name") || el.getAttribute("href") || el.getAttribute("datetime") || el.getAttribute("aria-label") || (el.textContent || "").trim().slice(0, 32);
-      add(el, el.localName + "|" + id, el.matches("a,button,input,select,textarea,summary"));
+      add(el, el.localName + "." + (el.classList[0] || "") + "|" + id, el.matches("a,button,input,select,textarea,summary"));
     }
     return out;
   };
@@ -373,17 +373,19 @@ async function board(s: Session, o: { tags: boolean; api: string; find: string }
   await s.step("columns: close", () => p.keyboard.press("Escape"));
   await s.step("rows: open", () => p.locator(".hg-size-trigger").click());
   await s.step("rows: 10", () => option(0).click(), table);
-  await s.step("page: next", () => p.locator(".hg-pagination-list li:last-child button").click(), table);
-  await s.step("page: previous", () => p.locator(".hg-pagination-list li:first-child button").click(), table);
+  await s.step("page: next", () => p.locator(".hg-page-next").click(), table);
+  await s.step("page: previous", () => p.locator(".hg-page-prev").click(), table);
+  // A chosen tag goes into the tag field: what is in that field moves because the person put it there.
+  const tagged: StepOpts = { query: true, within: `${table.within},.hg-tag-filter-chips` };
   if (o.tags) {
     await s.step("tags: open", () => p.locator(".hg-combo-trigger").click());
-    await s.step("tags: pick", () => option(0).click(), table);
-    await s.step("tags: remove", () => p.locator(".hg-chip-remove").click(), table);
-    await s.step("row tag", () => p.locator(".hg-row-tag").first().click(), table);
+    await s.step("tags: pick", () => option(0).click(), tagged);
+    await s.step("tags: remove", () => p.locator(".hg-chip-remove").click(), tagged);
+    await s.step("row tag", () => p.locator(".hg-row-tag").first().click(), tagged);
   } else {
     await s.step("filter: pick again", async () => { await filter.click(); await option(1).click(); }, table);
   }
-  await s.step("reset", () => p.locator(".hg-btn-ghost").click(), table);
+  await s.step("reset", () => p.locator(".hg-btn-ghost").click(), tagged);
   let failing = true;
   await p.route(`**${o.api}?*`, (route) => (failing ? route.fulfill({ status: 503, json: { error: { message: "Unavailable" } } }) : route.continue()));
   await s.step("failed read", async () => { await search.fill(o.find.slice(0, -1)); await p.locator(".hg-query-error button").waitFor(); }, typed);
@@ -437,7 +439,7 @@ async function author(width: number, height: number): Promise<void> {
       await s.step("find the token", () => p.locator("input[type=search]").fill(`revoke-${width}`), { query: true, within: ".hg-table-wrap", quiet: 220 });
       await s.step("revoke: open", () => revoke.click());
       await s.step("revoke: close", () => p.keyboard.press("Escape"));
-      await s.go("tokens, revoked", async () => { await revoke.click(); await p.locator(".hg-revoke-form button").click(); });
+      await s.go("tokens, revoked", async () => { await revoke.click(); await p.locator(":popover-open button.danger").click(); });
       await until(p, "document.querySelector('[data-ui-mounted]')");
     }),
     visit("settings", `${base}/shares/${mine}/settings`, true, async (s) => {

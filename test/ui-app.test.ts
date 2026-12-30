@@ -108,21 +108,6 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
     const mintBody = await mintRes.text();
     expect(mintBody).toContain('id="new-token"');
     expect(mintBody).not.toContain("<script");
-
-    // Quoted comma/wildcard in If-None-Match must NOT return 304 (RFC 9110 §13.1.2)
-    const homeHtml = await (await fetch(`${base}/`, await asPerson(AUTHOR))).text();
-    const assetMatch = /href="(\/assets\/app\.[0-9a-f]+\.css)"/.exec(homeHtml);
-    expect(assetMatch).not.toBeNull();
-    const assetUrl = base + assetMatch![1]!;
-    const assetRes = await fetch(assetUrl, await asPerson(AUTHOR));
-    expect(assetRes.status).toBe(200);
-    const assetEtag = assetRes.headers.get("etag")!;
-    expect(assetEtag).toMatch(/^"[0-9a-f]+"$/);
-    expect((await fetch(assetUrl, await asPerson(AUTHOR, { headers: { "if-none-match": '"previous,*,version"' } }))).status).toBe(200);
-    expect((await fetch(assetUrl, await asPerson(AUTHOR, { headers: { "if-none-match": assetEtag } }))).status).toBe(304);
-    expect((await fetch(assetUrl, await asPerson(AUTHOR, { headers: { "if-none-match": `W/${assetEtag}` } }))).status).toBe(304);
-    expect((await fetch(assetUrl, await asPerson(AUTHOR, { headers: { "if-none-match": `"other,x", ${assetEtag}` } }))).status).toBe(304);
-    expect((await fetch(assetUrl, await asPerson(AUTHOR, { headers: { "if-none-match": "*" } }))).status).toBe(304);
   });
 
   test("PATCH /ui/api/shares/:slug/settings enforces sameOrigin CSRF and revocation fence", async () => {

@@ -22,7 +22,7 @@ const home = async (email: string) => {
 };
 const publish = async (title: string) => (await call("POST", "/api/shares", { html: page(title), title })).json as { slug: string };
 /** The rows of the Shares list, in page order: each row's slug from its link. */
-const rowSlugs = (body: string) => [...body.matchAll(/<li class="row"[^>]*>[\s\S]*?href="\/s\/([A-Za-z0-9]{12})"/g)].map((m) => m[1]);
+const rowSlugs = (body: string) => [...body.matchAll(/<tr class="hg-data-row"[^>]*>[\s\S]*?href="\/s\/([A-Za-z0-9]{12})"/g)].map((m) => m[1]);
 
 describe("with no Shares", () => {
   test("the home teaches the publish commands and lists nothing", async () => {
@@ -102,7 +102,7 @@ describe("with Shares", () => {
   test("a Viewer's home lists nothing: no title, slug or count of any Share", async () => {
     const r = await home(VIEWER);
     expect(r.status).toBe(200);
-    for (const text of ["Oldest report", "Public dashboard", "onerror", ...Object.values(slugs), "3 Shares", "1 public", "<li class=\"row\">"]) {
+    for (const text of ["Oldest report", "Public dashboard", "onerror", ...Object.values(slugs), "3 Shares", "1 public", "<tr class=\"hg-data-row\""]) {
       expect(r.body, text).not.toContain(text);
     }
     // Control: the same strings are on the Author's page.

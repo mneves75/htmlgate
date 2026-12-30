@@ -70,7 +70,6 @@ export async function generateUiAssets(root = ROOT) {
   const dangerBtn = c("DANGER_BUTTON_CSS");
   const panel = c("PANEL_CSS");
   const form = c("FORM_CSS");
-  const confirm = c("CONFIRM_CSS");
   const state = c("STATE_CSS");
   const time = c("TIME_CSS");
   const rows = c("ROWS_CSS");
@@ -79,17 +78,17 @@ export async function generateUiAssets(root = ROOT) {
     shares: {
       entry: "src/ui/entry-shares.ts",
       ssrCss: base + btn + quietBtn + dangerBtn + panel + form + state + time + rows + c("HOME_CSS"),
-      cssFiles: ["src/ui/board-base.css", "src/ui/tag-filter.css", "src/ui/shares.css"],
+      cssFiles: ["src/ui/board-base.css", "src/ui/tag-filter.css"],
     },
     metrics: {
       entry: "src/ui/entry-metrics.ts",
       ssrCss: base + btn + quietBtn + panel + state + time + rows + c("METRICS_CSS"),
-      cssFiles: ["src/ui/board-base.css", "src/ui/tag-filter.css", "src/ui/metrics.css"],
+      cssFiles: ["src/ui/board-base.css", "src/ui/tag-filter.css"],
     },
     tokens: {
       entry: "src/ui/entry-tokens.ts",
-      ssrCss: base + btn + dangerBtn + panel + form + confirm + state + time + c("TOKENS_CSS"),
-      cssFiles: ["src/ui/board-base.css", "src/ui/tokens.css"],
+      ssrCss: base + btn + dangerBtn + panel + form + state + time + rows + c("TOKENS_CSS"),
+      cssFiles: ["src/ui/board-base.css"],
     },
     settings: {
       entry: "src/ui/entry-settings.ts",

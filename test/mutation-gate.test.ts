@@ -4,8 +4,9 @@ import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+// @ts-expect-error plain JavaScript module
+import { classifyMutation } from "../scripts/mutation-reporter.mjs";
 
 const ROOT = process.cwd();
 const SANDBOX = "shares lose the sandbox header";
@@ -107,6 +108,8 @@ describe("the gate", () => {
     expect(failing.out).toContain("fail before anything is planted");
     const passing = await gate(["--only", SANDBOX], { CI: "" });
     expect([passing.exit, names(passing.out), kinds(passing.log)]).toEqual([0, [SANDBOX], ["pristine", "planted"]]);
+    const shard = await gate(["--shard", "1/4294967296"], { CI: "", FAKE_CONTROL: "1" });
+    expect([shard.exit, shard.log.length, shard.out]).toEqual([1, 1, expect.stringContaining("fail before anything is planted")]);
   });
 
   test("a green run is MISSED and fails the gate", async () => {
@@ -184,7 +187,9 @@ describe("the gate", () => {
     rmSync(join(fixture, ".scratch/mutate"), { recursive: true, force: true });
   });
 
-  test.each([["--help"], ["--onyl", "x"], ["x"], ["--shard"], ["--shard", "-1/6"], ["--check=yes"]])("an argument it does not know (%j) exits 2 with the usage line and runs nothing", async (...argv) => {
+  test.each([
+    ["--help"], ["--onyl", "x"], ["x"], ["--shard"], ["--shard", "-1/6"], ["--check=yes"], ["--shard=1/6", "--shard=2/6"], ["--check", "--only", SANDBOX, "--only", "setup"],
+  ])("an argument it does not know, or one given twice (%j), exits 2 with the usage line and runs nothing", async (...argv) => {
     const r = await gate(argv);
     expect(r.exit, r.out).toBe(2);
     expect(r.out).toContain("Usage: node scripts/mutate.mjs");
@@ -217,7 +222,7 @@ describe("the gate", () => {
 
   test.each([
     [["--shard", "0/6"]], [["--shard", "7/6"]], [["--shard", "1/0"]], [["--shard", "1.5/6"]],
-    [["--shard", "abc/6"]], [["--shard", "1/6/2"]], [["--shard=1/6", "--shard=2/6"]], [["--jobs", "0"]],
+    [["--shard", "abc/6"]], [["--shard", "1/6/2"]], [["--jobs", "0"]],
   ])("an invalid %j fails closed with exit 1", async (argv) => {
     const r = await gate(argv);
     expect(r.exit).toBe(1);
@@ -241,6 +246,12 @@ describe("the gate", () => {
   });
 });
 
+test("a record that is none is BROKEN, though another test failed as it should", () => {
+  const control = { name: "control", state: "failed", errors: [{ name: "AssertionError", message: "expected" }] };
+  const verdict = (suites: unknown[]) => classifyMutation({ reason: "failed", errors: [], modules: [{ name: "a.test.ts", state: "failed", errors: [], suites, tests: [control] }] }, 1, null, "a.test.ts").state;
+  expect([[], [null], [{ name: "guard" }]].map(verdict)).toEqual(["CAUGHT", "BROKEN", "BROKEN"]);
+});
+
 // The installed Vitest, not mocked reporter objects: assertion, hook and runtime outcomes differ. The last column is
 // what a BROKEN result must keep of the failing test, so the gate's log names the cause.
 test.concurrent.each([
@@ -254,17 +265,20 @@ test.concurrent.each([
   ["runtime", "test('control', () => { const d = undefined as unknown as { slug: number }; expect(d.slug).toBe(1) })", "BROKEN", /TypeError/],
   ["hook", "beforeAll(() => { throw new Error('hook failed') }); test('control', () => expect(1).toBe(1))", "BROKEN", null],
   ["unhandled", "test('control', () => { Promise.reject(new Error('unhandled')); expect(1).toBe(1) })", "BROKEN", null],
+  ["hook, then an assertion", "describe('guard', () => { afterAll(() => { throw new Error('hook failed') }); test('done', () => {}) }); test('control', () => expect(1).toBe(2))", "BROKEN", null],
+  ["unhandled, then an assertion", "test('guard', async () => { void Promise.reject(new Error('unhandled')); await new Promise((r) => setTimeout(r, 50)) }); test('control', () => expect(1).toBe(2))", "BROKEN", null],
+  ["skipped by the test itself", "test('guard', ({ skip }) => skip()); test('control', () => expect(1).toBe(2))", "BROKEN", null],
   ["close-signal", "test('control', () => expect(1).toBe(2))", "BROKEN", null],
   ["close-interrupt", "test('control', () => expect(1).toBe(2))", "BROKEN", null],
   ["close-error", "test('control', () => expect(1).toBe(2))", "BROKEN", null],
 ] as const)("the real reporter classifies %s", async (name, body, expected, keeps) => {
   mkdirSync(join(ROOT, ".scratch"), { recursive: true });
   const dir = mkdtempSync(join(ROOT, ".scratch/reporter-control-"));
-  const file = relative(ROOT, join(dir, `${name}.test.ts`));
+  const file = relative(ROOT, join(dir, "fixture.test.ts"));
   const reportFile = join(dir, "result.json");
   const config = join(dir, "vitest.config.mjs");
   try {
-    writeFileSync(join(ROOT, file), `import { beforeAll, describe, expect, test } from 'vitest';\n${body};\n`);
+    writeFileSync(join(ROOT, file), `import { afterAll, beforeAll, describe, expect, test } from 'vitest';\n${body};\n`);
     const setup = join(dir, "setup.mjs");
     const closing = name.startsWith("close-");
     const signal = name === "close-interrupt" ? "SIGINT" : "SIGTERM";
@@ -279,10 +293,7 @@ test.concurrent.each([
         resolve({ status: error ? (typeof error.code === "number" ? error.code : null) : 0, signal: error && typeof error.signal === "string" ? error.signal : null, stderr });
       });
     });
-    const module: unknown = await import(pathToFileURL(join(ROOT, "scripts/mutation-reporter.mjs")).href);
-    if (typeof module !== "object" || module === null || !("classifyMutation" in module) || typeof module.classifyMutation !== "function") throw new Error("missing classifier");
-    const report: unknown = JSON.parse(readFileSync(reportFile, "utf8"));
-    const verdict: unknown = module.classifyMutation(report, result.status, result.signal, file, result.stderr);
+    const verdict: unknown = classifyMutation(JSON.parse(readFileSync(reportFile, "utf8")), result.status, result.signal, file, result.stderr);
     expect(verdict).toMatchObject({ state: expected });
     if (keeps) {
       // The reason stays as it was: logs are searched for it.

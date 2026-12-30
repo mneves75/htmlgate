@@ -110,6 +110,7 @@ describe("a site's zip is refused", () => {
     ["a wrong checksum", withIndex({ path: "a.txt", data: text, crc: 1234 }), /checksum/],
     ["a wrong checksum of a stored file", withIndex({ path: "a.txt", data: "hello", method: 0, crc: 1234 }), /checksum/],
     ["a wrong checksum in what macOS adds", withIndex({ path: "__MACOSX/bad", data: "hello", crc: 1234 }), /checksum/],
+    ["compressed data that is cut off in what macOS adds", withIndex({ path: "css/.DS_Store", data: text, stored: (bytes) => bytes.subarray(0, -3) }), /damaged/],
     ["a folder with content", withIndex({ path: "dir/", data: text, size: 0, crc: 0 }), /folder with content/],
     // It inflates to nothing, so only its length gives it away.
     ["a folder with an empty stream that is too long", withIndex({ path: "dir/", method: 8, stored: add("\x00\x00\x00\xff\xff") }), /folder with content/],

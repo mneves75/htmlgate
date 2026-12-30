@@ -2,4 +2,4 @@
 import { EXIT_CODES } from "../packages/cli/src/errors";
 import type { ErrorCode } from "../src/http";
 
-export const covered: Record<ErrorCode, number> = EXIT_CODES;
+void (EXIT_CODES satisfies Record<ErrorCode, number>);

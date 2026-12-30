@@ -1,4 +1,4 @@
-export const BASE: Record<string, string> = {
+const BASE: Record<string, string> = {
   // no-transform: a zone with Cloudflare's Web Analytics on adds its script to every page a browser opens, Shares included.
   "cache-control": "no-store, no-transform",
   "x-content-type-options": "nosniff",

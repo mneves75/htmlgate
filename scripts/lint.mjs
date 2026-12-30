@@ -2,7 +2,7 @@
 // The checks that need the whole repository. The code itself is checked by oxlint (.oxlintrc.json).
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { GLOBAL, help, OPTIONS } from "../packages/cli/src/commands.ts";
@@ -152,14 +152,20 @@ function* publicData(root, files) {
   for (const path of PROTECTED) if (!ignored.has(path)) yield [".gitignore", `does not ignore ${path}.`];
 }
 
-/** What a file exports and no other file names. */
+/** What a file exports and no other file imports from it. A file that imports all of it uses each name that it holds. */
 function* unusedExports(root, files) {
-  const sources = files.filter((file) => /\.(?:ts|mjs)$/.test(file) && existsSync(join(root, file))).map((file) => [file, read(root, file)]);
-  const holders = new Map();
-  for (const [, text] of sources) for (const word of new Set(text.match(/\w+/g))) holders.set(word, (holders.get(word) ?? 0) + 1);
+  const sources = new Map(files.filter((file) => /\.(?:ts|mjs)$/.test(file) && existsSync(join(root, file))).map((file) => [file, read(root, file)]));
+  const used = new Set();
+  for (const [file, text] of sources) {
+    for (const [, what = "*", from] of text.matchAll(/\b(?:import|export)\b(?:([^"'`;()]*?)\bfrom\s*|\s*\(\s*)["']([^"'\n]+)["']/g)) {
+      const source = [from, `${from}.ts`].map((path) => posix.join(posix.dirname(file), path)).find((path) => sources.has(path));
+      const names = what.includes("*") ? text.match(/\w+/g) : [...what.matchAll(/[{,]\s*(?:type\s+)?(\w+)/g)].map(([, name]) => name);
+      for (const name of names) used.add(`${source} ${name}`);
+    }
+  }
   for (const [file, text] of sources) {
     for (const [, name] of text.matchAll(/^export (?:async )?(?:const|function\*?|class|interface|type) (\w+)/gm)) {
-      if (holders.get(name) === 1) yield [file, `exports ${name}, which no other file uses.`];
+      if (!used.has(`${file} ${name}`)) yield [file, `exports ${name}, which no other file imports.`];
     }
   }
 }

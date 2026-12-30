@@ -64,7 +64,8 @@ const planted: [file: string, text: string | ((was: string) => string), findings
   ["docs/perf/budgets.json", (was) => was.replace('"labPageLoadP95Ms": { "limit": 50,', '"labPageLoadP95Ms": {').replace('"GET /metrics": 1, ', ""), [
     /^docs\/perf\/budgets\.json raises a ceiling \(.*labPageLoadP95Ms > limit: 50 became nothing\)/, /^docs\/perf\/budgets\.json raises a ceiling \(.*GET \/metrics: 1 became nothing\)/,
   ]],
-  ["src/version.ts", (was) => was + ["export const nobody", "NamesThis = 1;\n"].join(""), [/^src\/version\.ts exports \w+, which no other file uses\.$/]],
+  // Others export and import these names, and this file holds them, but nothing takes them from there.
+  ["src/version.ts", (was) => was + "export const compressed = 1;\nexport type Env = string;\n", [/^src\/version\.ts exports compressed, which no other file imports\.$/, /^src\/version\.ts exports Env, which/]],
   [".gitignore", (was) => was + "!.env\n", [/^\.gitignore does not ignore \.env\.$/]],
   [".instance/production.json", "{}\n", [/^\.instance\/production\.json holds local or account data/]],
   ["src/leak.txt", [["dev", "company-name.com.br"].join("@"), ["real-team", "cloudflareaccess", "com"].join("."), "0123456789abcdef".repeat(2), `hg_${"a1B2".repeat(10)}`, "you@example.com team.cloudflareaccess.com"].join("\n"), [
@@ -121,7 +122,8 @@ test("oxlint refuses what the types cannot: raw responses, unbounded requests, u
       "export const g = () => { Promise.resolve(); };",
       "export * from './file';",
       `export const h = 'up to \${LIMIT} days';`,
-    ].join("\n"), ["1 no-restricted-globals", "2 no-restricted-globals", "3 no-restricted-globals", "4 no-restricted-properties", "4 no-restricted-properties", "5 no-explicit-any", "6 ban-ts-comment", "8 no-floating-promises", "9 extensions", "10 no-template-curly-in-string"]],
+      "export * from './file.js';",
+    ].join("\n"), ["1 no-restricted-globals", "2 no-restricted-globals", "3 no-restricted-globals", "4 no-restricted-properties", "4 no-restricted-properties", "5 no-explicit-any", "6 ban-ts-comment", "8 no-floating-promises", "9 extensions", "10 no-template-curly-in-string", "11 no-restricted-imports"]],
     ["scripts/planted.mjs", "export const a = () => fetch('https://a.example');\n", ["1 no-restricted-globals"]],
     ["packages/cli/src/planted.ts", "export const a = () => fetch('https://a.example');\n", ["1 no-restricted-globals"]],
     ["src/ui/planted.ts", "export const a = (n: number) => n.toFixed(1);\n", ["1 no-restricted-properties"]],

@@ -10,7 +10,7 @@ import { check, formatValue } from "tla";
 
 type Scalar = string | number | boolean;
 /** What the code shows: model variables by name. A tuple stands for a function over 1..n. */
-export type Seen = Record<string, Scalar | Scalar[]>;
+type Seen = Record<string, Scalar | Scalar[]>;
 
 /**
  * The real code under one model: an operation for every action, and what it shows. An operation returns false

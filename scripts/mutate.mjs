@@ -254,6 +254,9 @@ const MUTATIONS = [
   ["smoke accepts credentials or a port in an Access redirect","scripts/smoke.mjs","&& !to.username && !to.password && !to.port","","test/smoke.test.ts"],
   ["smoke leaves fetch and body reads unbounded", "scripts/lib.ts", ", signal: init.signal ?? AbortSignal.timeout(ms) }", " }", "test/smoke.test.ts"],
   ["the mutation reporter certifies mixed skipped controls","scripts/mutation-reporter.mjs",'!ended(t, "pending")', '!ended(t, "pending", "skipped")',"test/mutation-gate.test.ts"],
+  ["the reporter forgets a hook that failed before the assertion", "scripts/mutation-reporter.mjs", "stopped ? this.suites.get(s.id) : s.errors()", "stopped ? [] : s.errors()", "test/mutation-gate.test.ts"],
+  ["a test that skips itself passes for one that the stop left", "scripts/mutation-reporter.mjs", " && \x21this.skipped.has(t.id)", "", "test/mutation-gate.test.ts"],
+  ["of two --only, the first is dropped without a word", "scripts/mutate.mjs", "if (twice) \x74hrow", "if (false) throw", "test/mutation-gate.test.ts"],
   ["a run by hand certifies tests that fail already", "scripts/mutate.mjs", "if (control.status \x21== 0 && !interrupt.signal.aborted) throw", "if (false) throw", "test/mutation-gate.test.ts"],
   ["setup creates a database before R2 safety discovery","scripts/setup.mjs","  step(\"finding or creating the R2 bucket\");","  if (freshDb) sh(WRANGLER, [\"d1\", \"create\", dbName]);\n  step(\"finding or creating the R2 bucket\");","test/setup-ownership.test.ts"],
   ["setup ignores malformed competing Access destinations","scripts/setup.mjs","if (!validDestinations) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","if (false) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","test/setup-ownership.test.ts"],
@@ -304,7 +307,7 @@ const MUTATIONS = [
   ["revoke-all accepts an unexpected Access acknowledgement", "scripts/token.mjs", "Object.keys(result).length !== 0", "result.success === false", "test/setup-ownership.test.ts"],
   ["revoke-all accepts a missing D1 change count", "scripts/token.mjs", "!Number.isSafeInteger(count) || count < 0", "false", "test/setup-ownership.test.ts"],
   ["a zip directory may carry compressed content", "src/zip.ts", "if (isDir && (size !== 0 || (csize !== 0 && csize !== 2)))", "if (isDir && size !== 0)", "test/zip.test.ts"],
-  ["skipped macOS zip entries bypass deflate verification", "src/zip.ts", "if (!e.isDir || e.csize > 0) await verify", "if (!e.isDir && !EXTRAS.test(e.path)) await verify", "test/zip.test.ts"],
+  ["skipped macOS zip entries bypass deflate verification", "src/zip.ts", "if (!e.isDir || e.csize > 0) await verify", "if ((!e.isDir || e.csize > 0) && !(EXTRAS.test(e.path) && e.method === 8)) await verify", "test/zip.test.ts"],
   ["a macOS zip symlink bypasses mode checks", "src/zip.ts", "const type = u16(at + 40) & 0o170000;", "const type = u16(at + 4) >> 8 === 3 ? u16(at + 40) & 0o170000 : 0;", "test/zip.test.ts"],
   ["a zip may prepend polyglot bytes before entry 0", "src/zip.ts", "  let at = 0;\n  for (const e of [...entries]", "  let at = Math.min(...entries.map((e) => e.start));\n  for (const e of [...entries]", "test/past-bugs.test.ts"],
   ["a zip may smuggle an Info-ZIP Unicode Path extra header", "src/zip.ts", "if (u16(at) === EXTRA_UNICODE_PATH) throw", "if (false) throw", "test/zip.test.ts"],
@@ -470,8 +473,11 @@ const USAGE = "Usage: node scripts/mutate.mjs [--check] [--only <text>] [--shard
 /** Every argument is one of these, or nothing is read, copied or run. */
 function options(args) {
   try {
-    const string = { type: "string" };
-    return parseArgs({ args, options: { check: { type: "boolean" }, only: string, shard: { type: "string", multiple: true }, jobs: string } }).values;
+    const string = { type: "string", multiple: true };
+    const { check, ...given } = parseArgs({ args, options: { check: { type: "boolean" }, only: string, shard: string, jobs: string } }).values;
+    const twice = Object.keys(given).find((name) => given[name].length > 1);
+    if (twice) throw new Error(`--${twice} is given twice.`);
+    return { check, only: given.only?.[0], shard: given.shard?.[0], jobs: given.jobs?.[0] };
   } catch (e) {
     console.error(`${e.message}\n${USAGE}`);
     process.exit(2);
@@ -483,10 +489,8 @@ function fail(message) {
   process.exit(1);
 }
 
-function parseShard(given) {
-  if (given === undefined) return null;
-  if (given.length > 1) fail("Duplicate --shard flag.");
-  const [raw] = given;
+function parseShard(raw) {
+  if (raw === undefined) return null;
   const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
   if (!m) fail(`Invalid --shard "${raw}": expected <index>/<total> with positive integers.`);
   const index = Number(m[1]);
@@ -688,7 +692,7 @@ async function gate() {
   for (let i = 1; i <= workers; i++) copies.push(join(HOME, `${process.pid}-${i}`));
   for (const copy of copies) makeCopy(copy);
   // A test that fails already would catch anything. On CI another job runs them all as they are.
-  if (only && !process.env.CI) {
+  if (!process.env.CI) {
     const control = await execute("node_modules/.bin/vitest", ["run", ...new Set(chosen.map((m) => m[4]))], copies[0], process.env);
     if (control.status !== 0 && !interrupt.signal.aborted) throw new Error(`These tests fail before anything is planted, so they would catch nothing:\n${control.stdout}${control.stderr}`);
   }

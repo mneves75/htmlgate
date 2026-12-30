@@ -4,6 +4,8 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, w
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "vitest";
+// @ts-expect-error plain JavaScript module
+import { cfArgs } from "../scripts/setup.mjs";
 
 const run = promisify(execFile);
 const NAME = "ownership-control";
@@ -550,4 +552,15 @@ test("setup on existing non-guest Instance fetches Access app and preserves allo
   expect(sent.allowed_idps).toEqual(["idp-preserved"]);
   expect(sent.session_duration).toBe("8h");
   expect(sent.policies).toEqual(customPolicies);
+});
+
+test("cf is refused a list that may be one page only, and given --force for what it would ask about", () => {
+  expect(() => cfArgs(["d1", "database", "list"])).toThrow(/only the first page/);
+  for (const flag of ["--per-page", "--name", "--bucket-name"]) {
+    expect(cfArgs(["d1", "database", "list", flag, "x"])).toEqual(["d1", "database", "list", flag, "x"]);
+  }
+  for (const verb of ["delete", "revoke-tokens"]) {
+    expect(cfArgs(["thing", verb, "x"])).toEqual(["thing", verb, "x", "--force"]);
+    expect(cfArgs(["thing", verb, "x", "--force"])).toEqual(["thing", verb, "x", "--force"]);
+  }
 });

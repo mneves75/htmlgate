@@ -1,0 +1,4 @@
+body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 40rem; }
+h1 { color: rgb(11, 95, 69); }
+#chart { display: flex; gap: 1rem; align-items: end; height: 12rem; }
+.bar { flex: 1; background: rgb(11, 95, 69); color: white; text-align: center; }

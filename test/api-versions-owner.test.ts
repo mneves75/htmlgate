@@ -2,6 +2,7 @@
 // versions read; a Share of another author, a deleted or expired one, or none stays a 404 even
 // though the versions read itself does not filter by author.
 import { afterAll, describe, expect, test } from "vitest";
+import { newToken, randomHex, sha256Hex } from "../src/ids";
 import { AUTHOR, PAGE, startInstance, stopAccess } from "./reviewer-beta10-harness";
 
 afterAll(async () => {
@@ -57,5 +58,15 @@ describe("versions of a Share", () => {
     } as unknown as D1Database;
     const mine = await i.api("GET", `/api/shares/${own.json.slug}/versions`);
     expect(mine.status).toBe(500);
+  });
+});
+
+describe("an API token", () => {
+  test("of an Author this Instance no longer has is refused", async () => {
+    const i = await startInstance();
+    const token = newToken();
+    await i.store.createToken(randomHex(6), "other@example.com", "left", await sha256Hex(token), Date.now(), Date.now());
+    const r = await i.api("GET", "/api/shares", undefined, { authorization: `Bearer ${token}` });
+    expect({ status: r.status, code: r.json?.error?.code }).toEqual({ status: 401, code: "unauthorized" });
   });
 });

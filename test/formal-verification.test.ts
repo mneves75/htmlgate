@@ -69,24 +69,26 @@ test("ApiWriteLifecycle enforces post-write token recheck on every non-2xx/non-4
   expect(ok).toEqual({ phase: "completed", routeRan: true, emptyTrashScheduled: true, decision: { kind: "return_response", response: "ok" } });
 });
 
-// dfc-era race (#5): without a fresh nonce, a cron that selected the row in the same millisecond drops it.
-test("dueNow during emptyTrash keeps the row when both run in one millisecond", async () => {
+// Race #5: a row made due again in the millisecond a run selected it must not be dropped with that run's selection,
+// whether the row is still the selected one or another run dropped it first and this is a new one.
+test.each(["while the run holds it", "after another run dropped it"])("dueNow in the same millisecond keeps the row: %s", async (when) => {
   const env = fakeEnv();
   const prepare = env.db.prepare.bind(env.db);
   const NOW = 1_800_000_000_000;
   const db = { ...env.db, prepare: (sql: string) => prepare(sql.replaceAll("CAST(unixepoch('subsec') * 1000 AS INTEGER)", String(NOW))) } as unknown as D1Database;
   const remove = env.bucket.delete.bind(env.bucket);
-  const second = gate();
+  const selected = gate();
   let calls = 0;
-  const bucket = { ...env.bucket, delete: async (keys: string | string[]) => { const n = ++calls; await remove(keys); if (n === 2) await second.pass(); } } as unknown as R2Bucket;
+  const bucket = { ...env.bucket, delete: async (keys: string | string[]) => { const n = ++calls; await remove(keys); if (n === 1) await selected.pass(); } } as unknown as R2Bucket;
   const store = new Store(db, bucket);
   env.sqlite.prepare("INSERT INTO trash (body_key, size, due_at, nonce) VALUES ('bodies/S1/k1', 100, ?, 'n0')").run(NOW);
-  const [first, late] = [store.emptyTrash(), store.emptyTrash()];
-  await first;
+  const held = store.emptyTrash();
+  await selected.arrived;
+  if (when === "after another run dropped it") await store.emptyTrash();
   await env.bucket.put("bodies/S1/k1", "<p>late upload</p>");
   await (store as unknown as { dueNow(key: string, size: number): Promise<void> }).dueNow("bodies/S1/k1", 100);
-  second.open();
-  await late;
+  selected.open();
+  await held;
   expect(env.objects.has("bodies/S1/k1")).toBe(true);
   expect(env.rows("SELECT body_key FROM trash")).toEqual([{ body_key: "bodies/S1/k1" }]);
 });

@@ -88,6 +88,7 @@ function casWorld(): World {
   const blob = sqlite.prepare("SELECT r2_key FROM blobs");
   const grants = sqlite.prepare("SELECT 1 FROM blob_grants");
   const shares = sqlite.prepare("SELECT slug FROM shares");
+  env.tick(act);
   return {
     act,
     see: async () => {

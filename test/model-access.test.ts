@@ -15,7 +15,6 @@ const APP = "https://app.example.com";
 
 let certs: Awaited<ReturnType<typeof startCerts>>;
 let jwt: Record<"author" | "member" | "guest", string>;
-let later = 0;
 
 beforeAll(async () => {
   certs = await startCerts();
@@ -24,8 +23,6 @@ beforeAll(async () => {
     new SignJWT({ email, type: "app" }).setProtectedHeader({ alg: "RS256", kid: "test-key" }).setIssuer(certs.teamUrl)
       .setAudience(audience).setIssuedAt().setExpirationTime("30d").sign(key);
   jwt = { author: await sign(AUTHOR, AUD), member: await sign(VIEWER, AUD), guest: await sign(GUEST, "htmlgate-test-guests") };
-  const now = Date.now.bind(Date);
-  vi.spyOn(Date, "now").mockImplementation(() => now() + later);
 });
 
 afterAll(async () => {
@@ -84,7 +81,7 @@ async function accessWorld(): Promise<World> {
     Publish: () => (share.get(SLUG) as { latest_version: number } | undefined)?.latest_version === 1 && store.addVersion({ ...input, body: "<p>2", now: Date.now() }),
     Age: () => {
       if (!ticket) return false;
-      later += 2 * 60 * 60 * 1000;
+      fake.advance(2 * 60 * 60 * 1000);
     },
     Disallow: () => void (env = { ...env, ALLOWLIST: AUTHOR }),
     Expire: () => sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ? AND deleted_at IS NULL AND expires_at IS NULL").run(SLUG).changes > 0,
@@ -113,6 +110,7 @@ async function accessWorld(): Promise<World> {
     };
   }
 
+  fake.tick(act);
   return {
     act,
     see: async () => ({

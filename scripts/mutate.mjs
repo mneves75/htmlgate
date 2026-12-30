@@ -72,7 +72,7 @@ const MUTATIONS = [
   ["bench --live sends its API requests back to back", "scripts/bench.ts", "  await pace(1);\n  return request(", "  return request(", "test/reviewer-release-tools.test.ts"],
   ["smoke accepts an Instance that answers plain http", "scripts/smoke.mjs", 'must(upgraded || (p === "/api/shares" && r.status === 403)', "must(true", "test/reviewer-release-tools.test.ts"],
   ["the not-found page is not sandboxed", "src/pages.ts", "</main>`, { sandbox: true });", "</main>`);", "test/viewer.test.ts"],
-  ["a token of another Author is accepted", "src/api.ts", 'if (token.author !== cfg.author) return fail(401, "unauthorized", "This token belongs to no Author on this Instance.");', "", "test/operator.test.ts"],
+  ["a token of another Author is accepted", "src/api.ts", 'if (token.author !== cfg.author) return fail(401, "unauthorized", "This token belongs to no Author on this Instance.");', "", "test/api-versions-owner.test.ts"],
   ["pruned bodies stay in R2", "src/store.ts", "await this.bodies.delete(rows.map((r) => r.body_key));", "", "test/storage.test.ts"],
   ["publishing can carry the gate field", "src/api.ts", 'if (key === "public") throw new HttpError(400, "invalid_arg", "Publishing never changes the gate. Use POST /api/shares/:slug/visibility.");', 'if (key === "public") continue;', "test/api.test.ts"],
   ["the size cap counts characters", "src/api.ts", "const size = new TextEncoder().encode(body.html).length;", "const size = body.html.length;", "test/api.test.ts"],

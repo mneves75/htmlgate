@@ -15,9 +15,11 @@ afterAll(() => {
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-async function runCli(args: string[], env: Record<string, string>) {
+async function runCli(args: string[], env: Record<string, string>, stdin?: string) {
   try {
-    const r = await runFile(process.execPath, [CLI, ...args], { env: { ...process.env, ...env }, encoding: "utf8" });
+    const running = runFile(process.execPath, [CLI, ...args], { env: { ...process.env, ...env }, encoding: "utf8" });
+    if (stdin !== undefined) running.child.stdin?.end(stdin);
+    const r = await running;
     return { code: 0, stdout: r.stdout, stderr: r.stderr };
   } catch (e: unknown) {
     const err = e as { code?: number; stdout?: string; stderr?: string };
@@ -95,13 +97,13 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
     tempDirs.push(dir);
     const env = { HOME: dir, XDG_CONFIG_HOME: join(dir, ".xdg"), HTMLGATE_URL: base, FORCE_AGENT_MODE: "1" };
 
-    const hop1Res = await runCli(["tokens", "attenuate", "--token", rootCap, "--role", "publisher", "--expires", "7d"], env);
+    const hop1Res = await runCli(["tokens", "attenuate", "--token", "-", "--role", "publisher", "--expires", "7d"], env, rootCap);
     expect(hop1Res.code, hop1Res.stderr).toBe(0);
     const hop1 = JSON.parse(hop1Res.stdout) as { token: string; kind: string };
     expect(hop1.kind).toBe("delegatable");
     expect(hop1.token).toMatch(/^hgcap1d\./);
 
-    const hop2Res = await runCli(["token", "attenuate", "--token", hop1.token, "--role", "slug_writer", "--slug", s1, "--expires", "1h", "--bearer"], env);
+    const hop2Res = await runCli(["token", "attenuate", "--token", "-", "--role", "slug_writer", "--slug", s1, "--expires", "1h", "--bearer"], env, hop1.token);
     expect(hop2Res.code, hop2Res.stderr).toBe(0);
     const hop2 = JSON.parse(hop2Res.stdout) as { token: string; kind: string };
     expect(hop2.kind).toBe("bearer");

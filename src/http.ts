@@ -102,7 +102,7 @@ export async function readCapped(req: Request, max: number): Promise<string | nu
   return data === null ? null : DEC.decode(data);
 }
 
-function concatChunks(chunks: Uint8Array[], size: number): Uint8Array {
+export function concatChunks(chunks: Uint8Array[], size: number): Uint8Array {
   if (chunks.length === 0) return new Uint8Array(0);
   if (chunks.length === 1) return chunks[0]!;
   const all = new Uint8Array(size);

@@ -310,7 +310,7 @@ export class InstanceApi {
     const url = new URL(path, this.origin);
     const raw = typeof body === "string" || body instanceof Uint8Array;
     for (let attempt = 0; ; attempt++) {
-      const bearer = this.token.startsWith("hgcap1d.") ? await sealCapabilityPop(this.token, method, url.pathname) : this.token;
+      const bearer = sealCapabilityPop(this.token, method, url.pathname);
       let res: Response;
       try {
         res = await fetch(url, {

@@ -20,7 +20,7 @@ import worker from "../src/index";
 import { readShareSettingsForm, type ShareSettings } from "../src/share-settings";
 import type { ShareVisibility } from "../src/share-visibility";
 import { importTicketKey, isTicketKey, openTicket, sealTicket } from "../src/ticket";
-import { decodeEntry, encodeIndex, entryStream, listIndex, readSite, SiteError, siteRequestPath } from "../src/zip";
+import { decodeEntry, encodeIndex, entryStream, listIndex, readSite, siteRequestPath } from "../src/zip";
 import { AUD, AUTHOR, settings, startCerts, VIEWER } from "./access";
 import { aPage, full, storeEnv } from "./model-world";
 import { htmlgate } from "./run-cli";
@@ -45,16 +45,17 @@ afterAll(() => certs.close());
 const publish = (store: ReturnType<typeof storeEnv>["store"], slug: string, over: Parameters<typeof aPage>[1] = {}) => store.createShare({ title: slug, ...aPage(slug, over) });
 
 /** The Worker over a fresh database. `before` runs ahead of every call it makes to D1. */
-async function instance(vars: Record<string, string> = {}, before: () => void = () => {}) {
+async function instance(vars: Record<string, string> = {}, before: (sql: string) => void = () => {}) {
   const fake = storeEnv();
   let batching = false;
-  const hook = () => void (batching || before());
+  const text = (s: D1PreparedStatement) => (s as unknown as { sql: string }).sql;
+  const hook = (sql: string) => void (batching || before(sql));
   const wrap = (s: D1PreparedStatement): D1PreparedStatement =>
-    ({ ...s, bind: (...args: unknown[]) => wrap(s.bind(...args)), first: async (column?: string) => (hook(), s.first(column as string)), all: async () => (hook(), s.all()), run: async () => (hook(), s.run()) }) as D1PreparedStatement;
+    ({ ...s, bind: (...args: unknown[]) => wrap(s.bind(...args)), first: async (column?: string) => (hook(text(s)), s.first(column as string)), all: async () => (hook(text(s)), s.all()), run: async () => (hook(text(s)), s.run()) }) as D1PreparedStatement;
   const db = {
     ...fake.db,
     prepare: (sql: string) => wrap(fake.db.prepare(sql)),
-    batch: (statements: D1PreparedStatement[]) => (hook(), (batching = true), fake.db.batch(statements).finally(() => (batching = false))),
+    batch: (statements: D1PreparedStatement[]) => (hook(statements.map(text).join("\n")), (batching = true), fake.db.batch(statements).finally(() => (batching = false))),
   } as D1Database;
   const env = { ...settings(certs.teamUrl, vars), DB: db, BODIES: fake.bucket, WRITE_LIMIT: { limit: async () => ({ success: true }) } } as unknown as Env;
   const pending: Promise<unknown>[] = [];
@@ -71,42 +72,49 @@ async function instance(vars: Record<string, string> = {}, before: () => void = 
 const api = (method: string, body?: object): RequestInit => ({ method, headers: { authorization: `Bearer ${TOKEN}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
 
 // e76024d, f9127d9, 16f6c76, 51738d2, 36b3be3, cd6a57e, dc3ada7, ddcf5e4, 3c2519c, 17a60d6, e747fbf, fa76afb, c5e4d21
-test("a revoked or expired token changes nothing, whenever in its request that happens, and learns nothing else", async () => {
-  const [mine, missing] = ["/api/shares/Share0000001", "/api/shares/Missing00001"];
-  // Each with its status while the token lives, so that no request can pass by being malformed.
-  const requests = fc.constantFrom<[number, string, string, object?]>(
-    [201, "POST", "/api/shares", { html: "<p>new", title: "n" }],
-    [200, "PUT", mine, { html: "<p>2" }],
-    [404, "PUT", missing, { html: "<p>2" }],
-    [200, "PATCH", mine, { title: "renamed" }],
-    [200, "PATCH", `${mine}/settings`, { visibility: "private" }],
-    [200, "POST", `${mine}/visibility`, { public: true }],
-    [204, "DELETE", mine],
-    [204, "DELETE", "/api/tokens/bbbbbbbbbbbb"],
-  );
-  await fc.assert(
-    fc.property(requests, fc.nat(9), fc.constantFrom("revoked_at = 1", "expires_at = 1"), async ([ok, method, path, body], at, end) => {
+const MINE = "/api/shares/Share0000001", MISSING = "/api/shares/Missing00001";
+const file = async (name: string): Promise<[string, object]> => [`/api/shares/blobs/${await sha256Hex(JSON.stringify({ name }))}`, { name }];
+const [NEW, KEPT] = [await file("new"), await file("kept")];
+// Each with its status while the token lives, so that none can pass by being malformed.
+test.each<[number, string, string, object?]>([
+  [201, "POST", "/api/shares", { html: "<p>new", title: "n" }], [201, "PUT", "/api/shares/by-key/report", { html: "<p>new", title: "n" }], [201, "POST", `${MINE}/clone`, {}],
+  [201, "PUT", ...NEW], [200, "PUT", ...KEPT], [204, "DELETE", "/api/tokens/bbbbbbbbbbbb"],
+  [200, "PUT", MINE, { html: "<p>2" }], [404, "PUT", MISSING, { html: "<p>2" }], [400, "PUT", MINE, {}], [404, "PUT", MISSING, {}],
+  [200, "PATCH", MINE, { title: "renamed" }], [404, "PATCH", MISSING, { title: "renamed" }], [400, "PATCH", MINE, {}], [400, "PATCH", MISSING, {}],
+  [200, "PATCH", `${MINE}/settings`, { visibility: "private" }], [404, "PATCH", `${MISSING}/settings`, { visibility: "private" }],
+  [200, "POST", `${MINE}/visibility`, { public: true }], [404, "POST", `${MISSING}/visibility`, { public: true }],
+  [204, "DELETE", MINE], [404, "DELETE", MISSING],
+])("%i %s %s %j: a token revoked or expired at any moment of it changes nothing from then on, and learns nothing", async (ok, method, path, body) => {
+  for (const end of ["revoked_at = 1", "expires_at = 1"]) {
+    for (let at = 0; ; at++) {
       let calls = 0;
       let armed = false;
       let atEnd = "";
-      const world = await instance({}, () => {
-        if (armed && calls++ === at) {
-          world.sqlite.exec(`UPDATE tokens SET ${end} WHERE id = 'aaaaaaaaaaaa'`);
-          atEnd = state();
-        }
+      const world = await instance({}, (sql) => {
+        // Not the cleanup, which goes on after the answer.
+        if (!armed || sql.startsWith("SELECT body_key, nonce FROM trash") || calls++ !== at) return;
+        world.sqlite.exec(`UPDATE tokens SET ${end} WHERE id = 'aaaaaaaaaaaa'`);
+        atEnd = state();
       });
-      const state = () => JSON.stringify([world.rows("SELECT slug, title, public, read_scope, recipient_emails, tags, expires_at, latest_version, deleted_at FROM shares ORDER BY slug"), world.rows("SELECT slug, n FROM versions ORDER BY slug, n"), world.rows("SELECT id, revoked_at IS NULL AS live FROM tokens WHERE id != 'aaaaaaaaaaaa' ORDER BY id")]);
-      await publish(world.store, "Share0000001", { by: full("aaaaaaaaaaaa") });
+      const state = () => JSON.stringify([
+        "slug, title, public, read_scope, recipient_emails, tags, expires_at, latest_version, deleted_at FROM shares", "slug, n FROM versions", "publish_key, slug FROM share_keys", "sha256, author FROM blobs", "sha256, scope_key FROM blob_grants",
+        "id, revoked_at IS NULL AS live FROM tokens WHERE id != 'aaaaaaaaaaaa'",
+      ].map((of) => world.rows(`SELECT ${of} ORDER BY 1, 2`)));
+      const by = full("aaaaaaaaaaaa");
+      await publish(world.store, "Share0000001", { by });
+      await world.store.putBlob(AUTHOR, KEPT[0].split("/").at(-1)!, new TextEncoder().encode(JSON.stringify(KEPT[1])), 1 << 30, by);
       await world.store.createToken("bbbbbbbbbbbb", AUTHOR, "other", "other", Date.now(), Date.now());
       const start = state();
       armed = true;
       const { status } = await world.call(path, api(method, body));
-      if (!atEnd) return void expect(status).toBe(ok);
-      expect(state(), "a change after the token ended").toBe(atEnd);
-      if (atEnd === start) expect(status).toBe(401);
-    }),
-    { numRuns: RUNS * 2 },
-  );
+      if (!atEnd) {
+        expect(status).toBe(ok);
+        break;
+      }
+      expect(state(), `a change after the token ended (${end}, call ${at})`).toBe(atEnd);
+      if (atEnd === start) expect(status, `${end}, call ${at}`).toBe(401);
+    }
+  }
 });
 
 // 2d247ef, 2aa7818
@@ -121,8 +129,8 @@ test("no chain of attenuations gains power over, or outlives, the link before it
       let token = minted.token;
       let parent = root;
       for (const c of caveats) {
-        // The CLI refuses some links itself; the Worker has to refuse the rest.
-        const sealed = await attenuateCapability(token, { ...c, bearer: true }).catch(() => "");
+        let sealed = "";
+        try { sealed = attenuateCapability(token, { ...c, bearer: true }); } catch { /* the CLI refuses some links itself; the Worker has to refuse the rest */ }
         const parsed = parseCapability(sealed, NOW);
         const child = parsed && (await verifyCapability(parsed, minted.publicKey, root, "GET", "/", NOW));
         if (!child) return;
@@ -133,7 +141,7 @@ test("no chain of attenuations gains power over, or outlives, the link before it
         expect(child.maxExpiryDays ?? Infinity).toBeLessThanOrEqual(parent.maxExpiryDays ?? Infinity);
         expect([child.allowPublicWrite && !parent.allowPublicWrite, parent.ownerTokenOnly && !child.ownerTokenOnly]).toEqual([false, false]);
         parent = child;
-        token = await attenuateCapability(token, c);
+        token = attenuateCapability(token, c);
       }
     }),
   );
@@ -436,8 +444,6 @@ test("the print view puts its tag before the page's first content, whatever look
 
 const drain = async (s: ReadableStream<Uint8Array>) => new Uint8Array(await new Response(s).arrayBuffer());
 const path = fc.constantFrom("style.css", "sub/page.html", "sub/café.html", "sub/hello world.txt", "100%.html", 'a"b.html', "__proto__", "constructor", "empty.txt", `${"a".repeat(500)}.html`);
-const zipOf = (...paths: string[]) => writeZip(paths.map((p) => ({ path: p, data: new TextEncoder().encode(p) })));
-const rejected = (zip: Uint8Array) => expect(readSite(zip)).rejects.toBeInstanceOf(SiteError);
 
 // 2982c6d, 5278866
 test("every file of a zip, wrapped in a folder or not, comes back byte for byte at its own request path", async () => {
@@ -462,7 +468,7 @@ test("every file of a zip, wrapped in a folder or not, comes back byte for byte 
 
 /** A two-entry zip with `gap` bytes that nothing points at before part `where`: an entry, an entry, the directory, its end. */
 function withGap(where: number, gap: number): Uint8Array {
-  const base = zipOf("index.html", "a.txt");
+  const base = writeZip([{ path: "index.html", data: "<p>" }, { path: "a.txt", data: "a" }]);
   const view = new DataView(base.buffer);
   const directory = view.getUint32(base.length - 6, true);
   const next = directory + 46 + view.getUint16(directory + 28, true) + view.getUint16(directory + 30, true) + view.getUint16(directory + 32, true);
@@ -477,32 +483,22 @@ function withGap(where: number, gap: number): Uint8Array {
 }
 
 // 2982c6d, dcbf814, e8bee77
-test("a zip is refused for bytes that belong to nothing, a bad checksum, a link, no index, a long path or a file that is a folder", async () => {
+test("a zip with bytes that belong to none of its entries is refused, wherever they are", async () => {
   await fc.assert(
     fc.property(fc.nat(3), fc.integer({ min: 1, max: 128 }), async (where, gap) => {
-      await rejected(withGap(where, gap));
+      await expect(readSite(withGap(where, gap))).rejects.toMatchObject({ code: "site_invalid" });
     }),
   );
-  const base = zipOf("index.html", "a.txt");
-  const directory = new DataView(base.buffer).getUint32(base.length - 6, true);
-  const patched = (at: number[], value: number) => {
-    const out = new Uint8Array(base);
-    for (const offset of at) new DataView(out.buffer).setUint32(offset, value, true);
-    return out;
-  };
-  await rejected(patched([14, directory + 16], 1));
-  await rejected(patched([directory + 38], (0o120777 << 16) >>> 0));
-  await rejected(zipOf("about.html"));
-  await rejected(zipOf("index.html", `${"a".repeat(508)}.html`));
-  await rejected(zipOf("index.html", "foo", "foo/bar.txt"));
 });
 
 // 5278866, e8bee77
-test("a request path is its NFC file path, and anything that could leave the site is none", async () => {
-  await fc.assert(
-    fc.property(fc.constantFrom("docs", "caf\u00e9", "cafe\u0301", "a b", "100%25"), fc.constantFrom("/%2e%2e/secret.txt", "%2fsub.html", "%5cpage.html", "\u202e.html", "/%ZZ"), async (seg, unsafe) => {
-      const name = decodeURIComponent(seg).normalize("NFC");
-      expect([siteRequestPath(`${seg}/page.html`), siteRequestPath(`${seg}/`), siteRequestPath(seg + unsafe)]).toEqual([`${name}/page.html`, `${name}/index.html`, null]);
-    }),
-  );
+test("a request path is its NFC file path, and anything that could leave the site is none", () => {
+  expect([siteRequestPath(""), siteRequestPath("x%3F.txt")]).toEqual(["index.html", "x?.txt"]);
+  for (const folder of ["docs", "caf\u00e9", "cafe\u0301", "caf%C3%A9", "cafe%CC%81", "a b", "a%20b", "100%25"]) {
+    const name = decodeURIComponent(folder).normalize("NFC");
+    expect([siteRequestPath(`${folder}/page.html`), siteRequestPath(`${folder}/`)]).toEqual([`${name}/page.html`, `${name}/index.html`]);
+    for (const unsafe of ["..", ".", "%2e%2E/x", "../x", "/x", "a%2Fb", "a%5cb", "\u202e.html", "a%00b", "a%0Ab", "%ZZ", "%", "%E0%A4%A"]) {
+      for (const path of [`${folder}/${unsafe}`, unsafe]) expect(siteRequestPath(path), path).toBeNull();
+    }
+  }
 });

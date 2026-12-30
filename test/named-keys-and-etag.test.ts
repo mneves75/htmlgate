@@ -102,7 +102,7 @@ describe("named-key idempotent upserts and ETag / If-Match optimistic concurrenc
     // 7. Slug-pinned full capability gets 403 (not 412 leaking current_slug) on another key and cannot create on unmapped key
     const rootCap = await mintCapabilityRoot("beef0000cafe");
     await inst.store.createToken("beef0000cafe", AUTHOR, "cap-slug-pin", rootCap.digest, Date.now(), Date.now(), { publicKey: rootCap.publicKey });
-    const pinnedCap = await attenuateCapability(rootCap.token, { slug: "OtherSlug001", bearer: true });
+    const pinnedCap = attenuateCapability(rootCap.token, { slug: "OtherSlug001", bearer: true });
     for (const badIfMatch of ["\"AbCdEfGhIjKl-v99\"", "\"bogus-v99\""]) {
       const crossKeyStale = await inst.call("/api/shares/by-key/nightly-report", {
         method: "PUT",

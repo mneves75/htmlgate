@@ -352,7 +352,7 @@ async function attenuateToken(p: Paths, args: string[], v: Values) {
     throw new CliError("invalid_arg", "--token takes only -, and reads the token from stdin: other programs on this machine can read an argument.");
   }
   const bearer = v.bearer === true;
-  const derived = await attenuateCapability(from ? (await readStdin()).trim() : (await resolve(p, process.env)).token, {
+  const derived = attenuateCapability(from ? (await readStdin()).trim() : (await resolve(p, process.env)).token, {
     role, slug, exp, maxExpiryDays: maxExpRaw === undefined ? undefined : Number(maxExpRaw), allowPublicWrite: v["allow-public-write"] === true || undefined, bearer,
   });
   const out = { token: derived, kind: bearer ? "bearer" : "delegatable", role, slug, expires_at: exp };

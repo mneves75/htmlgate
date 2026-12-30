@@ -169,4 +169,16 @@ export async function inProcess(vars: Partial<Env> = {}, options: Parameters<typ
 }
 export type InProcess = Awaited<ReturnType<typeof inProcess>>;
 
+/** The rest of a request whose body arrives only once the Worker has begun to read it and `meanwhile` is over: what that changed, the write must still see. */
+export function held(body: unknown, meanwhile: () => Promise<unknown>): RequestInit {
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(c) {
+      await meanwhile();
+      c.enqueue(new TextEncoder().encode(typeof body === "string" ? body : JSON.stringify(body)));
+      c.close();
+    },
+  }, { highWaterMark: 0 }); // so that nothing is pulled before the Worker reads
+  return { body: stream, duplex: "half" } as RequestInit;
+}
+
 export const PAGE = "<!doctype html><title>t</title><p>hello</p>";

@@ -211,7 +211,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     // A delegated capability that expires while its upload streams in answers 401 and grants nothing.
     const root = await mintCapabilityRoot("dead0000cafe");
     await inst.store.createToken("dead0000cafe", AUTHOR, "cap-exp-blob", root.digest, Date.now(), Date.now(), { publicKey: root.publicKey });
-    const expiring = await attenuateCapability(root.token, { exp: Date.now() + 250, role: "slug_writer", slug: mounted.json.slug });
+    const expiring = attenuateCapability(root.token, { exp: Date.now() + 250, role: "slug_writer", slug: mounted.json.slug });
     const streamed = text("ephemeral stream blob");
     const streamSha = await sha256HexBytes(streamed);
     const slow = new ReadableStream<Uint8Array>({
@@ -222,14 +222,14 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
         c.close();
       },
     });
-    const proof = await sealCapabilityPop(expiring, "PUT", `/api/shares/blobs/${streamSha}`);
+    const proof = sealCapabilityPop(expiring, "PUT", `/api/shares/blobs/${streamSha}`);
     expect((await as(inst, proof)(`/api/shares/blobs/${streamSha}`, "PUT", slow, OCTET)).status).toBe(401);
     expect(inst.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM blobs WHERE sha256 = ?", streamSha).n).toBe(0);
 
     // A full capability narrowed to another Share sees and mounts nothing outside it, creates nothing, manages no token.
     const other = await inst.api("POST", "/api/shares", { title: "Other Slug Scope", html: "<p>other</p>" });
     expect(other.status).toBe(201);
-    const narrowed = as(inst, await attenuateCapability(root.token, { slug: other.json.slug, bearer: true }));
+    const narrowed = as(inst, attenuateCapability(root.token, { slug: other.json.slug, bearer: true }));
     expect(await narrowed("/api/shares/blobs/check", "POST", { hashes: [secretSha] })).toEqual({ status: 200, json: { missing: [secretSha] } });
     const mount = await narrowed(`/api/shares/${other.json.slug}`, "PUT", site(undefined, ["index.html", secretSha, secret]));
     expect([mount.status, mount.json?.error?.code]).toEqual([400, "blob_missing"]);
@@ -242,11 +242,11 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect([many.status, many.json.missing.length]).toEqual([200, 1000]);
     const compact = { "x-htmlgate-compact-cas": "1" };
     const asked = [thousand[0]!, secretSha, thousand[1]!, thousand[0]!];
-    const packed = Buffer.concat(asked.map((hash) => Buffer.from(hash, "hex"))).toString("base64");
-    for (const body of [{ hashes: asked }, { hashes_b64: packed }]) {
-      expect(await full("/api/shares/blobs/check", "POST", body, compact)).toEqual({ status: 200, json: { missing_indexes: [0, 2] } });
+    const packed = (hashes: string[]) => Buffer.from(hashes.join(""), "hex").toString("base64");
+    for (const [body, missing] of [[{ hashes: asked }, [0, 2]], [{ hashes_b64: packed(asked) }, [0, 2]], [{ hashes_b64: packed(thousand) }, [...thousand.keys()]]] as const) {
+      expect(await full("/api/shares/blobs/check", "POST", body, compact)).toEqual({ status: 200, json: { missing_indexes: missing } });
     }
-    for (const body of [{ hashes_b64: "YQ==" }, { hashes_b64: packed, hashes: [secretSha] }, { hashes_b64: Buffer.alloc(32 * 1001).toString("base64") }]) {
+    for (const body of [{ hashes_b64: "YQ==" }, { hashes_b64: packed(asked), hashes: [secretSha] }, { hashes_b64: packed([...thousand, secretSha]) }]) {
       expect((await full("/api/shares/blobs/check", "POST", body, compact)).status).toBe(400);
     }
 

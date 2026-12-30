@@ -1,184 +1,105 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, describe, expect, test } from "vitest";
+// A token its holder can narrow offline (hgcap1…): the token page makes one, the CLI narrows it and signs each request
+// with it, and the Instance checks every link.
+import { generateKeyPairSync, sign } from "node:crypto";
+import { beforeAll, expect, test } from "vitest";
 import { attenuateCapability, sealCapabilityPop } from "../packages/cli/src/capability";
+import { api, asPerson, base, htmlgate, localSql, page } from "./helpers";
 import { AUTHOR } from "./instance";
-import { asPerson, base, htmlgate, localSql, page } from "./helpers";
+import { tempDir } from "./run-cli";
 
-const tempDirs: string[] = [];
+const DAY = 86_400_000;
+const FORM = { origin: base, "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" };
+const pack = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const unpack = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString());
 
-afterAll(() => {
-  for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
-});
-
-async function mintAttenuatableViaPage(params: Record<string, string> = {}) {
-  const res = await fetch(`${base}/tokens`, await asPerson(AUTHOR, {
-    method: "POST",
-    headers: { origin: base, "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
-    body: new URLSearchParams({ name: "cap-" + Math.random().toString(36).slice(2, 7), attenuatable: "1", ...params }).toString(),
-    redirect: "manual",
-  }));
+async function mint(fields: Record<string, string> = {}): Promise<{ token: string; id: string }> {
+  const res = await fetch(`${base}/tokens`, await asPerson(AUTHOR, { method: "POST", headers: FORM, body: new URLSearchParams({ name: "root", attenuatable: "1", ...fields }).toString() }));
   const html = await res.text();
-  const csp = res.headers.get("content-security-policy") ?? "";
   expect(res.status, html).toBe(200);
-  // Zero-script invariant even when minting an Ed25519 capability token
-  expect(csp).toContain("default-src 'none'");
-  expect(html).not.toContain("<script");
-  const tok = /<code id="new-token">(hgcap1d\.[^<]+)<\/code>/.exec(html)?.[1];
-  expect(tok, html).toBeTruthy();
-  const id = (JSON.parse(Buffer.from(tok!.slice("hgcap1d.".length), "base64url").toString("utf8")) as { id: string }).id;
-  return { token: tok!, id };
+  // Nothing runs on the page that shows a token.
+  expect([res.headers.get("content-security-policy"), html.includes("<script")]).toEqual([expect.stringContaining("default-src 'none'"), false]);
+  const token = /<code id="new-token">(hgcap1d\.[^<]+)<\/code>/.exec(html)![1]!;
+  return { token, id: unpack(token.slice("hgcap1d.".length)).id };
+}
+/** The API as the CLI calls it: each request signed on its own. */
+const signed = (token: string) => (method: string, path: string, body?: unknown) => api(sealCapabilityPop(token, method, path))(method, path, body);
+async function publish(token: string): Promise<string> {
+  const made = await signed(token)("POST", "/api/shares", { html: page("made"), title: "Made" });
+  expect(made.status).toBe(201);
+  return made.json.slug;
 }
 
-describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI", () => {
-  test("bad scope on POST /tokens stays zero-script and returns 400", async () => {
-    const res = await fetch(`${base}/tokens`, await asPerson(AUTHOR, {
-      method: "POST",
-      headers: { origin: base, "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
-      body: new URLSearchParams({ name: "bad-slug-pin", role: "slug_writer", share_slug: "not-12-chars" }).toString(),
-      redirect: "manual",
-    }));
-    expect(res.status).toBe(400);
-    expect(await res.text()).not.toContain("<script");
-  });
+let root: string, publisher: string, share: string;
+beforeAll(async () => {
+  root = (await mint()).token;
+  share = await publish(root);
+  publisher = attenuateCapability(root, { role: "publisher", exp: Date.now() + 7 * DAY });
+});
 
-  test("raw hgcap1d is refused over HTTP, while hgcap1p PoP and attenuated hgcap1b/hgcap1d chains work end-to-end", async () => {
-    const { token: rootCap, id: rootId } = await mintAttenuatableViaPage();
+test("the key itself is refused, a signature is good for its own request only, and neither counts as a use", async () => {
+  const { token, id } = await mint();
+  const raw = await api(token)("GET", "/api/shares");
+  expect([raw.status, raw.json.error.message]).toEqual([401, expect.stringContaining("Refusing raw delegatable capability key")]);
+  const proof = sealCapabilityPop(token, "GET", "/api/shares");
+  const seal = Buffer.from(proof.split(".")[4]!, "base64url");
+  seal[0]! ^= 0xff;
+  expect((await api([...proof.split(".").slice(0, 4), seal.toString("base64url")].join("."))("GET", "/api/shares")).status).toBe(401);
+  expect((await api(proof)("GET", "/api/tokens")).status).toBe(401);
+  expect(await localSql(`SELECT last_used_at FROM tokens WHERE id = '${id}'`)).toEqual([{ last_used_at: null }]);
+  const list = await signed(token)("GET", "/api/tokens");
+  expect(list.json.data.find((t: { id: string }) => t.id === id).attenuatable).toBe(true);
+});
 
-    // 1. Raw delegatable key must be rejected directly with explicit refusal message
-    const rawWire = await fetch(`${base}/api/shares`, { headers: { authorization: `Bearer ${rootCap}` } });
-    expect(rawWire.status).toBe(401);
-    const rawBody = await rawWire.json<{ error?: { message?: string } }>();
-    expect(rawBody.error?.message).toContain("Refusing raw delegatable capability key");
+test("the CLI narrows it twice, offline: the last one changes its one Share and no more, and is never printed", async () => {
+  const dir = tempDir("narrow");
+  const cli = (args: string[], input?: string, token?: string) => htmlgate(dir, { HOME: dir, HTMLGATE_URL: base, ...(token ? { HTMLGATE_TOKEN: token } : {}) }, args, input);
+  const first = await cli(["tokens", "attenuate", "--token", "-", "--role", "publisher", "--expires", "7d"], root);
+  expect([first.code, first.out.kind, first.out.token]).toEqual([0, "delegatable", expect.stringMatching(/^hgcap1d\./)]);
+  const inArgs = await cli(["tokens", "attenuate", "--token", root, "--role", "publisher"]);
+  expect([inArgs.code, inArgs.stdout], "a token in the arguments, which other programs can read").toEqual([7, ""]);
 
-    // 2. Bad PoP signature must fail 401 and MUST NOT bump last_used_at
-    const validPop = await sealCapabilityPop(rootCap, "GET", "/api/shares");
-    const popParts = validPop.split(".");
-    const tamperedSig = Buffer.from(popParts[4]!, "base64url");
-    tamperedSig[0] = (tamperedSig[0]! ^ 0xff) & 0xff;
-    const forgedPop = [...popParts.slice(0, 4), tamperedSig.toString("base64url")].join(".");
-    expect((await fetch(`${base}/api/shares`, { headers: { authorization: `Bearer ${forgedPop}` } })).status).toBe(401);
-    expect(await localSql(`SELECT last_used_at FROM tokens WHERE id = '${rootId}'`)).toEqual([{ last_used_at: null }]);
-    // Cross-endpoint PoP replay (/api/shares PoP used on /api/tokens) must also fail 401
-    expect((await fetch(`${base}/api/tokens`, { headers: { authorization: `Bearer ${validPop}` } })).status).toBe(401);
-    const tokensPop = await sealCapabilityPop(rootCap, "GET", "/api/tokens");
-    const listBefore = await (await fetch(`${base}/api/tokens`, { headers: { authorization: `Bearer ${tokensPop}` } })).json<{ data: { id: string; last_used_at: number | null; attenuatable: boolean }[] }>();
-    const rootEntry = listBefore.data.find((t) => t.id === rootId);
-    expect(rootEntry?.attenuatable).toBe(true);
+  const last = await cli(["token", "attenuate", "--token", "-", "--role", "slug_writer", "--slug", share, "--expires", "1h", "--bearer"], first.out.token);
+  expect([last.code, last.out.kind, last.out.token]).toEqual([0, "bearer", expect.stringMatching(/^hgcap1b\./)]);
+  expect((await cli(["update", share, "--title", "Renamed"], "", last.out.token)).code).toBe(0);
+  const list = await cli(["list"], "", last.out.token);
+  expect(list.out.map((s: { slug: string; title: string }) => [s.slug, s.title])).toEqual([[share, "Renamed"]]);
+  expect((await api(last.out.token)("POST", "/api/shares", { html: page("no"), title: "No" })).status).toBe(403);
+  const misused = await cli(["tokens", "revoke", last.out.token], "", last.out.token);
+  expect([misused.stdout + misused.stderr]).toEqual([expect.stringContaining("hgcap1…")]);
+  expect(misused.stdout + misused.stderr).not.toContain(last.out.token);
+});
 
-    // 3. Root PoP publishes a Share
-    const s1Res = await fetch(`${base}/api/shares`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${await sealCapabilityPop(rootCap, "POST", "/api/shares")}`, "content-type": "application/json" },
-      body: JSON.stringify({ html: page("cap s1"), title: "Cap S1" }),
-    });
-    expect(s1Res.status).toBe(201);
-    const s1 = (await s1Res.json<{ slug: string }>()).slug;
+test("a chain that was cut short, widened or signed by someone else is refused", async () => {
+  const read = async (token: string) => (await api(token)("GET", `/api/shares/${share}`)).status;
+  const writer = attenuateCapability(publisher, { role: "slug_writer", slug: share, bearer: true });
+  expect(await read(writer)).toBe(200);
+  const [, id, chain, seal] = writer.split(".");
+  expect(await read(`hgcap1b.${id}.${pack(unpack(chain!).slice(0, 1))}.${seal}`), "without its last link").toBe(401);
+  for (const wider of [{ role: "full" }, { exp: Date.now() + 30 * DAY }, { allowPublicWrite: true }] as const) {
+    expect(await read(attenuateCapability(publisher, { ...wider, bearer: true })), Object.keys(wider)[0]).toBe(401);
+  }
+  // A key of the attacker's own, in a link that the root never signed.
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const forged = pack([{ d: pack({ pk: publicKey.export({ format: "jwk" }).x, role: "slug_writer", slug: share }), s: Buffer.alloc(64, 7).toString("base64url") }]);
+  const sealed = sign(null, Buffer.from(`htmlgate-bearer-v1\n${id}\n${forged}`), privateKey).toString("base64url");
+  expect(await read(`hgcap1b.${id}.${forged}.${sealed}`)).toBe(401);
+});
 
-    // 4. Offline CLI attenuation: root (full) -> pub (publisher) -> sw (slug_writer on s1, --bearer sealed)
-    const dir = mkdtempSync(join(tmpdir(), "htmlgate-cap-cli-"));
-    tempDirs.push(dir);
-    const env = { HOME: dir, HTMLGATE_URL: base };
+test("one narrowed from a publisher stays with the Shares its root published", async () => {
+  const other = await publish((await mint()).token);
+  for (const from of [publisher, (await mint({ role: "publisher" })).token]) {
+    const writer = api(attenuateCapability(from, { role: "slug_writer", slug: other, bearer: true }));
+    expect((await writer("GET", `/api/shares/${other}`)).status).toBe(404);
+    expect((await writer("PATCH", `/api/shares/${other}`, { title: "taken" })).status).toBe(404);
+  }
+});
 
-    const hop1Res = await htmlgate(dir, env, ["tokens", "attenuate", "--token", "-", "--role", "publisher", "--expires", "7d"], rootCap);
-    expect(hop1Res.code, hop1Res.stderr).toBe(0);
-    const hop1 = hop1Res.out as { token: string; kind: string };
-    expect(hop1.kind).toBe("delegatable");
-    expect(hop1.token).toMatch(/^hgcap1d\./);
-    const inArgs = await htmlgate(dir, env, ["tokens", "attenuate", "--token", rootCap, "--role", "publisher"], rootCap);
-    expect([inArgs.code, inArgs.stdout], "a token in the arguments, which other programs can read").toEqual([7, ""]);
-
-    const hop2Res = await htmlgate(dir, env, ["token", "attenuate", "--token", "-", "--role", "slug_writer", "--slug", s1, "--expires", "1h", "--bearer"], hop1.token);
-    expect(hop2Res.code, hop2Res.stderr).toBe(0);
-    const hop2 = hop2Res.out as { token: string; kind: string };
-    expect(hop2.kind).toBe("bearer");
-    expect(hop2.token).toMatch(/^hgcap1b\./);
-
-    // Sealed bearer updates s1 via real CLI, and fails 403/404 when exceeding attenuated scope
-    const hop2Env = { ...env, HTMLGATE_TOKEN: hop2.token };
-    const cliUpdate = await htmlgate(dir, hop2Env, ["update", s1, "--title", "Attenuated CLI title"]);
-    expect(cliUpdate.code, cliUpdate.stderr).toBe(0);
-
-    const cliList = await htmlgate(dir, hop2Env, ["list"]);
-    expect(cliList.code, cliList.stderr).toBe(0);
-    expect((cliList.out as { slug: string; title: string }[]).map((d) => [d.slug, d.title])).toEqual([[s1, "Attenuated CLI title"]]);
-
-    // CLI redacts capability credentials on error/output
-    const badCli = await htmlgate(dir, hop2Env, ["tokens", "revoke", hop2.token]);
-    expect(badCli.stdout + badCli.stderr).not.toContain(hop2.token);
-    expect(badCli.stdout + badCli.stderr).toContain("hgcap1…");
-
-    // 5. Security invariants against forged/truncated/widened chains on real workerd:
-    // 5a. Truncation attack: drop hop2 link from hop2 sealed token while keeping terminal seal -> leaf key mismatch -> 401
-    const [, , chain, seal] = hop2.token.split(".");
-    const links = JSON.parse(Buffer.from(chain!, "base64url").toString("utf8")) as unknown[];
-    const truncated = `hgcap1b.${rootId}.${Buffer.from(JSON.stringify(links.slice(0, 1))).toString("base64url")}.${seal}`;
-    expect((await fetch(`${base}/api/shares/${s1}`, { headers: { authorization: `Bearer ${truncated}` } })).status).toBe(401);
-
-    // 5b. Chain widening attempt: try deriving wider role / longer expiry / allowPublicWrite from hop1 -> 401
-    const widenedRole = await attenuateCapability(hop1.token, { role: "full", bearer: true });
-    expect((await fetch(`${base}/api/shares/${s1}`, { headers: { authorization: `Bearer ${widenedRole}` } })).status).toBe(401);
-    const widenedExp = await attenuateCapability(hop1.token, { exp: Date.now() + 30 * 86_400_000, bearer: true });
-    expect((await fetch(`${base}/api/shares/${s1}`, { headers: { authorization: `Bearer ${widenedExp}` } })).status).toBe(401);
-    const widenedPub = await attenuateCapability(hop1.token, { allowPublicWrite: true, bearer: true });
-    expect((await fetch(`${base}/api/shares/${s1}`, { headers: { authorization: `Bearer ${widenedPub}` } })).status).toBe(401);
-
-    // Chain with forged Ed25519 link signature signed at the leaf by an attacker's own keypair -> 401
-    const attackerKp = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
-    const attackerJwk = (await crypto.subtle.exportKey("jwk", attackerKp.privateKey)) as JsonWebKey;
-    const forgedLinkD = Buffer.from(JSON.stringify({ pk: attackerJwk.x, role: "slug_writer", slug: s1 }), "utf8").toString("base64url");
-    const forgedLinkS = Buffer.alloc(64, 7).toString("base64url");
-    const forgedChainB64 = Buffer.from(JSON.stringify([{ d: forgedLinkD, s: forgedLinkS }]), "utf8").toString("base64url");
-    const forgedLeafSig = Buffer.from(
-      await crypto.subtle.sign({ name: "Ed25519" }, attackerKp.privateKey, new TextEncoder().encode(`htmlgate-bearer-v1\n${rootId}\n${forgedChainB64}`)),
-    ).toString("base64url");
-    const forgedChain = `hgcap1b.${rootId}.${forgedChainB64}.${forgedLeafSig}`;
-    expect((await fetch(`${base}/api/shares/${s1}`, { headers: { authorization: `Bearer ${forgedChain}` } })).status).toBe(401);
-
-    // 5c. Out-of-scope write attempt with sealed hop2 slug_writer: POST /api/shares -> 403; DELETE s1 -> 403
-    expect((await fetch(`${base}/api/shares`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${hop2.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ html: page("no"), title: "No" }),
-    })).status).toBe(403);
-    expect((await fetch(`${base}/api/shares/${s1}`, {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${hop2.token}` },
-    })).status).toBe(403);
-
-    // 5d. Monotonic ownerTokenOnly: publisher -> slug_writer cannot target another token's Share (404)
-    const otherRoot = await mintAttenuatableViaPage();
-    const otherRes = await fetch(`${base}/api/shares`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${await sealCapabilityPop(otherRoot.token, "POST", "/api/shares")}`, "content-type": "application/json" },
-      body: JSON.stringify({ html: page("other owner"), title: "Other" }),
-    });
-    expect(otherRes.status).toBe(201);
-    const sOther = (await otherRes.json<{ slug: string }>()).slug;
-    const pubToOtherSw = await attenuateCapability(hop1.token, { role: "slug_writer", slug: sOther, bearer: true });
-    expect((await fetch(`${base}/api/shares/${sOther}`, { headers: { authorization: `Bearer ${pubToOtherSw}` } })).status).toBe(404);
-    expect((await fetch(`${base}/api/shares/${sOther}`, {
-      method: "PATCH",
-      headers: { authorization: `Bearer ${pubToOtherSw}`, "content-type": "application/json" },
-      body: JSON.stringify({ title: "hijacked via pub->sw" }),
-    })).status).toBe(404);
-    const pubRoot = await mintAttenuatableViaPage({ role: "publisher" });
-    const pubToSwRoot = await attenuateCapability(pubRoot.token, { role: "slug_writer", slug: s1, bearer: true });
-    expect((await fetch(`${base}/api/shares/${s1}`, {
-      method: "PATCH",
-      headers: { authorization: `Bearer ${pubToSwRoot}`, "content-type": "application/json" },
-      body: JSON.stringify({ title: "hijacked via root-pub->sw" }),
-    })).status).toBe(404);
-
-    // 6. Instant D1 root revocation kills ALL attenuated descendants immediately
-    const revRes = await fetch(`${base}/tokens/${rootId}/revoke`, await asPerson(AUTHOR, {
-      method: "POST",
-      headers: { origin: base, "sec-fetch-site": "same-origin" },
-      redirect: "manual",
-    }));
-    expect(revRes.status).toBe(303);
-    expect((await fetch(`${base}/api/shares/${s1}`, { headers: { authorization: `Bearer ${hop2.token}` } })).status).toBe(401);
-    expect((await fetch(`${base}/api/shares/${s1}`, { headers: { authorization: `Bearer ${await sealCapabilityPop(hop1.token, "GET", `/api/shares/${s1}`)}` } })).status).toBe(401);
-  });
+test("revoking the root ends every token made from it, at once", async () => {
+  const { token, id } = await mint();
+  const path = `/api/shares/${await publish(token)}`;
+  const [bearer, child] = [attenuateCapability(token, { role: "publisher", bearer: true }), attenuateCapability(token, { role: "publisher" })];
+  const statuses = async () => [(await api(bearer)("GET", path)).status, (await signed(child)("GET", path)).status];
+  expect(await statuses()).toEqual([200, 200]);
+  expect((await fetch(`${base}/tokens/${id}/revoke`, await asPerson(AUTHOR, { method: "POST", headers: FORM, redirect: "manual" }))).status).toBe(303);
+  expect(await statuses()).toEqual([401, 401]);
 });

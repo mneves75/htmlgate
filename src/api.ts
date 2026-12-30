@@ -1,24 +1,13 @@
 import { claims, parseCapability, verifyCapability, type Capability, type TokenScope } from "./capability";
 import type { Config, Incoming } from "./config";
 import { foldEmail } from "./email";
-import { contentTypeFor, fail, HttpError, json, noContent, readCapped, readCappedBytes, ok, readStreamBytes, readStreamText } from "./http";
+import { fail, HttpError, json, noContent, ok, readCapped, readCappedBytes, readStreamBytes, readStreamText, SEALED } from "./http";
 import { EMAIL, fromBase64url, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids";
 import { shareVisibility } from "./share-visibility";
 import { KEEP_VERSIONS, Store, type Content, type EffectiveToken, type Expiry, type Published, type ShareRow, type TokenLookup, type TokenRow, type VersionRow } from "./store";
 import type { ShareSettings } from "./share-settings";
 import { MAX_TAG_VALUE, MAX_TAGS, TAG_KEY } from "./tags";
-import {
-  encodeIndex,
-  inflateUpload,
-  listIndex,
-  readSite,
-  SITE_LIMITS,
-  SiteError,
-  validateCasManifest,
-  streamStoreZip,
-  type CasFileEntry,
-  type SiteEntry,
-} from "./zip";
+import { buildZip, encodeIndex, inflateUpload, listIndex, readManifest, readSite, SITE_LIMITS, type CasFileEntry } from "./zip";
 
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_TITLE = 200;
@@ -485,14 +474,7 @@ async function readZipPublish(req: Request, url: URL, policy: ExpiryPolicy): Pro
   const zip = await readCappedBytes(req, SITE_LIMITS.zipBytes);
   if (zip === null) throw new HttpError(413, "site_too_large", `A site's zip is at most ${SITE_LIMITS.zipBytes} bytes.`);
   const f = parseFields(queryFields(url), ["title", "description", "metadata", "expires_at", "provenance"], policy);
-  let entries: SiteEntry[];
-  try {
-    entries = await readSite(zip);
-  } catch (e) {
-    if (e instanceof SiteError) throw new HttpError(e.code === "site_too_large" ? 413 : 400, e.code, e.message);
-    throw e;
-  }
-  return { f, content: { body: zip, kind: "site", files: encodeIndex(entries), size: zip.length } };
+  return { f, content: { body: zip, kind: "site", files: encodeIndex(await readSite(zip)), size: zip.length } };
 }
 
 async function readPublish({ req, url, cfg, token }: Call): Promise<Sent> {
@@ -595,15 +577,6 @@ function parseProvenanceField(raw: unknown): string | null {
   return encoded;
 }
 
-function parseCasFilesField(files: unknown): CasFileEntry[] {
-  try {
-    return validateCasManifest(files, contentTypeFor);
-  } catch (e) {
-    if (e instanceof SiteError) throw new HttpError(e.code === "site_too_large" ? 413 : 400, e.code, e.message);
-    throw e;
-  }
-}
-
 function parseTitleField(title: unknown): string {
   if (typeof title !== "string" || title.trim() === "") throw new HttpError(400, "title_required", "title must be a non-empty string.");
   if (title.length > MAX_TITLE) throw new HttpError(400, "title_too_long", `title is at most ${MAX_TITLE} characters.`);
@@ -626,7 +599,7 @@ function parseFields(body: Record<string, unknown>, allowed: (keyof Fields)[], c
     if (body.kind !== "site_cas") throw new HttpError(400, "invalid_arg", "kind must be 'site_cas'.");
     out.kind = "site_cas";
   }
-  if (body.files !== undefined) out.files = parseCasFilesField(body.files);
+  if (body.files !== undefined) out.files = readManifest(body.files);
   if (body.provenance !== undefined) out.provenance = parseProvenanceField(body.provenance);
   if (body.html !== undefined) {
     if (typeof body.html !== "string") throw new HttpError(400, "invalid_arg", "html must be a string.");
@@ -773,32 +746,19 @@ async function version({ store }: Call, { shareFound, version: v }: Found) {
 
 async function versionZip({ store, at: [slug, n] }: Call, { shareFound, version: v }: Found) {
   if (!shareFound) throw notFound();
-  if (!v || (v.kind !== "site" && v.kind !== "site_cas")) return fail(404, "version_not_found", "That Version does not exist, is no longer kept, or is a page.");
-  const zipHeaders = {
-    "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
-    "content-disposition": `attachment; filename="${slug}-v${n}.zip"`,
-  };
-  if (v.kind === "site_cas") {
-    const entries = Object.entries(JSON.parse(v.files ?? "{}") as Record<string, [string, number, string]>)
-      .map(([path, [r2Key, size]]) => ({ path, r2Key, size }));
-    for (const e of entries) {
-      if (e.size > SITE_LIMITS.fileBytes) {
-        return fail(413, "site_too_large", `A site's file is at most ${SITE_LIMITS.fileBytes} bytes.`);
-      }
-    }
-    const { contentLength, stream: zipStream } = streamStoreZip(entries, async (entry) => {
-      const s = await store.siteBytes({ key: entry.r2Key, size: entry.size });
-      if (!s) return null;
-      return readStreamBytes(s, SITE_LIMITS.fileBytes);
-    });
-    if (contentLength > SITE_LIMITS.zipBytes) {
-      return fail(413, "site_too_large", `A site's zip is at most ${SITE_LIMITS.zipBytes} bytes.`);
-    }
-    return ok(zipStream, "application/zip", { ...zipHeaders, "content-length": String(contentLength) });
+  if (!v || v.kind === "page") return fail(404, "version_not_found", "That Version does not exist, is no longer kept, or is a page.");
+  const headers = { "content-security-policy": SEALED, "content-disposition": `attachment; filename="${slug}-v${n}.zip"` };
+  if (v.kind === "site") {
+    const body = await store.siteBytes({ key: v.body_key });
+    return body ? ok(body, "application/zip", headers) : fail(404, "version_not_found", "That Version's zip is gone.");
   }
-  const body = await store.siteBytes({ key: v.body_key });
-  if (!body) return fail(404, "version_not_found", "That Version's zip is gone.");
-  return ok(body, "application/zip", zipHeaders);
+  const files = Object.entries(JSON.parse(v.files ?? "{}") as Record<string, [string, number]>).map(([path, [key, size]]) => ({ path, key, size }));
+  const { contentLength, stream } = buildZip(files, async (file) => {
+    const body = await store.siteBytes(file);
+    return body && readStreamBytes(body, file.size);
+  });
+  if (contentLength > SITE_LIMITS.zipBytes) return fail(413, "site_too_large", `A site's zip is at most ${SITE_LIMITS.zipBytes} bytes.`);
+  return ok(stream, "application/zip", { ...headers, "content-length": String(contentLength) });
 }
 
 async function checkBlobs({ req, store, cfg, token }: Call): Promise<Response> {

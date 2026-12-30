@@ -12,7 +12,7 @@ import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility";
 import { assign, every, join, raw, sql, type Sql } from "./sql";
 import type { TagFacet } from "./ui/types";
-import { decodeCasEntry, decodeEntry, entryStream, type CasFileEntry, type SiteEntry } from "./zip";
+import { decodeEntry, entryStream, type CasFileEntry, type SiteEntry } from "./zip";
 
 export const KEEP_VERSIONS = 20;
 /** The most Shares, or bodies, that one step of the cleanup takes. */
@@ -332,7 +332,7 @@ const NEWEST_TOKENS: UiTokensQuery = { page: 1, pageSize: 50, q: "", status: "al
 /** Where a site's file is, from its entry in the index. A folder's index names each type; the names in a zip only suggest one. */
 function located(kind: Kind, key: string, path: string, entry: string): StoredBody & { contentType?: string } {
   if (kind === "site") return { key, entry: decodeEntry(path, entry) };
-  const [object, size, contentType] = decodeCasEntry(entry);
+  const [object, size, contentType] = JSON.parse(entry) as [string, number, string];
   return { key: object, size, contentType };
 }
 

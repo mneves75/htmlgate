@@ -19,7 +19,7 @@ let inst: Workerd;
 let base: string;
 let token: string;
 beforeAll(async () => {
-  inst = await startWorkerd(settings(inject("teamUrl"), { BODY_CACHE_ENABLED: "1", PRIMARY_DOMAIN: "app.example.com", CONTENT_DOMAIN: "content.example.com" }));
+  inst = await startWorkerd(settings(inject("teamUrl"), { PRIMARY_DOMAIN: "app.example.com", CONTENT_DOMAIN: "content.example.com" }));
   base = inst.base;
   token = await mintToken("workerd", base);
 });
@@ -87,12 +87,12 @@ describe("expiry on D1's own clock, and the hourly cleanup", () => {
   });
 });
 
-test("a viewer page frames the Share from the content domain, with the BodyCache entrypoint exported", async () => {
+test("a viewer page frames the Share from the content domain", async () => {
   const { slug } = (await api(token, base)("POST", "/api/shares", { html: page("framed"), title: "framed" })).json;
   const view = await fetch(`${base}/s/${slug}`, { headers: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
   expect(view.status).toBe(200);
   expect(view.headers.get("content-security-policy")).toContain("frame-src 'self' https://content.example.com");
-  expect(await view.text()).toMatch(/src="https:\/\/content\.example\.com\/c\/[A-Za-z0-9_-]+\/raw"/);
+  expect(await view.text()).toMatch(/src="https:\/\/content\.example\.com\/c\/[A-Za-z0-9_-]+\/raw\?o=[0-9a-f]{32}"/);
 });
 
 describe("the token command", () => {

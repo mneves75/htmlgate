@@ -58,7 +58,7 @@ describe("a Public Share's link unfurls", () => {
     // `/p/` already refuses a Gated Share in the store, so this asserts the page's own guard: a view rendered on the
     // public path for a Share that is not public carries no card at all.
     const share = { slug: "AAAAAAAAAAAA", title: "Still gated", description: null, read_scope: null, updated_at: 0, expires_at: null, latest_version: 1 };
-    const shown = (open: number) => viewerPage("en", { prefix: "p", share: { ...share, public: open }, n: 1, versions: [1], origin: "https://instance.example" }).body;
+    const shown = (open: number) => viewerPage("en", { prefix: "p", share: { ...share, public: open }, n: 1, versions: [1], origin: "https://instance.example", frame: "/p/AAAAAAAAAAAA/raw?v=1" }).body;
     expect(shown(0)).not.toMatch(/property="og:|name="twitter:/);
     expect(shown(1)).toContain('name="twitter:card"');
   });

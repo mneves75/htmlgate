@@ -22,7 +22,6 @@ For the Operator, who runs an Instance in their own Cloudflare account and is al
 | `mfa` | `true` asks for a second factor once a day. First allow a method in Zero Trust (Access controls, Access settings) and enrol yours at `https://<team>.cloudflareaccess.com/AddMfaDevice`. To turn it off, set `false`, run setup, then turn it off on the application in Zero Trust |
 | `guestAccess` | `true` lets people outside the Allowlist open Restricted Shares: see [Guests](#guests) |
 | `contentDomain` | A second hostname that serves only Share HTML and files, so the sign-in cookie never goes with them. Needs `domain` |
-| `bodyCache` | `true` keeps bodies in Cloudflare's cache, behind the gate. It has not been seen to hit behind Access yet: confirm that on staging first |
 | `d1Location`, `r2Location` | Where the first setup creates the storage: `wnam`, `enam`, `weur`, `eeur`, `apac` or `oc`. The distance from your readers to it decides how fast a Share opens; moving the Worker next to it does not help |
 | `r2Jurisdiction` | `"eu"` or `"fedramp"` |
 | `rateLimitNamespaceBase` | Workers on one account share rate-limit counters by number. Each Instance uses two, 1001 and 1002 by default; give a second Instance its own |

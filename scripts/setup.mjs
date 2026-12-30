@@ -37,7 +37,7 @@ export const generatedConfig = (inst) => join(ROOT, ".instance", `${inst.name}.w
 
 const SETTINGS = new Set([
   "name", "authorEmail", "allowlist", "domain", "language", "expiryDays", "maxExpiryDays", "defaultVisibility", "storageLimitGB", "mfa", "guestAccess",
-  "contentDomain", "bodyCache", "d1Location", "r2Location", "r2Jurisdiction", "rateLimitNamespaceBase", "staging", "bootstrapStorage",
+  "contentDomain", "d1Location", "r2Location", "r2Jurisdiction", "rateLimitNamespaceBase", "staging", "bootstrapStorage",
 ]);
 
 export function readInstance(path) {
@@ -108,8 +108,6 @@ export function readInstance(path) {
   if (r2Jurisdiction !== undefined && (typeof r2Jurisdiction !== "string" || !R2_JURISDICTIONS.includes(r2Jurisdiction))) {
     throw new Error('r2Jurisdiction must be "eu" or "fedramp".');
   }
-  const bodyCache = raw.bodyCache === undefined ? false : raw.bodyCache;
-  if (typeof bodyCache !== "boolean") throw new Error("bodyCache must be true or false (default false).");
   const contentDomain = typeof raw.contentDomain === "string" ? raw.contentDomain.trim().toLowerCase() : raw.contentDomain;
   if (contentDomain !== undefined) {
     if (typeof contentDomain !== "string" || !hostname.test(contentDomain) || contentDomain.length > 253) {
@@ -131,7 +129,6 @@ export function readInstance(path) {
     ...(d1Location !== undefined ? { d1Location } : {}),
     ...(r2Location !== undefined ? { r2Location } : {}),
     ...(r2Jurisdiction !== undefined ? { r2Jurisdiction } : {}),
-    ...(bodyCache ? { bodyCache: true } : {}),
     ...(contentDomain !== undefined ? { contentDomain } : {}),
     ...(rateLimitNamespaceBase !== undefined ? { rateLimitNamespaceBase } : {}),
     ...(raw.bootstrapStorage === undefined ? {} : { bootstrapStorage: raw.bootstrapStorage }),
@@ -144,7 +141,6 @@ export const instanceVars = (inst, teamUrl, aud, guestAud) => ({
   ...(inst.maxExpiryDays !== undefined ? { MAX_EXPIRY_DAYS: String(inst.maxExpiryDays) } : {}),
   ...(inst.defaultVisibility !== undefined ? { DEFAULT_VISIBILITY: inst.defaultVisibility } : {}),
   ...(inst.storageLimitGB !== undefined ? { STORAGE_LIMIT_BYTES: String(Math.round(inst.storageLimitGB * 1e9)) } : {}),
-  ...(inst.bodyCache ? { BODY_CACHE_ENABLED: "1" } : {}),
   ...(inst.contentDomain ? { CONTENT_DOMAIN: inst.contentDomain, PRIMARY_DOMAIN: inst.domain } : {}),
   ...(guestAud ? { ACCESS_GUEST_AUD: guestAud } : {}),
 });
@@ -242,12 +238,6 @@ export function workerConfig(inst, db, { open, vars, accountId }) {
     preview_urls: false,
     d1_databases: [{ binding: "DB", database_name: db.name, database_id: db.uuid, migrations_dir: "../migrations" }],
     r2_buckets: [{ binding: "BODIES", bucket_name: bodiesBucket(inst), ...(inst.r2Jurisdiction ? { jurisdiction: inst.r2Jurisdiction } : {}) }],
-    ...(inst.bodyCache ? {
-      exports: {
-        default: { type: "worker", cache: { enabled: false } },
-        BodyCache: { type: "worker", cache: { enabled: true } },
-      },
-    } : {}),
     ratelimits: [
       { name: "WRITE_LIMIT", namespace_id: String(rateLimitBase), simple: { limit: 60, period: 60 } },
       { name: "VIEW_LIMIT", namespace_id: String(rateLimitBase + 1), simple: { limit: 1, period: 60 } },

@@ -3,7 +3,6 @@
 import { guest, person } from "./access";
 import { handleApi } from "./api";
 import { asked, board, BOARDS, pageCount, type Ask } from "./board";
-import { purgeShares } from "./cache";
 import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs } from "./capability";
 import { readConfig, type Config, type Env, type Incoming } from "./config";
 import type { Safe } from "./html";
@@ -16,8 +15,6 @@ import { serveShareSettings } from "./share-settings";
 import { CLEANUP_BATCH, dayFrom, Store } from "./store";
 import { tagOf } from "./tags";
 import { UI_ASSETS } from "./ui/generated-assets";
-
-export { BodyCache } from "./cache";
 
 const ROBOTS = "User-agent: *\nAllow: /p/\nDisallow: /\n";
 const CONTENT_ROBOTS = "User-agent: *\nDisallow: /\n";
@@ -57,15 +54,10 @@ export default {
    * number of keys in each sweep affect the total binding calls.
    * A failed step is logged and the other steps still run. Pending work is retried next hour.
    */
-  async scheduled(_controller: ScheduledController, env: Env, ctx?: ExecutionContext): Promise<void> {
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     const store = new Store(env.DB, env.BODIES);
-    const expired: string[] = [];
     const steps: [string, () => Promise<unknown>][] = [
-      ["expire", () => drain(async () => {
-        const slugs = await store.expire(Date.now());
-        expired.push(...slugs);
-        return slugs.length;
-      }, 2)],
+      ["expire", () => drain(async () => (await store.expire(Date.now())).length, 2)],
       ["erase-sweeps", () => store.drainEraseSweeps()],
       ["trash", () => drain(() => store.emptyTrash(), 6)],
     ];
@@ -78,8 +70,6 @@ export default {
         failures.push(e);
       }
     }
-    const cfg = readConfig(env);
-    if (cfg && ctx) purgeShares(ctx, cfg, expired);
     if (failures.length) throw failures[0];
   },
 } satisfies ExportedHandler<Env>;
@@ -239,7 +229,6 @@ async function erase(q: Incoming, visitor: Visitor, issuedAt: number): Promise<R
   const erased = await store.eraseShare(cfg.author, slug, issuedAt);
   if (erased === "stale-sign-in") return say(403, { error: "stale-sign-in" });
   if (erased !== "erased") return say(404, { error: "no-share" });
-  purgeShares(ctx, cfg, [slug]);
   ctx.waitUntil(store.eraseBodies(slug).catch((e) => console.error("erase cleanup", e, "The hourly cleanup deletes these bodies instead.")));
   return redirect(`/?erased=${slug}`);
 }

@@ -1,9 +1,8 @@
 ---------------------------- MODULE Access ----------------------------
-\* invariants: SealedVersionOnly ClosedMeansUnread ErasedNotCached
-\* Who reads one Share through the Worker (src/serve.ts, src/cache.ts, src/store.ts): a member and a guest, who may be listed as
+\* invariants: SealedVersionOnly ClosedMeansUnread
+\* Who reads one Share through the Worker (src/serve.ts, src/store.ts): a member and a guest, who may be listed as
 \* recipients, and an anonymous visitor, while its visibility, recipients, Versions, expiry and the Allowlist
-\* change. A reader may hold one sealed ticket, which the clock can age. The edge cache holds what was served
-\* until a purge.
+\* change. A reader may hold one sealed ticket, which the clock can age.
 EXTENDS Naturals
 
 Vis == {"private", "restricted", "gated", "public"}
@@ -15,14 +14,13 @@ VARIABLES
   latest,       \* the latest Version
   allowed,      \* the member is on the Allowlist
   holder,       \* who holds a ticket: "none", "member" or "guest"
-  sealed,       \* the Version it seals
-  cached        \* the edge cache holds a body of this Share
+  sealed        \* the Version it seals
 
-vars == <<vis, listed, share, latest, allowed, holder, sealed, cached>>
+vars == <<vis, listed, share, latest, allowed, holder, sealed>>
 
 Init ==
   /\ vis = "gated" /\ listed = FALSE /\ share = "live" /\ latest = 1 /\ allowed = TRUE
-  /\ holder = "none" /\ sealed = 0 /\ cached = TRUE
+  /\ holder = "none" /\ sealed = 0
 
 \* The rule for a signed-in reader and for /p/, by visibility. "anon" is anyone on /p/.
 Reads(r, v, l, s) ==
@@ -42,54 +40,48 @@ Alias == [
   ticket |-> IF Ticketed THEN sealed ELSE 0
 ]
 
-\* Every read after a step that serves a body leaves it in the edge cache.
-Caches == cached' = (cached \/ \E r \in {"member", "guest", "anon"} : Reads(r, vis', listed', share'))
-
 SetVis(v) ==
   /\ share = "live"
   /\ vis' = v
   /\ listed' = (listed /\ v # "public")
-  /\ Caches
   /\ UNCHANGED <<share, latest, allowed, holder, sealed>>
 
 List(on) ==
   /\ share = "live" /\ vis # "public"
   /\ listed' = on
-  /\ Caches
   /\ UNCHANGED <<vis, share, latest, allowed, holder, sealed>>
 
 Publish ==
   /\ share = "live" /\ latest = 1
   /\ latest' = 2
-  /\ Caches
   /\ UNCHANGED <<vis, listed, share, allowed, holder, sealed>>
 
 \* Opening the viewer seals a ticket for the latest Version.
 Open(r) ==
   /\ Reads(r, vis, listed, share)
   /\ holder' = r /\ sealed' = latest
-  /\ UNCHANGED <<vis, listed, share, latest, allowed, cached>>
+  /\ UNCHANGED <<vis, listed, share, latest, allowed>>
 
 \* An expired ticket is as good as none. The driver keeps presenting it, so every later step checks that.
 Age ==
   /\ holder # "none"
   /\ holder' = "none" /\ sealed' = 0
-  /\ UNCHANGED <<vis, listed, share, latest, allowed, cached>>
+  /\ UNCHANGED <<vis, listed, share, latest, allowed>>
 
 Disallow ==
   /\ allowed
   /\ allowed' = FALSE
-  /\ UNCHANGED <<vis, listed, share, latest, holder, sealed, cached>>
+  /\ UNCHANGED <<vis, listed, share, latest, holder, sealed>>
 
 Close(to) ==
   /\ share' = to
   /\ UNCHANGED <<vis, listed, latest, allowed, holder, sealed>>
 
-Expire == share = "live" /\ Close("lapsed") /\ UNCHANGED cached
-Delete == share = "live" /\ Close("deleted") /\ UNCHANGED cached
-\* The hourly run purges the Share and its cached bodies.
-Cron == share = "lapsed" /\ Close("gone") /\ cached' = FALSE
-Erase == share # "gone" /\ Close("gone") /\ cached' = FALSE
+Expire == share = "live" /\ Close("lapsed")
+Delete == share = "live" /\ Close("deleted")
+\* The hourly run purges the Share.
+Cron == share = "lapsed" /\ Close("gone")
+Erase == share # "gone" /\ Close("gone")
 
 Next ==
   \/ \E v \in Vis : SetVis(v)
@@ -99,5 +91,4 @@ Next ==
 
 SealedVersionOnly == Ticketed => sealed <= latest /\ sealed > 0
 ClosedMeansUnread == share # "live" => ~Ticketed /\ \A r \in {"member", "guest", "anon"} : ~Reads(r, vis, listed, share)
-ErasedNotCached == share = "gone" => ~cached
 =============================================================================

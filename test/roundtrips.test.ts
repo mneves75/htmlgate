@@ -39,6 +39,8 @@ describe("D1 round trips per route", () => {
     }
     expect(unbudgeted).toEqual([]);
     expect(over).toEqual([]);
+    // R2 is asked for the body in a frame while D1 decides who may read it, so the reader waits for one of them and not for both.
+    expect(rows.filter((r) => /^GET \/[sp]\/<slug>\/raw$/.test(r.key)).map((r) => r.waves)).toEqual([1, 1]);
     // A Viewer's home reads nothing at all, not even in the background.
     const viewer = rows.find((r) => r.key === "GET / (Viewer)")!;
     expect({ critical: viewer.d1Calls, background: viewer.background }).toEqual({ critical: 0, background: 0 });

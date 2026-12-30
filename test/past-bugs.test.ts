@@ -179,7 +179,7 @@ test("an erased or expired Share leaves no object, row or count once cleanup suc
       else world.sqlite.exec(`UPDATE shares SET expires_at = 1 WHERE slug = '${gone}'`);
       for (let run = 0; run < failures + 3; run++) {
         world.hooks.failBucketDelete = run < failures;
-        await worker.scheduled({} as ScheduledController, world.env, world.ctx).catch(() => {});
+        await worker.scheduled({} as ScheduledController, world.env).catch(() => {});
         // An hour passes: what backed off is due again.
         world.sqlite.exec("UPDATE erase_sweeps SET due_at = 0; UPDATE trash SET due_at = 0");
       }

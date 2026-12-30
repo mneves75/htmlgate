@@ -37,7 +37,7 @@ export async function stopAccess() {
   jwks = undefined;
 }
 
-export type Vars = Partial<Pick<Env, "ALLOWLIST" | "EXPIRY_DAYS" | "MAX_EXPIRY_DAYS" | "DEFAULT_VISIBILITY" | "TICKET_KEY" | "ACCESS_AUD" | "STORAGE_LIMIT_BYTES" | "LANGUAGE">>;
+export type Vars = Partial<Pick<Env, "ALLOWLIST" | "EXPIRY_DAYS" | "MAX_EXPIRY_DAYS" | "DEFAULT_VISIBILITY" | "TICKET_KEY" | "ACCESS_AUD" | "STORAGE_LIMIT_BYTES" | "LANGUAGE" | "PRIMARY_DOMAIN" | "CONTENT_DOMAIN">>;
 
 export async function startInstance(vars: Vars = {}, opts: Parameters<typeof fakeEnv>[0] = {}) {
   const access = await startAccess();
@@ -61,13 +61,13 @@ export async function startInstance(vars: Vars = {}, opts: Parameters<typeof fak
       .sign(access.key);
 
   const HOST = "https://gate.example.com";
-  /** One request to the Worker. `as` signs the request in as that person (the Access gate's header). */
+  /** One request to the Worker, at its own host unless the path names another. `as` signs the request in as that person (the Access gate's header). */
   async function call(path: string, init: RequestInit & { as?: string; asAud?: string } = {}): Promise<Response> {
     const { as, asAud, ...rest } = init;
     const headers = new Headers(rest.headers);
     if (as) headers.set("cf-access-jwt-assertion", await jwt(as, { aud: asAud }));
     // A new env each time, so a test can change a setting.
-    const res = await worker.fetch(new Request(HOST + path, { ...rest, headers, redirect: "manual" }), { ...env }, ctx);
+    const res = await worker.fetch(new Request(new URL(path, HOST), { ...rest, headers, redirect: "manual" }), { ...env }, ctx);
     await settle();
     return res;
   }

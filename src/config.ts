@@ -19,7 +19,6 @@ export interface Env {
   EXPIRY_DAYS?: string;
   MAX_EXPIRY_DAYS?: string;
   DEFAULT_VISIBILITY?: string;
-  BODY_CACHE_ENABLED?: string;
   CONTENT_DOMAIN?: string;
   PRIMARY_DOMAIN?: string;
 }
@@ -39,7 +38,6 @@ export interface Config {
   expiryDays: number;
   maxExpiryDays?: number;
   defaultVisibility: DefaultVisibility;
-  bodyCacheEnabled?: boolean;
   contentDomain?: string;
   primaryDomain?: string;
 }
@@ -123,14 +121,12 @@ function parseConfig(env: Env): Config | null {
     if (rawDefaultVis !== "gated" && rawDefaultVis !== "private") return null;
     defaultVisibility = rawDefaultVis;
   }
-  const rawCache = env.BODY_CACHE_ENABLED?.trim();
-  if (rawCache !== undefined && rawCache !== "0" && rawCache !== "1") return null;
   const domains = parseDomains(env);
   const guestAud = env.ACCESS_GUEST_AUD?.trim();
   if (!domains) return null;
   if (guestAud === aud) return null;
   return {
     teamUrl, aud, guestAud: guestAud || undefined, author, allowlist, storageLimit: limit, language, ticketKey,
-    ...expiry, defaultVisibility, bodyCacheEnabled: rawCache === "1", ...domains,
+    ...expiry, defaultVisibility, ...domains,
   };
 }

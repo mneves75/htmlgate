@@ -474,7 +474,7 @@ export interface View {
   versions: number[];
   origin: string;
   /** Where the frame loads it, when that is not its own raw address, and the other host that address is on. */
-  frame?: string;
+  frame: string;
   frames?: string;
   /** The Author reads it, and may erase it from here. */
   settings?: boolean;
@@ -537,7 +537,7 @@ ${erase && html`<details class="confirm">
 </div>
 </header>
 ${n !== latest && html`<p class="older" role="status">${t.older(n, latest)} <a href="/${prefix}/${slug}">${t.showLatest}</a></p>
-`}<iframe class="share" sandbox="${SHARE_SANDBOX}" src="${frame ?? at("/raw", n)}" referrerpolicy="no-referrer" id="share" title="${title}"></iframe>`, {
+`}<iframe class="share" sandbox="${SHARE_SANDBOX}" src="${frame}" referrerpolicy="no-referrer" id="share" title="${title}"></iframe>`, {
     style: erase ? INLINE.author : INLINE.viewer, end: "share", frames, meta: prefix === "p" && share.public === 1 && card(t, share, origin),
   });
 }

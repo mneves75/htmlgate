@@ -7,7 +7,7 @@ const enc = new TextEncoder();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export interface Call { kind: "d1" | "r2"; what: string; sql: string[]; start: number; end: number }
-export interface RouteCount { key: string; route: string; status: number; d1Waves: number; d1Calls: number; r2Waves: number; background: number; sql: string[] }
+export interface RouteCount { key: string; route: string; status: number; d1Waves: number; d1Calls: number; waves: number; background: number; sql: string[] }
 
 type Stmt = { sql: string; bind: (...v: unknown[]) => Stmt; run: () => Promise<unknown>; all: () => Promise<unknown>; first: () => Promise<unknown> };
 type RawDb = { prepare: (sql: string) => Stmt; batch: (s: Stmt[]) => Promise<unknown[]> };
@@ -79,6 +79,9 @@ export async function measureRoutes() {
     i.fake.sqlite.prepare("INSERT INTO share_views (slug, day, views) VALUES (?, ?, ?), (?, ?, ?)").run(slug, day, 3, pslug, day, 5);
   }
 
+  const frame = async (path: string, as?: string) => /<iframe[^>]* src="([^"]+)"/.exec(await (await i.call(path, { as })).text())![1]!.replaceAll("&amp;", "&");
+  const gatedFrame = await frame(`/s/${slug}`, AUTHOR), publicFrame = await frame(`/p/${pslug}`);
+
   const calls: Call[] = [];
   const inst = instrument(i.fake.db as unknown as RawDb, i.fake.bucket as unknown as RawBucket, calls);
   i.env.DB = inst.db;
@@ -130,10 +133,10 @@ export async function measureRoutes() {
       body: JSON.stringify({ tags: { demo: "yes" } }),
     }), 404],
     ["GET /s/<slug>", "GET /s/<slug> (Gated page)", () => call(`/s/${slug}`, { as: AUTHOR, headers: NAV }), 200],
-    ["GET /s/<slug>/raw", "GET /s/<slug>/raw (Gated body)", () => call(`/s/${slug}/raw`, { as: AUTHOR }), 200],
+    ["GET /s/<slug>/raw", "GET /s/<slug>/raw (Gated body)", () => call(gatedFrame, { as: AUTHOR }), 200],
     ["GET /s/<slug>/pdf", "GET /s/<slug>/pdf (Gated PDF export)", () => call(`/s/${slug}/pdf`, { as: AUTHOR }), 200],
     ["GET /p/<slug>", "GET /p/<slug> (Public page)", () => call(`/p/${pslug}`, { headers: NAV }), 200],
-    ["GET /p/<slug>/raw", "GET /p/<slug>/raw (Public body)", () => call(`/p/${pslug}/raw`), 200],
+    ["GET /p/<slug>/raw", "GET /p/<slug>/raw (Public body)", () => call(publicFrame), 200],
     ["GET /p/<slug>/pdf", "GET /p/<slug>/pdf (Public PDF export)", () => call(`/p/${pslug}/pdf`), 200],
     ["GET /p/<missing>", "GET /p/<missing> (not found)", () => call("/p/zzzzzzzzzzzz", { headers: NAV }), 404],
     ["GET /api/shares", "GET /api/shares (list)", () => api("GET", "/api/shares"), 200],
@@ -157,7 +160,7 @@ export async function measureRoutes() {
     const critical = calls.filter((c) => c.end <= answered);
     const d1 = critical.filter((c) => c.kind === "d1");
     rows.push({
-      key, route, status: res.status, d1Waves: waves(d1), d1Calls: d1.length, r2Waves: waves(critical.filter((c) => c.kind === "r2")),
+      key, route, status: res.status, d1Waves: waves(d1), d1Calls: d1.length, waves: waves(critical),
       background: calls.length - critical.length, sql: d1.flatMap((c) => c.sql.map((s) => `${c.what}: ${s.replace(/\s+/g, " ").trim()}`)),
     });
     for (const c of calls) for (const s of c.sql) statements.add(s);

@@ -70,18 +70,17 @@ describe("the instance file", () => {
   test("every optional setting reaches the Worker's variables, routes, buckets and Access application", () => {
     const full = readInstance(file("full.json", {
       name: "ok", authorEmail: "Me@Example.com", allowlist: ["a@b.c"], language: "pt-BR", maxExpiryDays: 5, defaultVisibility: "private",
-      domain: "app.example.com", contentDomain: "Content.Example.COM", d1Location: "enam", r2Location: "wnam", r2Jurisdiction: "eu", bodyCache: true,
+      domain: "app.example.com", contentDomain: "Content.Example.COM", d1Location: "enam", r2Location: "wnam", r2Jurisdiction: "eu",
     }));
-    expect(full).toMatchObject({ d1Location: "enam", r2Location: "wnam", r2Jurisdiction: "eu", bodyCache: true, contentDomain: "content.example.com", expiryDays: 5 });
+    expect(full).toMatchObject({ d1Location: "enam", r2Location: "wnam", r2Jurisdiction: "eu", contentDomain: "content.example.com", expiryDays: 5 });
     expect(instanceVars(full, "https://team.cloudflareaccess.com", "aud123")).toEqual({
       ACCESS_TEAM_URL: "https://team.cloudflareaccess.com", ACCESS_AUD: "aud123", AUTHOR_EMAIL: "me@example.com", ALLOWLIST: "me@example.com,a@b.c",
-      LANGUAGE: "pt-BR", EXPIRY_DAYS: "5", MAX_EXPIRY_DAYS: "5", DEFAULT_VISIBILITY: "private", BODY_CACHE_ENABLED: "1",
+      LANGUAGE: "pt-BR", EXPIRY_DAYS: "5", MAX_EXPIRY_DAYS: "5", DEFAULT_VISIBILITY: "private",
       CONTENT_DOMAIN: "content.example.com", PRIMARY_DOMAIN: "app.example.com",
     });
     const config = workerConfig(full, { name: "ok-db", uuid: "u1" }, { open: true, vars: {} });
     expect(config.routes).toEqual([{ pattern: "app.example.com", custom_domain: true }, { pattern: "content.example.com", custom_domain: true }]);
     expect(config.r2_buckets).toEqual([{ binding: "BODIES", bucket_name: "ok-bodies", jurisdiction: "eu" }]);
-    expect(config.exports).toEqual({ default: { type: "worker", cache: { enabled: false } }, BodyCache: { type: "worker", cache: { enabled: true } } });
     expect("exports" in workerConfig({ name: "ok", author: "a@b.c", allowlist: ["a@b.c"] }, { name: "ok-db", uuid: "u1" }, { open: true, vars: {} })).toBe(false);
     expect(accessApp(full, "w123").destinations[0].overrides.map((o: { path_pattern: string }) => o.path_pattern)).toEqual(["/api/*", "/p/*", "/f/*", "/c/*"]);
     const at = (expiryDays: number) => readInstance(file("expiry.json", { name: "ok", authorEmail: "a@b.c", allowlist: [], expiryDays })).expiryDays;
@@ -121,7 +120,6 @@ describe("the instance file", () => {
     [{ ...valid, r2Location: "sam" }, /enam/],
     [{ ...valid, d1Location: "mars" }, /d1Location/],
     [{ ...valid, r2Jurisdiction: "us" }, /r2Jurisdiction/],
-    [{ ...valid, bodyCache: "true" }, /bodyCache/],
     [{ ...valid, contentDomain: "content.example.com" }, /requires domain/],
     [{ ...domain, contentDomain: "app.example.com" }, /different hostname/],
     [{ ...domain, contentDomain: "https://content.example.com" }, /contentDomain/],

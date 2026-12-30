@@ -83,7 +83,7 @@ describe("every page, rendered from src/pages.ts in every state and both languag
 
   function pages(lang: Language): Record<string, Page> {
     const v = visitor(lang), none = { total: 0, publicTotal: 0, board: tokens(lang, "").board }, full = shares(lang, "home", "");
-    const view: View = { prefix: "s", share: { slug: "ZQviewer0001", title: HOSTILE, description: HOSTILE, public: 0, read_scope: null, updated_at: 1_700_000_000_000, expires_at: null, latest_version: 3 }, n: 3, versions: [3, 2, 1], origin: v.origin };
+    const view: View = { prefix: "s", share: { slug: "ZQviewer0001", title: HOSTILE, description: HOSTILE, public: 0, read_scope: null, updated_at: 1_700_000_000_000, expires_at: null, latest_version: 3 }, n: 3, versions: [3, 2, 1], origin: v.origin, frame: "/s/ZQviewer0001/raw?v=3" };
     const link = { title: HOSTILE, settings: { visibility: "restricted" as const, emails: ["ZQ@example.com"], tags: { ZQ1: HOSTILE } }, revision: "1", suggestedTags: [{ key: "ZQ2", value: HOSTILE, count: 1 }] };
     return {
       "home empty": homePage(v, none, undefined, true),
@@ -103,7 +103,7 @@ describe("every page, rendered from src/pages.ts in every state and both languag
       "settings": shareSettingsPage(v, "ZQviewer0001", link, "conflict"),
       "viewer latest": viewerPage(lang, view),
       "viewer older": viewerPage(lang, { ...view, n: 1, settings: true, erase: true }),
-      "viewer public": viewerPage(lang, { ...view, prefix: "p", n: 2, share: { ...view.share, public: 1 } }),
+      "viewer public": viewerPage(lang, { ...view, prefix: "p", frame: "/p/ZQviewer0001/raw?v=2", n: 2, share: { ...view.share, public: 1 } }),
       "not found": notFoundPage(lang),
       "not found sign in": notFoundPage(lang, { signInPath: `/s/"><i>` }),
       "not found signed in": notFoundPage(lang, { home: "author" }),

@@ -72,7 +72,7 @@ export async function startInstance(vars: Record<string, string>): Promise<Insta
   const server = createServer((req, out) => {
     void (async () => {
       if (req.url!.startsWith("/__scheduled")) {
-        await worker.scheduled({ cron: "17 * * * *", scheduledTime: Date.now(), noRetry() {} }, env, ctx);
+        await worker.scheduled({ cron: "17 * * * *", scheduledTime: Date.now(), noRetry() {} }, env);
         return void out.end("Ran scheduled event");
       }
       const headers = new Headers();

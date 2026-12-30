@@ -479,13 +479,13 @@ export class Store {
     return versions.every((v) => v.kind === "site_cas") ? { before, after } : "not-cas";
   }
 
-  /** What a Share's page needs: the Share, and which Versions are kept, newest first. */
+  /** What a Share's page needs: the Share, and the Versions that are kept, newest first. */
   async viewableWithVersions(author: string, slug: string, reader: ShareReader | null) {
-    type Row = Pick<ShareRow, "slug" | "title" | "description" | "public" | "read_scope" | "latest_version" | "updated_at" | "expires_at"> & { n: number; kind: Kind };
+    type Row = Pick<ShareRow, "slug" | "title" | "description" | "public" | "read_scope" | "latest_version" | "updated_at" | "expires_at"> & { n: number; kind: Kind; key: string };
     const rows = await this.all<Row>(sql`
-      SELECT d.slug, d.title, d.description, d.public, d.read_scope, d.latest_version, d.updated_at, d.expires_at, v.n, v.kind
+      SELECT d.slug, d.title, d.description, d.public, d.read_scope, d.latest_version, d.updated_at, d.expires_at, v.n, v.kind, v.body_key AS key
       FROM shares d JOIN versions v ON v.slug = d.slug WHERE ${ours(author, slug)} AND ${readableBy(reader)} ORDER BY v.n DESC`);
-    return rows[0] ? { share: rows[0], kinds: new Map(rows.map((v) => [v.n, v.kind])) } : null;
+    return rows[0] ? { share: rows[0], versions: rows } : null;
   }
 
   /** One Version, the latest when no number is given, and where its HTML is. */

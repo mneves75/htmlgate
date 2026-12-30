@@ -1,7 +1,6 @@
 // The settings page of one Share. A browser without script posts its form; the page's own script sends the same change as
 // JSON, so that what is typed stays on the screen whatever the answer is.
 import { checkJsonShape, parseSettings, readBody } from "./api";
-import { purgeShares } from "./cache";
 import type { Incoming } from "./config";
 import { fail, HttpError, json, page, readCappedBytes, redirect, sameOrigin } from "./http";
 import { shareSettingsPage, type SettingsNote, type Visitor } from "./pages";
@@ -73,13 +72,12 @@ export async function serveShareSettings(q: Incoming, visitor: Visitor, slug: st
 }
 
 /** What to tell the Author, and the Share as the write found it when the write read it. */
-async function save({ req, ctx, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<{ note: SettingsNote | "missing"; found?: SettingsNow }> {
+async function save({ req, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<{ note: SettingsNote | "missing"; found?: SettingsNow }> {
   const form = await readShareSettingsForm(req);
   if (typeof form === "number") return { note: form === 413 ? "large" : "invalid" };
   const { revision, ...rest } = form;
   try {
     const answer = await store.saveSettings(cfg.author, slug, parseSettings(rest), issuedAt, Date.now(), revision);
-    if (answer.status === "saved") purgeShares(ctx, cfg, [slug]);
     return { note: answer.status, ...("settings" in answer && { found: answer }) };
   } catch (e) {
     if (e instanceof HttpError && e.status === 400) return { note: "invalid" };
@@ -88,7 +86,7 @@ async function save({ req, ctx, cfg, store }: Incoming, slug: string, issuedAt: 
 }
 
 /** Changes only what is named. A change of who may read says which settings it was made to; one of the tags need not. */
-async function patch({ req, url, ctx, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<Response> {
+async function patch({ req, url, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<Response> {
   if (!sameOrigin(req, url)) return fail(403, "refused", "This change did not come from this Instance's own page.");
   try {
     const { expectedRevision, ...named } = await readBody(req, true);
@@ -100,7 +98,6 @@ async function patch({ req, url, ctx, cfg, store }: Incoming, slug: string, issu
     const answer = await store.saveSettings(cfg.author, slug, fields, issuedAt, Date.now(), revision);
     if (answer.status === "missing") return fail(404, "not_found", "No such Share.");
     if (answer.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");
-    if (answer.status === "saved") purgeShares(ctx, cfg, [slug]);
     return json(answer.status === "saved" ? 200 : 409, { ...answer.settings, revision: answer.revision });
   } catch (e) {
     if (e instanceof HttpError) return fail(e.status, e.code, e.message);

@@ -1,4 +1,3 @@
-import { purgeShares } from "./cache";
 import { claims, parseCapability, verifyCapability, type Capability, type TokenScope } from "./capability";
 import type { Config, Incoming } from "./config";
 import { foldEmail } from "./email";
@@ -218,8 +217,6 @@ function found<T>(row: T | null | undefined): T {
   if (!row) throw notFound();
   return row;
 }
-
-const purge = ({ ctx, cfg }: Call, slug: string) => purgeShares(ctx, cfg, [slug]);
 
 /** Why a change to fields found nothing: a Public Share this token may not touch, or no Share. */
 async function whyUnchanged({ store, cfg, token }: Call, slug: string): Promise<HttpError> {
@@ -731,9 +728,7 @@ async function publishOver(c: Call, { slug, latest_version }: ShareRow, sent: Se
     const why = assertWritableAndIfMatch(after, token, expected === undefined ? null : { kind: "tags", tags: [{ slug: null, version: expected }] }, false);
     if (why) return why;
   }
-  const answer = published(c, share);
-  purge(c, slug);
-  return answer;
+  return published(c, share);
 }
 
 async function patch(c: Call) {
@@ -744,7 +739,6 @@ async function patch(c: Call) {
   const now = Date.now();
   const share = await store.updateFields(cfg.author, slug, { ...fieldsOf(f), expiry: expiryOf(f, policy, now) }, token, now);
   if (!share) throw await whyUnchanged(c, slug);
-  purge(c, slug);
   return shareJson(share, c.url);
 }
 
@@ -757,7 +751,6 @@ async function changeSettings(c: Call) {
   if (fields.visibility === "public") mayOpen(c);
   const settings = await store.updateSettings(cfg.author, slug, fields, token, Date.now());
   if (!settings) throw await whyUnchanged(c, slug);
-  purge(c, slug);
   return settingsJson(c, settings);
 }
 
@@ -933,7 +926,6 @@ async function remove(c: Call) {
   const { store, cfg, token, at: [slug = ""] } = c;
   onlyFull(c, "delete a Share");
   if (!(await store.deleteShare(cfg.author, slug, token, Date.now()))) throw notFound();
-  purge(c, slug);
   return noContent();
 }
 
@@ -956,9 +948,7 @@ async function visibility(c: Call) {
     throw new HttpError(400, "invalid_arg", "Send exactly {\"public\": true} or {\"public\": false}.");
   }
   if (body.public) mayOpen(c);
-  const share = found(await store.setPublic(cfg.author, slug, body.public, token, Date.now()));
-  purge(c, slug);
-  return shareJson(share, c.url);
+  return shareJson(found(await store.setPublic(cfg.author, slug, body.public, token, Date.now())), c.url);
 }
 
 type ListQuery = { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number };

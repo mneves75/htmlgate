@@ -21,7 +21,7 @@ To count views only once a minute, Cloudflare's rate limiter gets the reader's n
 
 ## In the bucket (R2)
 
-The body of every kept Version, in private objects that only the Worker reads. With `bodyCache` on, copies also sit in Cloudflare's cache behind the same checks.
+The body of every kept Version, in private objects that only the Worker reads.
 
 An expired Share answers 404 at once. Its bodies are deleted by the hourly cleanup, which retries what fails, so there is no guaranteed deadline. A `staging` Instance has no cleanup.
 

@@ -1,6 +1,5 @@
 // What a Share answers: its page, its raw HTML, its print view and a site's files, to a person who signed in, to the bearer
 // of a sealed ticket, or, when it is Public, to anyone. Each returns null when there is nothing for this reader.
-import { readBody } from "./cache";
 import type { Config, Incoming } from "./config";
 import { foldEmail } from "./email";
 import { contentTypeFor, ok, page, readStreamText, redirect } from "./http";
@@ -48,13 +47,28 @@ const framed = (headers: Record<string, string>, cfg: Config) =>
 /** Tickets sealed for guests and for the Allowlist do not open each other's gate. */
 const audience = (cfg: Config, own: boolean) => (own ? cfg.aud : `${cfg.aud} guest ${cfg.guestAud}`);
 
-/** Where a browser loads a Version from: a Public Share's own address, or a ticket only this reader was given. */
-async function bodyUrl(cfg: Config, slug: string, n: number, kind: Kind, reader: Reader | null, ttlMs = TICKET_TTL_MS): Promise<string> {
+const objectsOf = (slug: string) => `bodies/${slug}/`;
+
+/** Where a browser loads a Version from: a Share's own address, or a ticket only this reader was given. */
+async function bodyUrl(cfg: Config, slug: string, { n, kind, key }: { n: number; kind: Kind; key: string }, reader: Reader | null, ttlMs = TICKET_TTL_MS): Promise<string> {
   const host = contentOrigin(cfg);
-  if (!reader) return kind === "page" ? `${host}/p/${slug}/raw?v=${n}` : `${host}/p/${slug}/${n}/`;
-  const key = (await importTicketKey(cfg.ticketKey))!;
-  const sealed = await sealTicket(key, audience(cfg, reader.own), { slug, n, email: reader.email, exp: Date.now() + ttlMs });
-  return kind === "page" ? `${host}/c/${sealed}/raw` : `${host}/f/${sealed}/`;
+  const object = `o=${key.slice(objectsOf(slug).length)}`;
+  if (kind === "page" && !(reader && host)) return `${host}/${reader ? "s" : "p"}/${slug}/raw?v=${n}&${object}`;
+  if (!reader) return `${host}/p/${slug}/${n}/`;
+  const ticketKey = (await importTicketKey(cfg.ticketKey))!;
+  const sealed = await sealTicket(ticketKey, audience(cfg, reader.own), { slug, n, email: reader.email, exp: Date.now() + ttlMs });
+  return kind === "page" ? `${host}/c/${sealed}/raw?${object}` : `${host}/f/${sealed}/`;
+}
+
+/**
+ * The page that frames a body names its object, so R2 is asked while D1 decides who may read. The name can only be of this
+ * Share's own objects, and what it brings is dropped unless D1 gives the same one.
+ */
+function early({ req, url, env }: Incoming, slug: string): { key: string; body: Promise<ReadableStream | null> } | null {
+  const name = url.searchParams.get("o");
+  if (!name || req.headers.has("if-none-match")) return null;
+  const key = objectsOf(slug) + name;
+  return { key, body: env.BODIES.get(key).then((object) => object?.body ?? null, () => null) };
 }
 
 /** What a ticket opens and for whom. One sealed at the Instance's own gate ends with its reader's place on the Allowlist. */
@@ -76,26 +90,27 @@ export async function serveShare(q: Incoming, slug: string, mode: "viewer" | "ra
 
   if (mode === "viewer") {
     const found = await store.viewableWithVersions(cfg.author, slug, reader);
-    const n = asked ?? found?.share.latest_version ?? 0;
-    const kind = found?.kinds.get(n);
-    if (!found || !kind) return null;
+    const shown = found?.versions.find(({ n }) => n === (asked ?? found.share.latest_version));
+    if (!found || !shown) return null;
     const settings = reader?.email === cfg.author;
     const view = viewerPage(cfg.language, {
-      prefix: reader ? "s" : "p", share: found.share, n, versions: [...found.kinds.keys()], origin: url.origin,
-      frame: kind === "page" && !cfg.contentDomain ? undefined : await bodyUrl(cfg, slug, n, kind, reader), frames: contentOrigin(cfg) || undefined,
+      prefix: reader ? "s" : "p", share: found.share, n: shown.n, versions: found.versions.map(({ n }) => n), origin: url.origin,
+      frame: await bodyUrl(cfg, slug, shown, reader), frames: contentOrigin(cfg) || undefined,
       settings, erase: settings && reader.own,
     });
     countView(q, slug);
     return page(200, view);
   }
 
+  const begun = mode === "raw" ? early(q, slug) : null;
   const version = await store.viewableVersion(cfg.author, slug, asked, reader);
   if (!version) return null;
   const isPage = version.kind === "page";
-  if (mode === "raw") return isPage ? stored(q, slug, version.n, HTML, version.at, RAW_HEADERS, reader) : redirect(await bodyUrl(cfg, slug, version.n, version.kind, reader));
+  const address = { ...version, key: version.at.key };
+  if (mode === "raw") return isPage ? stored(q, { ...version, type: HTML }, RAW_HEADERS, reader, begun) : redirect(await bodyUrl(cfg, slug, address, reader));
 
   // A site's print view answers here, not at the ticket's address, which browsers print in the page's footer.
-  const base = isPage ? undefined : await bodyUrl(cfg, slug, version.n, version.kind, reader, PRINT_TICKET_TTL_MS);
+  const base = isPage ? undefined : await bodyUrl(cfg, slug, address, reader, PRINT_TICKET_TTL_MS);
   const body = await store.siteBytes(version.at);
   const doc = body && await readStreamText(body, SITE_LIMITS.fileBytes);
   return doc === null ? null : ok(withPrintHelper(doc, base), HTML, PRINT_HEADERS);
@@ -105,11 +120,13 @@ export async function serveShare(q: Incoming, slug: string, mode: "viewer" | "ra
  * A body as it was published. A Public one may stay in the browser that read it, which asks again before each use: an
  * unchanged page then costs no bytes, and a Share that is taken back still closes at once. No copy of a gated one is kept.
  */
-async function stored(q: Incoming, slug: string, n: number, type: string, at: StoredBody, headers: Record<string, string>, reader: ShareReader | null): Promise<Response | null> {
+async function stored(
+  q: Incoming, { n, type, at }: { n: number; type: string; at: StoredBody }, headers: Record<string, string>, reader: ShareReader | null, begun: ReturnType<typeof early> = null,
+): Promise<Response | null> {
   const etag = `"${n}"`;
   const all = framed(reader ? headers : { ...headers, "cache-control": "private, no-cache, no-transform", etag }, q.cfg);
   if (!reader && q.req.headers.get("if-none-match")?.includes(etag)) return ok(null, type, all, 304);
-  const body = await readBody(q, slug, type, at);
+  const body = (begun?.key === at.key && await begun.body) || await q.store.siteBytes(at);
   return body && ok(body, type, all);
 }
 
@@ -119,7 +136,7 @@ export async function serveSiteFile(q: Incoming, slug: string, n: number, rest: 
   const file = path === null ? null : await q.store.siteFile(q.cfg.author, slug, n, path, reader);
   if (!file) return null;
   const { contentType = contentTypeFor(path!), ...at } = file;
-  return stored(q, slug, n, contentType, at, SITE_HEADERS, reader);
+  return stored(q, { n, type: contentType, at }, SITE_HEADERS, reader);
 }
 
 export async function serveTicketFile(q: Incoming, sealed: string, rest: string): Promise<Response | null> {
@@ -140,8 +157,9 @@ export async function serveTicketRaw(q: Incoming, sealed: string): Promise<Respo
   const opened = await openShareTicket(q.cfg, sealed);
   if (!opened || opened.t.exp <= Date.now()) return null;
   const { t, reader } = opened;
+  const begun = early(q, t.slug);
   const version = await q.store.viewableVersion(q.cfg.author, t.slug, t.n, reader);
-  return version?.kind === "page" ? stored(q, t.slug, version.n, HTML, version.at, RAW_HEADERS, reader) : null;
+  return version?.kind === "page" ? stored(q, { ...version, type: HTML }, RAW_HEADERS, reader, begun) : null;
 }
 
 /** Counts a person who opened a Share's page: once a minute per network, and never a prefetch, a frame or a script. */

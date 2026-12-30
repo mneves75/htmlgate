@@ -1,11 +1,11 @@
 // Access.tla against the real Worker: signed Access tokens, real D1 writes, the real cron and /erase, a sealed
-// ticket taken from the viewer page, and the real BodyCache entrypoint behind a stand-in edge cache. After every
-// step each kind of reader asks for the Share and the answers must be the model's (formal/trace.ts).
+// ticket taken from the viewer page. After every step each kind of reader asks for the Share, naming the object that holds
+// it as a frame does, and the answers must be the model's (formal/trace.ts): the name opens nothing.
 import { importJWK, SignJWT } from "jose";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { conforms, type World } from "../formal/trace";
 import type { Env } from "../src/config";
-import worker, { BodyCache } from "../src/index";
+import worker from "../src/index";
 import { AUD, AUTHOR, settings, startCerts, VIEWER } from "./access";
 import { aPage, full, storeEnv } from "./model-world";
 
@@ -33,28 +33,10 @@ afterAll(async () => {
 async function accessWorld(): Promise<World> {
   const fake = storeEnv();
   const { store, sqlite } = fake;
-  const vars = settings(certs.teamUrl, { PRIMARY_DOMAIN: "app.example.com", CONTENT_DOMAIN: "content.example.com", BODY_CACHE_ENABLED: "1" });
+  const vars = settings(certs.teamUrl, { PRIMARY_DOMAIN: "app.example.com", CONTENT_DOMAIN: "content.example.com" });
   let env = { ...vars, DB: fake.db, BODIES: fake.bucket } as unknown as Env;
-  const edge = new Map<string, { body: ArrayBuffer; tag: string }>();
   const pending: Promise<unknown>[] = [];
-  const context = (exports: unknown) => ({ waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {}, exports }) as unknown as ExecutionContext;
-  const purge = async ({ tags }: { tags: string[] }) => {
-    for (const [url, entry] of edge) if (tags.includes(entry.tag)) edge.delete(url);
-    return { success: true };
-  };
-  const BodyCacheStub = {
-    fetch: async (req: Request) => {
-      const hit = edge.get(req.url);
-      if (hit) return new Response(hit.body);
-      const res = await new BodyCache(context(undefined), env).fetch(req);
-      if (res.status !== 200) return res;
-      const body = await res.arrayBuffer();
-      edge.set(req.url, { body, tag: res.headers.get("cache-tag")! });
-      return new Response(body);
-    },
-    purgeShare: (slugs: string[]) => new BodyCache({ cache: { purge } } as unknown as ExecutionContext, env).purgeShare(slugs),
-  };
-  const ctx = context({ BodyCache: BodyCacheStub });
+  const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
   const settle = async () => {
     while (pending.length) await pending.shift();
   };
@@ -72,7 +54,8 @@ async function accessWorld(): Promise<World> {
   };
 
   await store.createShare({ ...aPage(SLUG, { body: "<p>1" }), title: "t" });
-  let ticket = "";
+  let ticket = "", object = "";
+  const newest = sqlite.prepare("SELECT body_key FROM versions WHERE slug = ? ORDER BY n DESC LIMIT 1");
   const patch = (change: Parameters<typeof store.updateSettings>[2]) => store.updateSettings(AUTHOR, SLUG, change, full(), Date.now());
   const share = sqlite.prepare("SELECT public, read_scope, recipient_emails, latest_version, deleted_at FROM shares WHERE slug = ?");
 
@@ -86,8 +69,7 @@ async function accessWorld(): Promise<World> {
     Expire: () => sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ? AND deleted_at IS NULL AND expires_at IS NULL").run(SLUG).changes > 0,
     Delete: () => store.deleteShare(AUTHOR, SLUG, full(), Date.now()),
     Cron: async () => {
-      await worker.scheduled({} as ScheduledController, env, ctx);
-      await settle();
+      await worker.scheduled({} as ScheduledController, env);
     },
     Erase: async () => {
       const req = new Request(`${APP}/erase`, {
@@ -104,7 +86,7 @@ async function accessWorld(): Promise<World> {
   act["List(FALSE)"] = () => patch({ emails: [] });
   for (const who of ["member", "guest"] as const) {
     act[`Open("${who}")`] = async () => {
-      const sealed = /content\.example\.com\/c\/([A-Za-z0-9_-]+)\/raw/.exec((await get(`${APP}/s/${SLUG}`, who)).text)?.[1];
+      const sealed = /content\.example\.com(\/c\/[A-Za-z0-9_-]+\/raw\?o=[0-9a-f]{32})"/.exec((await get(`${APP}/s/${SLUG}`, who)).text)?.[1];
       if (sealed) ticket = sealed;
     };
   }
@@ -112,16 +94,18 @@ async function accessWorld(): Promise<World> {
   fake.tick(act);
   return {
     act,
-    see: async () => ({
-      member: await read(`${APP}/s/${SLUG}/raw`, "member"),
-      guest: await read(`${APP}/s/${SLUG}/raw`, "guest"),
-      anon: await read(`${APP}/p/${SLUG}/raw`),
-      ticket: ticket ? await read(`https://content.example.com/c/${ticket}/raw`) : 0,
-      cached: edge.size > 0,
-    }),
+    see: async () => {
+      object = (newest.get(SLUG) as { body_key: string } | undefined)?.body_key.split("/")[2] ?? object;
+      return {
+        member: await read(`${APP}/s/${SLUG}/raw?o=${object}`, "member"),
+        guest: await read(`${APP}/s/${SLUG}/raw?o=${object}`, "guest"),
+        anon: await read(`${APP}/p/${SLUG}/raw?o=${object}`),
+        ticket: ticket ? await read(`https://content.example.com${ticket}`) : 0,
+      };
+    },
   };
 }
 
-test("Access: readers, visibility, recipients, Versions, tickets, Allowlist, expiry, erase and the edge cache", async () => {
+test("Access: readers, visibility, recipients, Versions, tickets, Allowlist, expiry and erase", async () => {
   expect((await conforms("Access", accessWorld)).states).toBeGreaterThan(400);
 }, 180_000);

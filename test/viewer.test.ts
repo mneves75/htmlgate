@@ -185,7 +185,7 @@ describe("raw Share HTML is isolated", () => {
     const d = await newShare(page("x"), `<img src=x onerror=alert(1)> & "q"`);
     await call("PUT", `/api/shares/${d.slug}`, { html: page("y") });
     const r = await as(VIEWER, `/s/${d.slug}`);
-    expect(r.body).toContain(`<iframe class="share" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="/s/${d.slug}/raw?v=2"`);
+    expect(r.body).toContain(`<iframe class="share" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="/s/${d.slug}/raw?v=2&amp;o=`);
     expect(r.body).toContain("&lt;img src=x onerror=alert(1)&gt; &amp; &quot;q&quot;");
     expect(r.body).not.toContain("<img src=x");
     expect(r.body).toContain(`href="/s/${d.slug}?v=1"`);
@@ -196,7 +196,7 @@ describe("raw Share HTML is isolated", () => {
     expect(csp).not.toContain("script-src");
     expect(r.headers.get("cache-control")).toBe("no-store, no-transform");
     const old = await as(VIEWER, `/s/${d.slug}?v=1`);
-    expect(old.body).toContain(`src="/s/${d.slug}/raw?v=1"`);
+    expect(old.body).toContain(`src="/s/${d.slug}/raw?v=1&amp;o=`);
   });
 });
 
@@ -206,7 +206,7 @@ describe("public Shares", () => {
     await call("POST", `/api/shares/${d.slug}/visibility`, { public: true });
     const v = await get(`/p/${d.slug}`);
     expect(v.status).toBe(200);
-    expect(v.body).toContain(`src="/p/${d.slug}/raw?v=1"`);
+    expect(v.body).toContain(`src="/p/${d.slug}/raw?v=1&amp;o=`);
     const raw = await get(`/p/${d.slug}/raw`);
     expect(raw.body).toBe(page("shared"));
     expect(raw.headers.get("content-security-policy")).toBe(SANDBOX);

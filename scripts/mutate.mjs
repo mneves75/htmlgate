@@ -243,7 +243,7 @@ const MUTATIONS = [
   ["smoke accepts Access text outside the team hostname","scripts/smoke.mjs","/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.cloudflareaccess\\.com$/.test(to.hostname)","true","test/smoke.test.ts"],
   ["smoke accepts credentials or a port in an Access redirect","scripts/smoke.mjs","&& !to.username && !to.password && !to.port","","test/smoke.test.ts"],
   ["smoke leaves fetch and body reads unbounded", "scripts/lib.ts", ", signal: init.signal ?? AbortSignal.timeout(ms) }", " }", "test/smoke.test.ts"],
-  ["the mutation reporter certifies mixed skipped controls","scripts/mutation-reporter.mjs","typeof t.name !== \"string\" || ![\"passed\", \"failed\"].includes(t.state)","typeof t.name !== \"string\" || ![\"passed\", \"failed\", \"skipped\"].includes(t.state)","test/mutation-gate.test.ts"],
+  ["the mutation reporter certifies mixed skipped controls","scripts/mutation-reporter.mjs",'cut && "pending"].includes(t.state)', '"pending", "skipped"].includes(t.state)',"test/mutation-gate.test.ts"],
   ["setup creates a database before R2 safety discovery","scripts/setup.mjs","  step(\"finding or creating the R2 bucket\");","  if (freshDb) sh(WRANGLER, [\"d1\", \"create\", dbName]);\n  step(\"finding or creating the R2 bucket\");","test/setup-ownership.test.ts"],
   ["setup ignores malformed competing Access destinations","scripts/setup.mjs","if (!validDestinations) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","if (false) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","test/setup-ownership.test.ts"],
   ["setup reads only the first R2 bucket page","scripts/setup.mjs","if (!buckets.length) return all;","return all.concat(buckets);","test/setup-ownership.test.ts"],
@@ -612,7 +612,7 @@ async function runMutation(copy, [, file, from, to, testFile]) {
       const types = await execute("node_modules/.bin/tsc", ["-p", "packages/cli", "--noUnusedLocals", "false"], copy, process.env);
       if (types.status !== 0) return broken(`the mutated CLI does not type-check: ${(types.stdout + types.stderr).trim().slice(0, 1000)}`);
     }
-    const run = await execute("node_modules/.bin/vitest", ["run", testFile, "--reporter", "./scripts/mutation-reporter.mjs"], copy,
+    const run = await execute("node_modules/.bin/vitest", ["run", testFile, "--bail", "1", "--reporter", "./scripts/mutation-reporter.mjs"], copy,
       { ...process.env, HTMLGATE_MUTATION_REPORT: reportFile, HTMLGATE_MUTATION_TEARDOWN: teardownFile });
     let report;
     try { report = JSON.parse(readFileSync(reportFile, "utf8")); } catch {}

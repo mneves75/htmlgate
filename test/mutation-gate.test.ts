@@ -121,7 +121,7 @@ describe("the gate", () => {
   test("a mutated CLI has only to type-check, unused locals aside, or it is BROKEN", async () => {
     const ok = await gate(["--only", CLI_MUTATION]);
     expect(ok.exit, ok.out).toBe(0);
-    expect(ok.log[0]).toBe("tsc -p packages/cli --noEmit --noUnusedLocals false");
+    expect(ok.log[0]).toBe("tsc -p packages/cli --noUnusedLocals false");
     const bad = await gate(["--only", CLI_MUTATION], { FAKE_TSC: "2" });
     expect(bad.exit).toBe(1);
     expect(bad.out).toMatch(/BROKEN .*does not type-check/);
@@ -154,7 +154,7 @@ describe("the gate", () => {
   });
 
   test("an uncaught exception takes the running test and the copies with it", async () => {
-    const boom = `data:text/javascript,${encodeURIComponent("setTimeout(()=>{throw new Error('boom')},2000)")}`;
+    const boom = `data:text/javascript,${encodeURIComponent("import{existsSync}from'node:fs';const t=setInterval(()=>{if(existsSync(process.env.FAKE_LOG)){clearInterval(t);throw new Error('boom')}},20);t.unref()")}`;
     const r = await gate(LONG, { FAKE_SECONDS: "30", NODE_OPTIONS: `--import=${boom}` });
     expect(r.exit, r.out).toBe(1);
     expect(r.out).toContain("boom");
@@ -235,6 +235,7 @@ describe("the gate", () => {
 test.concurrent.each([
   ["assertion", "test('control', () => expect(1).toBe(2))", "CAUGHT", null],
   ["green", "test('control', () => expect(1).toBe(1))", "MISSED", null],
+  ["stopped", "test('control', () => expect(1).toBe(2)); describe('later', () => test('not reached', () => { throw new TypeError() }))", "CAUGHT", null],
   ["skipped", "test.skip('control', () => expect(1).toBe(2))", "BROKEN", null],
   ["mixed-skipped", "test.skip('missing control', () => expect(1).toBe(2)); test('assertion control', () => expect(1).toBe(2))", "BROKEN", null],
   ["pending", "test.todo('missing control'); test('assertion control', () => expect(1).toBe(2))", "BROKEN", null],
@@ -252,14 +253,14 @@ test.concurrent.each([
   const reportFile = join(dir, "result.json");
   const config = join(dir, "vitest.config.mjs");
   try {
-    writeFileSync(join(ROOT, file), `import { beforeAll, expect, test } from 'vitest';\n${body};\n`);
+    writeFileSync(join(ROOT, file), `import { beforeAll, describe, expect, test } from 'vitest';\n${body};\n`);
     const setup = join(dir, "setup.mjs");
     const closing = name.startsWith("close-");
     const signal = name === "close-interrupt" ? "SIGINT" : "SIGTERM";
     if (closing) writeFileSync(setup, name === "close-error"
       ? "export default () => () => { throw new Error('late close failure') };"
       : `export default () => () => { process.kill(process.pid, '${signal}') };`);
-    writeFileSync(config, `export default { test: { include: [${JSON.stringify(file)}], reporters: ['./scripts/mutation-reporter.mjs'], teardownTimeout: 1000, ${closing ? `globalSetup: [${JSON.stringify(setup)}]` : ""} } };\n`);
+    writeFileSync(config, `export default { test: { include: [${JSON.stringify(file)}], reporters: ['./scripts/mutation-reporter.mjs'], bail: 1, teardownTimeout: 1000, ${closing ? `globalSetup: [${JSON.stringify(setup)}]` : ""} } };\n`);
     const result = await new Promise<{ status: number | null; signal: string | null; stderr: string }>((resolve) => {
       execFile(process.execPath, [join(ROOT, "node_modules/vitest/vitest.mjs"), "run", "--config", config], {
         env: { ...process.env, HTMLGATE_MUTATION_REPORT: reportFile },

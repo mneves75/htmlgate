@@ -1,5 +1,5 @@
 // scripts/storage-inventory.mjs, which reads what an Instance stores and changes none of it.
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,9 +19,9 @@ function page(keys: string[], truncated: boolean, cursor?: string) {
 test("names the objects nobody owns and the bodies that are gone, and not what was published or cleaned up meanwhile", () => {
   const before = new Map([["kept", true], ["lost", true], ["due", false], ["cleaned", false], ["dropped", true]]);
   const after = new Map([["kept", true], ["lost", true], ["due", false], ["published", true]]);
-  const listed = [{ key: "stray-b", size: 4 }, { key: "kept", size: 1 }, { key: "cleaned", size: 2 }, { key: "stray-a", size: 8 }];
+  const listed = [{ key: "stray-b", size: 4 }, { key: "kept", size: 1 }, { key: "cleaned", size: 2 }, { key: "stray-a", size: 8 }, { key: "published", size: 16 }];
   expect(reconcileInventory(before, listed, after)).toEqual({
-    d1Count: 4, r2Count: 4, totalR2Bytes: 15,
+    d1Count: 4, r2Count: 5, totalR2Bytes: 31,
     orphanObjects: [{ key: "stray-a", size: 8 }, { key: "stray-b", size: 4 }], orphanBytes: 12,
     danglingKeys: ["lost"],
   });
@@ -76,8 +76,9 @@ test("reads an Instance with more files than fit in a child process's usual buff
     bin("cf", `if (process.argv[4] !== "list") process.exit(1);
       console.error('result_info: {"is_truncated":false}');
       console.log(JSON.stringify(Array.from({ length: 11999 }, (_, i) => ({ key: "blobs/" + String(i + 1).padStart(96, "0"), size: 2, etag: "e".repeat(32) }))));`);
-    const report = JSON.parse(execFileSync(process.execPath, ["scripts/storage-inventory.mjs", "--json"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
-    expect(report).toMatchObject({
+    const run = spawnSync(process.execPath, ["scripts/storage-inventory.mjs", "--json"], { cwd: dir, encoding: "utf8" });
+    expect([run.status, run.stderr]).toEqual([0, ""]);
+    expect(JSON.parse(run.stdout)).toMatchObject({
       status: { tracked_bytes: 24_005, blob_count: 12_000, due_trash_count: 1 },
       d1Count: 12_002, r2Count: 11_999, orphanObjects: [], danglingKeys: [`blobs/${"12000".padStart(96, "0")}`],
     });

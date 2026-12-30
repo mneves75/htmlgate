@@ -52,8 +52,6 @@ afterAll(async () => {
 });
 
 const audit = abSession();
-
-/** axe violations on the audit session's current page, limited to WCAG 2.x A and AA rules. */
 const violations = () => axeViolations(audit);
 
 describe("accessibility of every page, in light and dark", () => {
@@ -92,33 +90,14 @@ describe("accessibility of every page, in light and dark", () => {
     await audit("open", `${base}/metrics`);
     await audit("wait", ".hg-data-row .hg-col-views_recent .hg-views-num");
     await settle(audit);
-    // `eval` answers with the printed value, so a JSON string comes back quoted once more.
-    const printed: unknown = JSON.parse(await audit("eval", `JSON.stringify((() => {
+    expect(await audit("eval", `(() => {
       const table = document.querySelector(".hg-table").getBoundingClientRect();
-      const cell = document.querySelector(".hg-data-row .hg-col-views_recent");
-      const box = cell.getBoundingClientRect();
-      const number = cell.querySelector(".hg-views-num");
-      const total = document.querySelector(".hg-data-row .hg-col-views_total .hg-views-num");
-      return {
-        number: number ? number.textContent.trim() : "",
-        numberVisible: number ? number.getBoundingClientRect().width > 0 && number.checkVisibility({ visibilityProperty: true }) : false,
-        total: total ? total.textContent.trim() : "",
-        totalVisible: total ? total.getBoundingClientRect().width > 0 && total.checkVisibility({ visibilityProperty: true }) : false,
-        width: Math.round(box.width),
-        inside: box.right <= table.right + 1 && box.left >= table.left - 1,
-        rows: document.querySelectorAll(".hg-data-row").length,
-      };
-    })())`));
-    const layout = (typeof printed === "string" ? JSON.parse(printed) : printed) as {
-      number: string; numberVisible: boolean; total: string; totalVisible: boolean; width: number; inside: boolean; rows: number;
-    };
-    expect(layout.rows).toBeGreaterThan(0);
-    expect(layout.width).toBeGreaterThan(0);
-    expect(layout.inside, "the count stays inside the table").toBe(true);
-    expect(layout.number, "the count cell holds the number itself").toMatch(/^\d+$/);
-    expect(layout.numberVisible, "the number is rendered, not hidden").toBe(true);
-    expect(layout.total, "the all-time cell holds the number itself").toMatch(/^\d+$/);
-    expect(layout.totalVisible, "the all-time count is rendered too").toBe(true);
+      return [...document.querySelectorAll(".hg-data-row :is(.hg-col-views_recent, .hg-col-views_total)")].every((cell) => {
+        const number = cell.querySelector(".hg-views-num"), box = cell.getBoundingClientRect();
+        return /^\\d+$/.test(number?.textContent.trim() ?? "") && number.getBoundingClientRect().width > 0 &&
+          number.checkVisibility({ visibilityProperty: true }) && box.width > 0 && box.left >= table.left - 1 && box.right <= table.right + 1;
+      });
+    })()`), "every count is a visible number inside the table").toBe("true");
     // The Author's Erase question, open over the Share.
     await audit("open", `${base}/s/${d.slug}`);
     await settle(audit);
@@ -288,19 +267,6 @@ describe("the token page in a real browser", () => {
     expect((await call("GET", `/api/shares/${d.slug}`)).status).toBe(200);
   });
 
-  test("a Share's own script cannot erase another Share through the Author's browser", async () => {
-    const call = api(await pwCreateToken("erase-attack-share"));
-    const { json: victim } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Keep</h1>", title: "Victim" });
-    const html = `<!doctype html><title>x</title><script>
-      fetch("/erase", { method: "POST", credentials: "include", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "share=${victim.slug}&confirm=1" })
-        .then(r => r.text()).then(t => { document.title = "fetched " + t.length; }, () => { document.title = "blocked"; });
-    </script>`;
-    const { json: d } = await call("POST", "/api/shares", { html, title: "attack" });
-    await pwPage.goto(`${base}/s/${d.slug}/raw`);
-    await waitForExpr(pwPage, `document.title !== 'x'`);
-    expect((await call("GET", `/api/shares/${victim.slug}`)).status).toBe(200);
-  });
-
   test("a form on another site cannot create a token, even with the Author's browser", async () => {
     await pwPage.goto(evilUrl);
     // Wait for either answer, so a token page that accepts the form fails this assertion instead of a wait timeout.
@@ -309,16 +275,18 @@ describe("the token page in a real browser", () => {
     expect(await pwPage.locator("#new-token").count()).toBe(0);
   });
 
-  test("a Share's own script cannot create a token through the Viewer's browser", async () => {
-    const call = api(await pwCreateToken("share-attack-setup"));
+  test("a Share's own script can neither erase another Share nor create a token through the Author's browser", async () => {
+    const call = api(await pwCreateToken("share-attack"));
+    const { json: victim } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Keep</h1>", title: "Victim" });
     const before = (await call("GET", "/api/tokens")).json.data.length;
     const html = `<!doctype html><title>x</title><script>
-      fetch("/tokens", { method: "POST", credentials: "include", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "name=from-share" })
-        .then(r => r.text()).then(t => { document.title = "fetched " + t.length; }, () => { document.title = "blocked"; });
+      const post = (path, body) => fetch(path, { method: "POST", credentials: "include", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+      Promise.allSettled([post("/erase", "share=${victim.slug}&confirm=1"), post("/tokens", "name=from-share")]).then(() => { document.title = "done"; });
     </script>`;
     const { json: d } = await call("POST", "/api/shares", { html, title: "attack" });
     await pwPage.goto(`${base}/s/${d.slug}/raw`);
-    await waitForExpr(pwPage, `document.title !== 'x'`);
+    await waitForExpr(pwPage, `document.title === 'done'`);
+    expect((await call("GET", `/api/shares/${victim.slug}`)).status).toBe(200);
     expect((await call("GET", "/api/tokens")).json.data.length).toBe(before);
   });
 });

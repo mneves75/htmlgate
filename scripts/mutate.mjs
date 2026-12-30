@@ -399,6 +399,11 @@ const MUTATIONS = [
   ["past: a server's newline starts another line of CLI output", "packages/cli/src/bin.ts", "const cell = (s: string) => s.replace(/[\\t\\n]/g, \" \");", "const cell = (s: string) => s;", "test/past-bugs.test.ts"],
   ["past: an attenuation may outlive the link before it", "src/capability.ts", "  if (parent.expiresAt !== null && expiresAt! > parent.expiresAt) return null;\n", "", "test/past-bugs.test.ts"],
   ["past: a stale lock is removed without a second look", "packages/cli/src/config.ts", "if ((await isAbandoned(lock)) && (await removeAbandoned(lock, claim))) continue;", "if (await isAbandoned(lock)) {\n        await unlink(lock).catch(() => {});\n        continue;\n      }", "test/cli-lock.test.ts"],
+  ["a lost If-Match race exits as a usage error", "packages/cli/src/errors.ts", "precondition_failed: 9,", "precondition_failed: 7,", "test/named-keys-and-etag.test.ts"],
+  ["a path in a diff can forge a line", "packages/cli/src/bin.ts", "`+ ${cell(e.path)} (${e.size} B)`", "`+ ${e.path} (${e.size} B)`", "test/cli-safety.test.ts"],
+  ["setup ignores a setting it does not know", "scripts/setup.mjs", "if (unknown.length) throw", "if (false) throw", "test/operator.test.ts"],
+  ["the storage cap reaches the Worker in gigabytes", "scripts/setup.mjs", "Math.round(inst.storageLimitGB * 1e9)", "inst.storageLimitGB", "test/operator.test.ts"],
+  ["setup reads one page of a cf list as all of it", "scripts/setup.mjs", "if (args.includes(\"list\") && ", "if (false && ", "test/setup-ownership.test.ts"],
 ];
 
 const USAGE = "Usage: node scripts/mutate.mjs [--check] [--only <text>] [--shard <index>/<total>] [--jobs <n>]";
@@ -437,10 +442,30 @@ const shard = parseShard(flags.shard);
 const jobs = Number(flags.jobs ?? Math.min(availableParallelism(), 8));
 if (!Number.isSafeInteger(jobs) || jobs < 1) fail("Invalid --jobs: expected a positive integer.");
 
-// Rough seconds of a test file's run, for balancing shards and starting the long ones first. Others are short.
-const TEST_FILE_SECONDS = {};
+// Seconds one mutation of a test file takes on CI, for balancing shards and starting the long ones first. Unlisted
+// files take about 3.
+const TEST_FILE_SECONDS = {
+  "test/site.test.ts": 76,
+  "test/workerd.test.ts": 54,
+  "test/browser.test.ts": 39,
+  "test/cli-safety.test.ts": 30,
+  "test/ui-app.test.ts": 28,
+  "test/mutation-gate.test.ts": 28,
+  "test/setup-ownership.test.ts": 27,
+  "test/cli.test.ts": 21,
+  "test/cli-config.test.ts": 11,
+  "test/language.test.ts": 10,
+  "test/reviewer-release-tools.test.ts": 9,
+  "test/home.test.ts": 9,
+  "test/storage.test.ts": 7,
+  "test/cli-brew.test.ts": 7,
+  "test/past-bugs.test.ts": 6,
+  "test/operator.test.ts": 6,
+  "test/limits.test.ts": 5,
+  "test/api.test.ts": 4,
+};
 
-const cost = (m) => (TEST_FILE_SECONDS[m[4]] ?? 1.5) + 2 + (m[1].startsWith("packages/cli/") ? 1 : 0);
+const cost = (m) => TEST_FILE_SECONDS[m[4]] ?? 3;
 const longestFirst = (list) => list.map((m, idx) => ({ m, idx, cost: cost(m) })).sort((a, b) => b.cost - a.cost || a.idx - b.idx);
 
 function shardMutations(matched, total, index) {

@@ -132,7 +132,7 @@ export async function loadPublishable(file: string): Promise<Loaded> {
 }
 
 /** Lists a folder's files with their digests, holding one file's text at most. */
-export async function scanFolder(root: string, shown: string): Promise<{ files: SiteFile[]; warnings: string[]; scripted: boolean }> {
+async function scanFolder(root: string, shown: string): Promise<{ files: SiteFile[]; warnings: string[]; scripted: boolean }> {
   const files: SiteFile[] = [];
   const needed: [string, Needs][] = [];
   let total = 0;

@@ -49,7 +49,7 @@ interface Version {
   token: { id: string | null; name: string | null };
 }
 
-export interface DiffEntry {
+interface DiffEntry {
   path: string;
   sha256: string;
   size: number;
@@ -58,7 +58,7 @@ export interface DiffEntry {
   old_size?: number | null;
 }
 
-export interface DiffResult {
+interface DiffResult {
   from: number;
   to: number;
   added: DiffEntry[];

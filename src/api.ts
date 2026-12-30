@@ -660,22 +660,9 @@ async function create(c: Call) {
   return published(c, await publishNew(c, await readPublish(c)), 201);
 }
 
-function failPrecondition(slug: string | null, currentVersion: number | null): Response {
-  const extra: Record<string, string> = slug !== null && currentVersion !== null ? { etag: shareEtag(slug, currentVersion) } : {};
-  return json(
-    412,
-    {
-      error: {
-        code: "precondition_failed",
-        message: currentVersion !== null
-          ? `Share ${slug ?? ""} is at version ${currentVersion}, which does not match If-Match.`.replace("  ", " ")
-          : "No live Share matched the If-Match precondition.",
-        ...(slug !== null ? { current_slug: slug } : {}),
-        ...(currentVersion !== null ? { current_version: currentVersion } : {}),
-      },
-    },
-    extra,
-  );
+function failPrecondition({ slug, latest_version: n }: ShareRow): Response {
+  const message = `Share ${slug} is at version ${n}, which does not match If-Match.`;
+  return json(412, { error: { code: "precondition_failed", message, current_slug: slug, current_version: n } }, { etag: shareEtag(slug, n) });
 }
 
 function assertWritableAndIfMatch(share: ShareRow, token: EffectiveToken, im: IfMatch | null, requireSlug: boolean): Response | undefined {
@@ -683,7 +670,7 @@ function assertWritableAndIfMatch(share: ShareRow, token: EffectiveToken, im: If
     throw new HttpError(403, "forbidden", "This token cannot publish new versions to a Public Share.");
   }
   if (im && !matchesIfMatch(im, share.slug, share.latest_version, requireSlug)) {
-    return failPrecondition(share.slug, share.latest_version);
+    return failPrecondition(share);
   }
   return undefined;
 }
@@ -839,7 +826,7 @@ async function upsertByKey(c: Call): Promise<Response> {
       return publishOver(c, share, sent ?? await readPublish(c), im);
     }
     notPinned(c);
-    if (im) return failPrecondition(null, null);
+    if (im) return fail(412, "precondition_failed", "No live Share matched the If-Match precondition.");
     if (sent) break;
     sent = await readPublish(c);
     const made = await publishNew(c, sent, key);

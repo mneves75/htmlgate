@@ -64,6 +64,7 @@ const planted: [file: string, text: string | ((was: string) => string), findings
   ["docs/perf/budgets.json", (was) => was.replace('"labPageLoadP95Ms": { "limit": 50,', '"labPageLoadP95Ms": {').replace('"GET /metrics": 1, ', ""), [
     /^docs\/perf\/budgets\.json raises a ceiling \(.*labPageLoadP95Ms > limit: 50 became nothing\)/, /^docs\/perf\/budgets\.json raises a ceiling \(.*GET \/metrics: 1 became nothing\)/,
   ]],
+  ["src/version.ts", (was) => was + ["export const nobody", "NamesThis = 1;\n"].join(""), [/^src\/version\.ts exports \w+, which no other file uses\.$/]],
   [".gitignore", (was) => was + "!.env\n", [/^\.gitignore does not ignore \.env\.$/]],
   [".instance/production.json", "{}\n", [/^\.instance\/production\.json holds local or account data/]],
   ["src/leak.txt", [["dev", "company-name.com.br"].join("@"), ["real-team", "cloudflareaccess", "com"].join("."), "0123456789abcdef".repeat(2), `hg_${"a1B2".repeat(10)}`, "you@example.com team.cloudflareaccess.com"].join("\n"), [

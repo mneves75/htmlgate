@@ -6,7 +6,6 @@ import { accessJwt, AUTHOR, settings, startInstance } from "./instance";
 export const instance = await startInstance(settings(inject("teamUrl")));
 export const base = instance.base;
 export const localSql = instance.sql;
-export const localObjects = instance.objects;
 afterAll(() => instance.stop());
 
 /** A late refusal after EOF must be distinguishable from a transport failure. */

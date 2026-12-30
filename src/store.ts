@@ -28,7 +28,7 @@ export type Kind = "page" | "site" | "site_cas";
 export interface EffectiveToken extends TokenScope { id: string }
 /** How a request names its token. A capability's limits are only claims until its signatures are checked. */
 export type TokenLookup = { digest: string } | ({ id: string } & Claims);
-export type NewToken = Partial<Omit<TokenScope, "ownerTokenOnly">> & { publicKey?: string | null };
+type NewToken = Partial<Omit<TokenScope, "ownerTokenOnly">> & { publicKey?: string | null };
 
 export interface TokenRow {
   id: string;
@@ -309,6 +309,7 @@ const ordered = ([column, equals = ""]: Order, q: PageQuery<unknown>, last: stri
 
 const settingsOf = (row: Pick<SettingsRow, "public" | "read_scope" | "recipient_emails" | "tags">): ShareSettings =>
   ({ visibility: shareVisibility(row), emails: JSON.parse(row.recipient_emails) as string[], tags: JSON.parse(row.tags) as Record<string, string> });
+const settingsRow = (author: string, slug: string) => sql`SELECT ${SETTINGS} FROM shares d WHERE ${ours(author, slug)}`;
 const settingsNow = (row: SettingsRow): SettingsNow => ({ title: row.title, settings: settingsOf(row), revision: String(row.changed_at) });
 
 const listed = (tokens: ListedToken[]): TokenListItem[] => tokens.map((t) => ({ ...t, attenuatable: t.attenuatable === 1 }));
@@ -671,7 +672,7 @@ export class Store {
       // A token's id is hex, so "author" is none.
       change(author, slug, "author", now, every(signedIn(signedInAt), seen !== undefined && sql`d.changed_at = ${seen}`), settingsSet(settings, now)),
       ended(signedInAt),
-      this.settingsOf(author, slug),
+      settingsRow(author, slug),
     );
     // This comes before a conflict or a missing Share, so that a revoked session learns nothing about one.
     if (stale.length) return { status: "stale" };
@@ -679,12 +680,8 @@ export class Store {
     return row ? { status: saved ? "saved" : "conflict", ...settingsNow(row) } : { status: "missing" };
   }
 
-  private settingsOf(author: string, slug: string): Sql {
-    return sql`SELECT ${SETTINGS} FROM shares d WHERE ${ours(author, slug)}`;
-  }
-
   async settings(author: string, slug: string): Promise<SettingsNow | null> {
-    const [[row], suggestedTags] = await this.batch<[SettingsRow, TagFacet]>(this.settingsOf(author, slug), tagsInUse(author));
+    const [[row], suggestedTags] = await this.batch<[SettingsRow, TagFacet]>(settingsRow(author, slug), tagsInUse(author));
     return row ? { ...settingsNow(row), suggestedTags } : null;
   }
 

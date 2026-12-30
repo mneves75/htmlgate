@@ -85,8 +85,6 @@ export interface Instance {
   fake: ReturnType<typeof fakeEnv>;
   /** Runs SQL as the Operator could, and returns the rows. */
   sql: (command: string) => Promise<Record<string, unknown>[]>;
-  /** How many objects the bucket holds. */
-  objects: () => number;
   /** Waits for the work the Worker left running after its answers (waitUntil). */
   settled: () => Promise<unknown>;
   stop: () => Promise<void>;
@@ -121,7 +119,6 @@ export async function startInstance(vars: Record<string, string>): Promise<Insta
     base,
     fake,
     sql: async (command) => (/;\s*\S/.test(command) ? (fake.sqlite.exec(command), []) : fake.rows(command)),
-    objects: () => fake.objects.size,
     settled,
     stop: async () => {
       await close(server);

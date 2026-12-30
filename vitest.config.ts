@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
@@ -10,9 +9,6 @@ export default defineConfig({
     enforce: "pre",
     load: (id) => (id.endsWith(".jpg") ? `export default Uint8Array.from(atob("${readFileSync(id).toString("base64")}"), (c) => c.charCodeAt(0)).buffer;` : null),
   }],
-  resolve: {
-    alias: { "cloudflare:workers": fileURLToPath(new URL("test/cloudflare-workers-shim.ts", import.meta.url)) },
-  },
   test: {
     include: ["test/**/*.test.ts"],
     globalSetup: ["test/setup.ts"],

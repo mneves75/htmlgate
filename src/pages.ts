@@ -16,7 +16,7 @@ import { RELEASE_DATE, VERSION } from "./version";
 export const SHARE_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
 
 export type TokenError = "refused" | "too-large" | "bad-name" | "bad-scope" | "stale-sign-in";
-export type EraseError = "refused" | "too-large" | "bad-share" | "no-share" | "stale-sign-in";
+type EraseError = "refused" | "too-large" | "bad-share" | "no-share" | "stale-sign-in";
 export type HomeNote = { erased: string } | { error: EraseError } | { confirm: { slug: string; title: string } };
 export type SettingsNote = "saved" | "invalid" | "large" | "stale" | "conflict";
 

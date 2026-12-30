@@ -15,15 +15,15 @@ function keys(teamUrl: string) {
 
 const CALLER_CAUSED = /^ERR_(JWT_|JWS_|JOSE_ALG_NOT_ALLOWED$|JOSE_NOT_SUPPORTED$|JWKS_NO_MATCHING_KEY$|JWKS_MULTIPLE_MATCHING_KEYS$)/;
 
+const MAX_JWT_BYTES = 8192;
+
+type Person = { email: Email; issuedAt: number };
+
 /**
  * The signed-in person on the Allowlist and when Access issued their sign-in (ms; 0 without an iat), or null.
  * Only a verified Cf-Access-Jwt-Assertion counts. ctx.access, cookies and unverified headers can all be
  * present without a sign-in on Access's public paths (issue #18), so none of them is read.
  */
-const MAX_JWT_BYTES = 8192;
-
-type Person = { email: Email; issuedAt: number };
-
 export async function person(req: Request, cfg: Config): Promise<Person | null> {
   const signed = await signedPerson(req, cfg, cfg.aud);
   return signed && cfg.allowlist.has(signed.email) ? signed : null;

@@ -1,4 +1,4 @@
-export type Arg = string | number | null;
+type Arg = string | number | null;
 
 /** A piece of a statement, with the values it binds. */
 export class Sql {

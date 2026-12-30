@@ -24,7 +24,7 @@ export interface Env {
 }
 
 export type Language = "en" | "pt-BR";
-export type DefaultVisibility = "gated" | "private";
+type DefaultVisibility = "gated" | "private";
 
 export interface Config {
   teamUrl: string;

@@ -107,7 +107,7 @@ function* landing(root, limits) {
 }
 
 /** Every number in `was` that `now` raises or drops. */
-export function* raised(was, now, path = "") {
+function* raised(was, now, path = "") {
   for (const [key, value] of Object.entries(was)) {
     const at = path ? `${path} > ${key}` : key;
     if (typeof value === "object" && value !== null) yield* raised(value, now?.[key] ?? {}, at);
@@ -152,6 +152,18 @@ function* publicData(root, files) {
   for (const path of PROTECTED) if (!ignored.has(path)) yield [".gitignore", `does not ignore ${path}.`];
 }
 
+/** What a file exports and no other file names. */
+function* unusedExports(root, files) {
+  const sources = files.filter((file) => /\.(?:ts|mjs)$/.test(file) && existsSync(join(root, file))).map((file) => [file, read(root, file)]);
+  const holders = new Map();
+  for (const [, text] of sources) for (const word of new Set(text.match(/\w+/g))) holders.set(word, (holders.get(word) ?? 0) + 1);
+  for (const [file, text] of sources) {
+    for (const [, name] of text.matchAll(/^export (?:async )?(?:const|function\*?|class|interface|type) (\w+)/gm)) {
+      if (holders.get(name) === 1) yield [file, `exports ${name}, which no other file uses.`];
+    }
+  }
+}
+
 function* toolchain(root, files) {
   const major = Number.parseInt(read(root, ".nvmrc"), 10);
   const engine = JSON.parse(read(root, "package.json")).engines?.node;
@@ -184,7 +196,7 @@ export function lintRepo(root = ROOT) {
   const budgets = JSON.parse(read(root, "budgets.json"));
   return [
     ...documents(root, files, budgets.documents), ...commands(root, files), ...landing(root, budgets.landing), ...ratchet(root), ...publicData(root, files),
-    ...toolchain(root, files), ...designTokens(root), ...release(root),
+    ...unusedExports(root, files), ...toolchain(root, files), ...designTokens(root), ...release(root),
   ].map(([file, message]) => `${file} ${message}`);
 }
 

@@ -445,7 +445,7 @@ export function findDatabase(inst) {
   return matches[0];
 }
 
-export const isDefaultBucketJurisdiction = (jurisdiction) => jurisdiction === undefined || jurisdiction === "default";
+const isDefaultBucketJurisdiction = (jurisdiction) => jurisdiction === undefined || jurisdiction === "default";
 export const matchesBucketJurisdiction = (actual, expected) => expected ? actual === expected : isDefaultBucketJurisdiction(actual);
 const bucketIdentity = (bucket) => ({ createdAt: bucket?.creation_date, jurisdiction: bucket?.jurisdiction === undefined ? "default" : bucket.jurisdiction });
 const validBucketIdentity = (bucket, expectedJurisdiction) => typeof bucket?.createdAt === "string" && Number.isFinite(Date.parse(bucket.createdAt))
@@ -593,9 +593,9 @@ export async function gated(url, gate, { budgetMs = 180_000, pauseMs = 2000 } = 
   return done();
 }
 
-export const expectedPublicPaths = (inst) => (inst.contentDomain ? [...PUBLIC_PATHS, "/c/*"] : PUBLIC_PATHS);
+const expectedPublicPaths = (inst) => (inst.contentDomain ? [...PUBLIC_PATHS, "/c/*"] : PUBLIC_PATHS);
 
-export function hasRequiredPublicOverrides(app, inst) {
+function hasRequiredPublicOverrides(app, inst) {
   const overrides = app?.destinations?.[0]?.overrides;
   if (!Array.isArray(overrides)) return false;
   return expectedPublicPaths(inst).every((p) => overrides.some((o) => o?.behavior === "public" && o?.path_pattern === p));

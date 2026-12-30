@@ -7,7 +7,7 @@ import { exportJWK, generateKeyPair, type JWK } from "jose";
 export const AUD = "test-aud-0123456789abcdef";
 export const AUTHOR = "author@example.com";
 export const VIEWER = "viewer@example.com";
-export const STORAGE_LIMIT = 64 * 1024 * 1024;
+const STORAGE_LIMIT = 64 * 1024 * 1024;
 /** The test Instances' ticket key (a Worker secret in a real Instance). Tests seal their own tickets with it. */
 export const TICKET_KEY = randomBytes(32).toString("base64url");
 

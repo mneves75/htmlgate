@@ -11,7 +11,7 @@ import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS, type Ticket } f
 import { SITE_LIMITS, siteRequestPath } from "./zip";
 
 /** A person who signed in; `own` when at the Instance's own gate rather than the guests'. */
-export interface Reader extends ShareReader { own: boolean }
+interface Reader extends ShareReader { own: boolean }
 
 const PRINT_TICKET_TTL_MS = 2 * 60 * 1000;
 const TICKET_REDIRECT_GRACE_MS = 24 * 60 * 60 * 1000;

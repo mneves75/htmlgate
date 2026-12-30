@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
-export interface FakeStatement {
+interface FakeStatement {
   sql: string;
   values: SQLInputValue[];
   bind: (...values: SQLInputValue[]) => FakeStatement;

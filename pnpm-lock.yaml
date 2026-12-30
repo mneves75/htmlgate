@@ -198,9 +198,6 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
-      axe-core:
-        specifier: 4.14.1
-        version: 4.14.1
       cf:
         specifier: 1.4.0
         version: 1.4.0(@types/node@26.6.12)

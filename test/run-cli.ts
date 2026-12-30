@@ -24,7 +24,7 @@ export interface CliResult {
   killed: boolean;
 }
 
-export interface CliOptions {
+interface CliOptions {
   input?: string;
   /** `--output json` comes before the arguments unless this is false. */
   json?: boolean;

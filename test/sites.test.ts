@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "../src/ticket";
 import { AUD, AUTHOR, TICKET_KEY, VIEWER } from "./instance";
-import { accessJwt, api, asPerson, base, mintToken, page } from "./helpers";
+import { accessJwt, api, asPerson, base, localSql, mintToken, page } from "./helpers";
 
 const enc = new TextEncoder();
 const SITE = {
@@ -110,6 +110,8 @@ describe("publishing a site", () => {
     expect(back.headers.get("content-security-policy")).toBe("default-src 'none'; frame-ancestors 'none'");
     expect(back.headers.get("cache-control")).toBe("no-store");
     expect(new Uint8Array(await back.arrayBuffer())).toEqual(zip);
+    const never = await publishZip(zip, "title=Never&expires_at=never");
+    expect(never.json.expires_at).toBeNull();
     // A page's Version has no zip.
     const pageShare = await call("POST", "/api/shares", { html: page("p"), title: "p" });
     expect((await fetch(`${base}/api/shares/${pageShare.json.slug}/versions/1/zip`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(404);
@@ -152,6 +154,12 @@ describe("a Public site", () => {
     expect(await (await fetch(`${base}/p/${slug}/1/docs/`)).text()).toBe(SITE["docs/index.html"]);
     expect(await (await fetch(`${base}/p/${slug}/1/a%20b.txt`)).text()).toBe("spaced");
     expect(await (await fetch(`${base}/p/${slug}/1/empty.txt`)).text()).toBe("");
+
+    const typed = (await publishZip(zipOf({ ...SITE, "app.js": "1", "data.json": "{}", "n.html": "<p>n</p>", "n.txt": "t", "b.dat": "x" }))).json.slug;
+    await call("POST", `/api/shares/${typed}/visibility`, { public: true });
+    for (const [path, type] of [["app.js", "text/javascript"], ["data.json", "application/json"], ["n.html", "text/html"], ["n.txt", "text/plain"], ["b.dat", "application/octet-stream"]]) {
+      expect((await fetch(`${base}/p/${typed}/1/${path}`)).headers.get("content-type"), path).toContain(type);
+    }
 
     for (const path of ["CSS/style.css", "missing.css", "css%2Fstyle.css", "css/..%2Fstyle.css", "%ZZ"]) {
       expect((await fetch(`${base}/p/${slug}/1/${path}`)).status).toBe(404);
@@ -216,6 +224,17 @@ describe("a Gated site", () => {
     expect(raw.headers.get("location")).not.toBe(src);
   });
 
+  test("the viewer of an older Version gets a ticket for that Version's files", async () => {
+    const own = (await publishZip(zipOf(SITE))).json.slug;
+    await publishZip(zipOf({ "index.html": "second" }), "title=Site", "PUT", own);
+    const framed = async (query: string) => {
+      const html = await (await fetch(`${base}/s/${own}${query}`, await asPerson(AUTHOR))).text();
+      return (await fetch(base + /<iframe[^>]* src="(\/f\/[A-Za-z0-9_-]+\/)"/.exec(html)![1])).text();
+    };
+    expect(await framed("?v=1")).toBe(SITE["index.html"]);
+    expect(await framed("")).toBe("second");
+  });
+
   test("a ticket names no one: the email and the slug are sealed", async () => {
     const t = await ticketFor(slug, 1);
     const text = Buffer.from(t, "base64url").toString("latin1");
@@ -253,8 +272,12 @@ describe("a Gated site", () => {
       expect(r.status).toBe(404);
       expect(r.headers.get("referrer-policy")).toBe("no-referrer");
     }
-    const post = await fetch(`${base}/f/${await ticketFor(slug, 1)}/`, { method: "POST" });
-    expect(post.status).toBe(404);
+    const valid = await ticketFor(slug, 1);
+    for (const method of ["POST", "PUT"]) expect((await fetch(`${base}/f/${valid}/`, { method })).status).toBe(404);
+    // Under a valid ticket, no spelling of a path leaves the site.
+    for (const path of ["css%2F..%2Findex.html", "css%5Cstyle.css", "%00", "..%2F..%2Ftokens", "missing.html", "%2e%2e/%2e%2e/tokens"]) {
+      expect((await fetch(`${base}/f/${valid}/${path}`)).status, path).toBe(404);
+    }
   });
 
   test("a ticket stops working on the next request after the Share is deleted or its Version leaves the window", async () => {
@@ -269,6 +292,10 @@ describe("a Gated site", () => {
     const ta = await ticketFor(again, 1);
     await call("DELETE", `/api/shares/${again}`);
     expect((await fetch(`${base}/f/${ta}/`)).status).toBe(404);
+    const expiring = (await publishZip(zipOf(SITE))).json.slug;
+    const te = await ticketFor(expiring, 1);
+    await localSql(`UPDATE shares SET expires_at = 1 WHERE slug = '${expiring}'`);
+    expect((await fetch(`${base}/f/${te}/`)).status).toBe(404);
     // An expired ticket on a deleted Share or invalid path answers 404 even on browser navigation (no redirect oracle).
     const expiredDeleted = await ticketFor(again, 1, AUTHOR, Date.now() - 1000);
     const navDeleted = await fetch(`${base}/f/${expiredDeleted}/`, { redirect: "manual", headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } });

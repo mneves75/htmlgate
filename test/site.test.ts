@@ -1,15 +1,13 @@
 // The public landing (site/), served by its own Worker under `wrangler dev`, separate from every Instance:
 // the Access application gates an Instance's Worker on every hostname, so the landing never lives there.
-import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { checkAppGated, checkTarget, deployPlan } from "../scripts/site-deploy.mjs";
 import { axeViolations } from "./a11y";
-import { launchTestBrowser, waitForExpr } from "./pw";
+import { abSession, sharedBrowser, waitForExpr } from "./pw";
 import { startSite } from "./wrangler";
 
 const APP = "https://app.htmlgate.com/";
@@ -329,12 +327,7 @@ describe("headers", () => {
 });
 
 describe("in a real browser", () => {
-  const run = promisify(execFile);
-  const BIN = join(process.cwd(), "node_modules/.bin/agent-browser");
-  const SESSION = `htmlgate-site-${process.pid}`;
-  const ab = async (...args: string[]) => (await run(BIN, ["--session", SESSION, ...args], { timeout: 30_000 })).stdout.trim();
-
-  afterAll(async () => ab("close").catch(() => {}));
+  const ab = abSession();
 
   const violations = async () => (await axeViolations(ab)).map((v) => `${v.id} ${v.nodes.join(" ")}`);
 
@@ -370,9 +363,8 @@ describe("in a real browser", () => {
   // reaching the viewport edge, so every board and frame is measured against its container's content box.
   test("at all responsive breakpoints every board and frame fits inside its column", async () => {
     const widths = [320, 375, 480, 481, 544, 545, 704, 705, 768, 1023, 1024, 1100, 1120, 1280, 1440];
-    const browser = await launchTestBrowser();
+    const page = await (await sharedBrowser()).newPage({ viewport: { width: 1280, height: 900 } });
     try {
-      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
       for (const w of widths) {
         await page.setViewportSize({ width: w, height: 900 });
         for (const p of PAGES) {
@@ -388,7 +380,7 @@ describe("in a real browser", () => {
         }
       }
     } finally {
-      await browser.close();
+      await page.close();
     }
   }, 120_000);
 });

@@ -1,43 +1,30 @@
-// The people pages in a real browser, driven by agent-browser (Vercel Labs), because what a browser
+// The people pages in a real browser, driven by playwright-core, because what a browser
 // sends with a form (Origin, Sec-Fetch-Site) depends on the page's own headers. Access is stood in for
 // by the signed header the browser sends on every request.
-import { execFile } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
-import type { Browser } from "playwright-core";
-import { launchTestBrowser, waitForExpr } from "./pw";
+import { abSession, sharedBrowser, waitForExpr } from "./pw";
 import { AUTHOR, VIEWER } from "./instance";
 import { axeViolations } from "./a11y";
 import { accessJwt, api, base } from "./helpers";
 
-const run = promisify(execFile);
-const BIN = join(process.cwd(), "node_modules/.bin/agent-browser");
-const SESSION = `htmlgate-test-${process.pid}`;
+const ab = abSession();
 let evil: Server;
 let evilUrl: string;
 
-/** One agent-browser command in a headless session (this file's own unless named). */
-async function abIn(session: string, ...args: string[]): Promise<string> {
-  const { stdout } = await run(BIN, ["--session", session, ...args], { timeout: 30_000 });
-  return stdout.trim();
-}
-const ab = (...args: string[]) => abIn(SESSION, ...args);
-
 /** Waits until the page's transitions (the cross-page view transition, the reveal fade) have finished,
  *  as a person would before clicking: a click during a view transition lands on its overlay. */
-const settle = (session = SESSION) => abIn(session, "wait", "--fn", "document.getAnimations().length === 0");
+const settle = (session = ab) => session("wait", "--fn", "document.getAnimations().length === 0");
 
 /** Creates a token by filling in the token page, as the Author would, in the given browser session. */
-async function createTokenIn(session: string, name: string): Promise<string> {
-  await abIn(session, "open", `${base}/tokens`);
-  await abIn(session, "find", "label", "Name", "fill", name);
-  await abIn(session, "find", "role", "button", "click", "--name", "Create token");
-  await abIn(session, "wait", "--text", "Copy it now");
+async function createTokenIn(session: ReturnType<typeof abSession>, name: string): Promise<string> {
+  await session("open", `${base}/tokens`);
+  await session("find", "label", "Name", "fill", name);
+  await session("find", "role", "button", "click", "--name", "Create token");
+  await session("wait", "--text", "Copy it now");
   await settle(session);
-  return abIn(session, "get", "text", "#new-token");
+  return session("get", "text", "#new-token");
 }
 
 beforeAll(async () => {
@@ -57,56 +44,53 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await ab("close").catch(() => {});
   // beforeAll may have failed (Chrome did not start) before the server existed; keep that error the only one.
   if (evil) await new Promise<void>((r) => evil.close(() => r()));
 });
 
-const AUDIT = `${SESSION}-a11y`;
+const audit = abSession();
 
 /** axe violations on the audit session's current page, limited to WCAG 2.x A and AA rules. */
-const violations = () => axeViolations((...args) => abIn(AUDIT, ...args));
+const violations = () => axeViolations(audit);
 
 describe("accessibility of every page, in light and dark", () => {
-  afterAll(async () => abIn(AUDIT, "close").catch(() => {}));
-
   test.each(["light", "dark"])("%s: home, tokens, a new token, the viewer and not-found pass axe for WCAG 2.2 AA", async (scheme) => {
-    await abIn(AUDIT, "open", "about:blank");
-    await abIn(AUDIT, "set", "media", scheme);
+    await audit("open", "about:blank");
+    await audit("set", "media", scheme);
     // Headers are set after the media, which resets them.
-    await abIn(AUDIT, "set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
-    await abIn(AUDIT, "open", `${base}/tokens`);
-    await abIn(AUDIT, "find", "label", "Name", "fill", `a11y ${scheme}`);
-    await abIn(AUDIT, "find", "role", "button", "click", "--name", "Create token");
-    await abIn(AUDIT, "wait", "--text", "Copy it now");
-    await settle(AUDIT);
-    const call = api(await abIn(AUDIT, "get", "text", "#new-token"));
+    await audit("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
+    await audit("open", `${base}/tokens`);
+    await audit("find", "label", "Name", "fill", `a11y ${scheme}`);
+    await audit("find", "role", "button", "click", "--name", "Create token");
+    await audit("wait", "--text", "Copy it now");
+    await settle(audit);
+    const call = api(await audit("get", "text", "#new-token"));
     expect(await violations(), "tokens with a new token").toEqual([]);
     const { json: d } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Hello</h1>", title: "A Share with a fairly long title for the bar" });
     await call("PUT", `/api/shares/${d.slug}`, { html: "<!doctype html><title>t</title><h1>Two</h1>" });
     expect((await call("POST", `/api/shares/${d.slug}/visibility`, { public: true })).status).toBe(200);
-    await abIn(AUDIT, "open", `${base}/shares/${d.slug}/settings`);
-    await abIn(AUDIT, "wait", "--text", "Link settings");
-    await abIn(AUDIT, "set", "viewport", "375", "812");
-    await settle(AUDIT);
+    await audit("open", `${base}/shares/${d.slug}/settings`);
+    await audit("wait", "--text", "Link settings");
+    await audit("set", "viewport", "375", "812");
+    await settle(audit);
     expect(await violations(), "settings at phone width").toEqual([]);
-    await abIn(AUDIT, "set", "viewport", "1280", "900");
-    await settle(AUDIT);
+    await audit("set", "viewport", "1280", "900");
+    await settle(audit);
     expect(await violations(), "settings at desktop width").toEqual([]);
-    await abIn(AUDIT, "find", "label", "Tags", "fill", '{"status":"browser"}');
-    await abIn(AUDIT, "find", "role", "button", "click", "--name", "Save settings");
-    await abIn(AUDIT, "wait", "--text", "Settings saved.");
+    await audit("find", "label", "Tags", "fill", '{"status":"browser"}');
+    await audit("find", "role", "button", "click", "--name", "Save settings");
+    await audit("wait", "--text", "Settings saved.");
     expect((await call("GET", `/api/shares/${d.slug}/settings`)).json.tags).toEqual({ status: "browser" });
     // One navigation to the Share, so the metrics table has a row to audit rather than its empty state.
-    await abIn(AUDIT, "open", `${base}/s/${d.slug}`);
-    await settle(AUDIT);
+    await audit("open", `${base}/s/${d.slug}`);
+    await settle(audit);
     // The report's numbers have to be readable in a real browser: visible text, inside the board, and no hidden
     // count cells (the first version of this page passed its HTML test and still showed empty cells).
-    await abIn(AUDIT, "open", `${base}/metrics`);
-    await abIn(AUDIT, "wait", ".hg-data-row .hg-col-views_recent .hg-views-num");
-    await settle(AUDIT);
+    await audit("open", `${base}/metrics`);
+    await audit("wait", ".hg-data-row .hg-col-views_recent .hg-views-num");
+    await settle(audit);
     // `eval` answers with the printed value, so a JSON string comes back quoted once more.
-    const printed: unknown = JSON.parse(await abIn(AUDIT, "eval", `JSON.stringify((() => {
+    const printed: unknown = JSON.parse(await audit("eval", `JSON.stringify((() => {
       const table = document.querySelector(".hg-table").getBoundingClientRect();
       const cell = document.querySelector(".hg-data-row .hg-col-views_recent");
       const box = cell.getBoundingClientRect();
@@ -133,31 +117,31 @@ describe("accessibility of every page, in light and dark", () => {
     expect(layout.total, "the all-time cell holds the number itself").toMatch(/^\d+$/);
     expect(layout.totalVisible, "the all-time count is rendered too").toBe(true);
     for (const [label, path] of [["home", "/"], ["tokens", "/tokens"], ["metrics", "/metrics"], ["viewer", `/s/${d.slug}`]]) {
-      await abIn(AUDIT, "open", `${base}${path}`);
-      await settle(AUDIT);
+      await audit("open", `${base}${path}`);
+      await settle(audit);
       expect(await violations(), label).toEqual([]);
     }
     // The Author's Erase question, open over the Share.
-    await abIn(AUDIT, "open", `${base}/s/${d.slug}`);
-    await settle(AUDIT);
-    await abIn(AUDIT, "click", "details.confirm summary");
+    await audit("open", `${base}/s/${d.slug}`);
+    await settle(audit);
+    await audit("click", "details.confirm summary");
     expect(await violations(), "viewer with Erase open").toEqual([]);
     // The not-found page is sandboxed (an opaque origin with no scripts), where axe cannot run.
     // Audit the same bytes from a data URL instead: same markup and styles, minus the sandbox.
     const notFound = await (await fetch(`${base}/p/ZZZZZZZZZZZZ`)).text();
-    await abIn(AUDIT, "open", `data:text/html;base64,${Buffer.from(notFound).toString("base64")}`);
-    await settle(AUDIT);
+    await audit("open", `data:text/html;base64,${Buffer.from(notFound).toString("base64")}`);
+    await settle(audit);
     expect(await violations(), "not found").toEqual([]);
     // At phone width: the Author's board, the tokens list and the viewer, which all change layout there.
-    await abIn(AUDIT, "set", "viewport", "390", "844");
+    await audit("set", "viewport", "390", "844");
     for (const [label, path] of [["home", "/"], ["tokens", "/tokens"], ["metrics", "/metrics"], ["viewer", `/s/${d.slug}?v=1`]]) {
-      await abIn(AUDIT, "open", `${base}${path}`);
-      await settle(AUDIT);
+      await audit("open", `${base}${path}`);
+      await settle(audit);
       expect(await violations(), `${label} at 390 px`).toEqual([]);
-      expect(await abIn(AUDIT, "eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${label} scrolls sideways`).toBe("true");
+      expect(await audit("eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${label} scrolls sideways`).toBe("true");
       if (path === "/metrics") {
-        await abIn(AUDIT, "wait", ".hg-data-row .hg-col-views_total .hg-views-num");
-        expect(await abIn(AUDIT, "eval", `(() => {
+        await audit("wait", ".hg-data-row .hg-col-views_total .hg-views-num");
+        expect(await audit("eval", `(() => {
           const header = document.querySelector('.hg-th.hg-col-views_total');
           const rows = Array.from(document.querySelectorAll('.hg-data-row'));
           return rows.length > 0 && header !== null && header.textContent.trim().includes('All time') &&
@@ -170,40 +154,39 @@ describe("accessibility of every page, in light and dark", () => {
         })()`), "each phone metrics row shows a labeled all-time count").toBe("true");
       }
     }
-    await abIn(AUDIT, "find", "role", "link", "click", "--name", "Public link");
-    expect(await abIn(AUDIT, "get", "url")).toBe(`${base}/p/${d.slug}?v=1`);
-    await abIn(AUDIT, "open", `${base}/s/${d.slug}`);
-    await settle(AUDIT);
-    await abIn(AUDIT, "click", "details.confirm summary");
+    await audit("find", "role", "link", "click", "--name", "Public link");
+    expect(await audit("get", "url")).toBe(`${base}/p/${d.slug}?v=1`);
+    await audit("open", `${base}/s/${d.slug}`);
+    await settle(audit);
+    await audit("click", "details.confirm summary");
     expect(await violations(), "viewer with Erase open at 390 px").toEqual([]);
-    expect(await abIn(AUDIT, "eval", "(() => { const r = document.querySelector('details.confirm .ask').getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight; })()"), "Erase question on screen").toBe("true");
+    expect(await audit("eval", "(() => { const r = document.querySelector('details.confirm .ask').getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight; })()"), "Erase question on screen").toBe("true");
     // A Viewer's home, with the Viewer's own sign-in.
-    await abIn(AUDIT, "set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(VIEWER) }));
-    await abIn(AUDIT, "open", `${base}/`);
-    await settle(AUDIT);
+    await audit("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(VIEWER) }));
+    await audit("open", `${base}/`);
+    await settle(audit);
     expect(await violations(), "a Viewer's home").toEqual([]);
   }, 180_000);
 });
 
 describe("the pages work by keyboard and touch", () => {
-  const KB = `${SESSION}-kb`;
-  afterAll(async () => abIn(KB, "close").catch(() => {}));
+  const keys = abSession();
 
   test("the stylesheet applies under the CSP, the first Tab reaches the skip link, and every control is at least 24 px", async () => {
-    await abIn(KB, "open", "about:blank");
-    await abIn(KB, "set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
-    const call = api(await createTokenIn(KB, "keyboard"));
+    await keys("open", "about:blank");
+    await keys("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
+    const call = api(await createTokenIn(keys, "keyboard"));
     const { json: d } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Hi</h1>", title: "Keyboard" });
     // A one-letter title makes the shortest link the board can draw: it must still be a 24 px target.
     await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>K</h1>", title: "K" });
     for (const path of ["/", "/tokens", `/s/${d.slug}`]) {
-      await abIn(KB, "open", `${base}${path}`);
-      await settle(KB);
+      await keys("open", `${base}${path}`);
+      await settle(keys);
       // A custom property only the page's own stylesheet sets: a blocked stylesheet leaves it empty.
-      expect(await abIn(KB, "eval", "getComputedStyle(document.documentElement).getPropertyValue('--signal').trim().length > 0"), path).toBe("true");
+      expect(await keys("eval", "getComputedStyle(document.documentElement).getPropertyValue('--signal').trim().length > 0"), path).toBe("true");
       if (path.startsWith("/s/")) {
         // Reproduce a streamed toolbar even if the whole response arrived in one packet.
-        expect(await abIn(KB, "eval", `(() => {
+        expect(await keys("eval", `(() => {
           const title = document.querySelector(".bar .title");
           const meta = document.querySelector(".bar .meta");
           const actions = [...meta.children];
@@ -217,12 +200,12 @@ describe("the pages work by keyboard and touch", () => {
           return stable;
         })()`), "streamed links must not recenter the title").toBe("true");
       }
-      await abIn(KB, "press", "Tab");
-      expect(await abIn(KB, "eval", "document.activeElement.classList.contains('skip')"), `${path}: first Tab`).toBe("true");
+      await keys("press", "Tab");
+      expect(await keys("eval", "document.activeElement.classList.contains('skip')"), `${path}: first Tab`).toBe("true");
       // The shown skip link must not cover another control (axe target-size).
-      expect(await axeViolations((...args) => abIn(KB, ...args)), `${path}: skip link shown`).toEqual([]);
+      expect(await axeViolations(keys), `${path}: skip link shown`).toEqual([]);
       // WCAG 2.5.8: links inside running text are exempt; every other control has a 24 px target.
-      const small = await abIn(KB, "eval", `JSON.stringify([...document.querySelectorAll('a[href], button, summary, input')]
+      const small = await keys("eval", `JSON.stringify([...document.querySelectorAll('a[href], button, summary, input')]
         .filter((e) => e.getClientRects().length && getComputedStyle(e).display !== 'inline' && !e.classList.contains('skip'))
         .filter((e) => { const r = e.getBoundingClientRect(); return r.width < 24 || r.height < 24; })
         .map((e) => e.outerHTML.slice(0, 80)))`);
@@ -235,9 +218,8 @@ describe("the viewer passes the reader's colour scheme to the Share", () => {
   // A frame's prefers-color-scheme follows the colour-scheme of its iframe element, not the system: a frame
   // styled `color-scheme: light` reported light to every Share under a dark system (Chromium, 2026-12-10).
   test("a framed Share sees the reader's dark or light preference", async () => {
-    const browser = await launchTestBrowser();
+    const ctx = await (await sharedBrowser()).newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
     try {
-      const ctx = await browser.newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
       const page = await ctx.newPage();
       await page.goto(`${base}/tokens`);
       await page.getByLabel("Name").fill("scheme");
@@ -254,13 +236,12 @@ describe("the viewer passes the reader's colour scheme to the Share", () => {
         expect(text, scheme).toBe(`scheme-${scheme}`);
       }
     } finally {
-      await browser.close();
+      await ctx.close();
     }
   }, 60_000);
 });
 
 describe("the token page in a real browser", () => {
-  let pwBrowser: Browser | undefined;
   let pwPage: import("playwright-core").Page;
 
   async function pwCreateToken(name: string): Promise<string> {
@@ -274,13 +255,8 @@ describe("the token page in a real browser", () => {
   }
 
   beforeAll(async () => {
-    pwBrowser = await launchTestBrowser();
-    const ctx = await pwBrowser.newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
+    const ctx = await (await sharedBrowser()).newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
     pwPage = await ctx.newPage();
-  });
-
-  afterAll(async () => {
-    await pwBrowser?.close();
   });
 
   test("the Author creates a token by submitting the form, and it works on the API", async () => {
@@ -381,9 +357,10 @@ fetch("data.json").then((r) => r.json()).then((j) => { document.body.dataset.fet
       "docs/index.html": '<!doctype html><title>docs</title><script>parent.postMessage("nested", "*")</script>',
     };
     const zip = writeZip(Object.entries(files).map(([path, text]) => ({ path, data: new TextEncoder().encode(text) })));
-    const browser = await launchTestBrowser();
+    const browser = await sharedBrowser();
+    const authCtx = await browser.newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
+    const anonCtx = await browser.newContext();
     try {
-      const authCtx = await browser.newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
       const authPage = await authCtx.newPage();
       await authPage.goto(`${base}/tokens`);
       await authPage.getByLabel("Name").fill("site");
@@ -399,7 +376,6 @@ fetch("data.json").then((r) => r.json()).then((j) => { document.body.dataset.fet
       expect(src).toMatch(/^\/f\/[A-Za-z0-9_-]+\/$/);
 
       // A context with no headers at all opens that same address: everything the site loads must come by ticket alone.
-      const anonCtx = await browser.newContext();
       const anonPage = await anonCtx.newPage();
       await anonPage.goto(base + src!);
       await waitForExpr(anonPage, `document.body && document.body.dataset.fetched !== undefined && document.body.dataset.module !== undefined`);
@@ -412,7 +388,8 @@ fetch("data.json").then((r) => r.json()).then((j) => { document.body.dataset.fet
       await anonPage.waitForTimeout(1500);
       expect(await anonPage.evaluate(`document.body.dataset.nested ?? 'no'`)).toContain("no");
     } finally {
-      await browser.close();
+      await authCtx.close();
+      await anonCtx.close();
     }
   });
 });

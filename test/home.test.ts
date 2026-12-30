@@ -1,14 +1,11 @@
 // The Author's home lists the Author's Shares; nobody else's home lists anything. Its own Instance, so
 // every Share and count on the page is one these tests made.
-import { execFile } from "node:child_process";
-import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { axeViolations } from "./a11y";
 import { AUTHOR, VIEWER, settings, startInstance, type Instance } from "./instance";
 import { accessJwt, api, asPerson, mintToken, page } from "./helpers";
+import { abSession } from "./pw";
 
-const run = promisify(execFile);
 let inst: Instance;
 let call: ReturnType<typeof api>;
 // A Publisher name a page could mistake for markup. Token names may hold any printable character.
@@ -37,23 +34,17 @@ describe("with no Shares", () => {
   });
 
   test("the empty home passes axe in light and dark, at desktop and phone width", async () => {
-    const BIN = join(process.cwd(), "node_modules/.bin/agent-browser");
-    const SESSION = `htmlgate-home-${process.pid}`;
-    const ab = async (...args: string[]) => (await run(BIN, ["--session", SESSION, ...args], { timeout: 30_000 })).stdout.trim();
-    try {
-      for (const scheme of ["light", "dark"]) {
-        for (const width of ["1280", "390"]) {
-          await ab("open", "about:blank");
-          await ab("set", "viewport", width, "844");
-          await ab("set", "media", scheme);
-          await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
-          await ab("open", `${inst.base}/`);
-          await ab("wait", "--fn", "document.getAnimations().length === 0");
-          expect(await axeViolations(ab), `${scheme} ${width}`).toEqual([]);
-        }
+    const ab = abSession();
+    for (const scheme of ["light", "dark"]) {
+      for (const width of ["1280", "390"]) {
+        await ab("open", "about:blank");
+        await ab("set", "viewport", width, "844");
+        await ab("set", "media", scheme);
+        await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
+        await ab("open", `${inst.base}/`);
+        await ab("wait", "--fn", "document.getAnimations().length === 0");
+        expect(await axeViolations(ab), `${scheme} ${width}`).toEqual([]);
       }
-    } finally {
-      await ab("close").catch(() => {});
     }
   }, 120_000);
 });

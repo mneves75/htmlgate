@@ -16,6 +16,7 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     globalSetup: ["test/setup.ts"],
+    setupFiles: ["test/awaited-properties.ts"],
     maxWorkers: Math.min(availableParallelism(), 8),
     // A shared host can stall a request for seconds with nothing wrong. Speed is `pnpm run bench`'s job.
     testTimeout: 60_000,

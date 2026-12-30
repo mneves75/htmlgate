@@ -459,7 +459,7 @@ describe("a token publishes and nothing more", () => {
     for (const [m, p] of [["GET", "/api/shares"], ["GET", `/api/shares/${slug}`], ["POST", "/api/shares"], ["PUT", `/api/shares/${slug}`], ["PATCH", `/api/shares/${slug}`],
       ["POST", `/api/shares/${slug}/visibility`], ["GET", `/api/shares/${slug}/versions/1`], ["GET", "/api/tokens"], ["DELETE", `/api/tokens/${id}`], ["DELETE", `/api/shares/${slug}`]] as const) {
       const r = await victim(m, p, m === "GET" || m === "DELETE" ? undefined : { html: page("y"), title: "y", public: true });
-      expect([r.status, r.json.error.code], `${m} ${p}`).toEqual([401, "unauthorized"]);
+      expect([r.status, r.json?.error?.code], `${m} ${p}`).toEqual([401, "unauthorized"]);
     }
     const burst = await Promise.all(Array.from({ length: 20 }, () => victim("POST", "/api/shares", { html: page("late"), title: "late" })));
     expect(burst.map((r) => r.status)).toEqual(Array(20).fill(401));

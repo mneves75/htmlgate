@@ -4,7 +4,6 @@ import { purgeShares } from "./cache";
 import type { Incoming } from "./config";
 import { fail, HttpError, json, sameOrigin } from "./http";
 import { POSITIVE } from "./ids";
-import { shareVisibility } from "./share-visibility";
 import { dayFrom, type Store, type UiSharesQuery, type UiTokensQuery } from "./store";
 
 const MAX_SEARCH_LENGTH = 200;
@@ -59,28 +58,14 @@ const pagination = ({ page, pageSize }: { page: number; pageSize: number }, tota
 
 async function listShares(url: URL, author: string, store: Store): Promise<Response> {
   const query = parseUiSharesQuery(url);
-  const { shares, total, publicTotal, filteredTotal, allTags } = await store.uiSharesPage(author, query);
-  return json(200, {
-    shares: shares.map((s) => ({
-      slug: s.slug,
-      title: s.title,
-      visibility: shareVisibility(s),
-      tags: s.tags,
-      latest_version: s.latest_version,
-      updated_at: s.updated_at,
-      changed_by_name: s.changed_by_name,
-      views_recent: s.views_recent,
-      views_total: s.views_total,
-    })),
-    total, publicTotal, filteredTotal, allTags,
-    pagination: pagination(query, filteredTotal),
-  });
+  const found = await store.uiSharesPage(author, query);
+  return json(200, { ...found, pagination: pagination(query, found.filteredTotal) });
 }
 
 async function listTokens(url: URL, author: string, store: Store): Promise<Response> {
   const query = parseUiTokensQuery(url);
-  const { tokens, total, activeTotal, revokedTotal, expiredTotal, filteredTotal } = await store.uiTokensPage(author, query);
-  return json(200, { tokens, total, activeTotal, revokedTotal, expiredTotal, filteredTotal, pagination: pagination(query, filteredTotal) });
+  const found = await store.uiTokensPage(author, query);
+  return json(200, { ...found, pagination: pagination(query, found.filteredTotal) });
 }
 
 function parsePatch({ expectedRevision: raw, ...settings }: Record<string, unknown>) {
@@ -100,7 +85,7 @@ export async function handleUiApi({ req, url, ctx, cfg, store }: Incoming, issue
     const slug = /^\/ui\/api\/shares\/([A-Za-z0-9]{12})\/settings$/.exec(url.pathname)?.[1];
     if (!slug) return null;
     if (req.method === "GET") {
-      const data = await store.getSettingsWithMeta(author, slug);
+      const data = await store.settings(author, slug);
       if (!data) return fail(404, "not_found", "No such Share.");
       const { title, settings: { visibility, emails, tags }, suggestedTags, revision } = data;
       return json(200, { slug, title, visibility, emails, tags, suggestedTags, revision });
@@ -111,7 +96,7 @@ export async function handleUiApi({ req, url, ctx, cfg, store }: Incoming, issue
     if ((fields.visibility !== undefined || fields.emails !== undefined) && expectedRevision === undefined) {
       return fail(400, "invalid_arg", "expectedRevision is required for access changes.");
     }
-    const result = await store.updateSettingsAtomic(author, slug, fields, issuedAt, Date.now(), expectedRevision);
+    const result = await store.saveSettings(author, slug, fields, issuedAt, Date.now(), expectedRevision);
     if (result.status === "saved") {
       purgeShares(ctx, cfg, [slug]);
       return json(200, { ...result.settings, revision: result.revision });

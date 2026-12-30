@@ -5,7 +5,7 @@ import { foldEmail } from "./email";
 import { contentTypeFor, fail, HttpError, json, noContent, readCapped, readCappedBytes, ok, readStreamBytes, readStreamText } from "./http";
 import { EMAIL, fromBase64url, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids";
 import { shareVisibility } from "./share-visibility";
-import { KEEP_VERSIONS, Store, type Body, type EffectiveToken, type Expiry, type ShareRow, type TokenLookup, type TokenRow, type VersionMetaRow } from "./store";
+import { KEEP_VERSIONS, Store, type Content, type EffectiveToken, type Expiry, type Published, type ShareRow, type TokenLookup, type TokenRow, type VersionRow } from "./store";
 import type { ShareSettings } from "./share-settings";
 import {
   encodeIndex,
@@ -49,11 +49,8 @@ type Fields = {
   expires_at?: number | null;
 };
 
-type ParsedPublish = {
-  f: Fields;
-  body?: (Body & { size: number });
-  casFiles?: CasFileEntry[];
-};
+/** What a request publishes: a body, or the files of a folder that were uploaded before it. Without either it only names fields. */
+type Sent = { f: Fields; content?: Content; files?: CasFileEntry[] };
 
 type IfMatchTag = { slug: string | null; version: number };
 type IfMatch = { kind: "any" } | { kind: "tags"; tags: IfMatchTag[] } | { kind: "none" };
@@ -87,7 +84,7 @@ function route<R>(says: string, read: Read<R>, run: (c: Call, found: R) => Respo
 
 const tokenOnly: Read<unknown> = async (store, lookup, _author, _at, now) => ({ token: await store.useToken(lookup, now) });
 const withShare: Read<{ share: ShareRow | null }> = (store, lookup, author, [slug], now) => store.useTokenWithShare(lookup, author, slug!, now);
-const withVersion: Read<Found> = (store, lookup, author, [slug, n], now) => store.useTokenWithVersionMeta(lookup, author, slug!, Number(n), now);
+const withVersion: Read<Found> = (store, lookup, author, [slug, n], now) => store.useTokenWithVersion(lookup, author, slug!, Number(n), now);
 
 const ROUTES = [
   route("GET /api/shares?page&pageSize&sortBy=updated_at|created_at&public=true|false&metadata.<key>=<value>", readList, list),
@@ -133,7 +130,7 @@ export async function handleApi(q: Incoming): Promise<Response> {
   const scope = await scopeOf(row, sent.cap, req.method, url.pathname, now, store, ctx);
   if (!scope) return fail(401, "unauthorized", "This token is invalid or has expired.");
 
-  const c: Call = { ...q, at, token: { id: row.id, author: row.author, name: row.name, ...scope } };
+  const c: Call = { ...q, at, token: { id: row.id, ...scope } };
   const answer = async () => {
     try {
       // To a token pinned to one Share, every other Share does not exist.
@@ -170,18 +167,18 @@ async function write(c: Call, answer: () => Promise<Response>): Promise<Response
   } catch (e) {
     failure = () => { throw e; };
   }
-  const live = await c.store.tokenLive(c.token.id).catch(() => null);
+  const live = await c.store.tokenLive(c.token).catch(() => null);
   if (live === null) return fail(503, "busy", "The Instance could not check this token. Try again.");
-  if (!live || (c.token.expiresAt !== null && c.token.expiresAt <= Date.now())) return fail(401, "unauthorized", "This token was revoked.");
+  if (!live) return fail(401, "unauthorized", "This token was revoked.");
   return failure();
 }
 
 /** The token a request carries: a secret, or a capability signed offline that names its root token. */
 async function credential(req: Request, now: number): Promise<{ lookup: TokenLookup; cap?: Capability } | { refused: string }> {
   const raw = /^Bearer (\S+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
-  if (TOKEN.test(raw)) return { lookup: { kind: "digest", digest: await sha256Hex(raw) } };
+  if (TOKEN.test(raw)) return { lookup: { digest: await sha256Hex(raw) } };
   const cap = parseCapability(raw, now);
-  if (cap) return { lookup: { kind: "id", id: cap.id, ...claims(cap) }, cap };
+  if (cap) return { lookup: { id: cap.id, ...claims(cap) }, cap };
   return {
     refused: raw.startsWith("hgcap1d.")
       ? "Refusing raw delegatable capability key on the wire; sign PoP (hgcap1p) or seal a bearer (hgcap1b)."
@@ -451,7 +448,7 @@ function parseHtmlMetaHeader(raw: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-async function readHtmlPublish(req: Request, url: URL, policy: ExpiryPolicy): Promise<ParsedPublish> {
+async function readHtmlPublish(req: Request, url: URL, policy: ExpiryPolicy): Promise<Sent> {
   const hasMeta = req.headers.has("x-htmlgate-meta");
   if (hasMeta && [...url.searchParams].length > 0) {
     throw new HttpError(400, "invalid_arg", "Send metadata either in X-Htmlgate-Meta or query parameters, not both.");
@@ -467,10 +464,10 @@ async function readHtmlPublish(req: Request, url: URL, policy: ExpiryPolicy): Pr
   } catch {
     throw new HttpError(400, "invalid_arg", "text/html body must be valid UTF-8.");
   }
-  return { f, body: { body: rawBytes, kind: "page", files: null, size: rawBytes.byteLength } };
+  return { f, content: { body: rawBytes, kind: "page", files: null, size: rawBytes.byteLength } };
 }
 
-async function readJsonOrCasPublish(req: Request, type: string, policy: ExpiryPolicy): Promise<ParsedPublish> {
+async function readJsonOrCasPublish(req: Request, type: string, policy: ExpiryPolicy): Promise<Sent> {
   const compact = req.headers.get(COMPACT_CAS_HEADER) === "1";
   const rawBody = compact && type === "application/gzip"
     ? await readGzipCasManifest(req)
@@ -483,13 +480,13 @@ async function readJsonOrCasPublish(req: Request, type: string, policy: ExpiryPo
     }
     const f = parseFields(rawBody, ["kind", "files", "title", "description", "metadata", "expires_at", "provenance"], policy);
     if (f.files === undefined) throw new HttpError(400, "site_invalid", "files is required for kind 'site_cas'.");
-    return { f, casFiles: f.files };
+    return { f, files: f.files };
   }
   const f = parseFields(rawBody, ["html", "title", "description", "metadata", "expires_at", "provenance"], policy);
-  return { f, body: f.html === undefined ? undefined : { body: f.html, kind: "page", files: null, size: f.size! } };
+  return { f, content: f.html === undefined ? undefined : { body: f.html, kind: "page", files: null, size: f.size! } };
 }
 
-async function readZipPublish(req: Request, url: URL, policy: ExpiryPolicy): Promise<ParsedPublish> {
+async function readZipPublish(req: Request, url: URL, policy: ExpiryPolicy): Promise<Sent> {
   const zip = await readCappedBytes(req, SITE_LIMITS.zipBytes);
   if (zip === null) throw new HttpError(413, "site_too_large", `A site's zip is at most ${SITE_LIMITS.zipBytes} bytes.`);
   const f = parseFields(queryFields(url), ["title", "description", "metadata", "expires_at", "provenance"], policy);
@@ -500,10 +497,10 @@ async function readZipPublish(req: Request, url: URL, policy: ExpiryPolicy): Pro
     if (e instanceof SiteError) throw new HttpError(e.code === "site_too_large" ? 413 : 400, e.code, e.message);
     throw e;
   }
-  return { f, body: { body: zip, kind: "site", files: encodeIndex(entries), size: zip.length } };
+  return { f, content: { body: zip, kind: "site", files: encodeIndex(entries), size: zip.length } };
 }
 
-async function readPublish({ req, url, cfg, token }: Call): Promise<ParsedPublish> {
+async function readPublish({ req, url, cfg, token }: Call): Promise<Sent> {
   const policy = effectiveExpiryPolicy(cfg, token);
   const type = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (type === "text/html") return readHtmlPublish(req, url, policy);
@@ -656,38 +653,38 @@ const tooSlow = () => new HttpError(503, "busy", "The upload took too long. Try 
 const noRoom = () =>
   new HttpError(507, "quota_exceeded", "This Instance has no room left for Shares. Deleted Shares count until they expire: tell the Operator.");
 
-async function commitNewShare({ store, cfg, token, url }: Call, { f, body, casFiles }: ParsedPublish, publishKey?: string): Promise<Response | "full" | "gone"> {
-  if (body === undefined && casFiles === undefined) throw new HttpError(400, "html_required", "html is required.");
-  if (f.title === undefined) throw new HttpError(400, "title_required", "title is required.");
-  const slug = newSlug();
+const fieldsOf = (f: Fields) => ({ title: f.title, description: f.description, tags: f.metadata && JSON.stringify(f.metadata) });
+
+/** What the Store writes for a publish, whichever Share it goes to. */
+function writing({ cfg, token }: Call, f: Fields) {
   const now = Date.now();
-  const expiry = expiryOf(f, effectiveExpiryPolicy(cfg, token), now);
-  const readScope = cfg.defaultVisibility === "private" ? "private" : null;
-  const share = {
-    slug, author: cfg.author, title: f.title, description: f.description ?? null, tags: JSON.stringify(f.metadata ?? {}), tokenId: token.id, now,
-    limit: cfg.storageLimit, expiry, readScope, tokenExpiresAt: token.expiresAt, role: token.role, provenance: f.provenance ?? null, publishKey,
-  } as const;
-  const created = casFiles
-    ? await store.createCasShare({ ...share, token, cas: await heldBlobs({ store, cfg, token }, casFiles) })
-    : await store.createShare({ ...body!, ...share, shareSlug: token.shareSlug });
-  if (created !== "written") return created;
-  return shareJson({
-    slug, author: cfg.author, title: share.title, description: share.description, tags: share.tags, public: 0, read_scope: readScope,
-    latest_version: 1, created_at: now, updated_at: now, changed_by: token.id, changed_by_name: token.name, changed_at: now, expires_at: expiry.at,
-  }, url, 201);
+  return { ...fieldsOf(f), author: cfg.author, by: token, now, limit: cfg.storageLimit, expiry: expiryOf(f, effectiveExpiryPolicy(cfg, token), now), provenance: f.provenance };
 }
 
-async function heldBlobs({ store, cfg, token }: Pick<Call, "store" | "cfg" | "token">, files: CasFileEntry[]) {
-  const resolved = await store.resolveCasBlobs(cfg.author, files, token);
-  if (!resolved.ok) throw new HttpError(400, "blob_missing", `Missing or expired blob(s): ${resolved.missing.slice(0, 5).join(", ")}.`);
-  return resolved;
+async function contentOf({ store, cfg, token }: Call, { content, files }: Sent): Promise<Content> {
+  if (content) return content;
+  if (!files) throw new HttpError(400, "html_required", "A publish needs html, a zip or a site_cas manifest. PATCH changes fields alone.");
+  const index = await store.folderIndex(cfg.author, files, token);
+  if ("missing" in index) throw new HttpError(400, "blob_missing", `Missing or expired blob(s): ${index.missing.slice(0, 5).join(", ")}.`);
+  return { kind: "site_cas", files: index.files, size: 0 };
+}
+
+function published({ url }: Call, share: Published, status = 200): Response {
+  if (share === "full") throw noRoom();
+  if (share === "gone") throw tooSlow();
+  return shareJson(share, url, status);
+}
+
+async function publishNew(c: Call, sent: Sent, key?: string): Promise<Published> {
+  const { title } = sent.f;
+  if (title === undefined) throw new HttpError(400, "title_required", "title is required.");
+  const content = await contentOf(c, sent);
+  return c.store.createShare({ ...content, ...writing(c, sent.f), slug: newSlug(), title, readScope: c.cfg.defaultVisibility === "private" ? "private" : null, key });
 }
 
 async function create(c: Call) {
   notPinned(c);
-  const out = await commitNewShare(c, await readPublish(c));
-  if (typeof out === "string") throw out === "full" ? noRoom() : tooSlow();
-  return out;
+  return published(c, await publishNew(c, await readPublish(c)), 201);
 }
 
 function failPrecondition(slug: string | null, currentVersion: number | null): Response {
@@ -723,30 +720,22 @@ async function replace(c: Call, { share }: { share: ShareRow | null }) {
   const current = found(share);
   const denied = assertWritableAndIfMatch(current, c.token, im, false);
   if (denied) return denied;
-  const sent = await readPublish(c);
-  if (sent.body === undefined && sent.casFiles === undefined) throw new HttpError(400, "html_required", "PUT needs html or a zip. Use PATCH to change only fields.");
-  return commitVersionUpdate(c, current.slug, sent, im?.kind === "tags" ? current.latest_version : undefined);
+  return publishOver(c, current, await readPublish(c), im);
 }
 
-async function commitVersionUpdate(c: Call, slug: string, { f, body, casFiles }: ParsedPublish, expectedVersion?: number, publishKey?: string): Promise<Response> {
-  const { store, cfg, token, url } = c;
-  const now = Date.now();
-  const out: { share?: ShareRow } = {};
-  const version = {
-    author: cfg.author, slug, title: f.title, description: f.description, tags: f.metadata !== undefined ? JSON.stringify(f.metadata) : undefined,
-    tokenId: token.id, now, limit: cfg.storageLimit, expiry: expiryOf(f, effectiveExpiryPolicy(cfg, token), now), out, token,
-    provenance: f.provenance ?? null, expectedVersion, publishKey,
-  };
-  const added = casFiles ? await store.addCasVersion({ ...version, cas: await heldBlobs(c, casFiles) }) : await store.addVersion({ ...body!, ...version });
-  if (added === "full") throw noRoom();
-  if (added === "gone") {
+async function publishOver(c: Call, { slug, latest_version }: ShareRow, sent: Sent, im: IfMatch | null): Promise<Response> {
+  const { store, cfg, token } = c;
+  const expected = im?.kind === "tags" ? latest_version : undefined;
+  const content = await contentOf(c, sent);
+  const share = await store.addVersion({ ...content, ...writing(c, sent.f), slug, expected });
+  if (share === "gone") {
     const after = found(await store.share(cfg.author, slug, token));
-    const why = assertWritableAndIfMatch(after, token, expectedVersion === undefined ? null : { kind: "tags", tags: [{ slug: null, version: expectedVersion }] }, false);
+    const why = assertWritableAndIfMatch(after, token, expected === undefined ? null : { kind: "tags", tags: [{ slug: null, version: expected }] }, false);
     if (why) return why;
-    throw tooSlow();
   }
+  const answer = published(c, share);
   purge(c, slug);
-  return shareJson(out.share ?? found(await store.share(cfg.author, slug, token)), url);
+  return answer;
 }
 
 async function patch(c: Call) {
@@ -754,17 +743,11 @@ async function patch(c: Call) {
   const policy = effectiveExpiryPolicy(cfg, token);
   const f = parseFields(await readBody(c.req, true), ["title", "description", "metadata", "expires_at"], policy);
   if (Object.keys(f).length === 0) throw new HttpError(400, "invalid_arg", "PATCH needs title, description, metadata or expires_at.");
-  const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };
   const now = Date.now();
-  const changed = await store.updateFields(cfg.author, slug, {
-    title: f.title, description: f.description,
-    tags: f.metadata !== undefined ? JSON.stringify(f.metadata) : undefined,
-    expiresAt: f.expires_at,
-    ...(policy.maxExpiryDays !== undefined ? { maxExpiryAt: now + policy.maxExpiryDays * DAY_MS } : {}),
-  }, token.id, now, out, token);
-  if (!changed) throw await whyUnchanged(c, slug);
+  const share = await store.updateFields(cfg.author, slug, { ...fieldsOf(f), expiry: expiryOf(f, policy, now) }, token, now);
+  if (!share) throw await whyUnchanged(c, slug);
   purge(c, slug);
-  return shareJson(out.share ?? found(await store.share(cfg.author, slug, token)), c.url);
+  return shareJson(share, c.url);
 }
 
 const settingsJson = ({ token }: Call, settings: ShareSettings) => json(200, token.role === "full" ? settings : { ...settings, emails: [] });
@@ -774,20 +757,18 @@ async function changeSettings(c: Call) {
   const fields = parseSettings(await readBody(c.req, true));
   if (fields.visibility !== undefined || fields.emails !== undefined) onlyFull(c, "change Share visibility or recipient emails");
   if (fields.visibility === "public") mayOpen(c);
-  const settings = await store.updateSettings(cfg.author, slug, fields, { kind: "token", id: token.id, token }, Date.now());
+  const settings = await store.updateSettings(cfg.author, slug, fields, token, Date.now());
   if (!settings) throw await whyUnchanged(c, slug);
   purge(c, slug);
   return settingsJson(c, settings);
 }
 
-type VersionRows = Awaited<ReturnType<Store["useTokenWithVersions"]>>["versions"];
-
-function versions(_: Call, { share, versions: rows }: { share: ShareRow | null; versions: VersionRows }) {
-  found(share);
+function versions(_: Call, { versions: rows }: Awaited<ReturnType<Store["useTokenWithVersions"]>>) {
+  found(rows[0]);
   return json(200, { data: rows.map((v) => ({ n: v.n, kind: v.kind, size: v.size, created_at: v.created_at, token: { id: v.token_id, name: v.token_name } })) });
 }
 
-type Found = { shareFound: boolean; version: VersionMetaRow | null };
+type Found = { shareFound: boolean; version: VersionRow | null };
 
 async function version({ store }: Call, { shareFound, version: v }: Found) {
   if (!shareFound) throw notFound();
@@ -824,7 +805,7 @@ async function versionZip({ store, at: [slug, n] }: Call, { shareFound, version:
     }
     return ok(zipStream, "application/zip", { ...zipHeaders, "content-length": String(contentLength) });
   }
-  const body = await store.bodyStream(v.body_key);
+  const body = await store.siteBytes({ key: v.body_key });
   if (!body) return fail(404, "version_not_found", "That Version's zip is gone.");
   return ok(body, "application/zip", zipHeaders);
 }
@@ -861,7 +842,7 @@ async function checkBlobs({ req, store, cfg, token }: Call): Promise<Response> {
       hashes.push(h);
     }
   }
-  const missing = await store.checkBlobs(cfg.author, hashes, token);
+  const missing = await store.missingBlobs(cfg.author, hashes, token);
   if (compact) {
     const remaining = new Set(missing);
     return json(200, { missing_indexes: hashes.flatMap((hash, index) => remaining.delete(hash) ? [index] : []) });
@@ -891,26 +872,22 @@ async function upsertByKey(c: Call): Promise<Response> {
   const { req, store, cfg, token, at: [key = ""] } = c;
   if (!PUBLISH_KEY.test(key)) throw new HttpError(400, "invalid_arg", "Publish key must be 1 to 128 URL-safe characters.");
   const im = parseIfMatch(req.headers.get("if-match"));
-  let sent: ParsedPublish | undefined;
+  let sent: Sent | undefined;
   // The key can be taken between the first look and the write, so that write gets one more look.
   for (let look = 1; look <= 2; look++) {
-    const existing = await store.shareByKey(cfg.author, key, token);
-    if (existing.state === "forbidden") throw new HttpError(403, "forbidden", "This publish key points to a Share outside this token's scope.");
-    if (existing.state === "live") {
-      const { share } = existing;
+    const share = await store.shareByKey(cfg.author, key, token);
+    if (share === "forbidden") throw new HttpError(403, "forbidden", "This publish key points to a Share outside this token's scope.");
+    if (share) {
       const denied = assertWritableAndIfMatch(share, token, im, true);
       if (denied) return denied;
-      sent ??= await readPublish(c);
-      if (sent.body === undefined && sent.casFiles === undefined) throw new HttpError(400, "html_required", "PUT needs html, a zip, or a site_cas manifest.");
-      return commitVersionUpdate(c, share.slug, sent, im?.kind === "tags" ? share.latest_version : undefined, key);
+      return publishOver(c, share, sent ?? await readPublish(c), im);
     }
     notPinned(c);
     if (im) return failPrecondition(null, null);
     if (sent) break;
     sent = await readPublish(c);
-    const out = await commitNewShare(c, sent, key);
-    if (typeof out !== "string") return out;
-    if (out === "full") throw noRoom();
+    const made = await publishNew(c, sent, key);
+    if (made !== "gone") return published(c, made, 201);
   }
   throw tooSlow();
 }
@@ -926,19 +903,12 @@ async function clone(c: Call): Promise<Response> {
   }
   const policy = effectiveExpiryPolicy(cfg, token);
   const f = parseFields(fields, ["title", "description", "metadata", "expires_at", "provenance"], policy);
-  const now = Date.now();
-  const res = await store.cloneShare({
-    author: cfg.author, srcSlug: slug, srcVersion, titleOverride: f.title, descriptionOverride: f.description,
-    tagsOverride: f.metadata !== undefined ? JSON.stringify(f.metadata) : undefined,
-    token, now, limit: cfg.storageLimit, expiry: expiryOf(f, policy, now), readScope: cfg.defaultVisibility === "private" ? "private" : null, provenance: f.provenance,
-  });
-  switch (res.status) {
-    case "forbidden": throw new HttpError(403, "forbidden", "slug_writer tokens cannot clone Shares.");
-    case "not-found": throw notFound();
-    case "full": throw noRoom();
-    case "gone": throw tooSlow();
-    case "cloned": return shareJson(res.share, c.url, 201);
-  }
+  const [share, version] = await Promise.all([store.share(cfg.author, slug, token), store.version(cfg.author, slug, srcVersion ?? null, token)]);
+  const { title, description, tags } = found(share);
+  const { kind, files, size, body_key, provenance } = found(version);
+  // A folder's files are already kept apart from it, so its copy only points at them too.
+  const body = kind === "site_cas" ? undefined : found(await store.siteBytes({ key: body_key }));
+  return published(c, await publishNew(c, { f: { title, description, metadata: JSON.parse(tags), provenance, ...f }, content: { kind, files, size, body } }), 201);
 }
 
 async function diff({ url, store, cfg, token, at: [slug = ""] }: Call): Promise<Response> {
@@ -947,18 +917,24 @@ async function diff({ url, store, cfg, token, at: [slug = ""] }: Call): Promise<
   if (!POSITIVE.test(from) || !POSITIVE.test(to)) {
     throw new HttpError(400, "invalid_arg", "from and to must be positive version integers.");
   }
-  const res = await store.diffVersions(cfg.author, slug, Number(from), Number(to), token);
-  if (res.status === "not-found") throw notFound();
-  if (res.status === "not-cas") {
-    return fail(400, "version_not_cas", "Diff is only supported between content-addressed site versions.");
-  }
-  return json(200, res.diff);
+  const files = found(await store.versionFiles(cfg.author, slug, Number(from), Number(to), token));
+  if (files === "not-cas") return fail(400, "version_not_cas", "Diff is only supported between content-addressed site versions.");
+  const { before, after } = files;
+  const old = new Map(before.map((f) => [f.path, f]));
+  const kept = new Set(after.map((f) => f.path));
+  const added = after.filter((f) => !old.has(f.path));
+  const removed = before.filter((f) => !kept.has(f.path));
+  const modified = after.flatMap((f) => {
+    const was = old.get(f.path);
+    return was && (was.sha256 !== f.sha256 || was.content_type !== f.content_type) ? [{ ...f, old_sha256: was.sha256, old_size: was.size }] : [];
+  });
+  return json(200, { from: Number(from), to: Number(to), added, removed, modified, unchangedCount: after.length - added.length - modified.length });
 }
 
 async function remove(c: Call) {
   const { store, cfg, token, at: [slug = ""] } = c;
   onlyFull(c, "delete a Share");
-  if (!(await store.deleteShare(cfg.author, slug, token.id, Date.now(), token.expiresAt))) throw notFound();
+  if (!(await store.deleteShare(cfg.author, slug, token, Date.now()))) throw notFound();
   purge(c, slug);
   return noContent();
 }
@@ -970,7 +946,7 @@ function mayManageTokens({ token }: Call) {
 async function revokeToken(c: Call) {
   const { store, cfg, token, at: [id = ""] } = c;
   mayManageTokens(c);
-  if (await store.revokeToken(cfg.author, id, Date.now(), token.id, token.expiresAt)) return noContent();
+  if (await store.revokeToken(cfg.author, id, token, Date.now())) return noContent();
   throw new HttpError(404, "not_found", "No live token has that id.");
 }
 
@@ -982,10 +958,9 @@ async function visibility(c: Call) {
     throw new HttpError(400, "invalid_arg", "Send exactly {\"public\": true} or {\"public\": false}.");
   }
   if (body.public) mayOpen(c);
-  const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };
-  if (!(await store.setPublic(cfg.author, slug, body.public, token.id, Date.now(), out, token.expiresAt))) throw notFound();
+  const share = found(await store.setPublic(cfg.author, slug, body.public, token, Date.now()));
   purge(c, slug);
-  return shareJson(out.share ?? found(await store.share(cfg.author, slug, token)), c.url);
+  return shareJson(share, c.url);
 }
 
 type ListQuery = { tags: [string, string][]; public?: boolean; sort: "updated_at" | "created_at"; page: number; pageSize: number };
@@ -1013,7 +988,7 @@ function parseListQuery(url: URL): ListQuery | HttpError {
   return { tags, public: pub === null ? undefined : pub === "true", sort, page, pageSize };
 }
 
-type ListFound = { invalid: HttpError } | { q: ListQuery; total: number; rows: ShareRow[] };
+type ListFound = { invalid: HttpError } | { q: ListQuery; total: number; shares: ShareRow[] };
 
 async function readList(...[store, lookup, author, , now, url]: Parameters<Read<unknown>>): Promise<ListFound & { token: TokenRow | null }> {
   const q = parseListQuery(url);
@@ -1023,6 +998,6 @@ async function readList(...[store, lookup, author, , now, url]: Parameters<Read<
 
 function list({ url }: Call, read: ListFound) {
   if ("invalid" in read) throw read.invalid;
-  const { q, total, rows } = read;
-  return json(200, { data: rows.map((r) => shareObject(r, url)), pagination: { page: q.page, page_size: q.pageSize, total, total_pages: Math.max(1, Math.ceil(total / q.pageSize)) } });
+  const { q, total, shares } = read;
+  return json(200, { data: shares.map((d) => shareObject(d, url)), pagination: { page: q.page, page_size: q.pageSize, total, total_pages: Math.max(1, Math.ceil(total / q.pageSize)) } });
 }

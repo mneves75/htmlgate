@@ -11,7 +11,7 @@ import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, type HomeNote, type TokenError, type Visitor } from "./pages";
 import { serveShare, serveSiteFile, serveTicketFile, serveTicketRaw } from "./serve";
 import { serveShareSettings } from "./share-settings";
-import { CLEANUP_BATCH, dayFrom, Store, type TokenListItem } from "./store";
+import { CLEANUP_BATCH, dayFrom, Store, type UiSharesQuery } from "./store";
 import { handleUiApi } from "./ui-api";
 import { UI_ASSETS } from "./ui/generated-assets";
 
@@ -32,7 +32,8 @@ const SHARE_INPUT = /^(?:(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s]+)?\/[sp]\/)?([A-Z
 
 const METRICS_SHARES = 500;
 const MAX_FORM_BYTES = 4 * 1024;
-const monthAgo = () => dayFrom(Date.now(), -29);
+const newest = (pageSize: number): UiSharesQuery =>
+  ({ page: 1, pageSize, q: "", visibility: "all", tags: [], sortBy: "updated_at", sortDir: "desc", sinceDay: dayFrom(Date.now(), -29) });
 const reads = (req: Request) => req.method === "GET" || req.method === "HEAD";
 
 export default {
@@ -59,9 +60,13 @@ export default {
    */
   async scheduled(_controller: ScheduledController, env: Env, ctx?: ExecutionContext): Promise<void> {
     const store = new Store(env.DB, env.BODIES);
-    const expired = new Set<string>();
+    const expired: string[] = [];
     const steps: [string, () => Promise<unknown>][] = [
-      ["expire", () => drain(() => store.expire(Date.now(), expired), 2)],
+      ["expire", () => drain(async () => {
+        const slugs = await store.expire(Date.now());
+        expired.push(...slugs);
+        return slugs.length;
+      }, 2)],
       ["erase-sweeps", () => store.drainEraseSweeps()],
       ["trash", () => drain(() => store.emptyTrash(), 6)],
     ];
@@ -75,7 +80,7 @@ export default {
       }
     }
     const cfg = readConfig(env);
-    if (cfg && ctx) purgeShares(ctx, cfg, [...expired]);
+    if (cfg && ctx) purgeShares(ctx, cfg, expired);
     if (failures.length) throw failures[0];
   },
 } satisfies ExportedHandler<Env>;
@@ -184,10 +189,7 @@ async function people(q: Incoming): Promise<Response> {
   if (path.startsWith("/ui/api/")) return (await handleUiApi(q, issuedAt)) ?? lost();
   const settings = SETTINGS.exec(path);
   if (settings) return (await serveShareSettings(q, visitor, settings[1]!, issuedAt)) ?? lost();
-  if (path === "/metrics" && req.method === "GET") {
-    const recent = await store.recentSharesWithViews(cfg.author, METRICS_SHARES, monthAgo());
-    return html(200, metricsPage(visitor, recent.shares, recent.views, { ...recent, interactive: true }));
-  }
+  if (path === "/metrics" && req.method === "GET") return html(200, metricsPage(visitor, await store.uiSharesPage(cfg.author, newest(METRICS_SHARES))));
   if (path === "/erase" && req.method === "POST") return erase(q, visitor, issuedAt);
   if (path === "/tokens" || path.startsWith("/tokens/")) return (await tokens(q, visitor, issuedAt)) ?? lost();
   return lost();
@@ -195,10 +197,9 @@ async function people(q: Incoming): Promise<Response> {
 
 async function home({ url, cfg, store }: Incoming, visitor: Visitor): Promise<Response> {
   if (!visitor.isAuthor) return html(200, homePage(visitor, null));
-  const erased = url.searchParams.get("erased");
-  const slug = erased !== null && SLUG.test(erased) ? erased : undefined;
-  const recent = await store.recentSharesWithViews(cfg.author, HOME_SHARES, monthAgo(), slug);
-  return html(200, homePage(visitor, recent, slug && !recent.asked ? { erased: slug } : undefined, recent.views, true));
+  const slug = url.searchParams.get("erased") ?? "";
+  const [list, erased] = await Promise.all([store.uiSharesPage(cfg.author, newest(HOME_SHARES)), SLUG.test(slug) ? store.eraseTarget(cfg.author, slug, 0) : undefined]);
+  return html(200, homePage(visitor, list, erased?.title === null ? { erased: slug } : undefined, true));
 }
 
 /** The home's form names a Share, the Author confirms it, and it goes for good. */
@@ -207,19 +208,19 @@ async function erase({ req, url, ctx, cfg, store }: Incoming, visitor: Visitor, 
   const form = own ? await readCapped(req, MAX_FORM_BYTES) : "";
   const fields = new URLSearchParams(form ?? "");
   const slug = SHARE_INPUT.exec((fields.get("share") ?? "").trim())?.[1];
-  const { stale, target, recent } = await store.eraseTarget(cfg.author, slug ?? "", issuedAt, HOME_SHARES, monthAgo());
-  const say = (status: number, note: HomeNote) => html(status, homePage(visitor, recent, note, recent.views));
+  const say = async (status: number, note: HomeNote) => html(status, homePage(visitor, await store.uiSharesPage(cfg.author, newest(HOME_SHARES)), note));
   if (!own) return say(403, { error: "refused" });
+  const { stale, title } = await store.eraseTarget(cfg.author, slug ?? "", issuedAt);
   if (stale) return say(403, { error: "stale-sign-in" });
   if (form === null) return say(413, { error: "too-large" });
   if (!slug) return say(400, { error: "bad-share" });
-  if (!target) return say(404, { error: "no-share" });
-  if (fields.get("confirm") !== "1") return say(200, { confirm: { slug, title: target.title } });
+  if (title === null) return say(404, { error: "no-share" });
+  if (fields.get("confirm") !== "1") return say(200, { confirm: { slug, title } });
   const erased = await store.eraseShare(cfg.author, slug, issuedAt);
   if (erased === "stale-sign-in") return say(403, { error: "stale-sign-in" });
   if (erased !== "erased") return say(404, { error: "no-share" });
   purgeShares(ctx, cfg, [slug]);
-  ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error("erase cleanup", e, "The hourly cleanup deletes these bodies instead.")));
+  ctx.waitUntil(store.eraseBodies(slug).catch((e) => console.error("erase cleanup", e, "The hourly cleanup deletes these bodies instead.")));
   return redirect(`/?erased=${slug}`);
 }
 
@@ -265,7 +266,6 @@ async function tokens({ req, url, cfg, store }: Incoming, visitor: Visitor, issu
   const id = randomHex(6);
   const root = asked.attenuatable ? await mintCapabilityRoot(id) : null;
   const token = root?.token ?? newToken();
-  const after: { tokens?: TokenListItem[] } = {};
-  const created = await store.createToken(id, cfg.author, asked.name, root?.digest ?? await sha256Hex(token), Date.now(), issuedAt, after, { ...asked.scope, publicKey: root?.publicKey ?? null });
-  return created ? html(200, tokensPage(visitor, after.tokens!, { name: asked.name, token })) : refuse(403, "stale-sign-in");
+  const all = await store.createToken(id, cfg.author, asked.name, root?.digest ?? await sha256Hex(token), Date.now(), issuedAt, { ...asked.scope, publicKey: root?.publicKey });
+  return all ? html(200, tokensPage(visitor, all, { name: asked.name, token })) : refuse(403, "stale-sign-in");
 }

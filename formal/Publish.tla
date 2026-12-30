@@ -25,7 +25,7 @@ Init ==
 
 Live == share = "live" /\ ~lapsed
 
-\* putBody: the reservation row, then the upload.
+\* The reservation row, then the upload.
 Begin(w) ==
   /\ pc[w] = "idle"
   /\ pc' = [pc EXCEPT ![w] = "uploading"]
@@ -108,12 +108,11 @@ Sweep ==
   /\ row' = [w \in W |-> IF obj[w] THEN "none" ELSE row[w]]
   /\ UNCHANGED <<share, lapsed, pc, ver, held, fresh>>
 
-\* The bucket refuses the delete: untracked objects are ledgered first, and the sweep backs off.
+\* The bucket refuses the delete: the sweep backs off, and keeps the Share's name until its objects are gone.
 SweepFails ==
   /\ sweep = "due"
   /\ sweep' = IF \E w \in W : obj[w] THEN "backoff" ELSE "none"
-  /\ row' = [w \in W |-> IF obj[w] /\ row[w] = "none" THEN "due" ELSE row[w]]
-  /\ UNCHANGED <<share, lapsed, pc, obj, ver, held, fresh>>
+  /\ UNCHANGED <<share, lapsed, pc, obj, ver, row, held, fresh>>
 
 Retry ==
   /\ sweep = "backoff"

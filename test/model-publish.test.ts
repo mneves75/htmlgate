@@ -2,7 +2,7 @@
 // failing bucket, and the clock moved by SQL. Every (state, action) pair of the model runs (formal/trace.ts).
 import { expect, test } from "vitest";
 import { conforms, type World } from "../formal/trace";
-import { AUTHOR, BY, due, gate, storeEnv } from "./model-world";
+import { aPage, AUTHOR, due, full, gate, storeEnv } from "./model-world";
 
 const SLUG = "aaaaaaaaaaaaaaaaaaaaaa";
 
@@ -30,11 +30,7 @@ function publishWorld(): World {
     await held?.pass();
   }) as R2Bucket["delete"];
 
-  const input = { author: AUTHOR, slug: SLUG, tokenId: BY, limit: 1 << 30, kind: "page" as const, files: null, size: 3, expiry: { at: null, set: false } };
-  const publish = [
-    () => store.createShare({ ...input, body: "<p>", title: "t", description: null, tags: "{}", now: Date.now() }),
-    () => store.addVersion({ ...input, body: "<b>", now: Date.now() }),
-  ];
+  const publish = [() => store.createShare({ ...aPage(SLUG), title: "t" }), () => store.addVersion(aPage(SLUG, { body: "<b>" }))];
   const act: World["act"] = {};
   for (const i of W) {
     const w = writers[i]!;
@@ -42,7 +38,7 @@ function publishWorld(): World {
       if (w.phase !== "idle") return false;
       starting = i;
       w.phase = "uploading";
-      w.done = publish[i]!().then((r) => void (w.result = r), () => void (w.result = "error"));
+      w.done = publish[i]!().then((r) => void (w.result = typeof r === "string" ? r : "written"), () => void (w.result = "error"));
       await w.gates[0].arrived;
     };
     act[`Upload(${i + 1})`] = async () => {
@@ -68,7 +64,7 @@ function publishWorld(): World {
     act[`Lapse(${i + 1})`] = () => sqlite.prepare("UPDATE trash SET due_at = 0 WHERE body_key = ? AND due_at > ?").run(w.key, Date.now()).changes > 0;
   }
   Object.assign(act, {
-    Delete: () => store.deleteShare(AUTHOR, SLUG, BY, Date.now()),
+    Delete: () => store.deleteShare(AUTHOR, SLUG, full(), Date.now()),
     Expire: () => void sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ? AND expires_at IS NULL AND slug IN (SELECT slug FROM versions)").run(SLUG),
     Purge: () => store.expire(Date.now()),
     Erase: () => store.eraseShare(AUTHOR, SLUG, Date.now()),

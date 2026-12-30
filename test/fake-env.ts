@@ -1,6 +1,6 @@
 // A D1 and an R2 bucket for Store tests that need no Worker: real SQLite (node:sqlite) with every migration,
-// and an in-memory bucket. A batch is one transaction, as on D1; `between` runs after each statement of a
-// batch, so a test can change the database's state mid-transaction (a clock passing an expiry, say).
+// and an in-memory bucket. A batch is one transaction and batches run one at a time, as on D1; `between` runs after each
+// statement of a batch, so a test can change the database's state mid-transaction (a clock passing an expiry, say).
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -25,7 +25,7 @@ export function fakeEnv(opts: { before?: string; through?: string; seed?: (sqlit
     sqlite.exec(readFileSync(join(dir, f), "utf8"));
   }
 
-  const hooks: { between?: (index: number, sql: string) => void; failBucketDelete?: boolean; failBucketPut?: boolean; failFirst?: (sql: string) => boolean } = {};
+  const hooks: { between?: (index: number, sql: string) => void; failBucketDelete?: boolean; failFirst?: (sql: string) => boolean } = {};
   const prepare = (sql: string, values: SQLInputValue[] = []): FakeStatement => ({
     sql, values,
     bind: (...bound) => prepare(sql, bound),
@@ -41,31 +41,27 @@ export function fakeEnv(opts: { before?: string; through?: string; seed?: (sqlit
       return (sqlite.prepare(sql).get(...values) as T | undefined) ?? null;
     },
   });
-  const db = {
-    prepare,
-    batch: async (statements: FakeStatement[]) => {
-      sqlite.exec("BEGIN");
-      const results = [];
-      try {
-        for (const [i, s] of statements.entries()) {
-          results.push(await s.run());
-          hooks.between?.(i, s.sql);
-        }
-        sqlite.exec("COMMIT");
-      } catch (e) {
-        sqlite.exec("ROLLBACK");
-        throw e;
+  const transaction = async (statements: FakeStatement[]) => {
+    sqlite.exec("BEGIN");
+    const results = [];
+    try {
+      for (const [i, s] of statements.entries()) {
+        results.push(await s.run());
+        hooks.between?.(i, s.sql);
       }
-      return results;
-    },
+      sqlite.exec("COMMIT");
+    } catch (e) {
+      sqlite.exec("ROLLBACK");
+      throw e;
+    }
+    return results;
   };
+  let last: Promise<unknown> = Promise.resolve();
+  const db = { prepare, batch: (statements: FakeStatement[]) => (last = last.catch(() => {}).then(() => transaction(statements))) };
 
   const objects = new Map<string, Uint8Array>();
   const bucket = {
-    put: async (key: string, value: string | Uint8Array) => {
-      if (hooks.failBucketPut) throw new Error("bucket unavailable");
-      objects.set(key, typeof value === "string" ? new TextEncoder().encode(value) : new Uint8Array(value));
-    },
+    put: async (key: string, value: BodyInit) => void objects.set(key, new Uint8Array(await new Response(value).arrayBuffer())),
     get: async (key: string, opts?: { range?: { offset: number; length: number } }) => {
       const all = objects.get(key);
       if (!all) return null;

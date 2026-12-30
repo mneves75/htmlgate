@@ -22,7 +22,7 @@ import type { ShareVisibility } from "../src/share-visibility";
 import { importTicketKey, isTicketKey, openTicket, sealTicket } from "../src/ticket";
 import { decodeEntry, encodeIndex, entryStream, listIndex, readSite, SiteError, siteRequestPath } from "../src/zip";
 import { AUD, AUTHOR, settings, startCerts, VIEWER } from "./access";
-import { BY, storeEnv } from "./model-world";
+import { aPage, full, storeEnv } from "./model-world";
 import { htmlgate } from "./run-cli";
 
 /** Runs of a property; one that builds an Instance or a process per run takes a fraction. The seed is fixed, so a failure repeats. */
@@ -42,8 +42,7 @@ beforeAll(async () => {
 });
 afterAll(() => certs.close());
 
-const publish = (store: ReturnType<typeof storeEnv>["store"], slug: string, over: object = {}) =>
-  store.createShare({ slug, author: AUTHOR, title: slug, description: null, tags: "{}", body: "<p>", kind: "page", files: null, size: 3, tokenId: BY, now: Date.now(), limit: 1 << 30, expiry: { at: null, set: false }, ...over });
+const publish = (store: ReturnType<typeof storeEnv>["store"], slug: string, over: Parameters<typeof aPage>[1] = {}) => store.createShare({ title: slug, ...aPage(slug, over) });
 
 /** The Worker over a fresh database. `before` runs ahead of every call it makes to D1. */
 async function instance(vars: Record<string, string> = {}, before: () => void = () => {}) {
@@ -97,7 +96,7 @@ test("a revoked or expired token changes nothing, whenever in its request that h
         }
       });
       const state = () => JSON.stringify([world.rows("SELECT slug, title, public, read_scope, recipient_emails, tags, expires_at, latest_version, deleted_at FROM shares ORDER BY slug"), world.rows("SELECT slug, n FROM versions ORDER BY slug, n"), world.rows("SELECT id, revoked_at IS NULL AS live FROM tokens WHERE id != 'aaaaaaaaaaaa' ORDER BY id")]);
-      await publish(world.store, "Share0000001", { tokenId: "aaaaaaaaaaaa" });
+      await publish(world.store, "Share0000001", { by: full("aaaaaaaaaaaa") });
       await world.store.createToken("bbbbbbbbbbbb", AUTHOR, "other", "other", Date.now(), Date.now());
       const start = state();
       armed = true;
@@ -158,7 +157,7 @@ test("the stored bytes never exceed the cap, however publishes overlap", async (
       await Promise.all(
         writes.map(([size, anew], i) => {
           const body = "x".repeat(size * KiB);
-          return anew ? publish(store, `New00000000${i}`, { body, size: body.length, limit }) : store.addVersion({ author: AUTHOR, slug: "Share0000001", body, size: body.length, kind: "page", files: null, tokenId: BY, now: Date.now(), limit, expiry: { at: null, set: false } });
+          return anew ? publish(store, `New00000000${i}`, { body, limit }) : store.addVersion(aPage("Share0000001", { body, limit }));
         }),
       );
       expect(most).toBeLessThanOrEqual(limit);
@@ -174,7 +173,7 @@ test("an erased or expired Share leaves no object, row or count once cleanup suc
       const world = await instance();
       const [gone, kept] = ["Gone00000001", "Kept00000001"];
       for (const slug of [gone, kept]) await publish(world.store, slug);
-      for (let i = 0; i < versions; i++) await world.store.addVersion({ author: AUTHOR, slug: gone, body: "<p>2", size: 4, kind: "page", files: null, tokenId: BY, now: Date.now(), limit: 1 << 30, expiry: { at: null, set: false } });
+      for (let i = 0; i < versions; i++) await world.store.addVersion(aPage(gone, { body: "<p>2" }));
       for (const slug of [gone, kept]) await world.store.countView(slug, "2026-11-21");
       if (end === "erase") await world.store.eraseShare(AUTHOR, gone, Date.now());
       else world.sqlite.exec(`UPDATE shares SET expires_at = 1 WHERE slug = '${gone}'`);
@@ -199,7 +198,7 @@ test("no answer to a visitor who is not signed in holds anything of a Share that
     fc.property(fc.constantFrom<ShareVisibility>("private", "restricted", "gated"), fc.constantFrom("/p/S", "/p/S/raw", "/p/S/pdf", "/p/S/1", "/s/S", "/s/S/raw", "/s/S/pdf", "/p/S/card.jpg", "/api/shares/S", "/"), async (visibility, route) => {
       const world = await instance();
       await publish(world.store, "Share0000001", { title: "SECRET-TITLE", body: "<p>SECRET-BODY" });
-      await world.store.updateSettingsAtomic(AUTHOR, "Share0000001", { visibility, emails: [VIEWER] }, Date.now(), Date.now(), (world.rows("SELECT changed_at FROM shares")[0] as { changed_at: number }).changed_at);
+      await world.store.saveSettings(AUTHOR, "Share0000001", { visibility, emails: [VIEWER] }, Date.now(), Date.now(), (world.rows("SELECT changed_at FROM shares")[0] as { changed_at: number }).changed_at);
       const res = await world.call(route.replace("S", "Share0000001"));
       expect(await res.text()).not.toMatch(/SECRET/);
     }),
@@ -235,7 +234,7 @@ test("a write under a lifetime policy brings an older Share's expiry inside it, 
     fc.property(fc.integer({ min: 1, max: 30 }), fc.option(fc.integer({ min: 1, max: 60 })), fc.constantFrom<[string, object]>(["PUT", { html: "<p>2" }], ["PATCH", { title: "t" }]), async (max, had, [method, body]) => {
       const world = await instance({ MAX_EXPIRY_DAYS: String(max) });
       const at = had === null ? null : Date.now() + had * DAY;
-      await publish(world.store, "Share0000001", { tokenId: "aaaaaaaaaaaa", expiry: { at, set: at !== null } });
+      await publish(world.store, "Share0000001", { by: full("aaaaaaaaaaaa"), expiry: { at, set: at !== null } });
       expect((await world.call("/api/shares/Share0000001", api(method, body))).status).toBeLessThan(300);
       const got = (world.rows("SELECT expires_at FROM shares")[0] as { expires_at: number }).expires_at;
       expect(got).toBeLessThanOrEqual(Math.min(at ?? Infinity, Date.now() + max * DAY));
@@ -276,7 +275,7 @@ test("an edit keeps what it does not name, moves updated_at for tags only, and n
       const want: ShareSettings = { visibility: "gated", emails: [], tags: {} };
       let updated = NOW;
       let revision = NOW;
-      const save = (patch: Partial<ShareSettings>, at: number, saw: number | undefined) => store.updateSettingsAtomic(AUTHOR, "Share0000001", patch, NOW, at, saw);
+      const save = (patch: Partial<ShareSettings>, at: number, saw: number | undefined) => store.saveSettings(AUTHOR, "Share0000001", patch, NOW, at, saw);
       for (const [i, patch] of edits.entries()) {
         const at = NOW + (i + 1) * 1000;
         Object.assign(want, patch);
@@ -288,7 +287,7 @@ test("an edit keeps what it does not name, moves updated_at for tags only, and n
         const result = await save(patch, at, revision);
         expect(result).toMatchObject({ status: "saved", settings: want });
         revision = Number((result as { revision: string }).revision);
-        expect((await store.share(AUTHOR, "Share0000001"))!.updated_at).toBe(updated);
+        expect((await store.share(AUTHOR, "Share0000001", full()))!.updated_at).toBe(updated);
       }
     }),
     { numRuns: RUNS / 2 },
@@ -302,19 +301,21 @@ test("the board finds exactly the live Shares of its Author whose title, slug, k
   const listed = [
     { slug: "aaaaaaaaaaaa", title: "Plain Report", tags: {}, key: "cli" },
     { slug: "bbbbbbbbbbbb", title: "Design Spec", tags: { note: 'say "hi" \\ test', env: "prod" }, key: "cli" },
-    { slug: "cccccccccccc", title: "Draft", tags: { env: "dev" }, key: "cli" },
+    { slug: "cccccccccccc", title: "Edição É Final", tags: { env: "dev" }, key: "cli" },
   ];
+  // The case of ASCII letters does not matter; any other letter matches itself.
+  const folded = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
   for (const [i, s] of listed.entries()) await publish(env.store, s.slug, { title: s.title, tags: JSON.stringify(s.tags), now: 1000 * (i + 1) });
   const prod = JSON.stringify({ env: "prod" });
   await publish(env.store, "dddddddddddd", { tags: prod, expiry: { at: 1, set: true } });
   await publish(env.store, "eeeeeeeeeeee", { tags: prod });
-  await env.store.deleteShare(AUTHOR, "eeeeeeeeeeee", BY, 5001);
-  await publish(env.store, "ffffffffffff", { tags: prod, author: "other@example.com", tokenId: "t2" });
+  await env.store.deleteShare(AUTHOR, "eeeeeeeeeeee", full(), 5001);
+  await publish(env.store, "ffffffffffff", { tags: prod, author: "other@example.com", by: full("t2") });
   await fc.assert(
-    fc.property(fc.constantFrom("", "{", "}", "{}", ":", '":"', 'say "hi"', "\\ test", "plain", "spec", "prod", "cli"), fc.integer({ min: -1, max: 2 }), fc.constantFrom(1, 2, 10), async (q, page, pageSize) => {
-      const found = [...listed].reverse().filter((s) => [s.title, s.slug, s.key, ...Object.entries(s.tags).flat()].some((text) => String(text).toLowerCase().includes(q)));
+    fc.property(fc.constantFrom("", "{", "}", "{}", ":", '":"', 'say "hi"', "\\ test", "PLAIN", "spec", "prod", "cli", "%", "_", "É", "ção"), fc.integer({ min: 1, max: 2 }), fc.constantFrom(1, 2, 10), async (q, page, pageSize) => {
+      const found = [...listed].reverse().filter((s) => [s.title, s.slug, s.key, ...Object.entries(s.tags).flat()].some((text) => folded(text).includes(folded(q))));
       const res = await env.store.uiSharesPage(AUTHOR, { page, pageSize, q, visibility: "all", tags: [], sortBy: "updated_at", sortDir: "desc", sinceDay: "2020-01-01" });
-      const start = (Math.max(1, page) - 1) * pageSize;
+      const start = (page - 1) * pageSize;
       expect([res.filteredTotal, res.shares.map((s) => s.slug)]).toEqual([found.length, found.slice(start, start + pageSize).map((s) => s.slug)]);
     }),
   );

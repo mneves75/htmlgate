@@ -63,7 +63,7 @@ export async function serveShareSettings(q: Incoming, visitor: Visitor, slug: st
   const { note, found } = posted ? await save(q, slug, issuedAt) : { note: url.searchParams.get("saved") === "1" ? "saved" as const : undefined };
   if (note === "missing") return null;
   if (posted && note === "saved") return redirect(`/shares/${slug}/settings?saved=1`);
-  const now = found ?? await store.getSettingsWithMeta(cfg.author, slug);
+  const now = found ?? await store.settings(cfg.author, slug);
   return now && html(note ? STATUS[note] : 200, shareSettingsPage(visitor, slug, now.settings, note, now));
 }
 
@@ -73,7 +73,7 @@ async function save({ req, ctx, cfg, store }: Incoming, slug: string, issuedAt: 
   if (typeof form === "number") return { note: form === 413 ? "large" : "invalid" };
   const { revision, ...rest } = form;
   try {
-    const answer = await store.updateSettingsAtomic(cfg.author, slug, parseSettings(rest), issuedAt, Date.now(), Number(revision));
+    const answer = await store.saveSettings(cfg.author, slug, parseSettings(rest), issuedAt, Date.now(), Number(revision));
     if (answer.status === "saved") purgeShares(ctx, cfg, [slug]);
     return { note: answer.status, ...("settings" in answer && { found: answer }) };
   } catch (e) {

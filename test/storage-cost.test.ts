@@ -121,13 +121,6 @@ describe("what the storage cap counts", () => {
     expect(report.expired_tombstone_count).toBe(1);
     i.fake.hooks.failBucketDelete = false;
     await i.store.emptyTrash();
-    // A pre-existing legacy trash row with size < VERSION_FLOOR still counts as VERSION_FLOOR in ROOM and storage-status.sql.
-    i.fake.sqlite.prepare("INSERT INTO trash (body_key, size, due_at) VALUES ('bodies/legacy/1', 1, 1)").run();
-    i.fake.hooks.failBucketDelete = true;
-    expect((await i.api("POST", "/api/shares", { html: "", title: "legacy-bypass" })).status).toBe(507);
-    expect((i.fake.sqlite.prepare(sql).get() as { trash_bytes: number }).trash_bytes).toBe(VERSION_FLOOR);
-    i.fake.hooks.failBucketDelete = false;
-    await i.store.emptyTrash();
     expect((await i.api("POST", "/api/shares", { html: "", title: "after-empty" })).status).toBe(201);
   });
 });

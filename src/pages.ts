@@ -2,7 +2,6 @@ import type { TokenRole } from "./capability";
 import type { Language } from "./config";
 import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
-import type { TagFacet } from "./store";
 import { UI_ROUTE_ASSETS, type UiRouteKey } from "./ui/generated-assets.ts";
 import { RELEASE_DATE, VERSION } from "./version.ts";
 import { BOARD_EN, BOARD_PT, HOME_EN, HOME_PT, METRICS_EN, METRICS_PT, SHARE_EN, SHARE_PT, TOKENS_EN, TOKENS_PT } from "./ui/board-i18n.ts";
@@ -10,7 +9,7 @@ import { homeBoard, metricsBoard, tokensBoard } from "./ui/rows.ts";
 import { emailChips, ICO_MAIL, ICO_PLUS, ICO_TAG, tagChips, tagOptions } from "./ui/chips.ts";
 import { SETTINGS_STRINGS } from "./ui/settings-i18n.ts";
 import { html, table, type Part, type Safe } from "./ui/table.ts";
-import type { UiShare } from "./ui/types";
+import type { TagFacet, UiShare } from "./ui/types";
 
 type SafeHtml = string & { readonly __brand: "SafeHtml" };
 
@@ -800,7 +799,7 @@ export interface Visitor {
 export interface HomeList {
   total: number;
   publicTotal: number;
-  shares: ({ slug: string; title: string; tags?: Record<string, string>; latest_version: number; created_at?: number; updated_at: number; expires_at?: number | null; changed_by_name: string | null } & ShareScope)[];
+  shares: UiShare[];
   allTags?: TagFacet[];
 }
 
@@ -851,36 +850,15 @@ ${signInPath ? `<a class="button" href="${escapeHtml(signInPath)}">${t.signInRet
 </main>`, { sandbox: true });
 }
 
-export interface ShareViews {
-  total: number;
-  recent: number;
-}
+/** What the board's script starts from, beside the rows already in the page. */
+const boot = (kind: "home" | "metrics", { total, publicTotal, allTags = [] }: HomeList) =>
+  // Short keys, because this is in every page: total, publicTotal, page size and each tag in use.
+  `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({ kind, t: total, p: publicTotal, s: HOME_SHARES, a: allTags.map((f) => [f.key, f.value, f.count]) })}</script>`;
+const BY_DATE = { sort: { id: "updated_at", desc: true } };
 
-export function metricsPage(
-  v: Visitor,
-  shares: HomeList["shares"],
-  views: Map<string, ShareViews>,
-  meta?: { total?: number; publicTotal?: number; allTags?: TagFacet[]; interactive?: boolean },
-): Promise<PageResult> {
+export function metricsPage(v: Visitor, list: HomeList): Promise<PageResult> {
   const t = STRINGS[v.lang];
-  const useApp = Boolean(meta?.interactive) && v.isAuthor && shares.length > 0;
-  const rows = shares.length > 0 && table(
-    metricsBoard(BOARDS[v.lang].metrics),
-    shares.map((d): UiShare => ({ slug: d.slug, title: d.title, visibility: shareVisibility(d), tags: (useApp && d.tags) || {}, updated_at: d.updated_at, views_recent: views.get(d.slug)?.recent ?? 0, views_total: views.get(d.slug)?.total ?? 0 })),
-    useApp ? { sort: { id: "updated_at", desc: true } } : undefined,
-  );
-  const total = meta?.total ?? shares.length;
-  const publicTotal = meta?.publicTotal ?? shares.filter((d) => d.public === 1).length;
-  const bootScript = useApp
-    ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
-        // Compact keys keep inline boot HTML minimal: t=total, p=publicTotal, s=pageSize, a=allTags tuples.
-        kind: "metrics",
-        t: total,
-        p: publicTotal,
-        s: HOME_SHARES,
-        a: (meta?.allTags ?? []).map((f) => [f.key, f.value, f.count]),
-      })}</script>`
-    : "";
+  const { shares, total, allTags = [] } = list;
   return layout(v.lang, `${t.metricsTitle} · htmlgate`, `${skip(v.lang)}
 ${header(v, "metrics")}
 <main id="main" class="page">
@@ -888,13 +866,13 @@ ${header(v, "metrics")}
 <h1>${t.metricsTitle}</h1>
 <p class="lead">${t.metricsLead}</p>
 </div>
-${rows
-    ? shell("metrics", rows, useApp && { lang: v.lang, shown: Math.min(shares.length, total), total, tagged: (meta?.allTags?.length ?? 0) > 0 })
+${shares.length
+    ? shell("metrics", table(metricsBoard(BOARDS[v.lang].metrics), shares, BY_DATE), { lang: v.lang, shown: shares.length, total, tagged: allTags.length > 0 }) + boot("metrics", list)
     : `<section class="panel quiet"><div class="empty">
 <h2>${t.metricsEmpty}</h2>
 <p>${t.metricsEmptyLead}</p>
-</div></section>`}${bootScript}
-</main>`, { css: METRICS_PAGE_CSS, app: useApp ? "metrics" : false });
+</div></section>`}
+</main>`, { css: METRICS_PAGE_CSS, app: shares.length > 0 && "metrics" });
 }
 
 const SETTINGS = {
@@ -995,7 +973,8 @@ ${form.s}
 </main>`, { css: SETTINGS_CSS, app: "settings" });
 }
 
-export function homePage(v: Visitor, list: HomeList | null, note?: HomeNote, views?: Map<string, ShareViews>, interactive = false): Promise<PageResult> {
+/** `list` is null for a person who reads here. The page that asks or explains something runs no script. */
+export function homePage(v: Visitor, list: HomeList | null, note?: HomeNote, interactive = false): Promise<PageResult> {
   const t = STRINGS[v.lang];
   if (!list) {
     return layout(v.lang, "htmlgate", `${skip(v.lang)}
@@ -1007,26 +986,17 @@ ${header(v, "home")}
 </div>
 </main>`, { css: HOME_VIEWER_CSS });
   }
-  const useApp = interactive && v.isAuthor && list.shares.length > 0;
-  const shares = list.shares.map((d): UiShare => ({ slug: d.slug, title: d.title, visibility: shareVisibility(d), tags: (useApp && d.tags) || {}, latest_version: d.latest_version, updated_at: d.updated_at, changed_by_name: d.changed_by_name, views_recent: views?.get(d.slug)?.recent ?? 0 }));
+  const { total, allTags = [] } = list;
+  const useApp = interactive && list.shares.length > 0;
+  const shares = useApp ? list.shares : list.shares.map((d) => ({ ...d, tags: {} }));
   const board = shares.length === 0 ? "" : shell(
     "shares",
-    table(homeBoard(BOARDS[v.lang].home), shares, useApp ? { sort: { id: "updated_at", desc: true } } : undefined),
-    useApp && { lang: v.lang, shown: Math.min(shares.length, list.total), total: list.total, tagged: (list.allTags?.length ?? 0) > 0 },
+    table(homeBoard(BOARDS[v.lang].home), shares, useApp ? BY_DATE : undefined),
+    useApp && { lang: v.lang, shown: shares.length, total, tagged: allTags.length > 0 },
   );
   // With its script the board pages through every Share, so this is said only where no script runs: it never leaves a gap.
-  const cut = list.total > shares.length ? `<p class="hint">${t.truncated(shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : "";
+  const cut = total > shares.length ? `<p class="hint">${t.truncated(shares.length, total)} <code>htmlgate list</code> ${t.listAll}</p>` : "";
   const truncated = cut && (useApp ? `\n<noscript>${cut}</noscript>` : `\n${cut}`);
-  const bootScript = useApp
-    ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
-        // Compact keys keep inline boot HTML minimal: t=total, p=publicTotal, s=pageSize, a=allTags tuples.
-        kind: "home",
-        t: list.total,
-        p: list.publicTotal,
-        s: HOME_SHARES,
-        a: (list.allTags ?? []).map((f) => [f.key, f.value, f.count]),
-      })}</script>`
-    : "";
   const config = `htmlgate login ${v.origin}`;
   const steps = `<ol class="steps">
 <li>${t.step1(`<a href="/tokens">${t.tokens}</a>`)}</li>
@@ -1044,7 +1014,7 @@ ${header(v, "home")}
 <div class="heading">
 <div>
 <h1>${t.homeTitle}</h1>
-<p class="lead">${t.counts(list.total, list.publicTotal)}</p>
+<p class="lead">${t.counts(total, list.publicTotal)}</p>
 </div>
 <div class="actions-row"><a class="button quiet" href="/metrics">${t.metrics}</a><a class="button" href="/tokens">${t.newToken}${ARROW}</a></div>
 </div>
@@ -1081,8 +1051,8 @@ ${steps}
 <span id="erase-hint" class="hint">${t.eraseHint}</span>
 </form>
 </section>
-</div>${bootScript}
-</main>`, { css: HOME_AUTHOR_CSS, app: useApp ? "shares" : false });
+</div>${useApp ? boot("home", list) : ""}
+</main>`, { css: HOME_AUTHOR_CSS, app: useApp && "shares" });
 }
 
 export type TokensPageItem = {

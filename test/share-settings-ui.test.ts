@@ -28,7 +28,7 @@ describe("Share settings form", () => {
 
   it("links the owned Share to its settings from the author home", async () => {
     const page = await homePage(visitor, { total: 1, publicTotal: 0, shares: [{
-      slug, title: "Report", public: 0, latest_version: 1, updated_at: 0, changed_by_name: null,
+      slug, title: "Report", visibility: "gated", tags: {}, latest_version: 1, updated_at: 0, changed_by_name: null, views_recent: 0,
     }] });
     expect(page.body).toContain(`href="/shares/${slug}/settings"`);
     expect((await homePage({ ...visitor, isAuthor: false }, null)).body).not.toContain("/settings");

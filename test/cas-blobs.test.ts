@@ -12,6 +12,7 @@ import { readSite } from "../src/zip";
 import { AUTHOR, startInstance, stopAccess } from "./reviewer-beta10-harness";
 import { AUTHOR as LIVE_AUTHOR } from "./instance";
 import { asPerson, base, CLI } from "./helpers";
+import { aPage, full as fullToken } from "./model-world";
 
 type Inst = Awaited<ReturnType<typeof startInstance>>;
 const OCTET = { "content-type": "application/octet-stream" };
@@ -39,7 +40,7 @@ async function putBlob(inst: Inst, bytes: Uint8Array, status = 201): Promise<str
 async function publisher(inst: Inst, letter: string): Promise<{ id: string; token: string }> {
   const token = "hg_" + letter.repeat(40);
   const id = (await sha256Hex(token)).slice(0, 12);
-  await inst.store.createToken(id, AUTHOR, `pub-${letter}`, await sha256Hex(token), Date.now(), Date.now(), undefined, { role: "publisher" });
+  await inst.store.createToken(id, AUTHOR, `pub-${letter}`, await sha256Hex(token), Date.now(), Date.now(), { role: "publisher" });
   return { id, token };
 }
 
@@ -175,7 +176,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect(inst.fake.one<{ ref_count: number }>("SELECT ref_count FROM blobs WHERE sha256 = ?", shaA).ref_count).toBe(1);
     expect(blobs(shaUnused)).toBe(1);
     inst.fake.sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ?").run(clone.json.slug);
-    expect(await inst.store.expire(Date.now())).toBe(1);
+    expect(await inst.store.expire(Date.now())).toEqual([clone.json.slug]);
     await inst.store.emptyTrash();
     expect(blobs(shaA)).toBe(0);
     expect([...inst.fake.objects.keys()].some((k) => k.includes(shaA))).toBe(false);
@@ -199,12 +200,10 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     const denied = await pub("/api/shares", "POST", stolen);
     expect([denied.status, denied.json?.error?.code]).toEqual([400, "blob_missing"]);
     // The commit-time check refuses it too, even when the blobs were resolved by the Author.
-    const resolved = await inst.store.resolveCasBlobs(AUTHOR, [{ path: "index.html", sha256: secretSha, size: secret.byteLength, contentType: "text/html; charset=utf-8" }]);
-    if (!resolved.ok) throw new Error("unresolved");
-    expect(await inst.store.createCasShare({
-      slug: "Fence0000001", author: AUTHOR, title: "Bypass", description: null, tags: "{}", tokenId: pubId,
-      now: Date.now(), limit: 100_000_000, expiry: { set: false, at: null }, role: "publisher", cas: resolved,
-    })).toBe("gone");
+    const index = await inst.store.folderIndex(AUTHOR, [{ path: "index.html", sha256: secretSha, size: secret.byteLength, contentType: "text/html; charset=utf-8" }], fullToken());
+    if (!("files" in index)) throw new Error("unresolved");
+    const by = { ...fullToken(pubId), role: "publisher" as const, ownerTokenOnly: true };
+    expect(await inst.store.createShare({ ...aPage("Fence0000001", { kind: "site_cas", files: index.files, size: secret.byteLength, body: undefined, by }), title: "Bypass" })).toBe("gone");
 
     // Uploading the exact bytes proves possession: then the check and the mount both see the blob.
     expect((await pub(`/api/shares/blobs/${secretSha}`, "PUT", secret, OCTET)).status).toBe(200);
@@ -226,7 +225,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
 
     // A delegated capability that expires while its upload streams in answers 401 and grants nothing.
     const root = await mintCapabilityRoot("dead0000cafe");
-    await inst.store.createToken("dead0000cafe", AUTHOR, "cap-exp-blob", root.digest, Date.now(), Date.now(), undefined, { role: "full", publicKey: root.publicKey });
+    await inst.store.createToken("dead0000cafe", AUTHOR, "cap-exp-blob", root.digest, Date.now(), Date.now(), { publicKey: root.publicKey });
     const expiring = await attenuateCapability(root.token, { exp: Date.now() + 250, role: "slug_writer", slug: mounted.json.slug });
     const streamed = text("ephemeral stream blob");
     const streamSha = await sha256HexBytes(streamed);

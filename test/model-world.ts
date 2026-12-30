@@ -1,11 +1,20 @@
-// What the Store's model tours share: a gate to pause the real code at an await, a fresh Store over fake-env, and
-// one clock.
+// What the Store's tests share: a token and a page to publish, a gate to pause the real code at an await, and a fresh
+// Store over fake-env with one clock.
 import { vi } from "vitest";
 import { fakeEnv } from "./fake-env";
-import { Store } from "../src/store";
+import { Store, type EffectiveToken, type Publish } from "../src/store";
 
 export const AUTHOR = "author@example.com";
 export const BY = "t1";
+
+/** A token without limits, as the API hands it to the Store. */
+export const full = (id = BY): EffectiveToken => ({ id, role: "full", expiresAt: null, shareSlug: null, maxExpiryDays: null, allowPublicWrite: true, ownerTokenOnly: false });
+
+/** What the Store takes to publish a small page. A new Share needs a title too. */
+export function aPage(slug: string, over: Partial<Publish> & { body?: string } = {}): Publish {
+  const body = over.body ?? "<p>";
+  return { slug, author: AUTHOR, kind: "page", files: null, body, size: body.length, by: full(), now: Date.now(), limit: 1 << 30, expiry: { at: null, set: false }, ...over };
+}
 
 /** A point the code waits at until the schedule releases it. */
 export function gate() {

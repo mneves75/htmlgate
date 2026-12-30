@@ -1,10 +1,9 @@
 // Cas.tla against the real Store: one blob, a full and a publisher token, uploads paused at R2, resolve and commit as
-// separate steps, and what checkBlobs tells each token after every step (formal/trace.ts).
+// separate steps, and what missingBlobs tells each token after every step (formal/trace.ts).
 import { createHash } from "node:crypto";
 import { expect, test } from "vitest";
 import { conforms, type World } from "../formal/trace";
-import type { Store } from "../src/store";
-import { AUTHOR, BY, due, gate, storeEnv } from "./model-world";
+import { aPage, AUTHOR, due, full, gate, storeEnv } from "./model-world";
 
 function casWorld(): World {
   const env = storeEnv();
@@ -12,10 +11,10 @@ function casWorld(): World {
   sqlite.prepare("INSERT INTO tokens (id, author, name, digest, created_at, role) VALUES ('t2', ?, 'ci', 'd2', 0, 'publisher')").run(AUTHOR);
   const bytes = new TextEncoder().encode("<p>");
   const sha = createHash("sha256").update(bytes).digest("hex");
-  const tokens = [BY, "t2"].map((id, i) => ({ id, role: i ? ("publisher" as const) : ("full" as const), shareSlug: null, ownerTokenOnly: i === 1, expiresAt: null, allowPublicWrite: true }));
+  const tokens = [full(), { ...full("t2"), role: "publisher" as const, ownerTokenOnly: true }];
   const slugs = ["ssssssssssssssssssssss", "pppppppppppppppppppppp"];
   const keys: string[] = ["", ""];
-  const state = tokens.map(() => ({ put: null as null | { gate: ReturnType<typeof gate>; done: Promise<unknown> }, sent: false, resolved: null as null | Awaited<ReturnType<Store["resolveCasBlobs"]>>, live: false }));
+  const state = tokens.map(() => ({ put: null as null | { gate: ReturnType<typeof gate>; done: Promise<unknown> }, sent: false, index: null as string | null, live: false }));
   const put = bucket.put.bind(bucket);
   const remove = bucket.delete.bind(bucket);
   let putting: { token: number; gate: ReturnType<typeof gate> } | null = null;
@@ -65,19 +64,20 @@ function casWorld(): World {
       if (!t.put) return false;
       t.put.gate.open();
       const result = await t.put.done;
-      const winner = (env.one<{ r2_key: string } | undefined>("SELECT r2_key FROM blobs"))?.r2_key;
+      const winner = env.one<{ r2_key: string } | undefined>("SELECT r2_key FROM blobs WHERE ref_count > 0 OR r2_key IN (SELECT body_key FROM trash WHERE due_at > ?)", Date.now())?.r2_key;
       expect(result).toBe(winner === keys[i] ? "created" : winner ? "exists" : "gone");
       t.put = null;
     };
     act[`Resolve${n}`] = async () => {
       if (t.live || env.one("SELECT 1 FROM shares WHERE slug = ?", slugs[i]!)) return false;
-      t.resolved = await store.resolveCasBlobs(AUTHOR, [{ path: "index.html", sha256: sha, size: bytes.length, contentType: "text/html" }], token);
+      const found = await store.folderIndex(AUTHOR, [{ path: "index.html", sha256: sha, size: bytes.length, contentType: "text/html" }], token);
+      t.index = "files" in found ? found.files : null;
     };
     act[`Commit${n}`] = async () => {
-      if (!t.resolved?.ok || t.live) return false;
-      const result = await store.createCasShare({ slug: slugs[i]!, author: AUTHOR, title: "t", description: null, tags: "{}", tokenId: token.id, token, role: token.role, now: Date.now(), limit: 1 << 30, expiry: { at: null, set: false }, cas: t.resolved });
-      t.resolved = null;
-      t.live = result === "written";
+      if (!t.index || t.live) return false;
+      const result = await store.createShare({ ...aPage(slugs[i]!, { kind: "site_cas", files: t.index, size: bytes.length, body: undefined, by: token }), title: "t" });
+      t.index = null;
+      t.live = typeof result === "object";
       expect(t.live).toBe(!!env.one("SELECT 1 FROM shares WHERE slug = ?", slugs[i]!));
     };
     act[`Erase${n}`] = () => store.eraseShare(AUTHOR, slugs[i]!, Date.now());
@@ -98,9 +98,9 @@ function casWorld(): World {
         row: keys.map((k) => due(ledger.get(k), "reserved")),
         owner: keyOf((blob.get() as { r2_key: string } | undefined)?.r2_key),
         grant: !!grants.get(),
-        res: state.map((t) => (t.resolved?.ok ? keyOf((JSON.parse(t.resolved.uniqueJson) as { k: string }[])[0]!.k) : 0)),
+        res: state.map((t) => (t.index ? keyOf((JSON.parse(t.index) as Record<string, [string]>)["index.html"]![0]) : 0)),
         sh: state.map((t, i) => (present.has(slugs[i]!) ? "live" : t.live ? "erased" : "none")),
-        sees: await Promise.all(tokens.map(async (token) => (await store.checkBlobs(AUTHOR, [sha], token)).length === 0)),
+        sees: await Promise.all(tokens.map(async (token) => (await store.missingBlobs(AUTHOR, [sha], token)).length === 0)),
       };
     },
   };

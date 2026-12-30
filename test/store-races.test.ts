@@ -1,19 +1,75 @@
-// Store behaviour the models do not reach (two sweeps, same-millisecond ledger rows, the cron's D1 budget).
-// The models' own checks are test/model-*.test.ts.
-import { expect, test } from "vitest";
+// Races the models do not reach: writes that overlap, a slow upload against the cap, ledger rows of one millisecond, two
+// sweeps, and how many times one run of the cleanup calls D1. The models' own checks are test/model-*.test.ts.
+import { afterAll, expect, test } from "vitest";
 import worker from "../src/index";
-import { Store } from "../src/store";
+import { Store, VERSION_FLOOR } from "../src/store";
 import { fakeEnv } from "./fake-env";
-import { AUTHOR, BY, gate, storeEnv } from "./model-world";
+import { aPage, AUTHOR, gate, storeEnv } from "./model-world";
+import { startInstance, stopAccess } from "./reviewer-beta10-harness";
+
+afterAll(stopAccess);
+
+/** Lets the first caller wait at `held` until the test opens it, and every later one pass. */
+function once(held: ReturnType<typeof gate>) {
+  let waits = true;
+  return async () => {
+    if (!waits) return;
+    waits = false;
+    await held.pass();
+  };
+}
+
+test.each(["PATCH", "PUT"])("a %s held half-way keeps what another write changed meanwhile", async (method) => {
+  const { api, env, fake } = await startInstance();
+  const { slug } = (await api("POST", "/api/shares", { html: "original", title: "original", description: "original", metadata: { old: "1" } })).json;
+  const path = `/api/shares/${slug}`;
+  const held = gate();
+  const wait = once(held);
+  const slow = (s: D1PreparedStatement): D1PreparedStatement =>
+    ({ ...s, bind: (...values: unknown[]) => slow(s.bind(...values)), first: async () => (await wait(), s.first()) }) as D1PreparedStatement;
+  if (method === "PATCH") env.DB = { ...fake.db, prepare: (sql: string) => sql.startsWith("UPDATE shares") ? slow(fake.db.prepare(sql)) : fake.db.prepare(sql) } as D1Database;
+  else env.BODIES = { ...fake.bucket, put: async (key: string, value: string) => (await wait(), fake.bucket.put(key, value)) } as unknown as R2Bucket;
+
+  const first = api(method, path, method === "PATCH" ? { title: "first" } : { html: "second body" });
+  await held.arrived;
+  expect((await api("PATCH", path, { ...(method === "PUT" ? { title: "concurrent" } : {}), description: null, metadata: { concurrent: "yes" } })).status).toBe(200);
+  held.open();
+  expect((await first).status).toBe(200);
+  expect((await api("GET", path)).json).toMatchObject({
+    title: method === "PATCH" ? "first" : "concurrent", description: null, metadata: { concurrent: "yes" }, latest_version: method === "PUT" ? 2 : 1,
+  });
+  expect((await api("PATCH", path, { description: "set", metadata: {} })).json).toMatchObject({ description: "set", metadata: {} });
+});
+
+// While the upload runs its room is given to another Share, so its object is over the cap until the refused publish hands
+// it to the cleanup.
+test("a publish whose upload outlives its reservation is refused, and its body goes", async () => {
+  const { store, sqlite, bucket, objects, rows } = storeEnv();
+  const put = bucket.put.bind(bucket);
+  const held = gate();
+  const wait = once(held);
+  bucket.put = (async (key: string, value: string) => (await wait(), put(key, value))) as unknown as R2Bucket["put"];
+  const publish = (slug: string) => store.createShare({ ...aPage(slug, { limit: VERSION_FLOOR }), title: slug });
+  const late = publish("Late00000001");
+  await held.arrived;
+  sqlite.exec("UPDATE trash SET due_at = 1");
+  await store.emptyTrash();
+  expect(await publish("Other0000001")).toMatchObject({ slug: "Other0000001" });
+  held.open();
+  expect(await late).toBe("gone");
+  expect(objects.size).toBe(2);
+  await store.emptyTrash();
+  expect([...objects.keys()].map((key) => key.split("/")[1])).toEqual(["Other0000001"]);
+  expect(rows("SELECT body_key FROM trash")).toEqual([]);
+});
 
 // Every combination of a revoked sign-in, a missing Share and an outdated settings revision, on the real Store.
 test("erase and settings outcomes: a stale sign-in is told before a conflict or a missing Share", async () => {
   const env = storeEnv();
   const SIGNED_IN = 1_000;
-  const share = (slug: string) => env.store.createShare({ slug, author: AUTHOR, title: slug, description: null, tags: "{}", body: "x", kind: "page", files: null, size: 1, tokenId: BY, now: Date.now(), limit: 1 << 30, expiry: { at: null, set: false } });
   const revision = (slug: string) => env.rows<{ changed_at: number }>(`SELECT changed_at FROM shares WHERE slug = '${slug}'`)[0]?.changed_at ?? 0;
-  const save = async (slug: string, expected: number) => (await env.store.updateSettingsAtomic(AUTHOR, slug, { visibility: "private" }, SIGNED_IN, Date.now(), expected)).status;
-  await share("Settings0001");
+  const save = async (slug: string, expected: number) => (await env.store.saveSettings(AUTHOR, slug, { visibility: "private" }, SIGNED_IN, Date.now(), expected)).status;
+  await env.store.createShare({ ...aPage("Settings0001"), title: "t" });
   expect(await save("Settings0001", -1)).toBe("conflict");
   expect(await save("Missing00001", 0)).toBe("missing");
   expect(await save("Settings0001", revision("Settings0001"))).toBe("saved");
@@ -51,11 +107,11 @@ test.each(["while the run holds it", "after another run dropped it"])("dueNow in
 test("expire removes view counts for the expired Shares only", async () => {
   const env = storeEnv();
   for (const slug of ["Expire000001", "Expire000002"]) {
-    await env.store.createShare({ slug, author: AUTHOR, title: slug, description: null, tags: "{}", body: "x", kind: "page", files: null, size: 1, tokenId: BY, now: Date.now(), limit: 1 << 30, expiry: { at: null, set: false } });
+    await env.store.createShare({ ...aPage(slug), title: slug });
     await env.store.countView(slug, "2026-11-21");
   }
   env.sqlite.exec("UPDATE shares SET expires_at = 1 WHERE slug = 'Expire000001'");
-  expect(await env.store.expire(Date.now())).toBe(1);
+  expect(await env.store.expire(Date.now())).toEqual(["Expire000001"]);
   expect(env.rows("SELECT slug FROM share_views")).toEqual([{ slug: "Expire000002" }]);
 });
 

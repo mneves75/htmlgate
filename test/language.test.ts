@@ -78,7 +78,7 @@ describe("every page, rendered from src/pages.ts in every state and both languag
   const ESCAPED = "ZQ&lt;img src=x onerror=alert(1)&gt;&quot;&amp;&#39;";
   const visitor = (lang: Language, isAuthor = true): Visitor => ({ email: "ZQ-author@example.com", isAuthor, origin: "https://zq.example.com", lang });
   const share = (n: number, over: Partial<HomeList["shares"][number]> = {}) =>
-    ({ slug: `ZQshare${String(n).padStart(5, "0")}`, title: `ZQ title ${n}`, public: 0, latest_version: n, updated_at: Date.UTC(2026, 9, 9, 12, n), changed_by_name: "ZQ laptop", ...over });
+    ({ slug: `ZQshare${String(n).padStart(5, "0")}`, title: `ZQ title ${n}`, visibility: "gated" as const, tags: {}, latest_version: n, updated_at: Date.UTC(2026, 9, 9, 12, n), changed_by_name: "ZQ laptop", views_recent: 0, views_total: 0, ...over });
   const APP = ["home full", "metrics full", "tokens list"];
 
   async function pages(lang: Language): Promise<Record<string, PageResult>> {
@@ -87,15 +87,15 @@ describe("every page, rendered from src/pages.ts in every state and both languag
       { id: "abcdef012346", name: "ZQ old", created_at: 1_700_000_000_000, last_used_at: 1_700_000_100_000, revoked_at: 1_700_000_200_000 },
     ];
     const v = visitor(lang);
-    const full: HomeList = { total: 80, publicTotal: 2, shares: [share(3, { public: 1 }), share(1, { changed_by_name: null }), share(2, { title: HOSTILE, changed_by_name: HOSTILE })] };
+    const full: HomeList = { total: 80, publicTotal: 2, shares: [share(3, { visibility: "public" }), share(1, { changed_by_name: null }), share(2, { title: HOSTILE, changed_by_name: HOSTILE })] };
     const d = { slug: "ZQviewer0001", title: HOSTILE, public: 0, updated_at: 1_700_000_000_000, expires_at: null };
     return {
-      "home empty": await homePage(v, { total: 0, publicTotal: 0, shares: [] }, undefined, undefined, true),
-      "home full": await homePage(v, full, undefined, undefined, true),
+      "home empty": await homePage(v, { total: 0, publicTotal: 0, shares: [] }, undefined, true),
+      "home full": await homePage(v, full, undefined, true),
       "home erase confirm": await homePage(v, full, { confirm: { slug: "ZQshare00001", title: HOSTILE } }),
       "home viewer": await homePage(visitor(lang, false), null),
-      "metrics empty": await metricsPage(v, [], new Map(), { interactive: true }),
-      "metrics full": await metricsPage(v, full.shares, new Map(), { total: full.total, publicTotal: full.publicTotal, interactive: true }),
+      "metrics empty": await metricsPage(v, { total: 0, publicTotal: 0, shares: [] }),
+      "metrics full": await metricsPage(v, full),
       "tokens empty": await tokensPage(v, [], undefined, undefined, true),
       "tokens list": await tokensPage(v, tokens, undefined, undefined, true),
       "tokens created": await tokensPage(v, tokens, { name: HOSTILE, token: "hg_" + "a".repeat(40) }, undefined, true),

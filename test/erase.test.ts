@@ -358,7 +358,7 @@ describe("nobody else erases, and nothing else is erased", () => {
     expect(held(i, other, keysOf(i, other))).toEqual({ share: 1, versions: 1, trash: 0, objects: 1 });
     expect(held(i, "FOREIGN00001", ["foreign-key"])).toEqual({ share: 1, versions: 1, trash: 0, objects: 1 });
     // Each layer holds on its own: the lookup and the erase both refuse another Author's Share.
-    expect((await i.store.eraseTarget(AUTHOR, "FOREIGN00001", Date.now(), 1, "2026-01-01")).target).toBeNull();
+    expect((await i.store.eraseTarget(AUTHOR, "FOREIGN00001", Date.now())).title).toBeNull();
     expect(await i.store.eraseShare(AUTHOR, "FOREIGN00001", Date.now())).toBe("not-found");
     expect(held(i, "FOREIGN00001", ["foreign-key"])).toEqual({ share: 1, versions: 1, trash: 0, objects: 1 });
   });
@@ -377,9 +377,9 @@ describe("nobody else erases, and nothing else is erased", () => {
     expect(held(i, slug, keys)).toEqual({ share: 1, versions: 2, trash: 0, objects: 2 });
     // A sign-in time that is not a real instant is stale: on erase, on minting a token and on revoking one.
     for (const at of [0, -1, now, Infinity, -Infinity, NaN]) {
-      expect((await i.store.eraseTarget(AUTHOR, slug, at, 1, "2026-01-01")).stale, String(at)).toBe(true);
-      expect(await i.store.updateSettingsAtomic(AUTHOR, slug, { tags: {} }, at, now + 120_000), String(at)).toEqual({ status: "stale" });
-      expect(await i.store.createToken("fencedtoken1", AUTHOR, "t", "digest", now + 120_000, at), String(at)).toBe(false);
+      expect((await i.store.eraseTarget(AUTHOR, slug, at)).stale, String(at)).toBe(true);
+      expect(await i.store.saveSettings(AUTHOR, slug, { tags: {} }, at, now + 120_000), String(at)).toEqual({ status: "stale" });
+      expect(await i.store.createToken("fencedtoken1", AUTHOR, "t", "digest", now + 120_000, at), String(at)).toBeNull();
       expect(await i.store.revokeTokenFromSignIn(AUTHOR, "fencedtoken1", now + 120_000, at), String(at)).toBe("stale-sign-in");
       expect(await i.store.eraseShare(AUTHOR, slug, at), String(at)).toBe("stale-sign-in");
     }

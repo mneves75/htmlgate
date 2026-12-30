@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { attenuateCapability } from "../packages/cli/src/capability";
+import { mintCapabilityRoot } from "../src/capability";
 import { sha256Hex } from "../src/ids";
 import { AUTHOR, PAGE, startInstance, stopAccess, type Instance } from "./reviewer-beta10-harness";
 
@@ -19,7 +21,7 @@ async function mintScopedToken(opts: {
   const token = "hg_" + opts.name.replace(/[^A-Za-z0-9]/g, "x").padEnd(40, "0").slice(0, 40);
   const id = (await sha256Hex(token)).slice(0, 12);
   const now = Date.now();
-  await inst.store.createToken(id, AUTHOR, opts.name, await sha256Hex(token), now, now, undefined, {
+  await inst.store.createToken(id, AUTHOR, opts.name, await sha256Hex(token), now, now, {
     role: opts.role,
     shareSlug: opts.shareSlug ?? null,
     expiresAt: opts.expiresAt ?? null,
@@ -137,9 +139,18 @@ describe("scoped publisher and slug_writer tokens", () => {
     expect((await allowed("PATCH", `/api/shares/${slug}/settings`, { tags: { env: "pub" } })).status).toBe(200);
   });
 
+  test("a capability reads what it may write, also when only its root names the Share", async () => {
+    const slug = await publish("pinned");
+    const root = await mintCapabilityRoot("feed0000cafe");
+    await inst.store.createToken("feed0000cafe", AUTHOR, "pinned root", root.digest, Date.now(), Date.now(), { role: "slug_writer", shareSlug: slug, publicKey: root.publicKey });
+    const narrowed = as(await attenuateCapability(root.token, { maxExpiryDays: 1, bearer: true }));
+    expect((await narrowed("PATCH", `/api/shares/${slug}`, { title: "written" })).status).toBe(200);
+    expect((await narrowed("GET", `/api/shares/${slug}`)).json).toMatchObject({ slug, title: "written" });
+  });
+
   test("expires_at refuses reads and writes with 401 and max_expiry_days clamps default and explicit expiries", async () => {
     const expired = await mintScopedToken({ name: "expired-tok", role: "full", expiresAt: Date.now() - 10_000 });
-    expect(await inst.store.useToken(await sha256Hex(expired.token), Date.now())).toBeNull();
+    expect(await inst.store.useToken({ digest: await sha256Hex(expired.token) }, Date.now())).toBeNull();
     expect((await as(expired.token)("GET", "/api/shares")).status).toBe(401);
     expect((await as(expired.token)("PATCH", "/api/shares/Missing00001", { title: "nope" })).status).toBe(401);
 

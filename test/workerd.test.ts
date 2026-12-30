@@ -56,16 +56,20 @@ describe("zips other tools made, through workerd", () => {
     ["ditto (Finder)", (out) => void execFileSync("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", tree, out])],
     ["bsdtar, the folder", (out) => void execFileSync("bsdtar", ["-a", "-cf", out, "-C", join(tree, ".."), "site"])],
   ];
-  test.each(process.platform === "darwin" ? makers : makers.slice(0, 1))("%s: every file is served, byte for byte, with a ticket and with no cookie", async (name, make) => {
+  test.each(process.platform === "darwin" ? makers : makers.slice(0, 1))("%s: every file is served, byte for byte, with a ticket and with no cookie, from the Share and from its clone", async (name, make) => {
     const out = join(work, name.replace(/\W+/g, "-") + ".zip");
     make(out);
     const r = await publish(new Uint8Array(readFileSync(out)));
     expect([name, r.status]).toEqual([name, 201]);
-    const t = await ticket(r.json.slug);
-    for (const [p, data] of Object.entries(FILES)) {
-      const res = await fetch(`${base}/f/${t}/${p.split("/").map(encodeURIComponent).join("/")}`);
-      expect([name, p, res.status]).toEqual([name, p, 200]);
-      expect(Buffer.from(await res.arrayBuffer()).equals(data), `${name} ${p}`).toBe(true);
+    const clone = await fetch(`${base}/api/shares/${r.json.slug}/clone`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
+    expect([name, clone.status]).toEqual([name, 201]);
+    for (const slug of [r.json.slug, ((await clone.json()) as { slug: string }).slug]) {
+      const t = await ticket(slug);
+      for (const [p, data] of Object.entries(FILES)) {
+        const res = await fetch(`${base}/f/${t}/${p.split("/").map(encodeURIComponent).join("/")}`);
+        expect([name, p, res.status]).toEqual([name, p, 200]);
+        expect(Buffer.from(await res.arrayBuffer()).equals(data), `${name} ${p}`).toBe(true);
+      }
     }
   });
 });

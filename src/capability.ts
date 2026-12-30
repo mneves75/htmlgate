@@ -106,15 +106,12 @@ export function parseCapability(raw: string, now: number): Capability | null {
   return Math.abs(now - ts) <= POP_SKEW_MS ? { kind, id, chainB64, chain, sig, ts } : null;
 }
 
-/** The most a capability says it may do, for the reads that start before its signatures are checked. */
-export function claims({ chain }: Capability) {
-  const roles = chain.flatMap(({ body }) => body.role ?? []);
-  return {
-    claimedRole: roles.length ? roles.reduce((a, b) => (RANK[b] < RANK[a] ? b : a)) : null,
-    claimedSlug: chain.find(({ body }) => body.slug !== undefined)?.body.slug ?? null,
-    claimedOwnerOnly: roles.includes("publisher"),
-  };
-}
+/** Which Shares a capability says it reaches, for the reads that start before its signatures are checked: one, or only those its token made. */
+export interface Claims { slug: string | null; ownOnly: boolean }
+export const claims = ({ chain }: Capability): Claims => ({
+  slug: chain.find(({ body }) => body.slug !== undefined)?.body.slug ?? null,
+  ownOnly: chain.some(({ body }) => body.role === "publisher"),
+});
 
 /** What one link leaves of the scope before it, or null when it asks for more. */
 function narrow(parent: TokenScope, link: LinkBody, now: number): TokenScope | null {

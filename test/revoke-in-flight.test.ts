@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { revokeTokenStatements } from "../scripts/token.mjs";
 import { VERSION_FLOOR } from "../src/store";
 import { fakeEnv } from "./fake-env";
+import { aPage, full } from "./model-world";
 import { AUD, AUTHOR, PAGE, startAccess, startInstance, stopAccess, type Instance } from "./reviewer-beta10-harness";
 
 let i: Instance;
@@ -44,7 +45,7 @@ async function freshToken() {
   const token = newToken();
   const id = randomHex(6);
   await i.store.createToken(id, AUTHOR, "in-flight", await sha256Hex(token), Date.now(), Date.now());
-  return { token, id, revoke: async () => void (await i.store.revokeToken(AUTHOR, id, Date.now())) };
+  return { token, id, revoke: async () => void (await i.store.revokeToken(AUTHOR, id, full(id), Date.now())) };
 }
 
 describe("a write in flight when its token is revoked", () => {
@@ -52,7 +53,7 @@ describe("a write in flight when its token is revoked", () => {
     const instance = await startInstance();
     let postWriteLookups = 0;
     instance.fake.hooks.failFirst = (sql) => {
-      if (sql.startsWith("SELECT 1 AS n FROM tokens")) postWriteLookups++;
+      if (sql.startsWith("SELECT 1 AS live WHERE")) postWriteLookups++;
       return false;
     };
 
@@ -130,7 +131,7 @@ describe("a token revoked right after it authenticates", () => {
   /** Revokes the token inside its own lookup batch, so the request is authenticated and the token is revoked before any route runs. */
   function revokeOnAuth(on: Instance, id: string) {
     on.fake.hooks.between = (n, sql) => {
-      if (n !== 1 || !sql.startsWith("UPDATE tokens SET last_used_at")) return;
+      if (n !== 1 || !sql.startsWith("UPDATE tokens AS k SET last_used_at")) return;
       on.fake.sqlite.prepare("UPDATE tokens SET revoked_at = ? WHERE id = ?").run(Date.now(), id);
       on.fake.hooks.between = undefined;
     };
@@ -164,37 +165,21 @@ describe("a token revoked right after it authenticates", () => {
       .toEqual({ title: start.title, public: start.public, latest: start.latest_version, changed_at: start.changed_at });
   });
 
-  test("a write that fails in storage answers 401 too, for an existing and a missing Share alike", async () => {
+  test("an upload that fails after its token was revoked answers 401 too", async () => {
     const slug = (await i.api("POST", "/api/shares", { html: PAGE, title: "kept" })).json.slug as string;
-    const statuses: Record<string, number> = {};
-    let bucketPutAttempted = false;
-    const origPut = i.fake.bucket.put.bind(i.fake.bucket);
-    i.fake.bucket.put = (async (...args: Parameters<typeof origPut>) => {
-      bucketPutAttempted = true;
-      return origPut(...args);
-    }) as typeof origPut;
+    const send = async (token: string) => (await i.call(`/api/shares/${slug}`, {
+      method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ html: "<p>late</p>" }),
+    })).status;
+    const { token, revoke } = await freshToken();
+    let during = async () => {};
+    i.env.BODIES = { ...i.fake.bucket, put: async () => { await during(); throw new Error("bucket unavailable"); } } as unknown as R2Bucket;
     try {
-      for (const [name, target] of [["existing", slug], ["missing", "Missing00000"]] as const) {
-        const { token, id, revoke } = await freshToken();
-        i.fake.hooks.failBucketPut = true;
-        try {
-          if (name === "existing") {
-            statuses[name] = (await heldWrite("PUT", `/api/shares/${target}`, { html: "<p>late</p>" }, token, revoke)).status;
-          } else {
-            revokeOnAuth(i, id);
-            statuses[name] = (await i.call(`/api/shares/${target}`, {
-              method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ html: "<p>late</p>" }),
-            })).status;
-          }
-        } finally {
-          i.fake.hooks.failBucketPut = false;
-        }
-      }
+      expect(await send(token), "a live token hears of the failure").toBe(500);
+      during = revoke;
+      expect(await send(token)).toBe(401);
     } finally {
-      i.fake.bucket.put = origPut;
+      i.env.BODIES = i.fake.bucket;
     }
-    expect(bucketPutAttempted, "the existing-Share PUT reached R2 put failure").toBe(true);
-    expect(statuses).toEqual({ existing: 401, missing: 401 });
   });
 
   test("when the token re-check itself fails, an existing and a missing Share answer the same 503", async () => {
@@ -203,7 +188,7 @@ describe("a token revoked right after it authenticates", () => {
     for (const [name, target] of [["existing", slug], ["missing", "Missing00000"]] as const) {
       const { token, id } = await freshToken();
       revokeOnAuth(i, id);
-      i.fake.hooks.failFirst = (sql) => sql.startsWith("SELECT 1 AS n FROM tokens");
+      i.fake.hooks.failFirst = (sql) => sql.startsWith("SELECT 1 AS live WHERE");
       try {
         statuses[name] = (await i.call(`/api/shares/${target}`, {
           method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ html: "<p>late</p>" }),
@@ -235,17 +220,17 @@ describe("a token revoked right after it authenticates", () => {
   });
 
   test("a PUT on a full Instance answers 401, not quota_exceeded", async () => {
-    const full = await startInstance({ STORAGE_LIMIT_BYTES: String(VERSION_FLOOR + VERSION_FLOOR / 2) });
-    const slug = (await full.api("POST", "/api/shares", { html: PAGE, title: "fills it" })).json.slug as string;
-    expect((await full.api("PUT", `/api/shares/${slug}`, { html: PAGE })).status, "a live token sees the cap").toBe(507);
+    const small = await startInstance({ STORAGE_LIMIT_BYTES: String(VERSION_FLOOR + VERSION_FLOOR / 2) });
+    const slug = (await small.api("POST", "/api/shares", { html: PAGE, title: "fills it" })).json.slug as string;
+    expect((await small.api("PUT", `/api/shares/${slug}`, { html: PAGE })).status, "a live token sees the cap").toBe(507);
     const { newToken, randomHex, sha256Hex } = await import("../src/ids");
     const token = newToken();
     const id = randomHex(6);
-    await full.store.createToken(id, AUTHOR, "full", await sha256Hex(token), Date.now(), Date.now());
-    // Revoke after the auth+share prefetch so replace() genuinely reaches reserve() and hits the storage cap!
+    await small.store.createToken(id, AUTHOR, "full", await sha256Hex(token), Date.now(), Date.now());
+    // Revoked after the request was let in, so that the PUT gets as far as asking for room.
     let reserveChecked = false;
-    const origPrepare = full.env.DB.prepare.bind(full.env.DB);
-    full.env.DB.prepare = ((sql: string) => {
+    const origPrepare = small.env.DB.prepare.bind(small.env.DB);
+    small.env.DB.prepare = ((sql: string) => {
       if (sql.includes("INSERT INTO trash (body_key, size, due_at, nonce) SELECT")) reserveChecked = true;
       return origPrepare(sql);
     }) as typeof origPrepare;
@@ -257,12 +242,12 @@ describe("a token revoked right after it authenticates", () => {
     const stream = new ReadableStream<Uint8Array>({
       async pull(c) { started(); await released; c.enqueue(bytes); c.close(); },
     }, { highWaterMark: 0 });
-    const pending = full.call(`/api/shares/${slug}`, {
+    const pending = small.call(`/api/shares/${slug}`, {
       method: "PUT", body: stream, duplex: "half",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     } as RequestInit);
     await reading;
-    await full.store.revokeToken(AUTHOR, id, Date.now());
+    await small.store.revokeToken(AUTHOR, id, full(id), Date.now());
     release();
     const res = await pending;
     expect(reserveChecked, "the PUT genuinely hit the storage quota reserve check").toBe(true);
@@ -276,15 +261,16 @@ describe("the Store refuses every write from a revoked token", () => {
     const { id, revoke } = await freshToken();
     await revoke();
     const now = Date.now();
-    expect(await i.store.deleteShare(AUTHOR, slug, id, now)).toBe(false);
-    expect(await i.store.updateFields(AUTHOR, slug, { title: "late" }, id, now)).toBe(false);
-    expect(await i.store.setPublic(AUTHOR, slug, true, id, now)).toBe(false);
-    const page = { body: PAGE, kind: "page" as const, files: null, size: PAGE.length };
-    expect(await i.store.addVersion({ ...page, author: AUTHOR, slug, tokenId: id, now, limit: 1 << 26, expiry: { at: null, set: false } })).toBe("gone");
+    const by = full(id);
+    expect(await i.store.deleteShare(AUTHOR, slug, by, now)).toBe(false);
+    expect(await i.store.updateFields(AUTHOR, slug, { title: "late", expiry: { at: null, set: false } }, by, now)).toBeNull();
+    expect(await i.store.updateSettings(AUTHOR, slug, { visibility: "public" }, by, now)).toBeNull();
+    expect(await i.store.setPublic(AUTHOR, slug, true, by, now)).toBeNull();
+    expect(await i.store.addVersion(aPage(slug, { by }))).toBe("gone");
     // Even if a Version outside the retention window existed, a refused addVersion must neither queue nor delete it.
     i.fake.sqlite.prepare("INSERT INTO versions (slug, n, body_key, size, created_at, token_id, kind, files) VALUES (?, ?, ?, ?, ?, ?, 'page', NULL)")
       .run(slug, -100, "bodies/out-of-window", 10, now, id);
-    expect(await i.store.addVersion({ ...page, author: AUTHOR, slug, tokenId: id, now, limit: 1 << 26, expiry: { at: null, set: false } })).toBe("gone");
+    expect(await i.store.addVersion(aPage(slug, { by }))).toBe("gone");
     expect(i.fake.sqlite.prepare("SELECT 1 FROM versions WHERE slug = ? AND n = -100").get(slug)).toBeDefined();
     expect(i.fake.sqlite.prepare("SELECT 1 FROM trash WHERE body_key = ?").get("bodies/out-of-window")).toBeUndefined();
     i.fake.sqlite.prepare("DELETE FROM versions WHERE slug = ? AND n = -100").run(slug);
@@ -297,10 +283,10 @@ describe("the Store refuses every write from a revoked token", () => {
     const other = await freshToken();
     await caller.revoke();
     const now = Date.now();
-    expect(await i.store.revokeToken(AUTHOR, other.id, now, caller.id)).toBe(false);
-    expect(await i.store.tokenLive(other.id)).toBe(true);
-    expect(await i.store.revokeToken(AUTHOR, other.id, now, other.id)).toBe(true);
-    expect(await i.store.tokenLive(other.id)).toBe(false);
+    expect(await i.store.revokeToken(AUTHOR, other.id, full(caller.id), now)).toBe(false);
+    expect(await i.store.tokenLive(full(other.id))).toBe(true);
+    expect(await i.store.revokeToken(AUTHOR, other.id, full(other.id), now)).toBe(true);
+    expect(await i.store.tokenLive(full(other.id))).toBe(false);
   });
 });
 

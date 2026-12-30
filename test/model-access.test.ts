@@ -7,7 +7,7 @@ import { conforms, type World } from "../formal/trace";
 import type { Env } from "../src/config";
 import worker, { BodyCache } from "../src/index";
 import { AUD, AUTHOR, settings, startCerts, VIEWER } from "./access";
-import { BY, storeEnv } from "./model-world";
+import { aPage, full, storeEnv } from "./model-world";
 
 const SLUG = "aaaaaaaaaaaa";
 const GUEST = "guest@example.net";
@@ -71,21 +71,20 @@ async function accessWorld(): Promise<World> {
     return status === 200 ? Number(/<p>(\d)/.exec(text)![1]) : 0;
   };
 
-  const input = { author: AUTHOR, slug: SLUG, tokenId: BY, limit: 1 << 30, kind: "page" as const, files: null, size: 4, expiry: { at: null, set: false } };
-  await store.createShare({ ...input, body: "<p>1", title: "t", description: null, tags: "{}", now: Date.now() });
+  await store.createShare({ ...aPage(SLUG, { body: "<p>1" }), title: "t" });
   let ticket = "";
-  const patch = (change: Parameters<typeof store.updateSettings>[2]) => store.updateSettings(AUTHOR, SLUG, change, { kind: "token", id: BY }, Date.now());
+  const patch = (change: Parameters<typeof store.updateSettings>[2]) => store.updateSettings(AUTHOR, SLUG, change, full(), Date.now());
   const share = sqlite.prepare("SELECT public, read_scope, recipient_emails, latest_version, deleted_at FROM shares WHERE slug = ?");
 
   const act: World["act"] = {
-    Publish: () => (share.get(SLUG) as { latest_version: number } | undefined)?.latest_version === 1 && store.addVersion({ ...input, body: "<p>2", now: Date.now() }),
+    Publish: () => (share.get(SLUG) as { latest_version: number } | undefined)?.latest_version === 1 && store.addVersion(aPage(SLUG, { body: "<p>2" })),
     Age: () => {
       if (!ticket) return false;
       fake.advance(2 * 60 * 60 * 1000);
     },
     Disallow: () => void (env = { ...env, ALLOWLIST: AUTHOR }),
     Expire: () => sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ? AND deleted_at IS NULL AND expires_at IS NULL").run(SLUG).changes > 0,
-    Delete: () => store.deleteShare(AUTHOR, SLUG, BY, Date.now()),
+    Delete: () => store.deleteShare(AUTHOR, SLUG, full(), Date.now()),
     Cron: async () => {
       await worker.scheduled({} as ScheduledController, env, ctx);
       await settle();

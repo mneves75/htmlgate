@@ -9,7 +9,7 @@ import { SHARE_SANDBOX, viewerPage } from "./pages";
 import { withPrintHelper } from "./print";
 import { dayFrom, type Kind, type ShareReader, type StoredBody } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS, type Ticket } from "./ticket";
-import { decodeCasEntry, decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
+import { SITE_LIMITS, siteRequestPath } from "./zip";
 
 /** A person who signed in; `own` when at the Instance's own gate rather than the guests'. */
 export interface Reader extends ShareReader { own: boolean }
@@ -89,23 +89,17 @@ export async function serveShare(q: Incoming, slug: string, mode: "viewer" | "ra
   const version = await store.viewableVersion(cfg.author, slug, asked, reader);
   if (!version) return null;
   const isPage = version.kind === "page";
-  if (mode === "raw") return isPage ? rawPage(q, slug, version.body_key) : redirect(await bodyUrl(cfg, slug, version.n, version.kind, reader));
+  if (mode === "raw") return isPage ? rawPage(q, slug, version.at) : redirect(await bodyUrl(cfg, slug, version.n, version.kind, reader));
 
   // A site's print view answers here, not at the ticket's address, which browsers print in the page's footer.
   const base = isPage ? undefined : await bodyUrl(cfg, slug, version.n, version.kind, reader, PRINT_TICKET_TTL_MS);
-  const body = await store.siteBytes(isPage ? { key: version.body_key } : siteIndex(version));
+  const body = await store.siteBytes(version.at);
   const doc = body && await readStreamText(body, SITE_LIMITS.fileBytes);
   return doc === null ? null : ok(withPrintHelper(doc, base), HTML, PRINT_HEADERS);
 }
 
-function siteIndex({ kind, body_key, index_entry }: { kind: Kind; body_key: string; index_entry: string | null }): StoredBody {
-  if (kind === "site") return { key: body_key, entry: decodeEntry("index.html", index_entry!) };
-  const [key, size] = decodeCasEntry(index_entry!);
-  return { key, size };
-}
-
-async function rawPage(q: Incoming, slug: string, key: string): Promise<Response | null> {
-  const body = await readBody(q, slug, HTML, { key });
+async function rawPage(q: Incoming, slug: string, at: StoredBody): Promise<Response | null> {
+  const body = await readBody(q, slug, HTML, at);
   return body && ok(body, HTML, framed(RAW_HEADERS, q.cfg));
 }
 
@@ -138,7 +132,7 @@ export async function serveTicketRaw(q: Incoming, sealed: string): Promise<Respo
   if (!opened || opened.t.exp <= Date.now()) return null;
   const { t, reader } = opened;
   const version = await q.store.viewableVersion(q.cfg.author, t.slug, t.n, reader);
-  return version?.kind === "page" ? rawPage(q, t.slug, version.body_key) : null;
+  return version?.kind === "page" ? rawPage(q, t.slug, version.at) : null;
 }
 
 /** Counts a person who opened a Share's page: once a minute per network, and never a prefetch, a frame or a script. */

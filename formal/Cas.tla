@@ -52,7 +52,7 @@ Finish(t) ==
   /\ up' = [up EXCEPT ![t] = "done"]
   /\ obj' = [obj EXCEPT ![t] = TRUE]
   /\ LET wins == row[t] = "reserved" /\ ~Usable
-         there == wins \/ owner # 0 IN
+         there == wins \/ Usable IN
      /\ owner' = IF wins THEN t ELSE owner
      /\ grant' = (grant \/ (t = 2 /\ there))
      /\ IF wins THEN UNCHANGED <<row, fresh>> ELSE DueNow(t)
@@ -63,7 +63,7 @@ Resolve(t) ==
   /\ res' = [res EXCEPT ![t] = IF Usable /\ Allowed(t) THEN owner ELSE 0]
   /\ UNCHANGED <<up, obj, row, owner, grant, sh, held, fresh>>
 
-\* createCasShare re-checks in its own statement that the resolved key is still the usable blob.
+\* The publish checks again, in its own statement, that the resolved key is still the usable blob.
 Commit(t) ==
   /\ res[t] # 0 /\ sh[t] = "none"
   /\ IF owner = res[t] /\ Usable /\ Allowed(t)
@@ -110,7 +110,7 @@ Next ==
 
 \* A live Share's blob exists.
 LiveBytes == \A t \in T : sh[t] = "live" => owner # 0 /\ obj[owner]
-\* What checkBlobs tells each token it already has.
+\* Whether missingBlobs tells each token that the blob is there.
 Alias == [sees |-> <<Usable, sh[2] = "live" \/ (grant /\ Usable)>>]
 
 \* The publisher never holds content it did not send.

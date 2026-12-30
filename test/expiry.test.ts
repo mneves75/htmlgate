@@ -116,7 +116,10 @@ describe("the hourly cleanup says what failed, and still does the rest", () => {
     i.fake.objects.set("bodies/due/1", new Uint8Array(1));
     i.fake.sqlite.prepare("INSERT INTO trash (body_key, size, due_at) VALUES (?, ?, ?)").run("bodies/due/1", 1, 0);
     i.fake.hooks.failBucketDelete = bucket;
-    const env = database ? { ...i.env, DB: { prepare: i.fake.db.prepare.bind(i.fake.db), batch: async () => { throw new Error("d1 down"); } } as unknown as D1Database } : i.env;
+    const env = database ? { ...i.env, DB: { ...i.fake.db, batch: async (all: (D1PreparedStatement & { sql: string })[]) => {
+      if (all.some((s) => s.sql.startsWith("UPDATE shares"))) throw new Error("d1 down");
+      return i.fake.db.batch(all);
+    } } as unknown as D1Database } : i.env;
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const run = worker.scheduled!(controller, env);
     if (database || bucket) await expect(run).rejects.toThrow(database ? "d1 down" : "bucket unavailable");

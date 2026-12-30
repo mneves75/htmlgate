@@ -7,7 +7,7 @@ import { purgeShares } from "./cache";
 import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs } from "./capability";
 import { readConfig, type Config, type Env, type Incoming } from "./config";
 import type { Safe } from "./html";
-import { fail, ok, page, readCapped, redirect, sameOrigin, SEALED } from "./http";
+import { compressed, fail, ok, page, readCapped, redirect, sameOrigin, SEALED } from "./http";
 import { newToken, POSITIVE, randomHex, sha256Hex, SLUG } from "./ids";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { homePage, metricsPage, notFoundPage, readerPage, tokensPage, type HomeNote, type Page, type TokenError, type Visitor } from "./pages";
@@ -47,7 +47,7 @@ export default {
     }
     // The address of a ticket opens the Share, so it goes nowhere, not even from an error page.
     if (/^\/[fc]\//.test(url.pathname)) res.headers.set("referrer-policy", "no-referrer");
-    return res;
+    return compressed(req, res);
   },
 
   /**

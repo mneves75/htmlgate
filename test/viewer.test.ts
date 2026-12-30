@@ -210,10 +210,29 @@ describe("public Shares", () => {
     const raw = await get(`/p/${d.slug}/raw`);
     expect(raw.body).toBe(page("shared"));
     expect(raw.headers.get("content-security-policy")).toBe(SANDBOX);
-    expect(raw.headers.get("cache-control")).toBe("no-store");
     await call("POST", `/api/shares/${d.slug}/visibility`, { public: false });
     expect((await get(`/p/${d.slug}`)).status).toBe(404);
     expect((await get(`/p/${d.slug}/raw`)).status).toBe(404);
+  });
+
+  test("a browser that kept a Public page is sent it again only when it changed, and nothing once it is gated", async () => {
+    const d = await newShare(page("one"));
+    const visible = (to: boolean) => call("POST", `/api/shares/${d.slug}/visibility`, { public: to });
+    const kept = { headers: { "if-none-match": '"1"' } };
+    const raw = `/p/${d.slug}/raw`;
+    await visible(true);
+    const first = await get(raw);
+    expect([first.headers.get("cache-control"), first.headers.get("etag")]).toEqual(["private, no-cache", '"1"']);
+    const same = await get(raw, kept);
+    expect([same.status, same.body, same.headers.get("content-security-policy")]).toEqual([304, "", SANDBOX]);
+    await call("PUT", `/api/shares/${d.slug}`, { html: page("two") });
+    expect((await get(raw, kept)).body).toBe(page("two"));
+    expect((await get(`${raw}?v=1`, kept)).status).toBe(304);
+    await visible(false);
+    expect((await get(`${raw}?v=1`, kept)).status).toBe(404);
+    // No browser keeps a gated page, so an answer that relies on a kept one would be blank.
+    const gated = await as(VIEWER, `/s/${d.slug}/raw?v=1`, kept);
+    expect([gated.status, gated.body, gated.headers.get("cache-control"), gated.headers.get("etag")]).toEqual([200, page("one"), "no-store", null]);
   });
 
   test("on /p/, a Gated Share, a deleted Share and a slug that never existed give identical answers", async () => {

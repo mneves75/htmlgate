@@ -329,6 +329,7 @@ describe("headers", () => {
     expect(r.headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
     // The landing is public and the same for everyone: cacheable, unlike an Instance's no-store pages.
     expect(r.headers["cache-control"]).toBe("public, max-age=300");
+    expect(r.headers["vary"]).toMatch(/accept-encoding/i);
   });
 
   test("social media assets under /media/ permit cross-origin resource loading for cards", async () => {
@@ -492,6 +493,12 @@ describe("page counts", () => {
     const { res, points } = await run(navigation(path));
     expect(res.status).toBe(200);
     expect(points).toEqual([{ indexes: [path], blobs: [path, "200", "PT", ""] }]);
+  });
+
+  test("text goes as Brotli to who takes it, and a film as it is", async () => {
+    const encoding = async (path: string, accepts: string) => (await run(navigation(path, { "accept-encoding": accepts }))).res.headers.get("content-encoding");
+    expect(await Promise.all(["/", "/style.css", "/missing", "/media/htmlgate-15s.jpg"].map((path) => encoding(path, "gzip, br, zstd")))).toEqual(["br", "br", "br", null]);
+    expect(await encoding("/", "gzip")).not.toBe("br");
   });
 
   test("a missing page counts once, as 404, without the address asked for", async () => {

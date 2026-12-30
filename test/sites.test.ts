@@ -46,10 +46,10 @@ function rawGet(url: string, headers: Record<string, string>): Promise<{ status:
   });
 }
 
-function expectSiteHeaders(r: Response) {
+function expectSiteHeaders(r: Response, cache: string) {
   expect(r.headers.get("content-security-policy")).toMatch(/^sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'$/);
   expect(r.headers.get("referrer-policy")).toBe("no-referrer");
-  expect(r.headers.get("cache-control")).toBe("no-store");
+  expect(r.headers.get("cache-control")).toBe(cache);
   expect(r.headers.get("x-content-type-options")).toBe("nosniff");
   expect(r.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
   expect(r.headers.get("access-control-allow-origin")).toBe("*");
@@ -142,7 +142,7 @@ describe("a Public site", () => {
     const index = await fetch(`${base}/p/${slug}/1/`);
     expect(index.status).toBe(200);
     expect(index.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expectSiteHeaders(index);
+    expectSiteHeaders(index, "private, no-cache");
     expect(await index.text()).toBe(SITE["index.html"]);
 
     const css = await fetch(`${base}/p/${slug}/1/css/style.css`);
@@ -150,7 +150,7 @@ describe("a Public site", () => {
     expect(await css.text()).toBe(SITE["css/style.css"]);
     const svg = await fetch(`${base}/p/${slug}/1/img/dot.svg`);
     expect(svg.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8");
-    expectSiteHeaders(svg);
+    expectSiteHeaders(svg, "private, no-cache");
     expect(await (await fetch(`${base}/p/${slug}/1/docs/`)).text()).toBe(SITE["docs/index.html"]);
     expect(await (await fetch(`${base}/p/${slug}/1/a%20b.txt`)).text()).toBe("spaced");
     expect(await (await fetch(`${base}/p/${slug}/1/empty.txt`)).text()).toBe("");
@@ -214,7 +214,7 @@ describe("a Gated site", () => {
     expect(src).toBeDefined();
     const index = await fetch(base + src!);
     expect(index.status).toBe(200);
-    expectSiteHeaders(index);
+    expectSiteHeaders(index, "no-store");
     expect(await index.text()).toBe(SITE["index.html"]);
     expect(await (await fetch(`${base}${src}css/style.css`)).text()).toBe(SITE["css/style.css"]);
 

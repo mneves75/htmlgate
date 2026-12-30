@@ -14,7 +14,19 @@ export const BASE: Record<string, string> = {
 /** The policy of an answer that is not a document. */
 export const SEALED = "default-src 'none'; frame-ancestors 'none'";
 
-/** Not compressed here: the edge does it with Brotli, smaller than the gzip the runtime has. */
+const TEXT = /^text\/|[/+](?:json|xml)\b/;
+
+/**
+ * Text goes as Brotli: the runtime compresses what says so. Left alone, the edge picks Zstandard for the same browser, which
+ * is 14% more bytes on our own pages.
+ */
+export function compressed(req: Request, res: Response): Response {
+  // The edge replaces the browser's header, and keeps what it said here.
+  const accepts = req.cf?.clientAcceptEncoding ?? req.headers.get("accept-encoding");
+  if (res.body && req.method !== "HEAD" && /\bbr\b/.test(String(accepts)) && TEXT.test(res.headers.get("content-type") ?? "")) res.headers.set("content-encoding", "br");
+  return res;
+}
+
 export function json(status: number, body: unknown, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -43,8 +55,8 @@ export function page(status: number, { body, csp = SEALED }: { body: string; csp
 }
 
 /** A body that is neither JSON nor one of our pages. */
-export function ok(body: BodyInit, contentType: string, extra: Record<string, string> = {}): Response {
-  return new Response(body, { headers: { ...BASE, "content-type": contentType, ...extra } });
+export function ok(body: BodyInit | null, contentType: string, extra: Record<string, string> = {}, status: 200 | 304 = 200): Response {
+  return new Response(body, { status, headers: { ...BASE, "content-type": contentType, ...extra } });
 }
 
 export function redirect(location: string, status: 301 | 303 = 303): Response {

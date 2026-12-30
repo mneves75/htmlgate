@@ -1,3 +1,5 @@
+import { compressed } from "../../src/http";
+
 interface Env {
   ASSETS: Fetcher;
   SITE_ORIGIN: string;
@@ -15,6 +17,7 @@ const HEADERS: Record<string, string> = {
   "referrer-policy": "strict-origin-when-cross-origin",
   "strict-transport-security": "max-age=31536000; includeSubDomains",
   "cache-control": "public, max-age=300",
+  vary: "accept-encoding",
 };
 
 export default {
@@ -29,7 +32,7 @@ export default {
     if (url.pathname.startsWith("/media/")) res.headers.set("cross-origin-resource-policy", "cross-origin");
     if (url.hostname !== site.hostname) res.headers.set("x-robots-tag", "noindex");
     else if (req.method === "GET") countView(req, url, res, site, env.PAGE_VIEWS);
-    return res;
+    return compressed(req, res);
   },
 } satisfies ExportedHandler<Env>;
 

@@ -1,6 +1,9 @@
 // An Instance for tests: the real Worker (src/index.ts) on loopback http inside the test process, with real SQLite
 // holding every migration and an in-memory bucket (fake-env.ts). test/workerd.test.ts covers what only workerd can show.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { constants, createBrotliCompress } from "node:zlib";
 import worker from "../src/index";
 import type { Env } from "../src/config";
 import { close, listen } from "./access";
@@ -26,9 +29,14 @@ async function answer(res: Response, out: ServerResponse): Promise<void> {
   for (const [name, value] of res.headers) if (name !== "set-cookie") out.setHeader(name, value);
   if (res.headers.getSetCookie().length) out.setHeader("set-cookie", res.headers.getSetCookie());
   if (!res.body) return void out.end();
+  // As workerd does: an answer that says `br` is compressed on its way out, at this quality.
+  if (res.headers.get("content-encoding") === "br") {
+    const brotli = createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
+    return pipeline(Readable.fromWeb(res.body as never), brotli, out).catch(() => {});
+  }
   const reader = res.body.getReader();
   out.once("close", () => void reader.cancel().catch(() => {}));
-  // As workerd does, one whole body carries its length and a stream does not.
+  // Also as workerd does, one whole body carries its length and a stream does not.
   let { value: held } = await reader.read();
   for (;;) {
     const next = await reader.read();

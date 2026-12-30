@@ -92,7 +92,7 @@ export async function serveShare(q: Incoming, slug: string, mode: "viewer" | "ra
   const version = await store.viewableVersion(cfg.author, slug, asked, reader);
   if (!version) return null;
   const isPage = version.kind === "page";
-  if (mode === "raw") return isPage ? rawPage(q, slug, version.at) : redirect(await bodyUrl(cfg, slug, version.n, version.kind, reader));
+  if (mode === "raw") return isPage ? stored(q, slug, version.n, HTML, version.at, RAW_HEADERS, reader) : redirect(await bodyUrl(cfg, slug, version.n, version.kind, reader));
 
   // A site's print view answers here, not at the ticket's address, which browsers print in the page's footer.
   const base = isPage ? undefined : await bodyUrl(cfg, slug, version.n, version.kind, reader, PRINT_TICKET_TTL_MS);
@@ -101,9 +101,16 @@ export async function serveShare(q: Incoming, slug: string, mode: "viewer" | "ra
   return doc === null ? null : ok(withPrintHelper(doc, base), HTML, PRINT_HEADERS);
 }
 
-async function rawPage(q: Incoming, slug: string, at: StoredBody): Promise<Response | null> {
-  const body = await readBody(q, slug, HTML, at);
-  return body && ok(body, HTML, framed(RAW_HEADERS, q.cfg));
+/**
+ * A body as it was published. A Public one may stay in the browser that read it, which asks again before each use: an
+ * unchanged page then costs no bytes, and a Share that is taken back still closes at once. No copy of a gated one is kept.
+ */
+async function stored(q: Incoming, slug: string, n: number, type: string, at: StoredBody, headers: Record<string, string>, reader: ShareReader | null): Promise<Response | null> {
+  const etag = `"${n}"`;
+  const all = framed(reader ? headers : { ...headers, "cache-control": "private, no-cache", etag }, q.cfg);
+  if (!reader && q.req.headers.get("if-none-match")?.includes(etag)) return ok(null, type, all, 304);
+  const body = await readBody(q, slug, type, at);
+  return body && ok(body, type, all);
 }
 
 /** `rest` is the file's path in the Version as the browser sent it. */
@@ -112,8 +119,7 @@ export async function serveSiteFile(q: Incoming, slug: string, n: number, rest: 
   const file = path === null ? null : await q.store.siteFile(q.cfg.author, slug, n, path, reader);
   if (!file) return null;
   const { contentType = contentTypeFor(path!), ...at } = file;
-  const body = await readBody(q, slug, contentType, at);
-  return body && ok(body, contentType, framed(SITE_HEADERS, q.cfg));
+  return stored(q, slug, n, contentType, at, SITE_HEADERS, reader);
 }
 
 export async function serveTicketFile(q: Incoming, sealed: string, rest: string): Promise<Response | null> {
@@ -135,7 +141,7 @@ export async function serveTicketRaw(q: Incoming, sealed: string): Promise<Respo
   if (!opened || opened.t.exp <= Date.now()) return null;
   const { t, reader } = opened;
   const version = await q.store.viewableVersion(q.cfg.author, t.slug, t.n, reader);
-  return version?.kind === "page" ? rawPage(q, t.slug, version.at) : null;
+  return version?.kind === "page" ? stored(q, t.slug, version.n, HTML, version.at, RAW_HEADERS, reader) : null;
 }
 
 /** Counts a person who opened a Share's page: once a minute per network, and never a prefetch, a frame or a script. */

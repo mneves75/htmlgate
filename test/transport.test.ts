@@ -2,6 +2,8 @@
 // Loopback stays http for `wrangler dev`. Every answer carries Strict-Transport-Security.
 import { request } from "node:http";
 import { beforeAll, describe, expect, test } from "vitest";
+import { UI_ASSETS } from "../src/ui/generated-assets";
+import { writeZip } from "./fixtures/zip";
 import { AUTHOR } from "./instance";
 import { api, asPerson, base, mintToken, page } from "./helpers";
 
@@ -95,15 +97,40 @@ describe("loopback stays http, for wrangler dev", () => {
   });
 });
 
+describe("compression", () => {
+  test("text goes as Brotli to who takes it, unchanged; pictures and other clients get what they got", async () => {
+    const enc = new TextEncoder();
+    const files = ["index.html", "a.css", "data.json", "feed.xml", "dot.svg", "photo.png"].map((path) => ({ path, data: enc.encode(`<${path}> `.repeat(40)) }));
+    const zip = await fetch(`${base}/api/shares?title=Files`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/zip" }, body: writeZip(files) });
+    const site = (await zip.json<{ slug: string }>()).slug;
+    await api(token)("POST", `/api/shares/${site}/visibility`, { public: true });
+    const author = await asPerson(AUTHOR);
+    const get = async (path: string, accepts: string, method = "GET") => {
+      const headers = new Headers(author.headers);
+      headers.set("accept-encoding", accepts);
+      const res = await fetch(base + path, { method, headers });
+      return { encoding: res.headers.get("content-encoding"), bytes: Buffer.from(await res.arrayBuffer()).toString("latin1") };
+    };
+    for (const path of ["/", "/api/onboard", "/robots.txt", "/no/such/page", Object.keys(UI_ASSETS)[0]!, `/p/${slug}`, `/p/${slug}/raw`,
+      ...["", "a.css", "data.json", "feed.xml", "dot.svg"].map((file) => `/p/${site}/1/${file}`)]) {
+      const plain = await get(path, "gzip, deflate");
+      expect(plain, path).toEqual({ encoding: null, bytes: expect.stringMatching(/./) });
+      expect(await get(path, "gzip, deflate, br, zstd"), path).toEqual({ ...plain, encoding: "br" });
+    }
+    for (const path of [`/p/${site}/1/photo.png`, `/p/${slug}/card.jpg`]) expect((await get(path, "br")).encoding, path).toBeNull();
+    expect((await get("/robots.txt", "br", "HEAD")).encoding).toBeNull();
+  });
+});
+
 describe("every answer carries Strict-Transport-Security", () => {
   test("JSON, error, page, body, redirect, empty and refusal answers", async () => {
     const bearer = { authorization: `Bearer ${token}` };
     const author = await asPerson(AUTHOR, { headers: { origin: base } });
     const doomed = (await api(token)("POST", "/api/shares", { html: page("x"), title: "x" })).json.slug;
     const answers: [string, number, string | null][] = [];
-    // And none of them may be cached or sniffed.
-    const add = (label: string, r: Response) => {
-      expect([r.headers.get("cache-control"), r.headers.get("etag"), r.headers.get("set-cookie")], label).toEqual(["no-store", null, null]);
+    // And none of them may be sniffed, or kept without asking again.
+    const add = (label: string, r: Response, cache: (string | null)[] = ["no-store", null]) => {
+      expect([r.headers.get("cache-control"), r.headers.get("etag"), r.headers.get("set-cookie")], label).toEqual([...cache, null]);
       expect(r.headers.get("x-content-type-options"), label).toBe("nosniff");
       answers.push([label, r.status, r.headers.get("strict-transport-security")]);
     };
@@ -113,7 +140,7 @@ describe("every answer carries Strict-Transport-Security", () => {
     add("robots", await fetch(`${base}/robots.txt`));
     add("not found page", await fetch(`${base}/p/AAAAAAAAAAAA`));
     add("viewer page", await fetch(`${base}/p/${slug}`));
-    add("raw body", await fetch(`${base}/p/${slug}/raw`));
+    add("raw body", await fetch(`${base}/p/${slug}/raw`), ["private, no-cache", '"1"']);
     add("home", await fetch(`${base}/`, author));
     add("revoke", await fetch(`${base}/tokens/0123456789ab/revoke`, { ...author, method: "POST", redirect: "manual" }));
     add("delete", await fetch(`${base}/api/shares/${doomed}`, { method: "DELETE", headers: bearer }));

@@ -7,7 +7,7 @@ import { basename, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, test } from "vitest";
 import { InstanceApi } from "../packages/cli/src/api";
-import { CliError } from "../packages/cli/src/errors";
+import { CliError, exitCodeFor } from "../packages/cli/src/errors";
 import { loadPublishable, parseExpires, readUnchanged, type SiteFile } from "../packages/cli/src/files";
 import { writeFiles } from "./fixtures/write-files";
 import { writeZip } from "./fixtures/zip";
@@ -69,7 +69,9 @@ describe("publishing a folder", () => {
     expect((await loadPublishable(join(root, "page.html"))).content).toEqual({ kind: "page", html: "\ufeff<p>olá</p>" });
     // Read as UTF-8 it would be published with another letter in place of the accented one.
     writeFileSync(join(root, "latin1.html"), Buffer.from("<p>olá</p>", "latin1"));
-    expect((await refusal(join(root, "latin1.html"))).code).toBe("file_unreadable");
+    const latin1 = await refusal(join(root, "latin1.html"));
+    // The file is there, so this is not the exit code of one that is missing.
+    expect([latin1.code, exitCodeFor(latin1.code)]).toEqual(["invalid_arg", 7]);
   });
 });
 

@@ -124,7 +124,7 @@ export async function loadPublishable(file: string): Promise<Loaded> {
   try {
     html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch (cause) {
-    throw new CliError("file_unreadable", `${file} is not UTF-8 text.`, { hint: "Save it as UTF-8, so that no letter is lost.", cause });
+    throw new CliError("invalid_arg", `${file} is not UTF-8 text.`, { hint: "Save it as UTF-8, so that no letter is lost.", cause });
   }
   const name = basename(path);
   const asked = needs("html", html);

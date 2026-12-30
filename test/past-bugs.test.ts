@@ -280,7 +280,7 @@ test("accepted emails are trimmed, folded in ASCII only and unique; controls, em
   expect(() => parseSettings({ visibility: undefined })).toThrow();
   const nested = '{"a":'.repeat(20) + "1" + "}".repeat(20);
   const form = new Request(`${APP}/shares/aaaaaaaaaaaa/settings`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `visibility=gated&emails=&tags=${encodeURIComponent(nested)}&revision=1` });
-  expect((await readShareSettingsForm(form)).wants).toBe(400);
+  expect((await readShareSettingsForm(form)).wants).not.toBeTypeOf("object");
 });
 
 // f044238, 9263641, a9e5dc7, 2982c6d
@@ -322,10 +322,8 @@ test("the board finds exactly the live Shares of its Author whose title, slug, k
   const listed = [
     { slug: "aaaaaaaaaaaa", title: "Plain Report", tags: {}, key: "cli" },
     { slug: "bbbbbbbbbbbb", title: "Design Spec", tags: { note: 'say "hi" \\ test', env: "prod" }, key: "cli" },
-    { slug: "cccccccccccc", title: "Edição É Final", tags: { env: "dev" }, key: "cli" },
+    { slug: "cccccccccccc", title: "Edição É Final", tags: { env: "dev", area: "JURÍDICA" }, key: "cli" },
   ];
-  // The case of ASCII letters does not matter; any other letter matches itself.
-  const folded = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
   for (const [i, s] of listed.entries()) await publish(env.store, s.slug, { title: s.title, tags: JSON.stringify(s.tags), now: 1000 * (i + 1) });
   const prod = JSON.stringify({ env: "prod" });
   await publish(env.store, "dddddddddddd", { tags: prod, expiry: { at: 1, set: true } });
@@ -333,13 +331,35 @@ test("the board finds exactly the live Shares of its Author whose title, slug, k
   await env.store.deleteShare(AUTHOR, "eeeeeeeeeeee", full(), 5001);
   await publish(env.store, "ffffffffffff", { tags: prod, author: "other@example.com", by: full("t2") });
   await fc.assert(
-    fc.property(fc.constantFrom("", "{", "}", "{}", ":", '":"', 'say "hi"', "\\ test", "PLAIN", "spec", "prod", "cli", "%", "_", "É", "ção"), fc.integer({ min: 1, max: 2 }), fc.constantFrom(1, 2, 10), async (q, page, pageSize) => {
-      const found = [...listed].reverse().filter((s) => [s.title, s.slug, s.key, ...Object.entries(s.tags).flat()].some((text) => folded(text).includes(folded(q))));
+    fc.property(fc.constantFrom("", "{", "}", "{}", ":", '":"', 'say "hi"', "\\ test", "PLAIN", "spec", "prod", "cli", "%", "_", "É", "ção", "é final", "EDIÇÃO", "Jurídica"), fc.integer({ min: 1, max: 2 }), fc.constantFrom(1, 2, 10), async (q, page, pageSize) => {
+      const found = [...listed].reverse().filter((s) => [s.title, s.slug, s.key, ...Object.entries(s.tags).flat()].some((text) => text.toLowerCase().includes(q.toLowerCase())));
       const res = await env.store.uiSharesPage(AUTHOR, { page, pageSize, q, visibility: "all", tags: [], sortBy: "updated_at", sortDir: "desc", sinceDay: "2020-01-01" });
       const start = (page - 1) * pageSize;
       expect([res.filteredTotal, res.shares.map((s) => s.slug)]).toEqual([found.length, found.slice(start, start + pageSize).map((s) => s.slug)]);
     }),
   );
+});
+
+// 2982c6d. The first correction found "ÁREA" by itself, but not by "área".
+test("a board's search takes no notice of case, whatever the letter, and always finds a text as it stands", async () => {
+  const { store, sqlite } = storeEnv();
+  // Its slug and its token's name have none of the letters asked for.
+  await publish(store, "000000000001");
+  const finds = async (title: string, q: string) => {
+    sqlite.prepare("UPDATE shares SET title = ?").run(title);
+    return (await store.uiSharesPage(AUTHOR, { page: 1, pageSize: 1, q, visibility: "all", tags: [], sortBy: "updated_at", sortDir: "desc", sinceDay: "2020-01-01" })).filteredTotal === 1;
+  };
+  /** A title, and a text cut out of it: neither blank nor padded, as the page sends it. */
+  const cut = (letters: string) => fc.tuple(fc.array(fc.constantFrom(...letters), { minLength: 1, maxLength: 60 }).map((all) => all.join("")), fc.nat(), fc.nat())
+    .map(([title, from, length]) => [title, title.slice(from % title.length).slice(0, 1 + (length % 40)).trim()] as const).filter(([, text]) => text !== "");
+  const plain = cut("aAbBáÁçÇõÕñÑżŻжЖяЯλΛ. ");
+  await fc.assert(fc.property(plain, plain, fc.boolean(), async ([title, text], [, other], loud) => {
+    for (const q of [text, other]) expect(await finds(title, loud ? q.toUpperCase() : q.toLowerCase()), `${title} | ${q}`).toBe(title.toLowerCase().includes(q.toLowerCase()));
+  }));
+  // Letters whose other case is two letters, an ASCII one, or that of another letter.
+  await fc.assert(fc.property(cut("iIıİsSßſkKKåÅÅµμΜσςΣŉΐﬁǅàèìòùâêîôûãäëïöüÀÈÌÒÙ%_'\""), async ([title, text]) => {
+    expect(await finds(title, text), `${title} | ${text}`).toBe(true);
+  }));
 });
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

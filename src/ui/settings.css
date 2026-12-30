@@ -26,10 +26,7 @@
 .hg-field-meta { display: inline-flex; align-items: center; gap: .65rem; }
 /* "9 / 100" and "100 / 100" take the same room, so Clear all does not move as the list grows. */
 .hg-counter { min-inline-size: 9ch; text-align: end; font-family: var(--mono); font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* The hints and the error lie one over the other and the tallest sets the height: choosing a mode or failing a
-   check changes what is read there and nothing under it. */
-.hg-hints, .hg-field-desc { display: grid; }
-.hg-hints > *, .hg-field-desc > span { grid-area: 1 / 1; }
+/* The hints and the error lie one over the other: choosing a mode or failing a check changes only what is read there. */
 .hg-field-desc, .hg-field-error { margin: 0; font-size: .875rem; }
 .hg-field-desc { color: var(--muted); }
 .hg-field-desc > span { visibility: hidden; }

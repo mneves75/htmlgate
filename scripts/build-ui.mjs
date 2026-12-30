@@ -12,9 +12,9 @@ const UI = resolve(import.meta.dirname, "../src/ui");
 const OUT = resolve(UI, "generated-assets.ts");
 // The browser keeps a file, so the pages that one person opens all day load one, and the pages that a person opens once do not.
 const FILES = {
-  home: ["base", "chrome", "state", "button", "form", "board", "home"],
+  home: ["base", "chrome", "state", "button", "form", "notice", "board", "home"],
   tokens: ["base", "chrome", "state", "button", "form", "board", "tokens"],
-  settings: ["base", "chrome", "state", "button", "form", "settings"],
+  settings: ["base", "chrome", "state", "button", "form", "notice", "settings"],
   author: ["base", "state", "button", "viewer", "erase"],
 };
 const INLINE = {

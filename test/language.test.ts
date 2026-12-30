@@ -92,6 +92,7 @@ describe("every page, rendered from src/pages.ts in every state and both languag
       "home nothing found": homePage(v, shares(lang, "home", "q=x", []), undefined, true),
       "home erase confirm": homePage(v, full, { confirm: { slug: "ZQshare00001", title: HOSTILE } }),
       "home erased": homePage(v, full, { erased: "ZQshare00001" }),
+      ...Object.fromEntries((["refused", "too-large", "bad-share", "no-share", "stale-sign-in"] as const).map((error) => [`home erase ${error}`, homePage(v, full, { error, typed: HOSTILE })])),
       "home reader": readerPage(visitor(lang, false)),
       "metrics empty": metricsPage(v, none),
       "metrics full": metricsPage(v, shares(lang, "metrics", "")),
@@ -132,6 +133,14 @@ describe("every page, rendered from src/pages.ts in every state and both languag
     for (const [lang, total, publicTotal, text] of [["en", 0, 0, "0 Shares · 0 public"], ["en", 1, 1, "1 Share · 1 public"], ["en", 2, 1, "2 Shares · 1 public"],
       ["pt-BR", 0, 0, "0 Shares · 0 públicos"], ["pt-BR", 1, 1, "1 Share · 1 público"], ["pt-BR", 2, 1, "2 Shares · 1 público"]] as const) {
       expect(homePage(visitor(lang), { ...shares(lang, "home", ""), total, publicTotal }).body).toContain(`>${text}<`);
+    }
+  });
+
+  test("every refusal is shorter than the text whose place it takes, though its letters are bold: the form below stays where it was", () => {
+    for (const lang of ["en", "pt-BR"] as const) {
+      const all = Object.entries(pages(lang)).flatMap(([name, p]) => [...p.body.matchAll(/<strong role="alert">([^<]+)<\/strong><span>([^<]+)</g)].map((m) => ({ name, refusal: m[1]!, text: m[2]! })));
+      expect(all).toHaveLength(10);
+      for (const { name, text, refusal } of all) expect(refusal.length * 1.1, `${lang} ${name}`).toBeLessThan(text.length);
     }
   });
 

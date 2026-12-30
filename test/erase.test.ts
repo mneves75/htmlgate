@@ -37,10 +37,10 @@ describe("the Author erases a Share for good", () => {
     for (let n = 0; n < 600; n++) i.fake.sqlite.prepare("INSERT INTO trash (body_key, size, due_at) VALUES (?, 1, 1)").run(`backlog-${n}`);
 
     const page = await read(i, `/s/${slug}`, AUTHOR);
-    expect(page).toContain('<form method="post" action="/erase">');
+    expect(page).toContain('<form method="post" action="/erase#erase">');
     expect(page).toContain(`<input type="hidden" name="share" value="${slug}"><input type="hidden" name="confirm" value="1">`);
     const r = await erase(i, slug);
-    expect([r.status, r.headers.get("location")]).toEqual([303, `/?erased=${slug}`]);
+    expect([r.status, r.headers.get("location")]).toEqual([303, `/?erased=${slug}#top`]);
     expect(left()).toEqual(GONE);
     expect(await read(i, `/s/${slug}`, AUTHOR)).toBe(await read(i, "/s/AAAAAAAAAAAA", AUTHOR));
     expect((await i.api("GET", `/api/shares/${slug}`)).status).toBe(404);
@@ -49,7 +49,7 @@ describe("the Author erases a Share for good", () => {
 
   test("from the home, by any link to it or its slug: first it says which Share that is, then it erases it, even one already deleted", async () => {
     const i = await inProcess();
-    expect(await read(i, "/", AUTHOR)).toMatch(/<form method="post" action="\/erase"[^]*name="share"/);
+    expect(await read(i, "/", AUTHOR)).toMatch(/<form method="post" action="\/erase#erase"[^]*name="share"/);
     for (const link of [(s: string) => `${i.HOST}/s/${s}`, (s: string) => `${i.HOST}/p/${s}/raw?v=1`, (s: string) => ` ${s} `]) {
       const { slug, left } = await publish(i);
       for (const confirm of ["", "0", "true", "11"]) {

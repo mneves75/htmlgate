@@ -267,8 +267,19 @@ const tagged = ([key, value]: [string, string | null]) => value === null ? sql`d
 const tagsInUse = (author: string) => sql`SELECT j.key, j.value, COUNT(*) AS count FROM shares d, json_each(d.tags) j
   WHERE ${byAuthor(author)} GROUP BY j.key, j.value ORDER BY count DESC, j.key, j.value LIMIT 200`;
 
-/** Whether one of the columns contains the text. SQLite folds the case of ASCII letters only, on both sides alike. */
-const holds = (text: string, ...columns: string[]) => join(columns.map((column) => sql`INSTR(LOWER(${raw(column)}), LOWER(${text})) > 0`), " OR ");
+/**
+ * Whether one of the columns contains the text, in either case. SQLite folds the case of ASCII letters only, so the text's
+ * other letters are folded one by one, on both sides alike: 18 of them, because D1 binds 100 values in a statement.
+ */
+function holds(text: string, ...columns: string[]): Sql {
+  let wanted = text, held = raw(`LOWER(CONCAT_WS(CHAR(10), ${columns.join(", ")}))`);
+  const letters = [...new Set(text.toLowerCase())].filter((letter) => letter.toUpperCase() !== letter && letter.toUpperCase() > "\x7f");
+  for (const letter of letters.slice(0, 18)) {
+    wanted = wanted.replaceAll(letter.toUpperCase(), letter);
+    held = sql`REPLACE(${held}, ${letter.toUpperCase()}, ${letter})`;
+  }
+  return sql`INSTR(${held}, LOWER(${wanted})) > 0`;
+}
 
 const AUDIENCE = "CASE WHEN d.public = 1 THEN 3 WHEN d.read_scope IS NULL THEN 2 WHEN d.read_scope = 'restricted' THEN 1 ELSE 0 END";
 const AUDIENCES: Record<ShareVisibility, number> = { public: 3, gated: 2, restricted: 1, private: 0 };

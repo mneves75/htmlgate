@@ -26,23 +26,24 @@ The same features with less than half the code. There is no migration.
 
 - **A Share opens sooner.** The Worker reads the body from R2 while D1 decides who may see it. The optional cache of bodies is gone: it made the first open slower.
 - **Home, Metrics and Tokens are complete pages.** What they show is in the address, so it can be reloaded, linked and printed, and it works without script. A first visit sends 42 to 49% fewer bytes. A later visit or a search can send up to 0.8 kB more, because the Worker now writes the rows.
-- Nothing moves while a page loads or is used.
+- Nothing moves while a page loads or is used. A form that is refused comes back where it was, with what was typed and the reason on the screen.
 - The Worker compresses its answers with Brotli, or gzip. A browser that kept a Public page gets it again only when it changed.
-- The CLI sends pages and text files in gzip: a page without fonts or pictures in it goes up in about a quarter of the bytes. Older Instances get them as before.
+- The CLI sends pages and text files in gzip: a report of 30 kB goes up in 8 kB. Older Instances get them as before.
 - The CLI runs from its source, with nothing to build. Homebrew installs it from the release's tag, on Linux too. Without Homebrew, link it: `cd packages/cli && npm link`.
-- `htmlgate.com` counts visits with its own script, with no cookie and no visitor id. Its films are half the size where the browser plays AV1.
+- `htmlgate.com` counts visits with its own script, with no cookie and no visitor id. Its films take half the bytes they took before where the browser plays AV1, and 29% fewer elsewhere.
 - Some error messages have other words. Their status and `code` are the same.
 
 ### Added
 
-- `publish` and `update` warn about what a Share cannot do: addresses that point outside it, files that are missing, cookies and `localStorage`. Their JSON says in `unchecked` when a page has scripts, because nobody ran them.
+- `publish` and `update` warn when a page asks for what a Share cannot give: an address that starts with `/`, a file that is not there, cookies or `localStorage`. Their JSON says in `unchecked` when a page has scripts, because nobody ran them.
 - Boards can be sorted on a phone, and a revoke can be called off.
+- `GET /api/onboard` says which version the Instance runs.
 - `storageLimitGB` in the settings file says how much an Instance may store. It was always 5 GB.
 
 ### Fixed
 
-- Settings: a form that was refused lost what was typed, a save after a conflict said it was saved and sent nothing, a long paste of recipients lost those over 100, and a suggested tag with a comma in it was saved as two.
-- Boards: a search for an accented capital found nothing, a long name or tag broke a row on a phone, and the first Tab moved the page so that the next click missed.
+- Settings: a form that was refused lost what was typed and, without script, did not say which address or tag was wrong, a save after a conflict said it was saved and sent nothing, a long paste of recipients lost those over 100, and a suggested tag with a comma in it was saved as two.
+- Boards: a search missed a word whose accented letters were in the other case, a long name or tag broke a row on a phone, and the first Tab moved the page so that the next click missed.
 - CLI: `clone --version` cloned nothing, a page that is not UTF-8 was published broken, and an ended token was listed as active.
 - API: a token derived from one that is limited to a Share could write that Share and not read it, and a token with limits could learn that the Author already had a file.
 - Operator: `smoke` failed on an Instance with a `contentDomain` and never opened the page of a Public site, and `storage:inventory` took an upload in progress, or a page erased while it ran, for an orphan.

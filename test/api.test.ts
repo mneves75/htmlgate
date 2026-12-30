@@ -1,6 +1,7 @@
 // The Publisher API, through the real entry point. Decisions: issues #9, #11, #13 and #14.
 import { beforeAll, describe, expect, test } from "vitest";
 import worker from "../src/index";
+import { VERSION } from "../src/version";
 import { fakeEnv } from "./fake-env";
 import { AUTHOR, settings } from "./instance";
 import { api, asPerson, base, mintToken, page } from "./helpers";
@@ -166,7 +167,7 @@ describe("the public switch", () => {
 describe("what needs no token", () => {
   test("/api/onboard names this Instance and holds no Share data", async () => {
     const r = await api(null)("GET", "/api/onboard");
-    expect([r.status, r.json]).toEqual([200, expect.objectContaining({ api_url: base, token_format: "hg_ followed by 40 letters and digits" })]);
+    expect([r.status, r.json]).toEqual([200, expect.objectContaining({ version: VERSION, api_url: base, token_format: "hg_ followed by 40 letters and digits" })]);
     expect(r.json.expiry.rule).toContain("1 minute to 3650 days ahead, or null for never");
   });
 

@@ -39,7 +39,7 @@ let base: Partial<SettingsAnswer> = {
   ...(!("typed" in form.dataset) && { visibility: radios.find((r) => r.defaultChecked)!.value as ShareVisibility, emails, tags }),
 };
 let busy = false;
-let saved = false;
+let saved = status.textContent !== "";
 for (const n of form.querySelectorAll(".hg-nojs")) n.remove();
 
 /** The fields that differ from what is stored: what a save sends. */

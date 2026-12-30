@@ -22,8 +22,8 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .create { display: grid; gap: .45rem; }
 .create .row-input { display: flex; flex-wrap: wrap; gap: .6rem .75rem; }
 .create input { flex: 1 1 14rem; width: auto; }
-.notice { border: 1px solid var(--rule); border-radius: 6px; padding: 1rem 1.15rem; display: grid; gap: .55rem; }
-.notice.err { border-color: var(--danger); }
-.notice.err strong { color: var(--danger); }
-.notice strong { unicode-bidi: isolate; }
-@media (forced-colors: active) { .notice { border: 1px solid CanvasText; } }
+/* What takes the place of a text lies over it, and the taller of the two sets the height: nothing below moves. */
+.over { display: grid; }
+.over > * { grid-area: 1 / 1; }
+.over > strong { color: var(--danger); }
+.over > strong + * { visibility: hidden; }

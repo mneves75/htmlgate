@@ -173,7 +173,7 @@ describe("the forms", () => {
     await page.getByRole("button", { name: "Erase for good" }).click();
     await page.getByText("is no longer available").waitFor();
     expect(await page.locator('.notice[role="status"]').textContent()).toContain("Stored files are deleted separately");
-    expect(page.url()).toBe(`${base}/?erased=${slug}`);
+    expect(page.url()).toBe(`${base}/?erased=${slug}#top`);
     expect((await call("GET", `/api/shares/${slug}`)).status).toBe(404);
   });
 

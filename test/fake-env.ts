@@ -28,7 +28,11 @@ export function fakeEnv(opts: { before?: string; through?: string; seed?: (sqlit
   const hooks: { between?: (index: number, sql: string) => void; failBucketDelete?: boolean; failFirst?: (sql: string) => boolean } = {};
   const prepare = (sql: string, values: SQLInputValue[] = []): FakeStatement => ({
     sql, values,
-    bind: (...bound) => prepare(sql, bound),
+    bind: (...bound) => {
+      // D1 refuses this; SQLite and the D1 of `wrangler dev` do not.
+      if (bound.length > 100) throw new Error(`D1 binds 100 values in a statement, not ${bound.length}: ${sql}`);
+      return prepare(sql, bound);
+    },
     // As on D1, a statement that returns rows carries them in `results`, inside a batch too.
     run: async () => {
       const st = sqlite.prepare(sql);

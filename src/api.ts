@@ -6,6 +6,7 @@ import { fromBase64url, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, ne
 import { shareVisibility, type ShareSettings } from "./share-visibility.ts";
 import { KEEP_VERSIONS, Store, type Content, type EffectiveToken, type Expiry, type Published, type ShareRow, type TokenLookup, type TokenRow, type VersionRow } from "./store.ts";
 import { MAX_TAG_VALUE, MAX_TAGS, TAG_KEY } from "./tags.ts";
+import { VERSION } from "./version.ts";
 import { buildZip, encodeIndex, inflateUpload, listIndex, readManifest, readSite, SITE_LIMITS, type CasFileEntry } from "./zip.ts";
 
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
@@ -218,6 +219,7 @@ function onboard(url: URL, cfg: Config): Response {
     : `A Share expires default_days after its latest publish (never when 0), unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to ${MAX_EXPIRY_DAYS} days ahead, or null for never. A set date stays until changed. `;
   return json(200, {
     name: "htmlgate",
+    version: VERSION,
     api_url: url.origin,
     default_visibility: cfg.defaultVisibility,
     token_format: "hg_ followed by 40 letters and digits",
@@ -301,7 +303,7 @@ function shareObject(d: ShareRow, url: URL) {
 const MAX_JSON_DEPTH = 8;
 const MAX_JSON_STRUCT = 1000;
 
-export function checkJsonShape(raw: string, maxStruct = MAX_JSON_STRUCT): void {
+function checkJsonShape(raw: string, maxStruct = MAX_JSON_STRUCT): void {
   let depth = 0;
   let tokens = 0;
   let inString = false;

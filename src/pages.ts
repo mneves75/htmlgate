@@ -9,15 +9,15 @@ import type { SettingsNow, ShareRow } from "./store.ts";
 import { MAX_TAGS } from "./tags.ts";
 import { emailChips, ICO_MAIL, ICO_PLUS, ICO_TAG, refused, tagChips, tagOptions } from "./ui/chips.ts";
 import { INLINE, SCRIPTS, STYLES } from "./ui/generated-assets.ts";
-import { SETTINGS_STRINGS } from "./ui/settings-i18n.ts";
+import { SETTINGS_STRINGS, type SettingsDict } from "./ui/settings-i18n.ts";
 import { RELEASE_DATE, VERSION } from "./version.ts";
 
 /** What a Share may do, in the viewer's iframe and as a top-level page. No allow-same-origin: issue #12. */
 export const SHARE_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
 
 export type TokenError = "refused" | "too-large" | "bad-name" | "bad-scope" | "stale-sign-in";
-type EraseError = "refused" | "too-large" | "bad-share" | "no-share" | "stale-sign-in";
-export type HomeNote = { erased: string } | { error: EraseError } | { confirm: { slug: string; title: string } };
+export type EraseError = "refused" | "too-large" | "bad-share" | "no-share" | "stale-sign-in";
+export type HomeNote = { erased: string } | { error: EraseError; typed: string } | { confirm: { slug: string; title: string } };
 export type SettingsNote = "saved" | "invalid" | "large" | "stale" | "conflict";
 
 export interface Page { body: string; csp: string }
@@ -85,9 +85,7 @@ const en = {
     title: "Link settings", link: "Settings", open: "Open link",
     emails: "Recipient email addresses", emailHint: "One exact email address per line. Used only for restricted links. Leave blank to clear the list.",
     tags: "Tags", tagHint: 'Use a JSON object with text keys and values, for example {"project":"design"}. Leave blank to clear tags.',
-    notes: {
-      saved: "Settings saved.", invalid: "Check the visibility, email addresses and tags.", large: "The form is too large.", stale: "Sign in again to save settings.",
-    } satisfies Record<Exclude<SettingsNote, "conflict">, string>,
+    tooLarge: "The form is too large.",
   },
 
   versions: "Versions",
@@ -179,9 +177,7 @@ const ptBR: typeof en = {
     title: "Configurações do link", link: "Configurações", open: "Abrir link",
     emails: "E-mails dos destinatários", emailHint: "Um endereço de e-mail exato por linha. Usado somente em links restritos. Deixe em branco para limpar a lista.",
     tags: "Tags", tagHint: 'Use um objeto JSON com chaves e valores de texto, por exemplo {"projeto":"design"}. Deixe em branco para limpar as tags.',
-    notes: {
-      saved: "Configurações salvas.", invalid: "Confira a visibilidade, os endereços de e-mail e as tags.", large: "O formulário é grande demais.", stale: "Entre novamente para salvar as configurações.",
-    },
+    tooLarge: "O formulário é grande demais.",
   },
 
   versions: "Versões",
@@ -301,13 +297,13 @@ ${signInPath && way(signInPath, t.signInRetry)}${home && way("/", home === "auth
 </main>`, { style: INLINE.lost, sandbox: true });
 }
 
+/** A refusal in the place of the text above its form, which still takes its room: the form comes back where it was. */
+const instead = (text: Part, refusal: Part) => (refusal ? html`<span class="over"><strong role="alert">${refusal}</strong><span>${text}</span></span>` : text);
+
 const heading = (title: string, lead: Part) => html`<div>
 <h1>${title}</h1>
 <p class="lead">${lead}</p>
 </div>`;
-
-const notice = (tone: "ok" | "err", text: Part) =>
-  html`<div class="notice${tone === "err" && " err"}" role="${tone === "err" ? "alert" : "status"}"><p>${tone === "err" ? html`<strong>${text}</strong>` : text}</p></div>`;
 
 /** What a person sees who may read here but does not publish. */
 export const readerPage = (v: Visitor): Page => {
@@ -318,14 +314,15 @@ export const readerPage = (v: Visitor): Page => {
 /** A list with its board, which is not shown before there is something to list. */
 interface Listed { total: number; board: Safe }
 
-function aboutErase(t: typeof en, note: HomeNote): Safe {
-  if ("erased" in note) return notice("ok", t.erased(note.erased));
-  if ("error" in note) return notice("err", t.eraseErrors[note.error]);
+/** What stands above the home's list: that a Share is gone, or the question before it goes, far from where a second click lands. */
+function aboutErase(t: typeof en, note: HomeNote): Safe | false {
+  if ("erased" in note) return html`<div class="notice" role="status"><p>${t.erased(note.erased)}</p></div>`;
+  if ("error" in note) return false;
   const { slug, title } = note.confirm;
-  return html`<section class="notice err" aria-labelledby="erase-check">
-<h2 id="erase-check">${t.eraseCheck}</h2>
+  return html`<section class="notice err" aria-labelledby="erase">
+<h2 id="erase">${t.eraseCheck}</h2>
 <p>${t.eraseAsk(title)} <code>${slug}</code></p>
-<form method="post" action="/erase" class="actions"><input type="hidden" name="share" value="${slug}"><input type="hidden" name="confirm" value="1"><button class="danger">${t.eraseConfirm}</button><a class="button quiet" href="/">${t.keep}</a></form>
+<form method="post" action="/erase#erase" class="actions"><input type="hidden" name="share" value="${slug}"><input type="hidden" name="confirm" value="1"><button class="danger">${t.eraseConfirm}</button><a class="button quiet" href="/">${t.keep}</a></form>
 </section>`;
 }
 
@@ -334,6 +331,7 @@ export function homePage(v: Visitor, { total, publicTotal, board }: Listed & { p
   const t = STRINGS[v.lang];
   // Who has ten Shares knows how one is published and what its state means.
   const learning = total < 10;
+  const refusal = note && "error" in note && note;
   const command = (label: string, text: string) => html`<pre tabindex="0" role="region" aria-label="${label}"><code>${text}</code></pre>`;
   const steps = html`<ol class="steps">
 <li>${t.step1}</li>
@@ -360,15 +358,15 @@ ${learning && html`<section class="panel" aria-labelledby="sharing">
 <dl class="legend">${(["private", "restricted", "gated", "public"] as const).map((m) => html`<div><dt>${badge(v.lang, m)}</dt><dd>${t.means[m]}</dd></div>`)}</dl>
 <p class="hint">${t.requestsListed} <a href="/api/onboard">/api/onboard</a>.</p>
 </section>`}
-<section class="panel" aria-labelledby="erase">
+${!(note && "confirm" in note) && html`<section class="panel" aria-labelledby="erase">
 <h2 id="erase">${t.eraseTitle}</h2>
-<p>${t.eraseLead}</p>
-<form method="post" action="/erase" class="create">
+<p>${instead(t.eraseLead, refusal && t.eraseErrors[refusal.error])}</p>
+<form method="post" action="/erase#erase" class="create">
 <label for="erase-share">${t.eraseField}</label>
-<div class="row-input"><input id="erase-share" name="share" type="text" required maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="erase-hint"><button class="danger">${t.eraseStart}</button></div>
+<div class="row-input"><input id="erase-share" name="share" type="text"${refusal && html` value="${refusal.typed}"`} required maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="erase-hint"><button class="danger">${t.eraseStart}</button></div>
 <span id="erase-hint" class="hint">${t.eraseHint}</span>
 </form>
-</section>
+</section>`}
 </div>`, { style: STYLES.home, script: script && total > 0 && SCRIPTS.board });
 }
 
@@ -381,25 +379,27 @@ ${total > 0 ? board : html`<section class="panel quiet"><h2>${t.empty}</h2><p>${
 /** `script` is false on a page that shows a new token or refuses something: no script is ever near a token in plain text. */
 export function tokensPage(v: Visitor, { total, board, maxDays }: Listed & { maxDays: number }, note?: { created: string; token: string } | { error: TokenError; typed?: URLSearchParams | undefined }, script = false): Page {
   const t = STRINGS[v.lang];
+  const refusal = note && "error" in note && note;
   // A refused form comes back as it was filled: asked for again without its limits, the token would have more power.
-  const typed = note && "error" in note ? note.typed : undefined;
+  const typed = refusal ? refusal.typed : undefined;
+  const limited = typed && [...typed].some(([name, value]) => name !== "name" && !["", "full", "auto"].includes(value));
   const filled = (name: string) => typed && html` value="${typed.get(name)}"`;
   const field = (name: string, label: string, control: Part) => html`<div class="scope-field"><label for="${name}">${label}</label>${control}</div>`;
   const select = (name: string, options: [value: string, text: string][]) => html`<select id="${name}" name="${name}">${options.map(([value, text]) => html`<option value="${value}"${typed?.get(name) === value && html` selected`}>${text}</option>`)}</select>`;
-  return page(v, "/tokens", `${t.tokens} · htmlgate`, html`${heading(t.tokens, t.tokensLead)}
-${note && ("error" in note ? notice("err", t.tokenErrors[note.error]) : html`<div class="pass reveal" role="status">
+  return page(v, "/tokens", `${t.tokens} · htmlgate`, html`${heading(t.tokens, instead(t.tokensLead, refusal && t.tokenErrors[refusal.error]))}
+${note && "token" in note && html`<div class="pass reveal" role="status">
 <h2>${t.created} ${note.created}</h2>
 <p>${t.copyNow}</p>
 <code id="new-token">${note.token}</code>
 <p class="hint">${t.createdHint}</p>
-</div>`)}
+</div>`}
 <section class="panel" aria-labelledby="create">
 <h2 id="create">${t.createTitle}</h2>
 <form method="post" action="/tokens" class="create">
 <label for="name">${t.name}</label>
 <div class="row-input"><input id="name" name="name" type="text"${filled("name")} required maxlength="64" placeholder="${t.namePlaceholder}" aria-describedby="name-hint"><button>${t.create}</button></div>
 <span id="name-hint" class="hint">${t.nameHint}</span>
-<details class="token-scope"${typed && html` open`}>
+<details class="token-scope"${limited && html` open`}>
 <summary>${t.scopeSummary}</summary>
 <div class="scope-grid">
 ${field("role", t.roleLabel, select("role", [["full", t.roleFull], ["publisher", t.rolePublisher], ["slug_writer", t.roleSlugWriter]]))}
@@ -418,8 +418,10 @@ ${total > 0 ? board : html`<p class="empty">${t.noTokens}</p>`}
 </section>`, { style: STYLES.tokens, script: script && total > 0 && SCRIPTS.board });
 }
 
-export function shareSettingsPage(v: Visitor, slug: string, now: SettingsNow, note?: SettingsNote, typed?: URLSearchParams): Page {
+/** `typed` is a refused form as it was filled, and `why` what is wrong with it where that is known. */
+export function shareSettingsPage(v: Visitor, slug: string, now: SettingsNow, note?: SettingsNote, typed?: URLSearchParams, why?: (t: SettingsDict) => string): Page {
   const t = STRINGS[v.lang], s = t.settings, f = SETTINGS_STRINGS[v.lang];
+  const refusals = { invalid: why?.(f) ?? f.saveError, large: s.tooLarge, stale: f.staleError, conflict: f.conflictError };
   const { title, revision, suggestedTags = [], settings: { visibility, emails, tags } } = now;
   const modes = ["private", "restricted", "gated", "public"] as const;
   const chosen = modes.find((m) => m === typed?.get("visibility")) ?? visibility;
@@ -431,7 +433,7 @@ export function shareSettingsPage(v: Visitor, slug: string, now: SettingsNow, no
      showing nor clearing one moves the list. */
   const field = (o: { name: "emails" | "tags"; label: string; n: number; count: string; clear: string; hint: Part; input: Part; add: string; list: Safe; plain: Part }) => html`<div class="hg-section-block${o.name === "emails" && " hg-recipients"}"><div class="hg-field">
 <div class="hg-field-head"><label class="hg-field-label" for="settings-${o.name}-input">${o.label}</label><div class="hg-field-meta hg-js"><span class="hg-counter" id="settings-${o.name}-count">${o.count}</span><button type="button" class="hg-text-btn" id="settings-${o.name}-clear"${o.n === 0 && html` disabled`}>${o.clear}</button></div></div>
-<div class="hg-hints hg-js"><p id="settings-${o.name}-desc" class="hg-field-desc">${o.hint}</p><p id="settings-${o.name}-err" class="hg-field-error" role="alert"></p></div>
+<div class="hg-hints over hg-js"><p id="settings-${o.name}-desc" class="hg-field-desc over">${o.hint}</p><p id="settings-${o.name}-err" class="hg-field-error" role="alert"></p></div>
 <div class="hg-input-row hg-js"><div class="hg-input-group">${o.input}</div><button type="button" class="hg-btn-secondary" id="settings-${o.name}-add">${ICO_PLUS}${o.add}</button></div>
 <div class="hg-js" id="settings-${o.name}-list">${o.list}</div>
 <div class="hg-nojs">${o.plain}</div>
@@ -441,7 +443,7 @@ export function shareSettingsPage(v: Visitor, slug: string, now: SettingsNow, no
 <h1>${s.title}</h1>
 <p class="settings-sub"><strong>${title}</strong><span><a href="/s/${slug}">${s.open}</a> <code>${slug}</code></span><a href="/">${t.backToShares}</a></p>
 </div>
-<form id="settings" method="post" action="/shares/${slug}/settings" class="panel hg-settings-form"${typed && html` data-typed`}>
+<form id="settings" method="post" action="/shares/${slug}/settings#save" class="panel hg-settings-form"${typed && html` data-typed`}>
 <input type="hidden" name="revision" value="${typed ? typed.get("revision") : revision}">
 <fieldset class="hg-field"><legend class="hg-field-label">${f.accessLegend}</legend><div class="hg-mode-grid">${modes.map(mode)}</div></fieldset>
 ${field({
@@ -461,11 +463,11 @@ ${field({
     plain: html`<textarea id="settings-tags" name="tags" rows="5" spellcheck="false" autocomplete="off" aria-label="${s.tags}" aria-describedby="settings-tag-hint">
 ${typed?.get("tags") ?? JSON.stringify(tags, null, 2)}</textarea><p id="settings-tag-hint" class="hint">${s.tagHint}</p>`,
   })}
-<div class="hg-settings-actions"><button class="button hg-save-btn">${f.save}</button><span id="settings-status" role="status"></span><div id="settings-banner" class="hg-banner">${note === "conflict" ? refused(f, f.conflictError, `/shares/${slug}/settings`) : note && notice(note === "saved" ? "ok" : "err", s.notes[note])}</div></div>
+<div id="save" class="hg-settings-actions"><button class="button hg-save-btn">${f.save}</button><span id="settings-status" role="status"${note === "saved" && html` class="hg-notice-ok"`}>${note === "saved" && f.saved}</span><div id="settings-banner" class="hg-banner">${note && note !== "saved" && refused(f, refusals[note], note === "conflict" && `/shares/${slug}/settings`)}</div></div>
 </form>
 <section class="panel settings-danger" aria-labelledby="erase-settings">
 <h2 id="erase-settings">${t.eraseTitle}</h2>
-<form method="post" action="/erase"><input type="hidden" name="share" value="${slug}"><button class="danger">${t.eraseStart}</button></form>
+<form method="post" action="/erase#erase"><input type="hidden" name="share" value="${slug}"><button class="danger">${t.eraseStart}</button></form>
 </section>
 </div>`, { style: STYLES.settings, script: SCRIPTS.settings[v.lang] });
 }
@@ -536,7 +538,7 @@ ${erase && html`<details class="confirm">
 <summary>${t.erase}</summary>
 <div class="ask">
 <p>${t.eraseAsk(title)}</p>
-<form method="post" action="/erase"><input type="hidden" name="share" value="${slug}"><input type="hidden" name="confirm" value="1"><button class="danger">${t.eraseConfirm}</button></form>
+<form method="post" action="/erase#erase"><input type="hidden" name="share" value="${slug}"><input type="hidden" name="confirm" value="1"><button class="danger">${t.eraseConfirm}</button></form>
 </div>
 </details>`}
 </div>

@@ -99,6 +99,11 @@ describe("a board's answer", () => {
     expect((await ask(`/?${Array.from({ length: 11 }, (_, i) => `tag=t${i}`).join("&")}`)).body).toContain("At most 10 tag filters at once.");
   });
 
+  test("finds a text in either case, letters with an accent too", async () => {
+    await api(secret)("POST", "/api/shares", { title: "Relatório de ÁREA", html: html("accents") });
+    for (const q of ["área", "ÁREA", "RELATÓRIO"]) expect(await ask("/?" + new URLSearchParams({ q }).toString()), q).toMatchObject({ status: "Showing 1–1 of 1", titles: ["Relatório de ÁREA"] });
+  });
+
   test("has no recipient's address, no digest and no token", async () => {
     for (const path of ["/", "/metrics", "/tokens"]) {
       const { res, body } = await ask(path);
@@ -119,7 +124,7 @@ describe("a board's answer", () => {
   });
 
   test("runs no script beside a new token or a question that destroys", async () => {
-    for (const [res, has] of [[await post("/tokens", { name: "no script here" }), 'id="new-token"'], [await post("/erase", { share: slugs[0]! }), 'id="erase-check"']] as const) {
+    for (const [res, has] of [[await post("/tokens", { name: "no script here" }), 'id="new-token"'], [await post("/erase", { share: slugs[0]! }), 'name="confirm"']] as const) {
       expect(res.status).toBe(200);
       expect(res.headers.get("content-security-policy")).not.toContain("script-src");
       const body = await res.text();

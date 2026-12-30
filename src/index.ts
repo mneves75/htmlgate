@@ -9,7 +9,7 @@ import type { Safe } from "./html.ts";
 import { compressed, fail, ok, page, readCapped, redirect, sameOrigin, SEALED } from "./http.ts";
 import { newToken, POSITIVE, randomHex, sha256Hex, SLUG } from "./ids.ts";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
-import { homePage, metricsPage, notFoundPage, readerPage, tokensPage, type HomeNote, type Page, type TokenError, type Visitor } from "./pages.ts";
+import { homePage, metricsPage, notFoundPage, readerPage, tokensPage, type EraseError, type HomeNote, type Page, type TokenError, type Visitor } from "./pages.ts";
 import { serveShare, serveSiteFile, serveTicketFile, serveTicketRaw } from "./serve.ts";
 import { serveShareSettings } from "./share-settings.ts";
 import { CLEANUP_BATCH, dayFrom, Store } from "./store.ts";
@@ -217,20 +217,23 @@ async function erase(q: Incoming, visitor: Visitor, issuedAt: number): Promise<R
   const own = sameOrigin(req, url);
   const form = own ? await readCapped(req, MAX_FORM_BYTES) : "";
   const fields = new URLSearchParams(form ?? "");
-  const slug = SHARE_INPUT.exec((fields.get("share") ?? "").trim())?.[1];
+  const typed = fields.get("share") ?? "";
+  const slug = SHARE_INPUT.exec(typed.trim())?.[1];
   const say = async (status: number, note: HomeNote) => page(status, homePage(visitor, await sharesBoard(q, "home"), note));
-  if (!own) return say(403, { error: "refused" });
+  const refuse = (status: number, error: EraseError) => say(status, { error, typed });
+  if (!own) return refuse(403, "refused");
   const { stale, title } = await store.eraseTarget(cfg.author, slug ?? "", issuedAt);
-  if (stale) return say(403, { error: "stale-sign-in" });
-  if (form === null) return say(413, { error: "too-large" });
-  if (!slug) return say(400, { error: "bad-share" });
-  if (title === null) return say(404, { error: "no-share" });
+  if (stale) return refuse(403, "stale-sign-in");
+  if (form === null) return refuse(413, "too-large");
+  if (!slug) return refuse(400, "bad-share");
+  if (title === null) return refuse(404, "no-share");
   if (fields.get("confirm") !== "1") return say(200, { confirm: { slug, title } });
   const erased = await store.eraseShare(cfg.author, slug, issuedAt);
-  if (erased === "stale-sign-in") return say(403, { error: "stale-sign-in" });
-  if (erased !== "erased") return say(404, { error: "no-share" });
+  if (erased === "stale-sign-in") return refuse(403, "stale-sign-in");
+  if (erased !== "erased") return refuse(404, "no-share");
   ctx.waitUntil(store.eraseBodies(slug).catch((e) => console.error("erase cleanup", e, "The hourly cleanup deletes these bodies instead.")));
-  return redirect(`/?erased=${slug}`);
+  // An address with no fragment of its own takes the form's, and the home would open at its foot.
+  return redirect(`/?erased=${slug}#top`);
 }
 
 /** What the form on /tokens asks for, or what is wrong with it. */

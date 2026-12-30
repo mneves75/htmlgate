@@ -4,6 +4,7 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import { Store } from "../src/store";
+import { MAX_TAGS } from "../src/tags";
 import { fakeEnv } from "./fake-env";
 
 const AUTHOR = "a@example.com";
@@ -70,9 +71,12 @@ describe("the pages' own lists", () => {
   test("no search text and no page breaks them", async () => {
     const fake = seeded();
     const store = new Store(fake.db, fake.bucket);
+    // Everything a board can be asked at once: what it binds has to fit in a statement of D1.
+    const tags = Array.from({ length: MAX_TAGS }, (_, i): [string, string] => ["tag" + i, "x"]);
     const shares = (page: number, pageSize: number, q = "") =>
-      store.uiSharesPage(AUTHOR, { page, pageSize, q, visibility: "all", tags: [], sortBy: "updated_at", sortDir: "desc", sinceDay: "2026-01-01" });
+      store.uiSharesPage(AUTHOR, { page, pageSize, q, visibility: "gated", tags, sortBy: "updated_at", sortDir: "desc", sinceDay: "2026-01-01" });
     const tokens = (page: number, pageSize: number, q = "") => store.uiTokensPage(AUTHOR, { page, pageSize, q, status: "all", sortBy: "created_at", sortDir: "desc" });
+    await expect(shares(1, 25, "Съешь же ещё этих мягких французских булок, да выпей чаю")).resolves.toMatchObject({ filteredTotal: 0 });
     const { total } = await shares(1, 25);
     const needle = fc.oneof(fc.constantFrom("' OR '1'='1", '{"$ne":null}', "%_\\", "___", "\\", "a\u0000b", '"; DROP TABLE shares; --', "$[0].env"), fc.string({ maxLength: 60 }));
     await fc.assert(fc.asyncProperty(needle, fc.integer({ min: 1, max: 999_999_999 }), fc.integer({ min: 1, max: 200 }), async (q, page, pageSize) => {

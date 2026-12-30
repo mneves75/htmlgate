@@ -6,6 +6,7 @@ import type { Page } from "playwright-core";
 import { readShareSettingsForm } from "../src/share-settings";
 import { TAG_KEY } from "../src/tags";
 import { parseTagInputDraft, tagInputDraft } from "../src/ui/email-tag";
+import { SETTINGS_EN } from "../src/ui/settings-i18n";
 import { api, asPerson, base, localSql, mintToken, page as html, signedIn } from "./helpers";
 import { AUTHOR } from "./instance";
 import { axe, newPage, sideways, still } from "./pw";
@@ -37,8 +38,10 @@ async function revisionOf(path: string) {
 }
 
 describe("the form", () => {
-  const read = async (fields: Record<string, string> | string, type = "application/x-www-form-urlencoded") =>
-    (await readShareSettingsForm(new Request("https://a.example", { method: "POST", headers: { "content-type": type }, body: typeof fields === "string" ? fields : new URLSearchParams(fields) }))).wants;
+  const read = async (fields: Record<string, string> | string, type = "application/x-www-form-urlencoded") => {
+    const { wants } = await readShareSettingsForm(new Request("https://a.example", { method: "POST", headers: { "content-type": type }, body: typeof fields === "string" ? fields : new URLSearchParams(fields) }));
+    return typeof wants === "function" ? wants(SETTINGS_EN) : wants;
+  };
   const form = { visibility: "private", emails: "", tags: "", revision: "1" };
 
   test("keeps a tag's value as it is, drops empty lines and clears what is blank", async () => {
@@ -52,21 +55,26 @@ describe("the form", () => {
       .toEqual({ visibility: "private", emails: ["one@example.test", "two@example.test", "three@example.test"], tags: { team: "finance", urgent: "" }, revision: 1 });
   });
 
-  test.each<[string, Record<string, string> | string, number]>([
+  // What the reader can mend is said in words, the rest is a status.
+  test.each<[string, Record<string, string> | string, number | string]>([
     ["fields are missing", { visibility: "private" }, 400],
     ["there is no revision", { visibility: "private", emails: "", tags: "{}" }, 400],
-    ["the tags are a list", { ...form, tags: "[]" }, 400],
-    ["the tags are not JSON", { ...form, tags: "[" }, 400],
+    ["an address on a line is none", { ...form, emails: "one@example.test\nno address" }, "Invalid email address: no address."],
+    ["an address typed beside the list is none", { ...form, email: "one@example.test two@" }, "Invalid email address: two@."],
+    ["there are more addresses than a Share takes", { ...form, emails: "a@example.test\n".repeat(101) }, "At most 100 recipient"],
+    ["the tags are a list", { ...form, tags: "[]" }, 'Invalid tag "[]".'],
+    ["the tags are not JSON", { ...form, tags: '{"team"}' }, 'Invalid tag "{"team"}".'],
+    ["a tag's value is no text", { ...form, tags: '{"team":42}' }, "Tag value is at most 256 characters."],
     ["a byte in it is not UTF-8", "visibility=private&emails=&tags=%7B%22status%22%3A%22%FF%22%7D&revision=1", 400],
     ["it is too large", { ...form, tags: "x".repeat(102_400) }, 413],
     ["a field comes twice", "visibility=private&visibility=public&emails=&tags=&revision=1", 400],
     ["a field is unknown", { ...form, other: "1" }, 400],
-    ["what is typed is no tag", { ...form, tag: "not a key" }, 400],
+    ["what is typed is no tag", { ...form, tag: "not a key" }, 'Invalid tag "not a key".'],
     // Past MAX_SAFE_INTEGER it would compare equal to its neighbour.
     ["the revision is not a safe integer", { ...form, revision: "9999999999999999" }, 400],
-    ["the tags are nested too deep", { ...form, tags: `${"[".repeat(20)}1${"]".repeat(20)}` }, 400],
-  ])("is refused when %s", async (_, fields, status) => {
-    expect(await read(fields)).toBe(status);
+    ["a tag is nested as deep as there is room for", "visibility=private&emails=&revision=1&tags=%7B%22a%22:" + "[".repeat(51_000) + "]".repeat(51_000) + "%7D", "Tag value is at most 256 characters."],
+  ])("is refused when %s", async (_, fields, answer) => {
+    expect(await read(fields)).toEqual(typeof answer === "string" ? expect.stringContaining(answer) : answer);
   });
 
   test("a tag on offer is read back as that tag, whatever its value holds", async () => {
@@ -234,7 +242,7 @@ describe("the page in a browser", () => {
     await emails().fill("bob@example.test");
     await tags().fill("not a key");
     await button("Save settings").click();
-    await says("Check the visibility, email addresses and tags.");
+    await says('Invalid tag "not a key".');
     expect([await emails().inputValue(), await tags().inputValue(), await page.getByRole("radio", { name: /^Gated/ }).isChecked()]).toEqual(["bob@example.test", "not a key", true]);
     expect(await settings(slug)).toMatchObject({ visibility: "restricted", emails: ["alice@example.test"], tags: { team: "design" } });
     // The script came with this page, and knows that none of it is saved.
@@ -262,14 +270,20 @@ describe("the page in a browser", () => {
 
   test("with no script, a refused form stays the change it was: another session's is neither written over nor hidden by it", async () => {
     const { slug, path } = await share({ visibility: "restricted" });
-    const plain = await newPage({ ...(await signedIn(AUTHOR)), javaScriptEnabled: false });
-    const recipients = plain.locator("#settings-emails"), said = () => plain.locator("#settings-banner").innerText();
+    const plain = await newPage({ ...(await signedIn(AUTHOR)), javaScriptEnabled: false, viewport: { width: 375, height: 812 } });
+    const recipients = plain.locator("#settings-emails"), top = async (part: string) => (await plain.locator(part).boundingBox())!.y;
     const save = () => plain.getByRole("button", { name: "Save settings" }).click();
+    /** What the page answers to a save, which has to be on the screen of who pressed the button. */
+    const said = async (where = "#settings-banner") => {
+      const y = await top(where);
+      expect(y > 0 && y < 700, `the answer is at ${y}`).toBe(true);
+      return plain.locator(where).innerText();
+    };
     await plain.goto(base + path);
     expect((await patch(path, { tags: { team: "design" } })).status).toBe(200);
     await recipients.fill("no address");
     await save();
-    expect(await said()).toBe("Check the visibility, email addresses and tags.");
+    expect(await said()).toBe("Invalid email address: no address. Use format name@domain.com.");
     // The form was filled before the tag was there, so what it says of the tags is old, however often it is sent.
     await recipients.fill("bob@example.test");
     for (const _ of [1, 2]) {
@@ -280,9 +294,11 @@ describe("the page in a browser", () => {
     expect(await settings(slug)).toMatchObject({ emails: [], tags: { team: "design" } });
     await plain.getByRole("link", { name: "Load latest" }).click();
     expect(await recipients.inputValue()).toBe("");
+    const length = async () => await top("#erase-settings") - await top("#settings"), before = await length();
     await recipients.fill("bob@example.test");
     await save();
-    expect(await said()).toBe("Settings saved.");
+    expect(await said("#settings-status")).toBe("Settings saved.");
+    expect(await length(), "a saved form is as long as it was").toBe(before);
     expect(await settings(slug)).toMatchObject({ emails: ["bob@example.test"], tags: { team: "design" } });
   });
 

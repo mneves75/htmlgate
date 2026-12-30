@@ -104,7 +104,7 @@ describe("with Shares", () => {
   test("says how to publish and what each state means until there are ten Shares, and always offers to erase one", async () => {
     const says = async () => {
       const { body } = await home(AUTHOR);
-      return ["htmlgate login ", '<dl class="legend">', 'action="/erase"'].map((part) => body.includes(part));
+      return ["htmlgate login ", '<dl class="legend">', 'action="/erase#erase"'].map((part) => body.includes(part));
     };
     for (let i = 0; i < 6; i++) await publish(`Bulk 0${i}`);
     expect(await says()).toEqual([true, true, true]);

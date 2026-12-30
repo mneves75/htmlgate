@@ -1,11 +1,13 @@
 // The settings page of one Share. A browser without script posts its form; the page's own script sends the same change as
 // JSON, so that what is typed stays on the screen whatever the answer is.
-import { checkJsonShape, parseSettings, readBody } from "./api.ts";
+import { parseSettings, readBody } from "./api.ts";
 import type { Incoming } from "./config.ts";
+import { foldEmail, isRecipient, MAX_RECIPIENTS } from "./email.ts";
 import { fail, HttpError, json, page, readCappedBytes, redirect, sameOrigin } from "./http.ts";
 import { shareSettingsPage, type SettingsNote, type Visitor } from "./pages.ts";
 import type { SettingsNow } from "./store.ts";
 import { parseTagInputDraft, typedEmails } from "./ui/email-tag.ts";
+import type { SettingsDict } from "./ui/settings-i18n.ts";
 
 /** The number of the change that made the settings what the page shows, or null when that is not what this is. */
 const revisionOf = (raw: unknown) => (typeof raw === "string" && /^[0-9]{1,16}$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null);
@@ -14,25 +16,23 @@ const FIELDS = ["visibility", "emails", "tags", "revision"];
 /** What is typed beside the two lists. The page's script adds it before it saves; where that never came, it is added here. */
 const TYPED = ["email", "tag"];
 
-/** What the form asks for, which parseSettings has yet to check, or the status that refuses it. */
-function parseForm(fields: URLSearchParams): { visibility: string; emails: string[]; tags: Record<string, unknown>; revision: number } | 400 {
+/** Why a form is refused, in the page's own words. */
+type Why = (t: SettingsDict) => string;
+
+/** What the form asks for, which parseSettings has yet to check, or why not: in words where the reader can mend it. */
+function parseForm(fields: URLSearchParams): { visibility: string; emails: string[]; tags: Record<string, string>; revision: number } | 400 | Why {
   const names = [...fields.keys()];
   if (names.length !== new Set(names).size || names.some((name) => !FIELDS.includes(name) && !TYPED.includes(name)) || FIELDS.some((name) => !fields.has(name))) return 400;
   const revision = revisionOf(fields.get("revision"));
   if (revision === null) return 400;
-  let tags: unknown;
-  try {
-    const raw = fields.get("tags")!.trim() || "{}";
-    checkJsonShape(raw);
-    tags = JSON.parse(raw);
-  } catch {
-    return 400;
-  }
-  if (typeof tags !== "object" || tags === null || Array.isArray(tags)) return 400;
-  const all = parseTagInputDraft(fields.get("tag") ?? "", tags as Record<string, string>);
-  if (!all.ok) return 400;
   const lines = fields.get("emails")!.split(/\r\n|\r|\n/).filter((line) => /[^ \t]/.test(line));
-  return { visibility: fields.get("visibility")!, emails: [...lines, ...typedEmails(fields.get("email") ?? "")], tags: all.next, revision };
+  const emails = [...lines, ...typedEmails(fields.get("email") ?? "")].map(foldEmail);
+  const bad = emails.find((email) => !isRecipient(email));
+  if (bad !== undefined) return (t) => t.emailInvalid(bad);
+  if (emails.length > MAX_RECIPIENTS) return (t) => t.emailLimit(MAX_RECIPIENTS);
+  const listed = parseTagInputDraft(fields.get("tags")!, {});
+  const tags = listed.ok ? parseTagInputDraft(fields.get("tag") ?? "", listed.next) : listed;
+  return tags.ok ? { visibility: fields.get("visibility")!, emails, tags: tags.next, revision } : tags.error;
 }
 
 /** `typed` is what a page that refuses the form gives back. */
@@ -59,19 +59,19 @@ export async function serveShareSettings(q: Incoming, visitor: Visitor, slug: st
   if (req.method === "PATCH") return patch(q, slug, issuedAt);
   const posted = req.method === "POST";
   if (posted ? !sameOrigin(req, url) : req.method !== "GET") return null;
-  const { note, found, typed }: Partial<Saved> = posted ? await save(q, slug, issuedAt) : url.searchParams.get("saved") === "1" ? { note: "saved" } : {};
+  const { note, found, typed, why }: Partial<Saved> = posted ? await save(q, slug, issuedAt) : url.searchParams.get("saved") === "1" ? { note: "saved" } : {};
   if (note === "missing") return null;
   if (posted && note === "saved") return redirect(`/shares/${slug}/settings?saved=1`);
   const now = found ?? await store.settings(cfg.author, slug);
-  return now && page(note ? STATUS[note] : 200, shareSettingsPage(visitor, slug, now, note, typed));
+  return now && page(note ? STATUS[note] : 200, shareSettingsPage(visitor, slug, now, note, typed, why));
 }
 
 /** What to tell the Author, the Share as the write found it when the write read it, and what was typed. */
-interface Saved { note: SettingsNote | "missing"; found?: SettingsNow; typed?: URLSearchParams | undefined }
+interface Saved { note: SettingsNote | "missing"; found?: SettingsNow; typed?: URLSearchParams | undefined; why?: Why | undefined }
 
 async function save({ req, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<Saved> {
   const { wants, typed } = await readShareSettingsForm(req);
-  if (typeof wants === "number") return { note: wants === 413 ? "large" : "invalid", typed };
+  if (typeof wants !== "object") return { note: wants === 413 ? "large" : "invalid", typed, why: typeof wants === "function" ? wants : undefined };
   const { revision, ...rest } = wants;
   try {
     const answer = await store.saveSettings(cfg.author, slug, parseSettings(rest), Date.now(), issuedAt, revision);

@@ -48,7 +48,7 @@ A page is at most 2 MiB. A site is at most 1,000 files, 5 MiB a file and 25 MiB 
 
 ## If a token leaks
 
-A `full` token can do everything to every Share, a `publisher` token can publish and update its own Shares, and a `slug_writer` token can only add Versions to one Share. None can create a token.
+A `full` token can do everything to every Share, a `publisher` token can publish and update its own Shares, and a `slug_writer` token can change what one Share holds and says, but not who may open it. None can create a token.
 
 1. Revoke it on `/tokens`, or with `pnpm run token revoke <id>`. It stops on its next request.
 2. `htmlgate list --public` shows what is public now, and `htmlgate versions <slug>` which token wrote each Version.

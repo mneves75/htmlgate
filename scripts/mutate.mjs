@@ -100,7 +100,7 @@ const MUTATIONS = [
   ["setup accepts a domain outside its zones", "scripts/setup.mjs", "if (!zone) throw new Error(", "if (false) throw new Error(", "test/operator.test.ts"],
   ["setup accepts a zone that is not active", "scripts/setup.mjs", '.find((z) => z.name === name && z.status === "active");', ".find((z) => z.name === name);", "test/operator.test.ts"],
   ["setup trusts a malformed cf answer", "scripts/setup.mjs", "if (!Array.isArray(out)) throw new Error(", "if (false) throw new Error(", "test/operator.test.ts"],
-  ["setup writes before it checks the domain", "scripts/setup.mjs", "    checkDomain(inst, cf);\n", "", "test/operator.test.ts"],
+  ["setup writes before it checks the domain", "scripts/setup.mjs", "    checkDomain(inst, cf);\n", "", "test/setup-ownership.test.ts"],
   ["setup replaces a foreign address record", "scripts/setup.mjs", "ADDRESS_TYPES.has(r.type) && ", "false && ", "test/operator.test.ts"],
   ["the first deploy answers at the custom domain", "scripts/setup.mjs", "...(open && inst.domain ?", "...(inst.domain ?", "test/operator.test.ts"],
   ["an Instance with a Custom Domain stays on workers.dev", "scripts/setup.mjs", "workers_dev: open && !inst.domain,", "workers_dev: open,", "test/operator.test.ts"],

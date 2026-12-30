@@ -88,6 +88,7 @@ const page = pageAt < 0 ? 1 : Number(args[pageAt + 1]);
     return '';
   }
   if (bin !== 'cf') throw new Error('unexpected provider ' + bin);
+  if (args[0] === 'zones') return json([]);
   if (args[0] === 'auth') return json({ tokenValid: true, accounts: [{ id: s.accessAccount, name: s.accessAccount }] });
   if (args[0] === 'd1' && args[1] === 'create') { createdDb = true; return json(s.createdDb); }
   if (args[1] === 'organization' && args[2] === 'get') return json({ auth_domain: 'team.cloudflareaccess.com' });
@@ -605,4 +606,14 @@ test("setup and the landing deploy only committed source, from the root of their
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
+});
+
+test.each([
+  ["a domain no zone of the account covers", { instance: { domain: "app.example.com" } }, /no active zone/],
+  ["Wrangler and cf on different accounts", { accessAccount: "foreign" }, /same account/],
+] as const)("setup refuses %s before its first write", async (_name, scenario, message) => {
+  const r = await setup(scenario);
+  expect(r.writes).toEqual([]);
+  expect(r.code, r.stdout + r.stderr).toBe(1);
+  expect(r.stderr).toMatch(message);
 });

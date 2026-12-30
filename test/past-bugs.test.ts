@@ -1,6 +1,6 @@
-// One property per class of bug htmlgate has fixed, on the real Worker, Store and parsers. Each was seen to fail with
-// its bug planted back, and scripts/mutate.mjs plants it again. The commit ids name fixes of that class.
-// The credential lock's property is test/cli-lock.test.ts: its file system mock would cover this whole file.
+// Properties that bugs of htmlgate's history broke, on the real Worker, Store and parsers. Each was seen to fail with its
+// bug planted back, and scripts/mutate.mjs plants it again. The commit ids name fixes of that class. A fix that one example
+// covers has its test beside its code, and the credential lock's property is test/cli-lock.test.ts.
 import * as fc from "fast-check";
 import { importJWK, SignJWT } from "jose";
 import { mkdtempSync, rmSync } from "node:fs";

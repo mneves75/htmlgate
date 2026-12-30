@@ -8,11 +8,11 @@ The same features with less than half the code. There is no migration.
 
 ### Before you update
 
-- Take `bodyCache` out of your settings file. Setup refuses it now.
+- Setup refuses a setting it does not know. `bodyCache` is gone, so take it out of your settings file.
 - The CLI needs an Instance of version 0.8.0 or later, so update the Instance first.
 - `htmlgate publish --zip` is gone: give it the `.zip` itself. `tokens attenuate --token` takes only `-`, for stdin, because other programs can read arguments.
 - `--expires 2027-01-15` now includes that day, where you are. It ended at 00:00 UTC, as the day began.
-- A publish that fails its `--if-match` exits 9, not 1.
+- The CLI exits 9, not 1, when a publish fails its `--if-match`, and 7, not 1, when the Instance refuses a file or cannot compare two versions.
 
 ### Security and privacy
 
@@ -37,6 +37,7 @@ The same features with less than half the code. There is no migration.
 
 - `publish` and `update` warn about what a Share cannot do: addresses that point outside it, files that are missing, cookies and `localStorage`. Their JSON says in `unchecked` when a page has scripts, because nobody ran them.
 - Boards can be sorted on a phone, and a revoke can be called off.
+- `storageLimitGB` in the settings file says how much an Instance may store. It was always 5 GB.
 
 ### Fixed
 

@@ -5,7 +5,7 @@ pnpm install
 pnpm run check   # the linters, models, types and tests
 ```
 
-CI runs that on Linux and macOS, plus two slower gates: `pnpm run mutate` breaks the code in every way it was once broken and expects a test to fail, and `pnpm run bench` loads every page. A new bug fix brings a test that fails without it.
+CI runs that on Linux, what a Mac does its own way on macOS, and two slower gates: `pnpm run mutate` plants some 400 faults, one at a time, and expects a test to fail for each, and `pnpm run bench` loads every page. A bug fix brings a test that fails without it.
 
 - One concern per pull request. Say what changed and why.
 - After a change in `src/ui/`, run `pnpm run build:ui`. The check tells you if you forget.

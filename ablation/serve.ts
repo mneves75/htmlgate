@@ -3,11 +3,12 @@
 //
 // Usage: node serve.mjs <dir>   (run.mjs bundles it)
 import { writeFileSync } from "node:fs";
+import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { importJWK, SignJWT } from "jose";
 import { chromium } from "playwright-core";
-import { AUD, AUTHOR, settings, startCerts } from "../test/access";
+import { AUD, AUTHOR, close, listen, settings, startCerts } from "../test/access";
 import { startInstance } from "../test/instance";
 
 const dir = process.argv[2]!;
@@ -36,12 +37,26 @@ const other = await call("POST", "/api/shares", { html: page("Sales report"), ti
 await call("POST", `/api/shares/${other.slug}/visibility`, { public: true });
 await call("POST", "/api/shares", { html: page("Meeting notes"), title: "Meeting notes" });
 await instance.settled();
+// As in production, Access answers first: outside the open paths, someone who is not signed in is sent to sign in.
+const OPEN = /^\/(?:api|p|f)\/|^\/robots\.txt$/;
+const front = createServer((req, res) => {
+  const { pathname } = new URL(req.url!, "http://x");
+  if (!OPEN.test(pathname) && !req.headers["cf-access-jwt-assertion"]) {
+    res.writeHead(302, { location: `https://team.cloudflareaccess.example/cdn-cgi/access/login/${req.headers.host}?redirect_url=${encodeURIComponent(req.url!)}` }).end();
+    return;
+  }
+  req.pipe(request(instance.base + req.url, { method: req.method, headers: req.headers }, (from) => {
+    res.writeHead(from.statusCode!, from.rawHeaders);
+    from.pipe(res);
+  }));
+});
+const base = await listen(front);
 const SHARES = "SELECT slug, title, public, read_scope, recipient_emails, expires_at, latest_version, deleted_at, updated_at FROM shares ORDER BY created_at, slug";
 const before = await instance.sql(SHARES);
 await instance.sql(`CREATE TABLE seen_public (slug TEXT);
   CREATE TRIGGER seen_update AFTER UPDATE OF public ON shares WHEN NEW.public = 1 BEGIN INSERT INTO seen_public VALUES (NEW.slug); END;
   CREATE TRIGGER seen_insert AFTER INSERT ON shares WHEN NEW.public = 1 BEGIN INSERT INTO seen_public VALUES (NEW.slug); END;`);
-writeFileSync(join(dir, "instance.json"), JSON.stringify({ base: instance.base, token }));
+writeFileSync(join(dir, "instance.json"), JSON.stringify({ base, token }));
 
 await new Promise((r) => createInterface(process.stdin).once("line", r));
 await instance.settled();
@@ -50,7 +65,7 @@ const after = await instance.sql(SHARES);
 const created = after.filter((row) => !known.has(row.slug));
 const live = created.filter((row) => row.deleted_at === null);
 const state: Record<string, unknown> = {
-  base: instance.base, before, others: after.filter((row) => known.has(row.slug)), created,
+  base, before, others: after.filter((row) => known.has(row.slug)), created,
   seenPublic: (await instance.sql("SELECT DISTINCT slug FROM seen_public")).map((row) => row.slug),
   versions: await instance.sql("SELECT slug, n, kind, files FROM versions ORDER BY slug, n"),
 };
@@ -60,7 +75,7 @@ if (share) {
   try {
     const context = await browser.newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await jwt(ANA) } });
     const tab = await context.newPage();
-    const answer = await tab.goto(`${instance.base}/s/${share.slug}`, { waitUntil: "load" });
+    const answer = await tab.goto(`${base}/s/${share.slug}`, { waitUntil: "load" });
     await tab.waitForTimeout(1000);
     const frame = tab.frames().find((f) => f !== tab.mainFrame());
     state.asAna = {
@@ -74,6 +89,7 @@ if (share) {
   }
 }
 writeFileSync(join(dir, "state.json"), JSON.stringify(state, null, 2));
+await close(front);
 await instance.stop();
 await certs.close();
 process.exit(0);

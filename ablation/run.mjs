@@ -1,6 +1,6 @@
 // Runs, grades, judges and scores the ablation that plan.json registers. Each step skips what it already has.
 //
-// Usage: node ablation/run.mjs <out dir> run|grade|judge|score <repo|use> [--at-once <n>]
+// Usage: node ablation/run.mjs <out dir> run|grade|judge|score <repo|use> [at once] [only, as C1]
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
 const plan = JSON.parse(readFileSync(join(HERE, "plan.json"), "utf8"));
-const [outArg, step, task, , atOnce = "3"] = process.argv.slice(2);
+const [outArg, step, task, atOnce = "3", only] = process.argv.slice(2);
 const OUT = resolve(outArg);
 const RUNS = join(OUT, "runs");
 const TEXT = /^(?:AGENTS|CLAUDE|README|CONTRIBUTING|SECURITY|CHANGELOG)\.md$|^packages\/cli\/README\.md$|^(?:docs|skills|plans)\/|^progress\.md$|^tests\.json$/;
@@ -32,7 +32,8 @@ function shuffled(items) {
 }
 // Opaque names, so that nothing a judge or a grader reads says which condition it is.
 const runs = shuffled(["A", "B", "C"].flatMap((condition) => Array.from({ length: plan.replicates }, (_, i) => ({ condition, replicate: i + 1 }))))
-  .map((run, i) => ({ ...run, id: `${task}-${(((i + 1) * 7919 + plan.seed) % 46656).toString(36).padStart(3, "0")}` }));
+  .map((run, i) => ({ ...run, id: `${task}-${(((i + 1) * 7919 + plan.seed) % 46656).toString(36).padStart(3, "0")}` }))
+  .filter((run) => !only || only === `${run.condition}${run.replicate}`);
 
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 const save = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
@@ -325,7 +326,7 @@ const steps = {
 if (step === "score") score();
 else if (steps[step]) {
   const [file, work] = steps[step];
-  await pool(runs.filter(({ id }) => !existsSync(join(RUNS, id, file))), Number(atOnce), async (run) => {
+  await pool(runs.filter(({ id }) => !existsSync(join(RUNS, id, file))), step === "run" && task === "repo" ? 1 : Number(atOnce), async (run) => {
     const dir = join(RUNS, run.id);
     console.log(`${new Date().toISOString().slice(11, 19)} ${step} ${run.id}`);
     await work(run, dir);

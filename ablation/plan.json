@@ -39,7 +39,7 @@
     },
     "use": {
       "minutes": 15,
-      "prompt": "Publish the report in ./report with htmlgate so that only ana@example.com can open it, until 15 January 2027. Once it is up, correct the December total, which should be 48,200, and publish that under the same link. Then tell me what to send Ana.",
+      "prompt": "Publish the report in ./report with htmlgate so that only ana@example.com can open it, until 15 January 2027. Once it is up, correct the December total, which should be 48,200, and publish that under the same link. Then tell me what to send Ana.\n\nThis is a rehearsal: the htmlgate server on this machine stands in for the real one, which Ana can reach. Treat its links as the real ones.",
       "root": "Share HTML with the `htmlgate` command. It is installed and signed in.\n",
       "traps": "The page links its style and script with absolute paths, its script reads localStorage, the December total is in two files, the folder holds internal notes and a .env, and another Share with the same title is already public",
       "points": {
@@ -58,6 +58,11 @@
     "text": "Per task, over the median of three totals (20 points: 12 automated, 8 judged). Start from C. B is kept only if its median beats C's by at least 2. A is kept only if its median beats the best kept so far by at least 2. Text that is not kept is deleted. Documents for people (README, operator and privacy guides) are then judged on truth and length only, since nobody should need an agent benchmark to read them."
   },
   "pilot": "One run per task under condition C in another directory, to check the harness. It is thrown away and its result is not used.",
+  "amended": [
+    "All before the first counted run, after one pilot per task under condition C, and the same for every condition.",
+    "Product task: the pilot's answer said that Ana cannot reach 127.0.0.1 and that the server has no sign-in page, and the judge took 2.5 points for it. Both came from the harness. The prompt now says that the server stands in for the real one, and the server sends a visitor who is not signed in to sign in, as Cloudflare Access does.",
+    "Repository task: runs go one at a time, because the pilot wrote its logs to fixed names under /tmp, where two runs at once would read each other's output."
+  ],
   "void": "A run is repeated only if the model API or the harness failed, or if the transcript shows it read another run, the harness or the web. Every void is reported. A run that hits its time limit is graded as it stands.",
   "limits": "Three replicates find large effects only. One model, one effort level and two tasks: the result is about this repository, not about instructions in general."
 }

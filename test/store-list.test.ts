@@ -1,7 +1,7 @@
 // The API's Share list (Store.useTokenWithShares) against an independent SQL oracle on a varied database: the same total,
 // rows, order and tie-breaking for every filter, sort and page, including a page past the end. The list's total and
 // page are read in one batch; this pins that the batch changed nothing they return.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import { Store } from "../src/store";
 import { fakeEnv } from "./fake-env";

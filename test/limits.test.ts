@@ -90,7 +90,7 @@ describe("the storage cap", () => {
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     const big = page("y".repeat(1_000_000));
     const first = await fetch(`${base}/api/shares`, { method: "POST", headers, body: JSON.stringify({ html: big, title: "first" }) });
-    const { slug } = (await first.json()) as { slug: string };
+    const { slug } = await first.json<{ slug: string }>();
     // One slot of room is left; six creates and six new Versions race for it.
     const racing = await Promise.all([
       ...Array.from({ length: 6 }, () => fetch(`${base}/api/shares`, { method: "POST", headers, body: JSON.stringify({ html: big, title: "race" }) })),
@@ -100,10 +100,10 @@ describe("the storage cap", () => {
     expect(codes.filter((c) => c === 200 || c === 201).length, codes.join(",")).toBeLessThanOrEqual(1);
     expect(codes.every((c) => [200, 201, 507].includes(c)), codes.join(",")).toBe(true);
     // Every refused create left no Share behind, and every refused Version left the Share on a Version it has.
-    const list = (await (await fetch(`${base}/api/shares`, { headers })).json()) as { data: { slug: string }[] };
+    const list = await (await fetch(`${base}/api/shares`, { headers })).json<{ data: { slug: string }[] }>();
     expect(list.data.length).toBe(1 + codes.filter((c) => c === 201).length);
-    const versions = (await (await fetch(`${base}/api/shares/${slug}/versions`, { headers })).json()) as { data: { n: number }[] };
-    const latest = ((await (await fetch(`${base}/api/shares/${slug}`, { headers })).json()) as { latest_version: number }).latest_version;
+    const versions = await (await fetch(`${base}/api/shares/${slug}/versions`, { headers })).json<{ data: { n: number }[] }>();
+    const latest = (await (await fetch(`${base}/api/shares/${slug}`, { headers })).json<{ latest_version: number }>()).latest_version;
     expect(versions.data.map((v) => v.n)).toContain(latest);
   });
 });
@@ -199,7 +199,7 @@ describe("what the Worker refuses before it does any work", () => {
     const slug = (await i.api("POST", "/api/shares", { html: PAGE, title: "t" })).json.slug as string;
     const headers = { authorization: `Bearer ${i.token}`, "content-type": "application/json" };
     const go = (env: Env, method: string, path: string, body?: unknown, h: Record<string, string> = headers) =>
-      worker.fetch!(new Request(i.HOST + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) }) as never, env, ctx);
+      worker.fetch(new Request(i.HOST + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) }), env, ctx);
     const bare: Env = { ...i.env, WRITE_LIMIT: undefined };
     for (const [method, path] of [["POST", "/api/shares"], ["PUT", `/api/shares/${slug}`], ["PATCH", `/api/shares/${slug}`], ["DELETE", `/api/shares/${slug}`], ["POST", `/api/shares/${slug}/visibility`], ["DELETE", "/api/tokens/aaaaaaaaaaaa"]] as const) {
       const r = await go(bare, method, path, method === "DELETE" ? undefined : { html: PAGE, title: "t", public: true });
@@ -210,7 +210,7 @@ describe("what the Worker refuses before it does any work", () => {
     for (const path of ["/api/shares", `/api/shares/${slug}`, "/api/tokens"]) expect((await go(bare, "GET", path)).status, path).toBe(200);
     expect((await go(bare, "POST", "/api/shares", { html: PAGE, title: "t" }, {})).status).toBe(401);
     const keys: string[] = [];
-    const limited: Env = { ...i.env, WRITE_LIMIT: { limit: async ({ key }: { key: string }) => (keys.push(key), { success: keys.length < 2 }) } as unknown as RateLimit };
+    const limited: Env = { ...i.env, WRITE_LIMIT: { limit: async ({ key }: { key: string }) => (keys.push(key), { success: keys.length < 2 }) } };
     expect((await go(limited, "POST", "/api/shares", { html: PAGE, title: "t" })).status).toBe(201);
     expect((await go(limited, "POST", "/api/shares", { html: PAGE, title: "t" })).status).toBe(429);
     expect(keys).toEqual([keys[0], keys[0]]);
@@ -221,9 +221,9 @@ describe("what the Worker refuses before it does any work", () => {
     let queries = 0;
     let down = true;
     const DB = { prepare: (sql: string) => { queries++; if (down) throw new Error("d1 down"); return i.fake.db.prepare(sql); }, batch: i.fake.db.batch.bind(i.fake.db) } as unknown as D1Database;
-    const get = async (path: string, env: Env = { ...i.env, DB }) => (await worker.fetch!(new Request(i.HOST + path) as never, env, ctx)).status;
+    const get = async (path: string, env: Env = { ...i.env, DB }) => (await worker.fetch(new Request(i.HOST + path), env, ctx)).status;
     expect([await get("/api/onboard"), queries]).toEqual([200, 0]);
-    expect(await get("/api/onboard", { ...i.env, ACCESS_TEAM_URL: undefined } as Env)).toBe(503);
+    expect(await get("/api/onboard", { ...i.env, ACCESS_TEAM_URL: undefined })).toBe(503);
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await get("/p/aaaaaaaaaaaa")).toBe(500);
     expect(errors.mock.calls[0]![0]).toBe("unhandled");

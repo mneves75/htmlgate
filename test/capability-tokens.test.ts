@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { afterAll, describe, expect, test } from "vitest";
 import { attenuateCapability, sealCapabilityPop } from "../packages/cli/src/capability";
 import { AUTHOR } from "./instance";
-import { asPerson, base, CLI, page } from "./helpers";
+import { asPerson, base, CLI, localSql, page } from "./helpers";
 
 const runFile = promisify(execFile);
 const tempDirs: string[] = [];
@@ -64,7 +64,7 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
     // 1. Raw delegatable key must be rejected directly with explicit refusal message
     const rawWire = await fetch(`${base}/api/shares`, { headers: { authorization: `Bearer ${rootCap}` } });
     expect(rawWire.status).toBe(401);
-    const rawBody = (await rawWire.json()) as { error?: { message?: string } };
+    const rawBody = await rawWire.json<{ error?: { message?: string } }>();
     expect(rawBody.error?.message).toContain("Refusing raw delegatable capability key");
 
     // 2. Bad PoP signature must fail 401 and MUST NOT bump last_used_at
@@ -74,12 +74,11 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
     tamperedSig[0] = (tamperedSig[0]! ^ 0xff) & 0xff;
     const forgedPop = [...popParts.slice(0, 4), tamperedSig.toString("base64url")].join(".");
     expect((await fetch(`${base}/api/shares`, { headers: { authorization: `Bearer ${forgedPop}` } })).status).toBe(401);
-    const uiTokens = (await (await fetch(`${base}/ui/api/tokens`, await asPerson(AUTHOR))).json()) as { tokens: { id: string; last_used_at: number | null; attenuatable: boolean }[] };
-    expect(uiTokens.tokens.find((t) => t.id === rootId)?.last_used_at).toBeNull();
+    expect(await localSql(`SELECT last_used_at FROM tokens WHERE id = '${rootId}'`)).toEqual([{ last_used_at: null }]);
     // Cross-endpoint PoP replay (/api/shares PoP used on /api/tokens) must also fail 401
     expect((await fetch(`${base}/api/tokens`, { headers: { authorization: `Bearer ${validPop}` } })).status).toBe(401);
     const tokensPop = await sealCapabilityPop(rootCap, "GET", "/api/tokens");
-    const listBefore = (await (await fetch(`${base}/api/tokens`, { headers: { authorization: `Bearer ${tokensPop}` } })).json()) as { data: { id: string; last_used_at: number | null; attenuatable: boolean }[] };
+    const listBefore = await (await fetch(`${base}/api/tokens`, { headers: { authorization: `Bearer ${tokensPop}` } })).json<{ data: { id: string; last_used_at: number | null; attenuatable: boolean }[] }>();
     const rootEntry = listBefore.data.find((t) => t.id === rootId);
     expect(rootEntry?.attenuatable).toBe(true);
 
@@ -90,7 +89,7 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
       body: JSON.stringify({ html: page("cap s1"), title: "Cap S1" }),
     });
     expect(s1Res.status).toBe(201);
-    const s1 = ((await s1Res.json()) as { slug: string }).slug;
+    const s1 = (await s1Res.json<{ slug: string }>()).slug;
 
     // 4. Offline CLI attenuation: root (full) -> pub (publisher) -> sw (slug_writer on s1, --bearer sealed)
     const dir = mkdtempSync(join(tmpdir(), "htmlgate-cap-cli-"));
@@ -172,7 +171,7 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
       body: JSON.stringify({ html: page("other owner"), title: "Other" }),
     });
     expect(otherRes.status).toBe(201);
-    const sOther = ((await otherRes.json()) as { slug: string }).slug;
+    const sOther = (await otherRes.json<{ slug: string }>()).slug;
     const pubToOtherSw = await attenuateCapability(hop1.token, { role: "slug_writer", slug: sOther, bearer: true });
     expect((await fetch(`${base}/api/shares/${sOther}`, { headers: { authorization: `Bearer ${pubToOtherSw}` } })).status).toBe(404);
     expect((await fetch(`${base}/api/shares/${sOther}`, {

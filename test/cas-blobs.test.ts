@@ -104,9 +104,9 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect(await cssRes.text()).toContain("oklch");
 
     // Version metadata includes provenance & file list; /zip reassembles readable site archive
-    const v1Meta = (await (await fetch(`${base}/api/shares/${out1.slug}/versions/1`, { headers: { authorization: `Bearer ${token}` } })).json()) as {
+    const v1Meta = await (await fetch(`${base}/api/shares/${out1.slug}/versions/1`, { headers: { authorization: `Bearer ${token}` } })).json<{
       kind: string; provenance: { commit: string }; files: { path: string; size: number }[];
-    };
+    }>();
     expect(v1Meta.kind).toBe("site_cas");
     expect(v1Meta.provenance).toEqual({ commit: "abc123" });
     expect(v1Meta.files.map((f) => f.path).sort()).toEqual(["assets/app.css", "assets/logo.svg", "index.html"]);

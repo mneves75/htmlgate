@@ -122,7 +122,7 @@ describe("a write in flight when its token is revoked", () => {
     const { token } = await freshToken();
     const res = await heldWrite("POST", "/api/shares", { html: PAGE, title: "on time" }, token, async () => {});
     expect(res.status).toBe(201);
-    const { slug } = (await res.json()) as { slug: string };
+    const { slug } = await res.json<{ slug: string }>();
     expect((await heldWrite("PATCH", `/api/shares/${slug}`, { title: "still on time" }, token, async () => {})).status).toBe(200);
   });
 });
@@ -172,7 +172,7 @@ describe("a token revoked right after it authenticates", () => {
     })).status;
     const { token, revoke } = await freshToken();
     let during = async () => {};
-    i.env.BODIES = { ...i.fake.bucket, put: async () => { await during(); throw new Error("bucket unavailable"); } } as unknown as R2Bucket;
+    i.env.BODIES = { ...i.fake.bucket, put: async () => { await during(); throw new Error("bucket unavailable"); } };
     try {
       expect(await send(token), "a live token hears of the failure").toBe(500);
       during = revoke;
@@ -201,10 +201,10 @@ describe("a token revoked right after it authenticates", () => {
   });
 
   test.each([
-    ["rate-limited", 429, () => { i.env.WRITE_LIMIT = { limit: async () => ({ success: false }) } as RateLimit; }, "/api/shares/Missing00000"],
+    ["rate-limited", 429, () => { i.env.WRITE_LIMIT = { limit: async () => ({ success: false }) }; }, "/api/shares/Missing00000"],
     ["without a write limit", 503, () => { i.env.WRITE_LIMIT = undefined as unknown as RateLimit; }, "/api/shares/Missing00000"],
     ["on a malformed path", 404, () => {}, "/api/shares/bad"],
-    ["whose rate limit check fails", 500, () => { i.env.WRITE_LIMIT = { limit: async () => { throw new Error("limiter down"); } } as RateLimit; }, "/api/shares/Missing00000"],
+    ["whose rate limit check fails", 500, () => { i.env.WRITE_LIMIT = { limit: async () => { throw new Error("limiter down"); } }; }, "/api/shares/Missing00000"],
   ] as const)("a write %s answers %i to a live token and 401 to a revoked one", async (_, live, setUp, path) => {
     const limit = i.env.WRITE_LIMIT;
     const send = (token: string) => i.call(path, { method: "PATCH", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ title: "x" }) });
@@ -233,7 +233,7 @@ describe("a token revoked right after it authenticates", () => {
     small.env.DB.prepare = ((sql: string) => {
       if (sql.includes("INSERT INTO trash (body_key, size, due_at, nonce) SELECT")) reserveChecked = true;
       return origPrepare(sql);
-    }) as typeof origPrepare;
+    });
     const bytes = new TextEncoder().encode(JSON.stringify({ html: PAGE }));
     let started!: () => void;
     const reading = new Promise<void>((r) => (started = r));

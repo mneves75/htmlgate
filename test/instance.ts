@@ -33,7 +33,7 @@ async function answer(res: Response, out: ServerResponse): Promise<void> {
   for (;;) {
     const next = await reader.read();
     if (next.done) return void out.end(held ?? "");
-    out.write(held!);
+    out.write(held);
     held = next.value;
   }
 }
@@ -63,14 +63,14 @@ export async function startInstance(vars: Record<string, string>): Promise<Insta
   const server = createServer((req, out) => {
     void (async () => {
       if (req.url!.startsWith("/__scheduled")) {
-        await worker.scheduled!({ cron: "17 * * * *", scheduledTime: Date.now(), noRetry() {} } as ScheduledController, env, ctx);
+        await worker.scheduled({ cron: "17 * * * *", scheduledTime: Date.now(), noRetry() {} }, env, ctx);
         return void out.end("Ran scheduled event");
       }
       const headers = new Headers();
       for (let i = 0; i < req.rawHeaders.length; i += 2) headers.append(req.rawHeaders[i]!, req.rawHeaders[i + 1]!);
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : requestBody(req);
       const request = new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers, body, redirect: "manual", duplex: "half" } as RequestInit);
-      await answer(await worker.fetch!(request as never, env, ctx), out);
+      await answer(await worker.fetch(request, env, ctx), out);
     })().catch((e: unknown) => {
       // workerd answers an uncaught exception with a 500 and logs it.
       console.error(e);

@@ -31,7 +31,7 @@ function casWorld(): World {
     const held = taking;
     taking = null;
     await held?.pass();
-  }) as R2Bucket["delete"];
+  });
   const keyOf = (key: string | undefined) => (key === undefined ? 0 : keys.indexOf(key) + 1);
 
   const act: World["act"] = {

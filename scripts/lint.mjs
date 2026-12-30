@@ -123,6 +123,9 @@ function* ratchet(root) {
     let was;
     try { was = JSON.parse(git(root, "show", `origin/main:${file}`)); } catch { continue; }
     const now = existsSync(join(root, file)) ? JSON.parse(read(root, file)) : {};
+    // A route that is gone takes its ceiling with it. test/roundtrips.test.ts wants one for every route it measures.
+    const waves = was.passFail?.d1WavesPerRoute ?? {};
+    for (const route of Object.keys(waves)) if (typeof waves[route] === "number" && !read(root, "scripts/perf/roundtrips.ts").includes(`"${route}"`)) delete waves[route];
     const { documents: before = {}, ...ceilings } = was;
     for (const change of raised(ceilings, now)) yield [file, `raises a ceiling (${change}).`];
     const kept = Object.fromEntries(Object.entries(before).filter(([doc]) => Object.hasOwn(now.documents ?? {}, doc)));
@@ -162,10 +165,10 @@ function* toolchain(root, files) {
 function* designTokens(root) {
   const tokens = (css) => Object.fromEntries([...(/:root\s*\{([^}]+)\}/.exec(css)?.[1] ?? "").matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)]
     .map(([, name, value]) => [name, value.trim().replace(/\s+/g, " ").replace(/\s*,\s*/g, ",").replace(/\b0+(\.\d+)/g, "$1")]));
-  const app = tokens(/const BASE_CSS = `([\s\S]*?)`;/.exec(read(root, "src/pages.ts"))?.[1] ?? "");
+  const app = tokens(read(root, "src/ui/base.css"));
   const site = tokens(read(root, "site/public/style.css"));
   for (const [a, b] of [...SHARED_TOKENS.map((name) => [name, name]), ["--focus-ground", "--focus"]]) {
-    if (app[a] === undefined || app[a] !== site[b]) yield ["site/public/style.css", `${b} is ${site[b]}, but src/pages.ts has ${a}: ${app[a]}.`];
+    if (app[a] === undefined || app[a] !== site[b]) yield ["site/public/style.css", `${b} is ${site[b]}, but src/ui/base.css has ${a}: ${app[a]}.`];
   }
 }
 

@@ -6,7 +6,6 @@ import { importJWK, SignJWT } from "jose";
 import budgets from "../budgets.json" with { type: "json" };
 import { writeZip } from "../test/fixtures/zip.ts";
 import { SLUG } from "../src/ids.ts";
-import { HOME_SHARES } from "../src/pages.ts";
 import { AUD, AUTHOR, VIEWER, settings, startCerts } from "../test/access.ts";
 import { startSite, startWorkerd } from "../test/wrangler.ts";
 import { numberOr, send as request } from "./lib.ts";
@@ -47,7 +46,7 @@ const ab = async (...args: string[]) => (await run(BIN, ["--session", SESSION, .
 
 function sampleShare(): string {
   const rows = Array.from({ length: 300 }, (_, i) => `<tr><td>${i}</td><td>item ${i}</td><td>${(i * 37) % 1000}</td><td>ok</td></tr>`).join("");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Report</title><style>body{font:16px system-ui;margin:2rem}table{border-collapse:collapse}td{padding:4px 8px;border:1px solid #ccc}</style></head><body><h1>Weekly report</h1><p>${"Lorem ipsum dolor sit amet. ".repeat(40)}</p><table>${rows}</table></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Report</title><style>body{font:16px system-ui;margin:2rem}table{border-collapse:collapse;table-layout:fixed;width:30rem}td{padding:4px 8px;border:1px solid #ccc}</style></head><body><h1>Weekly report</h1><p>${"Lorem ipsum dolor sit amet. ".repeat(40)}</p><table>${rows}</table></body></html>`;
 }
 
 async function createdSlug(r: Response, what: string): Promise<string> {
@@ -61,7 +60,7 @@ async function createdSlug(r: Response, what: string): Promise<string> {
 
 function sampleSite(): Uint8Array {
   const html = sampleShare().replace(/<style>[^<]*<\/style>/, '<link rel="stylesheet" href="css/report.css">');
-  const css = "body{font:16px system-ui;margin:2rem}table{border-collapse:collapse}td{padding:4px 8px;border:1px solid #ccc}";
+  const css = "body{font:16px system-ui;margin:2rem}table{border-collapse:collapse;table-layout:fixed;width:30rem}td{padding:4px 8px;border:1px solid #ccc}";
   return writeZip([{ path: "index.html", data: new TextEncoder().encode(html) }, { path: "css/report.css", data: new TextEncoder().encode(css) }]);
 }
 
@@ -212,7 +211,8 @@ async function instancePages(): Promise<number> {
         ["new token", "/tokens", 200],
       ], headers, "local");
     }
-    for (let i = 0; i < HOME_SHARES - 4; i++) await publish(base, token, false);
+    // With the four above, one full page of a board.
+    for (let i = 0; i < 46; i++) await publish(base, token, false);
     return await measure(base, [
       ["home", "/", 200],
       ["tokens", "/tokens", 200],

@@ -1,0 +1,8 @@
+/* Not found: a sign on the ground */
+main.center { min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem clamp(1rem, 4vw, 2rem); }
+.lost { max-width: 28rem; display: grid; gap: 1rem; justify-items: start; }
+.plate { display: grid; place-items: center; padding: .65rem; border: 1px solid var(--board-edge); border-radius: var(--radius); background: var(--board); }
+.plate .mark { width: 2.5rem; height: 2.5rem; }
+.lost h1 { font-size: 2.25rem; font-weight: 800; letter-spacing: -.028em; }
+.lost p { color: var(--muted); }
+p.ver { margin: 0; color: var(--muted); font-family: var(--mono); font-size: .75rem; }

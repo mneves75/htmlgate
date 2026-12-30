@@ -58,15 +58,17 @@ const planted: [file: string, text: string | ((was: string) => string), findings
     /^budgets\.json raises a ceiling \(landing > site\/public\/style\.css > raw: 20000 became 20001\)/,
     /^budgets\.json raises a ceiling \(CONTRIBUTING\.md: \d+ became \d+\)/, /^budgets\.json allows \d+ B of documents, over main's/,
   ]],
-  ["docs/perf/budgets.json", replace('"labPageLoadP95Ms": { "limit": 50,', '"labPageLoadP95Ms": {'), [/^docs\/perf\/budgets\.json raises a ceiling \(.*labPageLoadP95Ms > limit: 50 became nothing\)/]],
+  ["docs/perf/budgets.json", (was) => was.replace('"labPageLoadP95Ms": { "limit": 50,', '"labPageLoadP95Ms": {').replace('"GET /metrics": 1, ', ""), [
+    /^docs\/perf\/budgets\.json raises a ceiling \(.*labPageLoadP95Ms > limit: 50 became nothing\)/, /^docs\/perf\/budgets\.json raises a ceiling \(.*GET \/metrics: 1 became nothing\)/,
+  ]],
   [".gitignore", (was) => was + "!.env\n", [/^\.gitignore does not ignore \.env\.$/]],
   [".instance/production.json", "{}\n", [/^\.instance\/production\.json holds local or account data/]],
-  ["src/leak.txt", [`dev${"@"}company-name.com.br`, `real-team.${"cloudflareaccess"}.com`, "0123456789abcdef".repeat(2), `hg_${"a1B2".repeat(10)}`, "you@example.com team.cloudflareaccess.com"].join("\n"), [
+  ["src/leak.txt", [["dev", "company-name.com.br"].join("@"), ["real-team", "cloudflareaccess", "com"].join("."), "0123456789abcdef".repeat(2), `hg_${"a1B2".repeat(10)}`, "you@example.com team.cloudflareaccess.com"].join("\n"), [
     /^src\/leak\.txt:1 holds an email address/, /^src\/leak\.txt:2 holds a Zero Trust team/, /^src\/leak\.txt:3 holds a Cloudflare account ID/, /^src\/leak\.txt:4 holds an htmlgate token/,
   ]],
   [".nvmrc", "24.0.0\n", [/^package\.json engines\.node is .* but \.nvmrc names Node 24/]],
   [".github/workflows/release-validation.yml", replace(/actions\/checkout@[0-9a-f]{40}/, "actions/checkout@v7"), [/^\.github\/workflows\/release-validation\.yml pins actions\/checkout@v7 to a tag/]],
-  ["site/public/style.css", replace(/--signal:\s*[^;]+/, "--signal:red"), [/^site\/public\/style\.css --signal is red, but src\/pages\.ts has/]],
+  ["site/public/style.css", replace(/--signal:\s*[^;]+/, "--signal:red"), [/^site\/public\/style\.css --signal is red, but src\/ui\/base\.css has/]],
   ["site/public/404.html", replace(/<span class="version">[^<]+/, '<span class="version">0.0.0'), [/^site\/public\/404\.html does not spell version/]],
   ["packages/cli/src/errors.ts", (was) => was + "\n", [/^Formula\/htmlgate\.rb does not match packages\/cli .*Run pnpm run cli:formula/]],
 ];
@@ -83,10 +85,13 @@ test("the repository linter reports each planted violation, and nothing else", (
   git("clean", "-qfd");
 });
 
-test("a ceiling cannot be dropped with its document, and CI must have main to compare with", () => {
+test("a ceiling goes only with the route it is for, never with a document, and CI must have main to compare with", () => {
+  plant("scripts/perf/roundtrips.ts", replace(/"GET \/metrics"/g, '"GET /boards"'));
+  plant("docs/perf/budgets.json", replace('"GET /metrics": 1, ', '"GET /boards": 1, '));
+  expect(lintRepo(root)).toEqual([]);
   plant("budgets.json", (was) => JSON.stringify({ ...JSON.parse(was), landing: {} }));
   expect(lintRepo(root)).toContainEqual(expect.stringMatching(/^budgets\.json raises a ceiling \(landing > site\/public\/index\.html > raw: 18000 became nothing\)/));
-  git("checkout", "-q", "budgets.json");
+  git("checkout", "-q", ".");
   git("update-ref", "-d", "refs/remotes/origin/main");
   const ci = process.env.CI;
   try {
@@ -99,7 +104,7 @@ test("a ceiling cannot be dropped with its document, and CI must have main to co
   }
 });
 
-test("oxlint refuses what the types cannot: raw responses, unbounded requests, unproven identity, unlocalised numbers", () => {
+test("oxlint refuses what the types cannot: raw responses, unbounded requests, unproven identity, unlocalised numbers, lost promises", () => {
   const code: [string, string, string[]][] = [
     ["src/planted.ts", [
       "export const a = (b: string) => new Response(b);",
@@ -109,13 +114,16 @@ test("oxlint refuses what the types cannot: raw responses, unbounded requests, u
       "export const e = (x: any) => x;",
       "// @ts-ignore",
       "export const f = (r: Response): Response => r;",
-    ].join("\n"), ["1 no-restricted-globals", "2 no-restricted-globals", "3 no-restricted-globals", "4 no-restricted-properties", "4 no-restricted-properties", "5 no-explicit-any", "6 ban-ts-comment"]],
+      "export const g = () => { Promise.resolve(); };",
+    ].join("\n"), ["1 no-restricted-globals", "2 no-restricted-globals", "3 no-restricted-globals", "4 no-restricted-properties", "4 no-restricted-properties", "5 no-explicit-any", "6 ban-ts-comment", "8 no-floating-promises"]],
     ["scripts/planted.mjs", "export const a = () => fetch('https://a.example');\n", ["1 no-restricted-globals"]],
     ["packages/cli/src/planted.ts", "export const a = () => fetch('https://a.example');\n", ["1 no-restricted-globals"]],
     ["src/ui/planted.ts", "export const a = (n: number) => n.toFixed(1);\n", ["1 no-restricted-properties"]],
   ];
+  // The packages that name the real one's types are not in this copy.
+  plant("tsconfig.json", JSON.stringify({ compilerOptions: { target: "es2024", strict: true }, include: ["src"] }));
   for (const [file, text] of code) plant(file, text);
-  const { stdout } = spawnSync(join(process.cwd(), "node_modules/.bin/oxlint"), ["--format", "unix", ...code.map(([file]) => file)], { cwd: root, encoding: "utf8" });
+  const { stdout } = spawnSync(join(process.cwd(), "node_modules/.bin/oxlint"), ["--type-aware", "--format", "unix", ...code.map(([file]) => file)], { cwd: root, encoding: "utf8" });
   const found = [...stdout.matchAll(/^(\S+?):(\d+):\d+: .*\[Error\/[\w-]+\(([\w-]+)\)\]$/gm)].map(([, file, line, rule]) => `${file} ${line} ${rule}`);
   expect(found.sort()).toEqual(code.flatMap(([file, , rules]) => rules.map((rule) => `${file} ${rule}`)).sort());
 });

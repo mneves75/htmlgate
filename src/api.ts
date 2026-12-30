@@ -7,6 +7,7 @@ import { EMAIL, fromBase64url, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN
 import { shareVisibility } from "./share-visibility";
 import { KEEP_VERSIONS, Store, type Content, type EffectiveToken, type Expiry, type Published, type ShareRow, type TokenLookup, type TokenRow, type VersionRow } from "./store";
 import type { ShareSettings } from "./share-settings";
+import { MAX_TAG_VALUE, MAX_TAGS, TAG_KEY } from "./tags";
 import {
   encodeIndex,
   inflateUpload,
@@ -23,9 +24,6 @@ import {
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 500;
-export const MAX_TAGS = 10;
-export const TAG_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
-export const MAX_TAG_VALUE = 256;
 // JSON escaping can make a body up to six times longer (\u0001 for one byte), plus the other fields.
 const MAX_REQUEST_BYTES = 6 * MAX_HTML_BYTES + 64 * 1024;
 const MAX_FIELDS_BYTES = 64 * 1024;

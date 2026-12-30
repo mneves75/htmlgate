@@ -1,0 +1,171 @@
+// The settings page of one Share: the form that works by itself, the same change sent as JSON by the page's script, and the
+// script in a browser. test/share-settings.test.ts has the same settings over the Publisher API.
+import { beforeAll, describe, expect, test } from "vitest";
+import type { Page } from "playwright-core";
+import { readShareSettingsForm } from "../src/share-settings";
+import { api, asPerson, base, localSql, mintToken, page as html, signedIn } from "./helpers";
+import { AUTHOR } from "./instance";
+import { axe, newPage, sideways, still } from "./pw";
+
+interface Now { visibility: string; emails: string[]; tags: Record<string, string>; revision: string; error?: { code: string } }
+
+let call: ReturnType<typeof api>;
+beforeAll(async () => {
+  call = api(await mintToken("settings-page"));
+});
+const share = async (settings: Record<string, unknown>) => {
+  const slug = (await call("POST", "/api/shares", { title: "Settings", html: html("settings") })).json.slug as string;
+  expect((await call("PATCH", `/api/shares/${slug}/settings`, settings)).status).toBe(200);
+  return { slug, path: `/shares/${slug}/settings` };
+};
+const settings = async (slug: string) => (await call("GET", `/api/shares/${slug}/settings`)).json as Now;
+/** The settings page's own request, answered with its status and what it says. */
+async function patch(path: string, body: unknown, site = "same-origin") {
+  const headers = { "content-type": "application/json", "sec-fetch-site": site };
+  const res = await fetch(base + path, await asPerson(AUTHOR, { method: "PATCH", headers, body: JSON.stringify(body) }));
+  return { status: res.status, now: await res.json<Now>() };
+}
+const post = async (path: string, fields: Record<string, string>) =>
+  fetch(base + path, await asPerson(AUTHOR, { method: "POST", redirect: "manual", headers: { "sec-fetch-site": "same-origin" }, body: new URLSearchParams(fields) }));
+const revisionOf = async (path: string) => /name="revision" value="(\d+)"/.exec(await (await fetch(base + path, await asPerson(AUTHOR))).text())![1]!;
+
+describe("the form", () => {
+  const read = (fields: Record<string, string> | string) => readShareSettingsForm(new Request("https://a.example", { method: "POST", body: new URLSearchParams(fields) }));
+  const form = { visibility: "private", emails: "", tags: "", revision: "1" };
+
+  test("keeps a tag's value as it is, drops empty lines and clears what is blank", async () => {
+    expect(await read({ visibility: "restricted", emails: "one@example.test\r\n\r\ntwo@example.test", tags: '{"status":"a=b\\nline"}', revision: "1000" }))
+      .toEqual({ visibility: "restricted", emails: ["one@example.test", "two@example.test"], tags: { status: "a=b\nline" }, revision: 1000 });
+    expect(await read(form)).toEqual({ visibility: "private", emails: [], tags: {}, revision: 1 });
+  });
+
+  test.each<[string, Record<string, string> | string, number]>([
+    ["fields are missing", { visibility: "private" }, 400],
+    ["there is no revision", { visibility: "private", emails: "", tags: "{}" }, 400],
+    ["the tags are a list", { ...form, tags: "[]" }, 400],
+    ["it is too large", { ...form, tags: "x".repeat(102_400) }, 413],
+    ["a field comes twice", "visibility=private&visibility=public&emails=&tags=&revision=1", 400],
+    // Past MAX_SAFE_INTEGER it would compare equal to its neighbour.
+    ["the revision is not a safe integer", { ...form, revision: "9999999999999999" }, 400],
+    ["the tags are nested too deep", { ...form, tags: `${"[".repeat(20)}1${"]".repeat(20)}` }, 400],
+  ])("is refused when %s", async (_, fields, status) => {
+    expect(await read(fields)).toBe(status);
+  });
+});
+
+describe("a change made on the page", () => {
+  test("comes from the page itself, names the settings it was made to, and answers with what they are now", async () => {
+    const { slug, path } = await share({ visibility: "gated" });
+    const access = { visibility: "restricted", emails: ["alice@example.test"], tags: { team: "finance", status: "ok" } };
+    const expectedRevision = await revisionOf(path);
+    expect(await patch(path, { ...access, expectedRevision }, "cross-site")).toMatchObject({ status: 403, now: { error: { code: "refused" } } });
+    for (const bad of [access, { visibility: "private" }, { emails: [] }, { tags: {}, expectedRevision: "9999999999999999" }, { ...access, expectedRevision: 1 }, { ...access, expectedRevision, other: 1 }]) {
+      expect((await patch(path, bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect((await patch("/shares/AAAAAAAAAAAA/settings", { tags: {} })).status).toBe(404);
+    expect(await settings(slug)).toMatchObject({ visibility: "gated", emails: [], tags: {} });
+    expect(await patch(path, { ...access, expectedRevision })).toEqual({ status: 200, now: { ...access, revision: expect.stringMatching(/^\d+$/) } });
+    expect(await settings(slug)).toMatchObject(access);
+  });
+
+  test("never undoes what another session did to who may read", async () => {
+    const { slug, path } = await share({ visibility: "public" });
+    const old = await revisionOf(path);
+    const closed = await patch(path, { visibility: "private", emails: [], expectedRevision: old });
+    expect(closed.status).toBe(200);
+    // The first session still holds the Public state: it is told what holds now, by the script's request and by the form.
+    expect(await patch(path, { visibility: "public", emails: ["alice@example.test"], expectedRevision: old })).toEqual({ status: 409, now: closed.now });
+    const form = await post(path, { visibility: "public", emails: "alice@example.test", tags: "{}", revision: old });
+    expect(form.status).toBe(409);
+    expect(await form.text()).toContain("Settings changed in another tab or session");
+    // Its change of the tags alone still holds, and opens nothing.
+    const tagged = await patch(path, { tags: { reviewed: "yes" } });
+    expect(tagged).toMatchObject({ status: 200, now: { visibility: "private", emails: [], tags: { reviewed: "yes" } } });
+    expect(Number(tagged.now.revision)).toBeGreaterThan(Number(closed.now.revision));
+    expect((await fetch(`${base}/p/${slug}`)).status).toBe(404);
+  });
+
+  test("is refused from a sign-in older than the last revocation of every token", async () => {
+    const { slug, path } = await share({ visibility: "private" });
+    const revision = await revisionOf(path);
+    await localSql(`INSERT INTO revocations (id, at) VALUES (1, ${Date.now() + 60_000}) ON CONFLICT(id) DO UPDATE SET at = excluded.at`);
+    try {
+      expect(await patch(path, { visibility: "public", expectedRevision: revision })).toMatchObject({ status: 403, now: { error: { code: "stale_sign_in" } } });
+      expect((await post(path, { visibility: "public", emails: "", tags: "{}", revision })).status).toBe(403);
+    } finally {
+      await localSql("DELETE FROM revocations WHERE id = 1");
+    }
+    expect((await settings(slug)).visibility).toBe("private");
+  });
+});
+
+describe("the page in a browser", () => {
+  let page: Page;
+  beforeAll(async () => {
+    page = await newPage({ ...(await signedIn(AUTHOR)), viewport: { width: 1280, height: 900 } });
+  });
+  const emails = () => page.locator("#settings-emails-input");
+  const tags = () => page.locator("#settings-tags-input");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const says = (text: string) => expect.poll(() => page.locator("#settings").innerText(), { timeout: 10_000 }).toContain(text);
+
+  test("recipients and tags are typed, checked, taken out and saved, and the page passes axe", async () => {
+    const { slug, path } = await share({ visibility: "gated" });
+    await page.goto(base + path);
+    await page.getByRole("radio", { name: /^Restricted/ }).check();
+    await emails().fill("not-an-email");
+    await button("Add").click();
+    await says("Invalid email address: not-an-email.");
+    await emails().fill("Alice@Example.Test, bob@example.test");
+    await button("Add").click();
+    await button("Remove bob@example.test").click();
+    await tags().fill("urgent, owner:marcus");
+    await button("Add tag").click();
+    await says("Unsaved changes");
+    await button("Save settings").click();
+    await says("Settings saved.");
+    expect(await settings(slug)).toMatchObject({ visibility: "restricted", emails: ["alice@example.test"], tags: { urgent: "", owner: "marcus" } });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.goto(base + path);
+      await still(page);
+      expect(await axe(page), colorScheme).toEqual([]);
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.setViewportSize({ width: 320, height: 640 });
+    expect(await axe(page), "320 px").toEqual([]);
+    expect(await sideways(page)).toBeNull();
+    await page.setViewportSize({ width: 1280, height: 900 });
+  });
+
+  test("a change made elsewhere is shown, not written over", async () => {
+    const { slug, path } = await share({ visibility: "restricted", emails: ["alice@example.test"] });
+    await page.goto(base + path);
+    await emails().fill("carol@example.test");
+    await button("Add").click();
+    expect((await patch(path, { visibility: "private", emails: [], expectedRevision: await revisionOf(path) })).status).toBe(200);
+    await button("Save settings").click();
+    await says("Settings changed in another tab or session.");
+    expect(await settings(slug)).toMatchObject({ visibility: "private", emails: [] });
+    await expect.poll(() => button("Load latest").count()).toBe(1);
+    await button("Load latest").click();
+    await says("No recipient emails added yet.");
+    expect(await page.getByRole("radio", { name: /^Private/ }).isChecked()).toBe(true);
+    expect(await page.locator("#settings").innerText()).not.toMatch(/another tab|carol@/);
+  });
+
+  test("a refused save keeps what was typed, and a signed-out one leaves the page with everything on it", async () => {
+    const { path } = await share({ visibility: "restricted", emails: ["secret-recipient@example.test"] });
+    await page.goto(base + path);
+    let answer = { status: 403, json: { error: { code: "stale_sign_in", message: "" } } } as Record<string, unknown>;
+    await page.route(`**${path}`, (route) => route.fulfill(route.request().isNavigationRequest() ? { contentType: "text/html", body: "<h1>Sign in</h1>" } : answer));
+    await tags().fill("edited");
+    await button("Save settings").click();
+    await says("Your sign-in expired after a token revocation.");
+    await says("edited");
+    answer = { status: 302, headers: { location: "https://login.example.com/" } };
+    await button("Save settings").click();
+    await expect.poll(() => page.locator("body").innerText(), { timeout: 10_000 }).toBe("Sign in");
+    await page.unrouteAll();
+  });
+});

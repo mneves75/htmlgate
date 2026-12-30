@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "lib": ["es2024", "esnext.typedarrays", "dom", "dom.iterable"], "types": [] },
+  "include": ["*.ts"]
+}

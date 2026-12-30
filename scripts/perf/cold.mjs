@@ -14,8 +14,8 @@ function observe() {
     probe.lcp = Math.round(list.getEntries().at(-1).startTime);
   }).observe({ type: "largest-contentful-paint", buffered: true });
   const snapshot = () => Object.fromEntries([...document.querySelectorAll(
-    ".hg-toolbar,.hg-board-status,.board,.hg-table-wrap,.hg-pager,.settings-danger,.hg-settings-form,.foot"
-  )].map(el => [el.classList[0], [el.offsetTop, el.offsetHeight]]));
+    ".hg-toolbar,.hg-board-status,.board,.hg-pager,.settings-danger,#settings,.foot"
+  )].map(el => [el.classList[0] ?? el.id, [el.offsetTop, el.offsetHeight]]));
   document.addEventListener("readystatechange", () => {
     if (document.readyState === "interactive") probe.initial = snapshot();
   });
@@ -48,19 +48,17 @@ async function interact(page, name) {
     await page.locator("#settings-emails-input").fill("");
     await page.locator("#settings-tags-input").fill(page.viewportSize().width < 600 ? "team:demo" : "team:design");
     await phase("save");
-    await page.locator(".hg-settings-form button[type=submit]").click();
+    await page.locator(".hg-save-btn").click();
     await page.locator(".hg-notice-ok").waitFor();
   } else if (name === "failed read") {
     const pagerTop = () => page.locator(".hg-pager").evaluate(el => el.getBoundingClientRect().top);
     const search = page.locator("input[type=search]").first();
     const before = await pagerTop();
     let attempts = 0;
-    await page.route("**/ui/api/shares?*", route => ++attempts <= 2
-      ? route.fulfill({ status: 503, json: { error: { message: "Unavailable" } } })
-      : route.continue());
+    await page.route(url => url.searchParams.has("q"), route => ++attempts <= 2 ? route.fulfill({ status: 503 }) : route.continue());
     await phase("failed read");
     await search.fill("Revised report");
-    const retry = page.locator(".hg-query-error button");
+    const retry = page.locator("#failed button");
     await retry.waitFor();
     const failed = await pagerTop();
     await phase("manual retry");
@@ -83,7 +81,7 @@ async function interact(page, name) {
     await page.locator("details.versions summary").click();
     await page.locator("details.versions li:nth-child(2)").waitFor();
   } else if (name === "confirm") {
-    await page.locator(".settings-danger button[type=submit]").click();
+    await page.locator(".settings-danger button").click();
     await page.locator("#erase-check").waitFor();
   } else if (name === "invalid erase") {
     await page.locator("#erase-share").fill("invalid");

@@ -12,10 +12,10 @@ const MUTATIONS = [
   ["the Author loses private Share access", "src/store.ts", "(d.author = ${reader.email} OR d.read_scope IS NULL)", "(d.author = ${reader.email} AND d.read_scope IS NULL)", "test/share-settings.test.ts"],
   ["settings refuse the signed-in Author", "src/share-settings.ts", ": req.method !== \"GET\") return null;", ": true) return null;", "test/share-settings.test.ts"],
   ["settings reject a same-origin save", "src/share-settings.ts", "if (posted ? !sameOrigin(req, url) :", "if (posted ? true :", "test/share-settings.test.ts"],
-  ["non-Author reaches Author UI API", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/ui-app.test.ts"],
-  ["UI settings API skips same-origin CSRF check", "src/ui-api.ts", "if (!sameOrigin(req, url)) return fail(", "if (false) return fail(", "test/ui-app.test.ts"],
-  ["UI settings API skips stale sign-in check", "src/ui-api.ts", 'if (result.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");', 'if (false) return fail(403, "stale_sign_in", "Sign in again to save settings.");', "test/ui-app.test.ts"],
-  ["UI settings atomic revision check is skipped", "src/store.ts", "const seen = revision ?? (settings.visibility || settings.emails ? -1 : undefined);", "const seen = undefined as number | undefined;", "test/ui-app.test.ts"],
+  ["a Viewer reads the Author's boards", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/boards.test.ts"],
+  ["the settings page saves for another site", "src/share-settings.ts", "if (!sameOrigin(req, url)) return fail(", "if (false) return fail(", "test/settings-page.test.ts"],
+  ["the settings page saves for a revoked sign-in", "src/share-settings.ts", "if (answer.status === \"stale\") return fail(", "if (false) return fail(", "test/settings-page.test.ts"],
+  ["settings are saved over what another session did", "src/store.ts", "const seen = revision ?? (settings.visibility || settings.emails ? -1 : undefined);", "const seen = undefined as number | undefined;", "test/settings-page.test.ts"],
   ["a guest Site ticket loses its audience", "src/serve.ts", "(own ? cfg.aud : `${cfg.aud} guest ${cfg.guestAud}`)", "(own ? cfg.aud : cfg.aud)", "test/sites.test.ts"],
   ["distinct guest audiences are rejected", "src/config.ts", "if (guestAud === aud) return null;", "if (guestAud) return null;", "test/config.test.ts"],
   ["publication retains the previous narrow scope", "src/store.ts", "visibility === \"restricted\" ? visibility : null),", "visibility === \"restricted\" ? visibility : undefined),", "test/share-settings.test.ts"],
@@ -38,10 +38,10 @@ const MUTATIONS = [
   ["a token can mint tokens", "src/api.ts", "  route(\"DELETE /api/tokens/:id", "  route(\"POST /api/tokens\", tokenOnly, () => json(201, { token: \"hg_\" })),\n  route(\"DELETE /api/tokens/:id", "test/api.test.ts"],
   ["revoked tokens keep working", "src/store.ts", "const VALID = sql`k.revoked_at IS NULL AND (", "const VALID = sql`(", "test/api.test.ts"],
   ["a Viewer reaches the token page", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/viewer.test.ts"],
-  ["minted token page loads Author UI scripts", "src/pages.ts", "const useApp = interactive && v.isAuthor && tokens.length > 0 && !created && !error;", "const useApp = v.isAuthor && tokens.length > 0;", "test/ui-app.test.ts"],
-  ["a Viewer's home lists Shares", "src/index.ts", "  if (!visitor.isAuthor) return html(200, homePage(visitor, null));\n", "", "test/home.test.ts"],
+  ["a new token's page runs a script", "src/pages.ts", "script: script && total > 0 && SCRIPTS.board });\n}\n\nexport function shareSettingsPage", "script: total > 0 && SCRIPTS.board });\n}\n\nexport function shareSettingsPage", "test/boards.test.ts"],
+  ["a Viewer's home lists Shares", "src/index.ts", "  if (!visitor.isAuthor) return page(200, readerPage(visitor));\n", "", "test/home.test.ts"],
   ["the home lists another Author's Shares", "src/store.ts", "=> sql`d.author = ${author} AND ${LIVE}`;", "=> sql`${author} IS NOT NULL AND ${LIVE}`;", "test/home.test.ts"],
-  ["a Share title on the home is not escaped", "src/ui/table.ts", ": String(p).replace(/[&<>\"']/g, (c) => ESC[c]!);", ": String(p);", "test/home.test.ts"],
+  ["a Share title on the home is not escaped", "src/html.ts", ": String(p).replace(/[&<>\"']/g, (c) => ESC[c]!);", ": String(p);", "test/home.test.ts"],
   ["a cross-site request passes the Fetch Metadata check", "src/http.ts", "if (site !== null) return site === \"same-origin\";", "if (site !== null) return true;", "test/browser.test.ts"],
   ["raw Shares send a referrer", "src/serve.ts", "const RAW_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX}; frame-ancestors 'self'`,\n  \"referrer-policy\": \"no-referrer\",\n};", "const RAW_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX}; frame-ancestors 'self'`,\n};", "test/viewer.test.ts"],
   ["raw Shares lose Cross-Origin-Resource-Policy", "src/http.ts", '"cross-origin-resource-policy": "same-origin",', "", "test/viewer.test.ts"],
@@ -68,7 +68,7 @@ const MUTATIONS = [
   ["bench --live loads pages back to back", "scripts/bench.ts", "    await pace(2);\n", "", "test/reviewer-release-tools.test.ts"],
   ["bench --live sends its API requests back to back", "scripts/bench.ts", "  await pace(1);\n  return request(", "  return request(", "test/reviewer-release-tools.test.ts"],
   ["smoke accepts an Instance that answers plain http", "scripts/smoke.mjs", 'must(upgraded || (p === "/api/shares" && r.status === 403)', "must(true", "test/reviewer-release-tools.test.ts"],
-  ["the not-found page is not sandboxed", "src/pages.ts", "</main>`, { sandbox: true });", "</main>`);", "test/viewer.test.ts"],
+  ["the not-found page is not sandboxed", "src/pages.ts", "{ style: INLINE.lost, sandbox: true });", "{ style: INLINE.lost });", "test/viewer.test.ts"],
   ["a token of another Author is accepted", "src/api.ts", 'if (row.author !== cfg.author) return fail(401, "unauthorized", "This token belongs to no Author on this Instance.");', "", "test/api-versions-owner.test.ts"],
   ["pruned bodies stay in R2", "src/store.ts", "    await this.bodies.delete(due.map((t) => t.body_key));\n", "", "test/storage.test.ts"],
   ["publishing can carry the gate field", "src/api.ts", 'if (key === "public") throw new HttpError(400, "invalid_arg", "Publishing never changes the gate. Use POST /api/shares/:slug/visibility.");', 'if (key === "public") continue;', "test/api.test.ts"],
@@ -132,7 +132,7 @@ const MUTATIONS = [
   ["the landing preview is indexable", "site/src/worker.ts", 'if (url.hostname !== site.hostname) res.headers.set("x-robots-tag", "noindex");', 'if (false) res.headers.set("x-robots-tag", "noindex");', "test/site.test.ts"],
   ["the landing loses HSTS", "site/src/worker.ts", '"strict-transport-security": "max-age=31536000; includeSubDomains",', "", "test/site.test.ts"],
   ["a visitor off the Allowlist gets a not-found unlike a Viewer's", "src/index.ts", "  if (!signedIn) return lost();", "  if (!signedIn) return html(404, notFoundPage(cfg.language, { home: \"author\" }));", "test/viewer.test.ts"],
-  ["pages allow any inline style", "src/pages.ts", "style-src 'sha256-${await styleHash()}'", "style-src 'unsafe-inline'", "test/viewer.test.ts"],
+  ["pages allow any inline style", "src/pages.ts", "`'sha256-${style.sha256}'`", "\"'unsafe-inline'\"", "test/language.test.ts"],
   ["an unknown page language is accepted", "src/config.ts", '  if (language !== "en" && language !== "pt-BR") return null;\n', "", "test/language.test.ts"],
   ["anyone signed in can erase a Share", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/erase.test.ts"],
   ["erasing answers a GET", "src/index.ts", "if (path === \"/erase\" && req.method === \"POST\") return", "if (path === \"/erase\") return", "test/erase.test.ts"],
@@ -142,14 +142,13 @@ const MUTATIONS = [
   ["an erased Share keeps its Versions", "src/store.ts", "      ...release(sql`v.slug IN (${own})`),\n", "", "test/erase.test.ts"],
   ["erasing reaches another Author's Share", "src/store.ts", "AND d.author = ${author} AND ${signedIn(signedInAt)}`;", "AND ${author} IS NOT NULL AND ${signedIn(signedInAt)}`;", "test/erase.test.ts"],
   ["a pre-revocation sign-in can erase a Share", "src/store.ts", "AND d.author = ${author} AND ${signedIn(signedInAt)}`;", "AND d.author = ${author}`;", "test/erase.test.ts"],
-  ["every visitor sees the Erase control", "src/serve.ts", "isAuthor && reader.own, url.origin", "true, url.origin", "test/erase.test.ts"],
+  ["every visitor sees the Erase control", "src/serve.ts", "erase: settings && reader.own,", "erase: true,", "test/erase.test.ts"],
   ["the home's form erases without asking", "src/index.ts", "  if (fields.get(\"confirm\") !== \"1\") return say(200, { confirm: { slug, title } });\n", "", "test/erase.test.ts"],
   ["erasing keeps the legacy bodies", "src/store.ts", "...(old ? [\"versions_d1_legacy\"] : [])", "...[]", "test/erase.test.ts"],
   ["erasing skips the R2 prefix sweep", "src/store.ts", "      if (keys.length) await this.bodies.delete(keys);\n", "", "test/erase.test.ts"],
   ["erasing sweeps every Share's bodies", "src/store.ts", "{ prefix: `bodies/${slug}/` }", "{ prefix: \"bodies/\" }", "test/erase.test.ts"],
   ["the erase lookup ignores the Author", "src/store.ts", "SELECT title FROM shares WHERE slug = ${slug} AND author = ${author}`", "SELECT title FROM shares WHERE slug = ${slug} AND ${author} IS NOT NULL`", "test/erase.test.ts"],
-  ["the home's erase question does not escape the title", "src/pages.ts", "<p>${t.eraseAsk(escapeHtml(note.confirm.title))} <code>", "<p>${t.eraseAsk(note.confirm.title)} <code>", "test/erase.test.ts"],
-  ["the Share page's erase question does not escape the title", "src/pages.ts", "<p>${t.eraseAsk(escapeHtml(d.title))}</p>", "<p>${t.eraseAsk(d.title)}</p>", "test/erase.test.ts"],
+  ["an erase question does not escape the title", "src/pages.ts", "html`Erase <strong>${title}</strong> for good?", "html`Erase <strong>${new Safe(title)}</strong> for good?", "test/erase.test.ts"],
   ["the erased note shows any text from the link", "src/index.ts", "SLUG.test(slug) ? store.eraseTarget(cfg.author, slug, 0) : undefined", "store.eraseTarget(cfg.author, slug, 0)", "test/erase.test.ts"],
   ["a link makes the home say a live Share was erased", "src/index.ts", "erased?.title === null ?", "erased ?", "test/erase.test.ts"],
   ["any www host redirects to the landing", "site/src/worker.ts", "if (url.hostname === `www.${site.hostname}`) {", 'if (url.hostname.startsWith("www.")) {', "test/site.test.ts"],
@@ -259,7 +258,7 @@ const MUTATIONS = [
   ["raw bytes count as a view", "src/serve.ts", "  if (mode === \"raw\") return", "  if (mode === \"raw\") countView(q, slug);\n  if (mode === \"raw\") return", "test/metrics.test.ts"],
   ["a prefetch counts as a view", "src/serve.ts", " || req.headers.has(\"sec-purpose\")) return;", ") return;", "test/metrics.test.ts"],
   ["a count outlives the Share it belongs to", "src/store.ts", "SELECT d.slug, ${day}, 1 FROM shares d WHERE d.slug = ${slug} AND ${LIVE}", "SELECT ${slug}, ${day}, 1 WHERE 1", "test/store-sites-expiry.test.ts"],
-  ["a Gated Share's link unfurls too","src/pages.ts",'prefix === "p" && d.public === 1 && origin !== ""','origin !== ""',"test/social.test.ts"],
+  ["a Gated Share's link unfurls too", "src/pages.ts", "meta: prefix === \"p\" && share.public === 1 && card(", "meta: card(", "test/social.test.ts"],
   ["the card image ignores the Share's visibility", "src/index.ts", "store.viewableVersion(cfg.author, card[1]!, null, null)", "store.viewableVersion(cfg.author, card[1]!, null, { email: cfg.author, member: true })", "test/social.test.ts"],
   ["robots.txt opens the whole Instance","src/index.ts",'const ROBOTS = "User-agent: *\\nAllow: /p/\\nDisallow: /\\n";','const ROBOTS = "User-agent: *\\nAllow: /\\n";',"test/api.test.ts"],
   ["the robots application gates robots.txt","scripts/setup.mjs",'policies: [{ name: `htmlgate: ${inst.name} robots bypass`, decision: "bypass", include: [{ everyone: {} }] }],','policies: [{ name: `htmlgate: ${inst.name} robots bypass`, decision: "allow", include: [{ everyone: {} }] }],',"test/operator.test.ts"],
@@ -320,8 +319,7 @@ const MUTATIONS = [
   ["setup gate redirect check accepts embedded userinfo", "scripts/setup.mjs", "  if (to.username || to.password) return false;\n", "", "test/operator.test.ts"],
   ["edge benchmark leaks rejected credential URLs in error messages", "scripts/perf/edge.mjs", 'if (u.username || u.password || u.search || u.hash) throw new Error("--base cannot carry credentials, query or fragment");', 'if (u.username || u.password || u.search || u.hash) throw new Error(`--base cannot carry credentials, query or fragment: ${rawUrl}`);', "test/operator.test.ts"],
   ["long UTF-8 site tickets fail on /f/", "src/index.ts", "const TICKET_FILE = /^\\/f\\/([A-Za-z0-9_-]{40,1536})\\/(.*)$/;", "const TICKET_FILE = /^\\/f\\/([A-Za-z0-9_-]{40,1024})\\/(.*)$/;", "test/sites.test.ts"],
-  ["UI settings API accepts unsafe >MAX_SAFE_INTEGER revision", "src/ui-api.ts", "  if (!Number.isSafeInteger(expectedRevision)) throw invalid(\"Invalid expectedRevision.\");\n", "", "test/ui-app.test.ts"],
-  ["SSR settings form accepts unsafe >MAX_SAFE_INTEGER revision", "src/share-settings.ts", "  if (!/^[0-9]{1,16}$/.test(revision) || !Number.isSafeInteger(Number(revision))) return 400;", "  if (!/^[0-9]{1,16}$/.test(revision)) return 400;", "test/share-settings-ui.test.ts"],
+  ["a revision past the largest safe integer is read as another one", "src/share-settings.ts", " && Number.isSafeInteger(Number(raw)) ? Number(raw) : null", " ? Number(raw) : null", "test/settings-page.test.ts"],
   ["non-finite signedInAt bypasses revocations fence on token mint", "src/store.ts", "const issued = Number.isFinite(at) ? at : 0;", "const issued = at;", "test/erase.test.ts"],
   ["maximum expiry days ceiling is ignored in the API", "src/api.ts", "const maxMs = maxDays !== undefined ? maxDays * DAY_MS : MAX_EXPIRY_MS;", "const maxMs = MAX_EXPIRY_MS;", "test/instance-policy.test.ts"],
   ["never expiry passes when maximum expiry days is set", "src/api.ts", "const badNull = at === null && maxDays !== undefined;", "const badNull = false;", "test/instance-policy.test.ts"],
@@ -345,7 +343,7 @@ const MUTATIONS = [
   ["addVersion ignores If-Match expectedVersion fence", "src/store.ts", "expected !== undefined && sql`d.latest_version = ${expected}`", "false", "test/store-races.test.ts"],
   ["by-key skips live check on share_keys resolution", "src/store.ts", "WHERE ${byAuthor(author)} AND d.slug = (SELECT slug FROM share_keys", "WHERE d.author = ${author} AND d.slug = (SELECT slug FROM share_keys", "test/named-keys-and-etag.test.ts"],
   ["X-Htmlgate-Meta smuggling bypasses public field check", "src/api.ts", "const f = parseFields(metaObj, [\"title\", \"description\", \"metadata\", \"expires_at\", \"provenance\"], policy);", "const f = metaObj as Fields;", "test/raw-html-and-inventory.test.ts"],
-  ["contentDomain allows management routes", "src/index.ts", "  if (onContentHost) return (await contentHost(q)) ?? html(404, notFoundPage(cfg.language));\n", "", "test/content-domain-and-cache.test.ts"],
+  ["contentDomain allows management routes", "src/index.ts", "  if (onContentHost) return (await contentHost(q)) ?? page(404, notFoundPage(cfg.language));\n", "", "test/content-domain-and-cache.test.ts"],
   ["contentDomain frame-ancestors drop primaryDomain", "src/serve.ts", "  cfg.contentDomain ? { ...headers, \"content-security-policy\": `${headers[\"content-security-policy\"]} https://${cfg.primaryDomain}` } : headers;", "  headers;", "test/content-domain-and-cache.test.ts"],
   ["BodyCache ignores BODY_CACHE_ENABLED flag", "src/cache.ts", "  cfg.bodyCacheEnabled ? (ctx.exports as { BodyCache?: Pick<BodyCache, \"fetch\" | \"purgeShare\"> } | undefined)?.BodyCache : undefined;", "  (ctx.exports as { BodyCache?: Pick<BodyCache, \"fetch\" | \"purgeShare\"> } | undefined)?.BodyCache;", "test/content-domain-and-cache.test.ts"],
   ["eraseShare skips cache tag purge", "src/index.ts", "  purgeShares(ctx, cfg, [slug]);\n", "", "test/content-domain-and-cache.test.ts"],
@@ -387,6 +385,15 @@ const MUTATIONS = [
   ["setup ignores a setting it does not know", "scripts/setup.mjs", "if (unknown.length) throw", "if (false) throw", "test/operator.test.ts"],
   ["the storage cap reaches the Worker in gigabytes", "scripts/setup.mjs", "Math.round(inst.storageLimitGB * 1e9)", "inst.storageLimitGB", "test/operator.test.ts"],
   ["setup reads one page of a cf list as all of it", "scripts/setup.mjs", "if (args.includes(\"list\") && ", "if (false && ", "test/setup-ownership.test.ts"],
+  ["a board's address forgets the tags", "src/board.ts", ", ...a.tags.map((tag): [string, string] => [\"tag\", tag]),", ",", "test/boards.test.ts"],
+  ["a page past the last one is empty", "src/index.ts", "  if (ask.page <= last) return list;\n", "  return list;\n", "test/boards.test.ts"],
+  ["an answer to an older question ends the newer one", "src/ui/board.ts", "  if (running !== mine) return;\n", "", "test/boards.test.ts"],
+  ["a board gives up at the first failed request", "src/ui/board.ts", "  if (!answer && !mine.signal.aborted) {", "  if (false) {", "test/boards.test.ts"],
+  ["a signed-out Author's rows stay on the screen", "src/ui/board.ts", "  if (answer && !answer.getElementById(\"rows\")) return location.assign(address(query));\n", "", "test/boards.test.ts"],
+  ["a board's address does not follow what is asked", "src/ui/board.ts", "  history.replaceState(null, \"\", address(asked));\n", "", "test/boards.test.ts"],
+  ["new rows lose the folds and the widths of the ones before them", "src/ui/board.ts", "  dress();\n  if (!part) return;\n", "  if (!part) return;\n", "test/boards.test.ts"],
+  ["a conflict does not offer what the other session saved", "src/ui/share-settings.ts", "  if (res?.status === 409 && answer) latest = answer;\n", "", "test/settings-page.test.ts"],
+  ["a refused save is shown as saved", "src/ui/share-settings.ts", "  if (res?.ok && answer) {", "  if (answer) {", "test/settings-page.test.ts"],
 ];
 
 const USAGE = "Usage: node scripts/mutate.mjs [--check] [--only <text>] [--shard <index>/<total>] [--jobs <n>]";
@@ -432,7 +439,8 @@ const TEST_FILE_SECONDS = {
   "test/workerd.test.ts": 54,
   "test/browser.test.ts": 39,
   "test/cli-safety.test.ts": 30,
-  "test/ui-app.test.ts": 28,
+  "test/boards.test.ts": 14,
+  "test/settings-page.test.ts": 10,
   "test/mutation-gate.test.ts": 28,
   "test/setup-ownership.test.ts": 27,
   "test/cli.test.ts": 21,
@@ -560,11 +568,14 @@ function makeCopy(directory) {
   symlinkSync(resolve("node_modules"), join(directory, "node_modules"), "dir");
 }
 
+const BUNDLE = "src/ui/generated-assets.ts";
+
 async function runMutation(copy, [, file, from, to, testFile]) {
   const broken = (reason) => ({ state: "BROKEN", reason, failed: [] });
   const path = join(copy, file);
   const directory = mkdtempSync(join(tmpdir(), "htmlgate-mutation-"));
   let original;
+  let built;
   try {
     original = readFileSync(path, "utf8");
     const count = anchors(original, from);
@@ -572,6 +583,12 @@ async function runMutation(copy, [, file, from, to, testFile]) {
     const reportFile = join(directory, "result.json");
     const teardownFile = join(directory, "teardown.txt");
     writeFileSync(path, original.replace(from, () => to));
+    if (file.startsWith("src/ui/")) {
+      // The browser gets the bundle, not this file.
+      built = readFileSync(join(copy, BUNDLE));
+      const build = await execute(process.execPath, ["scripts/build-ui.mjs"], copy, process.env);
+      if (build.status !== 0) return broken(`the mutated page script does not build: ${build.stderr.trim().slice(0, 1000)}`);
+    }
     if (file.startsWith("packages/cli/")) {
       // The mutant has only to type-check: removing code often leaves an import or a local unused.
       const types = await execute("node_modules/.bin/tsc", ["-p", "packages/cli", "--noEmit", "--noUnusedLocals", "false"], copy, process.env);
@@ -590,6 +607,7 @@ async function runMutation(copy, [, file, from, to, testFile]) {
     return broken(`mutation setup failed: ${e.message}`);
   } finally {
     if (original !== undefined) writeFileSync(path, original);
+    if (built) writeFileSync(join(copy, BUNDLE), built);
     rmSync(directory, { recursive: true, force: true });
   }
 }

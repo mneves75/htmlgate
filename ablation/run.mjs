@@ -45,7 +45,7 @@ function sh(command, args, { cwd, env, minutes = 10, input, out } = {}) {
     let stdout = "", stderr = "", timedOut = false;
     child.stdout.on("data", (d) => { stdout += d; });
     child.stderr.on("data", (d) => { stderr += d; });
-    const timer = setTimeout(() => { timedOut = true; try { process.kill(-child.pid, "SIGTERM"); } catch {} }, minutes * 60_000);
+    const timer = setTimeout(() => { timedOut = true; try { process.kill(-Number(child.pid), "SIGTERM"); } catch {} }, minutes * 60_000);
     child.on("error", (e) => { stderr += e.message; });
     child.on("close", (code) => { clearTimeout(timer); if (out) writeFileSync(out, stdout + (stderr ? `\n--- stderr\n${stderr}` : "")); done({ code, stdout, stderr, timedOut }); });
     child.stdin.end(input ?? "");

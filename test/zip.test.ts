@@ -367,7 +367,7 @@ describe("a site zip that is refused", () => {
   test("the zip an Instance builds from a site's files reads back unchanged, has the length it announced, and ends in the error of a failed read", async () => {
     const files: Record<string, string> = { "index.html": "<!doctype html><title>t</title>", "assets/app.js": "console.log('ok');", "é/vazio.txt": "" };
     const entries = Object.entries(files).map(([path, text]) => ({ path, size: enc.encode(text).byteLength }));
-    const { contentLength, stream } = streamStoreZip(entries, async (e) => enc.encode(files[e.path]!));
+    const { contentLength, stream } = streamStoreZip(entries, async (e) => enc.encode(files[e.path]));
     const zip = new Uint8Array(await new Response(stream).arrayBuffer());
     expect(zip.byteLength).toBe(contentLength);
     const site = await readSite(zip);

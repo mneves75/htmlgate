@@ -60,6 +60,9 @@ export async function asPerson(email: string, init: RequestInit = {}) {
   return { ...init, headers };
 }
 
+/** The browser of a person who signed in: every request has what Access adds. */
+export const signedIn = async (email: string) => ({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(email) } });
+
 /** Creates a token through the Author's token page, the way a person does. `at` is the Instance. */
 export async function mintToken(name = "test", at = base): Promise<string> {
   const res = await fetch(`${at}/tokens`, await asPerson(AUTHOR, {

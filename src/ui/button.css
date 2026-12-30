@@ -1,0 +1,12 @@
+/* Controls: the main action is the yellow sign; danger is red and only on revoke and erase. */
+.button, button { font: inherit; font-weight: 650; font-size: .9375rem; display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.5rem; padding: .45rem 1rem; border: 0; border-radius: var(--radius); background: var(--signal); color: var(--signal-ink); cursor: pointer; text-decoration: none; white-space: nowrap; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+@media (hover: hover) and (pointer: fine) { .button:hover, button:hover { background: var(--signal-hover); } }
+.button svg { width: 1.05rem; height: 1.05rem; flex: none; }
+@media (pointer: coarse) { .button, button { min-height: 2.75rem; } }
+@media (prefers-reduced-motion: no-preference) {
+  .button, button { transition: transform .12s cubic-bezier(.23, 1, .32, 1); }
+  .button:active:not(:disabled), button:active:not(:disabled) { transform: scale(0.98); }
+}
+@media (forced-colors: active) { .button, button { border: 1px solid CanvasText; } }
+button.danger { background: var(--danger); color: var(--danger-ink); }
+@media (hover: hover) and (pointer: fine) { button.danger:hover { background: var(--danger); filter: brightness(1.08); } }

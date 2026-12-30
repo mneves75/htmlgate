@@ -11,7 +11,7 @@ import { chromium } from "playwright-core";
 import { AUD, AUTHOR, close, listen, settings, startCerts } from "../test/access";
 import { startInstance } from "../test/instance";
 
-const dir = process.argv[2]!;
+const dir = process.argv[2];
 const ANA = "ana@example.com";
 const certs = await startCerts();
 const instance = await startInstance(settings(certs.teamUrl, { ALLOWLIST: `${AUTHOR}, ${ANA}, rui@example.com` }));
@@ -27,7 +27,7 @@ const minted = await fetch(`${instance.base}/tokens`, {
   headers: { origin: instance.base, "content-type": "application/x-www-form-urlencoded", "cf-access-jwt-assertion": await jwt(AUTHOR) },
   body: new URLSearchParams({ name: "laptop" }).toString(),
 });
-const token = /<code id="new-token">(hg_[A-Za-z0-9]+)<\/code>/.exec(await minted.text())![1]!;
+const token = /<code id="new-token">(hg_[A-Za-z0-9]+)<\/code>/.exec(await minted.text())![1];
 async function call(method: string, path: string, body: unknown) {
   const res = await fetch(instance.base + path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
   return await res.json() as { slug: string };

@@ -41,7 +41,7 @@ function fromB64Url(str: string): Uint8Array | null {
   }
 }
 
-function parsePlainJson(raw: string): unknown | null {
+function parsePlainJson(raw: string): unknown {
   try {
     const parsed: unknown = JSON.parse(raw);
     const check = (v: unknown): boolean => {

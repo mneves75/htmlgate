@@ -232,7 +232,7 @@ describe("the domain check setup runs before it writes anything", () => {
     ["the Worker list is not a list", { workers: { error: "nope" } as unknown as unknown[] }, /Worker list/],
     ["the DNS answer is not a list", { records: { error: "nope" } as unknown as unknown[] }, /DNS record list/],
   ])("refuses when %s", (_why, fixtures, message) => {
-    const { cf } = fakeCf(fixtures as Parameters<typeof fakeCf>[0]);
+    const { cf } = fakeCf(fixtures);
     expect(() => checkDomain(inst, cf)).toThrow(message);
   });
 });

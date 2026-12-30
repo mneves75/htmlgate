@@ -1,10 +1,9 @@
 // The Author's home lists the Author's Shares; nobody else's home lists anything. Its own Instance, so
 // every Share and count on the page is one these tests made.
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
-import { axeViolations } from "./a11y";
 import { AUTHOR, VIEWER, settings, startInstance, type Instance } from "./instance";
-import { accessJwt, api, asPerson, mintToken, page } from "./helpers";
-import { abSession } from "./pw";
+import { api, asPerson, mintToken, page, signedIn } from "./helpers";
+import { axe, newPage, still } from "./pw";
 
 let inst: Instance;
 let call: ReturnType<typeof api>;
@@ -34,19 +33,17 @@ describe("with no Shares", () => {
   });
 
   test("the empty home passes axe in light and dark, at desktop and phone width", async () => {
-    const ab = abSession();
-    for (const scheme of ["light", "dark"]) {
-      for (const width of ["1280", "390"]) {
-        await ab("open", "about:blank");
-        await ab("set", "viewport", width, "844");
-        await ab("set", "media", scheme);
-        await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
-        await ab("open", `${inst.base}/`);
-        await ab("wait", "--fn", "document.getAnimations().length === 0");
-        expect(await axeViolations(ab), `${scheme} ${width}`).toEqual([]);
+    const tab = await newPage(await signedIn(AUTHOR));
+    for (const colorScheme of ["light", "dark"] as const) {
+      await tab.emulateMedia({ colorScheme });
+      for (const width of [1280, 390]) {
+        await tab.setViewportSize({ width, height: 844 });
+        await tab.goto(inst.base);
+        await still(tab);
+        expect(await axe(tab), `${colorScheme} ${width}`).toEqual([]);
       }
     }
-  }, 120_000);
+  });
 });
 
 describe("with Shares", () => {
@@ -89,9 +86,7 @@ describe("with Shares", () => {
   });
 
   test("the counts cover the Author's live Shares only: 3 Shares, 1 public", async () => {
-    const { body } = await home(AUTHOR);
-    expect(body).toContain("3 Shares · 1 public");
-    expect(body).not.toContain("Showing the");
+    expect((await home(AUTHOR)).body).toContain("3 Shares · 1 public");
   });
 
   test("a deleted Share and another Author's Share appear nowhere on the page", async () => {
@@ -135,7 +130,6 @@ describe("with Shares", () => {
     expect(body).toContain("Bulk 49");
     expect(body).not.toContain("Oldest report");
     expect(body).toContain("53 Shares · 1 public");
-    expect(body).toContain("Showing the 50 most recently updated of 53.");
-    expect(body).toContain("<code>htmlgate list</code>");
+    expect(body).toContain("Showing 1–50 of 53");
   }, 180_000);
 });

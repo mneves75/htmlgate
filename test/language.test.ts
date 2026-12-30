@@ -1,11 +1,12 @@
 // Each Instance speaks one language, chosen by its Operator: English unless instance.json says pt-BR.
-import { abSession } from "./pw";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
-import { axeViolations } from "./a11y";
+import { asked, board, BOARDS } from "../src/board";
 import { readConfig, type Env, type Language } from "../src/config";
-import { homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeList, type PageResult, type Visitor } from "../src/pages";
-import { AUD, AUTHOR, TICKET_KEY, VIEWER, settings, startInstance, type Instance } from "./instance";
+import { homePage, metricsPage, notFoundPage, readerPage, shareSettingsPage, tokensPage, viewerPage, type Page, type View, type Visitor } from "../src/pages";
+import type { TokenListItem, UiShare } from "../src/store";
 import { accessJwt, api, asPerson, mintToken, page } from "./helpers";
+import { AUD, AUTHOR, TICKET_KEY, VIEWER, settings, startInstance, type Instance } from "./instance";
+import { axe, newPage, sideways, still } from "./pw";
 
 describe("the LANGUAGE setting", () => {
   const env = (over: Record<string, string> = {}) =>
@@ -25,11 +26,6 @@ describe("the LANGUAGE setting", () => {
 describe("a pt-BR Instance", () => {
   let inst: Instance;
   let call: ReturnType<typeof api>;
-  const get = async (path: string, email?: string) => {
-    const r = await fetch(`${inst.base}${path}`, email ? await asPerson(email, { redirect: "manual" }) : { redirect: "manual" });
-    return { status: r.status, body: await r.text() };
-  };
-
   beforeAll(async () => {
     inst = await startInstance(settings(inject("teamUrl"), { LANGUAGE: "pt-BR" }));
     call = api(await mintToken("notebook", inst.base), inst.base);
@@ -38,147 +34,152 @@ describe("a pt-BR Instance", () => {
 
   test("every page declares pt-BR and speaks it", async () => {
     const d = (await call("POST", "/api/shares", { html: page("oi"), title: "Relatório" })).json;
-    const pages: [string, Awaited<ReturnType<typeof get>>, string][] = [
-      ["home of the Author", await get("/", AUTHOR), "Seus Shares"],
-      ["home of a Viewer", await get("/", VIEWER), "Você entrou"],
-      ["tokens", await get("/tokens", AUTHOR), "Criar token"],
-      ["metrics", await get("/metrics", AUTHOR), "Métricas"],
-      ["viewer", await get(`/s/${d.slug}`, VIEWER), "Abrir em nova aba"],
-      ["viewer's expiry date", await get(`/s/${d.slug}`, VIEWER), "Expira em "],
-      ["not found", await get("/p/ZZZZZZZZZZZZ"), "Não encontrado"],
-    ];
-    for (const [label, r, text] of pages) {
-      expect(r.body, label).toContain('<html lang="pt-BR">');
-      expect(r.body, label).toContain(text);
-      expect(r.body, label).not.toContain("Skip to");
+    for (const [path, who, text] of [
+      ["/", AUTHOR, "Seus Shares"], ["/", VIEWER, "Você entrou"], ["/tokens", AUTHOR, "Criar token"], ["/metrics", AUTHOR, "Métricas"],
+      [`/s/${d.slug}`, VIEWER, "Abrir em nova aba"], [`/s/${d.slug}`, VIEWER, "Expira em "], [`/shares/${d.slug}/settings`, AUTHOR, "Quem pode abrir este link?"], ["/p/ZZZZZZZZZZZZ", "", "Não encontrado"],
+    ] as const) {
+      const body = await (await fetch(inst.base + path, who ? await asPerson(who) : {})).text();
+      expect(body, path).toContain('<html lang="pt-BR">');
+      expect(body, path).toContain(text);
+      expect(body, path).not.toContain("Skip to");
     }
   });
 
   test("the pt-BR pages pass axe at phone width in light and dark, and never scroll sideways", async () => {
-    const ab = abSession();
     const d = (await call("POST", "/api/shares", { html: page("x"), title: "Fechamento de outubro com um título bem comprido" })).json;
     await call("PUT", `/api/shares/${d.slug}`, { html: page("y") });
-    for (const scheme of ["light", "dark"]) {
-      await ab("open", "about:blank");
-      await ab("set", "viewport", "390", "844");
-      await ab("set", "media", scheme);
-      await ab("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
+    const tab = await newPage({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) }, viewport: { width: 390, height: 844 } });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await tab.emulateMedia({ colorScheme });
       for (const path of ["/", "/tokens", `/s/${d.slug}?v=1`]) {
-        await ab("open", `${inst.base}${path}`);
-        await ab("wait", "--fn", "document.getAnimations().length === 0");
-        expect(await axeViolations(ab), `${scheme} ${path}`).toEqual([]);
-        expect(await ab("eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${scheme} ${path}`).toBe("true");
+        await tab.goto(inst.base + path);
+        await still(tab);
+        expect(await axe(tab), `${colorScheme} ${path}`).toEqual([]);
+        expect(await sideways(tab), `${colorScheme} ${path}`).toBeNull();
       }
     }
-  }, 180_000);
+  });
 });
 
 describe("every page, rendered from src/pages.ts in every state and both languages", () => {
   const HOSTILE = `ZQ<img src=x onerror=alert(1)>"&'`;
   const ESCAPED = "ZQ&lt;img src=x onerror=alert(1)&gt;&quot;&amp;&#39;";
   const visitor = (lang: Language, isAuthor = true): Visitor => ({ email: "ZQ-author@example.com", isAuthor, origin: "https://zq.example.com", lang });
-  const share = (n: number, over: Partial<HomeList["shares"][number]> = {}) =>
-    ({ slug: `ZQshare${String(n).padStart(5, "0")}`, title: `ZQ title ${n}`, visibility: "gated" as const, tags: {}, latest_version: n, updated_at: Date.UTC(2026, 9, 9, 12, n), changed_by_name: "ZQ laptop", views_recent: 0, views_total: 0, ...over });
-  const APP = ["home full", "metrics full", "tokens list"];
+  const share = (n: number, over: Partial<UiShare> = {}): UiShare =>
+    ({ slug: `ZQshare${String(n).padStart(5, "0")}`, title: `ZQ title ${n}`, visibility: "gated", tags: {}, latest_version: n, updated_at: Date.UTC(2026, 9, 9, 12, n), changed_by_name: "ZQ laptop", views_recent: 0, views_total: 0, ...over });
+  const token = (id: string, name: string, over: Partial<TokenListItem> = {}): TokenListItem =>
+    ({ id, name, created_at: 1_700_000_000_000, last_used_at: null, revoked_at: null, expires_at: null, role: "full", share_slug: null, max_expiry_days: null, allow_public_write: 1, attenuatable: false, ...over });
+  const SHARES = [share(3, { visibility: "public", views_recent: 4 }), share(1, { changed_by_name: null }), share(2, { title: HOSTILE, changed_by_name: HOSTILE, tags: { [`ZQ1`]: HOSTILE, ZQ2: "", ZQ3: "x", ZQ4: "y" } })];
+  const TOKENS = [
+    token("abcdef012345", HOSTILE), token("abcdef012346", "ZQ old", { last_used_at: 1_700_000_100_000, revoked_at: 1_700_000_200_000 }),
+    token("abcdef012347", "ZQ past", { expires_at: 1_700_000_200_000, role: "slug_writer", share_slug: "ZQshare00001", attenuatable: true }), token("abcdef012348", "ZQ later", { expires_at: 4_000_000_000_000, role: "publisher" }),
+  ];
+  const shares = (lang: Language, which: "home" | "metrics", query: string, rows = SHARES) => {
+    const b = BOARDS[lang][which];
+    return { total: 80, publicTotal: 2, board: board(b, asked(b, new URLSearchParams(query)), rows, rows.length && 80, [{ key: "ZQ1", value: HOSTILE, count: 2 }], true) };
+  };
+  const tokens = (lang: Language, query: string) => ({ total: 4, board: board(BOARDS[lang].tokens, asked(BOARDS[lang].tokens, new URLSearchParams(query)), TOKENS, 4, undefined, true) });
+  const SCRIPTED = /^(?:home full|home grouped|home nothing found|metrics full|metrics by activity|tokens list|settings)$/;
 
-  async function pages(lang: Language): Promise<Record<string, PageResult>> {
-    const tokens = [
-      { id: "abcdef012345", name: HOSTILE, created_at: 1_700_000_000_000, last_used_at: null, revoked_at: null },
-      { id: "abcdef012346", name: "ZQ old", created_at: 1_700_000_000_000, last_used_at: 1_700_000_100_000, revoked_at: 1_700_000_200_000 },
-    ];
-    const v = visitor(lang);
-    const full: HomeList = { total: 80, publicTotal: 2, shares: [share(3, { visibility: "public" }), share(1, { changed_by_name: null }), share(2, { title: HOSTILE, changed_by_name: HOSTILE })] };
-    const d = { slug: "ZQviewer0001", title: HOSTILE, public: 0, updated_at: 1_700_000_000_000, expires_at: null };
+  function pages(lang: Language): Record<string, Page> {
+    const v = visitor(lang), none = { total: 0, publicTotal: 0, board: tokens(lang, "").board }, full = shares(lang, "home", "");
+    const view: View = { prefix: "s", share: { slug: "ZQviewer0001", title: HOSTILE, description: HOSTILE, public: 0, read_scope: null, updated_at: 1_700_000_000_000, expires_at: null, latest_version: 3 }, n: 3, versions: [3, 2, 1], origin: v.origin };
+    const link = { title: HOSTILE, settings: { visibility: "restricted" as const, emails: ["ZQ@example.com"], tags: { ZQ1: HOSTILE } }, revision: "1", suggestedTags: [{ key: "ZQ2", value: HOSTILE, count: 1 }] };
     return {
-      "home empty": await homePage(v, { total: 0, publicTotal: 0, shares: [] }, undefined, true),
-      "home full": await homePage(v, full, undefined, true),
-      "home erase confirm": await homePage(v, full, { confirm: { slug: "ZQshare00001", title: HOSTILE } }),
-      "home viewer": await homePage(visitor(lang, false), null),
-      "metrics empty": await metricsPage(v, { total: 0, publicTotal: 0, shares: [] }),
-      "metrics full": await metricsPage(v, full),
-      "tokens empty": await tokensPage(v, [], undefined, undefined, true),
-      "tokens list": await tokensPage(v, tokens, undefined, undefined, true),
-      "tokens created": await tokensPage(v, tokens, { name: HOSTILE, token: "hg_" + "a".repeat(40) }, undefined, true),
-      "tokens refused": await tokensPage(v, [], undefined, "refused", true),
-      "tokens too-large": await tokensPage(v, [], undefined, "too-large", true),
-      "tokens bad-name": await tokensPage(v, [], undefined, "bad-name", true),
-      "tokens bad-scope": await tokensPage(v, [], undefined, "bad-scope", true),
-      "tokens stale": await tokensPage(v, [], undefined, "stale-sign-in", true),
-      "viewer latest": await viewerPage(lang, d, "s", 3, [1, 2, 3], 3),
-      "viewer older": await viewerPage(lang, d, "s", 1, [1, 2, 3], 3),
-      "viewer public": await viewerPage(lang, { ...d, public: 1 }, "p", 2, [1, 2, 3], 3),
-      "not found": await notFoundPage(lang),
-      "not found sign in": await notFoundPage(lang, { signInPath: `/s/"><b>` }),
-      "not found signed in": await notFoundPage(lang, { home: "author" }),
+      "home empty": homePage(v, none, undefined, true),
+      "home full": homePage(v, full, undefined, true),
+      "home grouped": homePage(v, shares(lang, "home", `group=tag&hide=updated_at&tag=${encodeURIComponent(`ZQ1=${HOSTILE}`)}&q=${encodeURIComponent(HOSTILE)}&page=2`), undefined, true),
+      "home nothing found": homePage(v, shares(lang, "home", "q=x", []), undefined, true),
+      "home erase confirm": homePage(v, full, { confirm: { slug: "ZQshare00001", title: HOSTILE } }),
+      "home erased": homePage(v, full, { erased: "ZQshare00001" }),
+      "home reader": readerPage(visitor(lang, false)),
+      "metrics empty": metricsPage(v, none),
+      "metrics full": metricsPage(v, shares(lang, "metrics", "")),
+      "metrics by activity": metricsPage(v, shares(lang, "metrics", "group=activity")),
+      "tokens empty": tokensPage(v, none, undefined, true),
+      "tokens list": tokensPage(v, tokens(lang, "group=status"), undefined, true),
+      "tokens created": tokensPage(v, tokens(lang, ""), { created: HOSTILE, token: "hg_" + "a".repeat(40) }),
+      ...Object.fromEntries((["refused", "too-large", "bad-name", "bad-scope", "stale-sign-in"] as const).map((error) => [`tokens ${error}`, tokensPage(v, none, { error })])),
+      "settings": shareSettingsPage(v, "ZQviewer0001", link, "conflict"),
+      "viewer latest": viewerPage(lang, view),
+      "viewer older": viewerPage(lang, { ...view, n: 1, settings: true, erase: true }),
+      "viewer public": viewerPage(lang, { ...view, prefix: "p", n: 2, share: { ...view.share, public: 1 } }),
+      "not found": notFoundPage(lang),
+      "not found sign in": notFoundPage(lang, { signInPath: `/s/"><i>` }),
+      "not found signed in": notFoundPage(lang, { home: "author" }),
     };
   }
-  const bare = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/, "").replace(/<script id="htmlgate-boot" type="application\/json">[\s\S]*?<\/script>/, "");
+  const bare = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/, "");
   /** Visible text nodes plus the texts carried by attributes. */
-  const texts = (html: string) => [...bare(html).matchAll(/>([^<>]+)</g), ...html.matchAll(/\s(?:aria-label|title|placeholder|alt)="([^"]*)"/g)].map((m) => m[1]!.trim()).filter((t) => /\p{L}/u.test(t));
+  const texts = (html: string) => [...bare(html).matchAll(/>([^<>]+)</g), ...html.matchAll(/\s(?:aria-label|title|placeholder|alt|data-l)="([^"]*)"/g)].map((m) => m[1]!.trim()).filter((t) => /\p{L}/u.test(t));
   const tags = (html: string) => [...bare(html).matchAll(/<\/?([a-z][a-z0-9]*)/g)].map((m) => m[1]);
 
-  test("no text is left in English on a pt-BR page, and both languages render the same elements", async () => {
-    const [en, pt] = [await pages("en"), await pages("pt-BR")];
-    const SHARED = new Set(["htmlgate", "Share", "Shares", "Tokens", "Token", "Status", "Login", "UTC", "hg_", "v1", "v2", "v3", "Tokens · htmlgate"]);
+  test("no text is left in English on a pt-BR page, and both languages render the same elements", () => {
+    const [en, pt] = [pages("en"), pages("pt-BR")];
+    const SHARED = new Set(["htmlgate", "Share", "Shares", "Tokens", "Token", "Tags", "UTC", "hg_", "v1", "v2", "v3", "Tokens · htmlgate"]);
     const untranslated: string[] = [];
     for (const name of Object.keys(en)) {
       const ptTexts = new Set(texts(pt[name]!.body));
       // Identifiers, hosts, commands, versions and timestamps are the same in every language, as is test data (ZQ).
       for (const t of texts(en[name]!.body)) {
-        if (!(t.includes("ZQ") || SHARED.has(t) || /^[\w.$/@:-]+$|^v?\d+\.\d+\.\d+\b|^htmlgate | UTC$/.test(t)) && ptTexts.has(t)) untranslated.push(`${name}: ${t}`);
+        if (!(t.includes("ZQ") || SHARED.has(t) || /^[\w.$/@:-]+$|^v?\d+\.\d+\.\d+\b|^htmlgate | UTC$|^\d+ (?:share|token)s?$/.test(t)) && ptTexts.has(t)) untranslated.push(`${name}: ${t}`);
       }
       expect(tags(pt[name]!.body), name).toEqual(tags(en[name]!.body));
       expect(en[name]!.body, name).toContain('<html lang="en">');
       expect(pt[name]!.body, name).toContain('<html lang="pt-BR">');
     }
     expect(untranslated).toEqual([]);
-    const count = async (lang: Language, total: number, pub: number) => (await homePage(visitor(lang), { total, publicTotal: pub, shares: total ? [share(1)] : [] })).body;
-    for (const [lang, total, pub, text] of [["en", 0, 0, "0 Shares · 0 public"], ["en", 1, 1, "1 Share · 1 public"], ["en", 2, 1, "2 Shares · 1 public"],
+    for (const [lang, total, publicTotal, text] of [["en", 0, 0, "0 Shares · 0 public"], ["en", 1, 1, "1 Share · 1 public"], ["en", 2, 1, "2 Shares · 1 public"],
       ["pt-BR", 0, 0, "0 Shares · 0 públicos"], ["pt-BR", 1, 1, "1 Share · 1 público"], ["pt-BR", 2, 1, "2 Shares · 1 público"]] as const) {
-      expect(await count(lang, total, pub)).toContain(`>${text}<`);
+      expect(homePage(visitor(lang), { ...shares(lang, "home", ""), total, publicTotal }).body).toContain(`>${text}<`);
     }
   });
 
   test("only the Author's app pages run a script; every page escapes its data, loads nothing remote and is one well-formed document", async () => {
     for (const lang of ["en", "pt-BR"] as const) {
-      for (const [name, p] of Object.entries(await pages(lang))) {
+      for (const [name, p] of Object.entries(pages(lang))) {
         const at = `${lang} ${name}`;
         const body = bare(p.body);
         expect(p.body, at).not.toContain("<img src=x");
-        expect(p.body, at).not.toContain('"><b>');
-        expect(body, at).not.toMatch(/null|undefined|NaN/);
-        const scripts = [...p.body.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].map((m) => m[1]!.trim() + (m[2] && !m[1]!.includes("json") ? " inline code" : ""));
-        if (APP.includes(name)) expect(scripts.join(" | "), at).toMatch(/^(type="module" src="\/assets\/app\.[0-9a-f]{12}\.js"|id="htmlgate-boot" type="application\/json") \| (type="module" src="\/assets\/app\.[0-9a-f]{12}\.js"|id="htmlgate-boot" type="application\/json")$/);
-        else expect(scripts, at).toEqual([]);
+        expect(p.body, at).not.toContain('"><i>');
+        expect(body, at).not.toMatch(/null|undefined|NaN|\[object/);
+        const scripts = [...p.body.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)].map((m) => m[0]);
+        const scripted = SCRIPTED.test(name);
+        expect(scripts, at).toEqual(scripted ? [expect.stringMatching(/^<script type="module" src="\/assets\/app\.[0-9a-f]{12}\.js"><\/script>$/)] : []);
+        expect([p.csp.includes("script-src 'self'; connect-src 'self'"), p.csp.includes("script-src")], at).toEqual([scripted, scripted]);
         for (const tag of body.matchAll(/<[a-z][^>]*>/gi)) expect(tag[0].replace(/"[^"]*"/g, '""'), at).not.toMatch(/\son[a-z]+\s*=|\sstyle\s*=/i);
         expect(p.body, at).not.toMatch(/<(img|object|embed|base)\b/i);
-        for (const link of p.body.matchAll(/<link\b[^>]*>/gi)) expect(/^<link rel="expect" href="#(end|share)" blocking="render">$/.test(link[0]) || (APP.includes(name) && /href="\/assets\/app\.[0-9a-f]{12}\.css"/.test(link[0])), at).toBe(true);
         for (const m of body.matchAll(/\s(?:href|src|action)="([^"]*)"/g)) expect(m[1], at).toMatch(/^(\/(?!\/)|#)/);
-        const css = [...p.body.matchAll(/<style>([\s\S]*?)<\/style>/g)];
+        // One style sheet: in the page under its own hash, or a file of this Instance.
+        const css = [...p.body.matchAll(/<style>([\s\S]*?)<\/style>|<link rel="stylesheet" href="\/assets\/app\.[0-9a-f]{12}\.css">/g)];
         expect(css, at).toHaveLength(1);
-        expect(css[0]![1], at).not.toMatch(/url\(|@import|https?:/i);
-        const digest = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(css[0]![1]))).toString("base64");
-        for (const part of [`style-src 'sha256-${digest}'`, "default-src 'none'", "frame-ancestors 'none'"]) expect(p.csp, at).toContain(part);
+        const inPage = css[0]![1];
+        if (inPage !== undefined) expect(inPage, at).not.toMatch(/url\(|@import|https?:/i);
+        const digest = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inPage))).toString("base64");
+        for (const part of [inPage === undefined ? "style-src 'self';" : `style-src 'sha256-${digest}';`, "default-src 'none'", "base-uri 'none'", "frame-ancestors 'none'"]) expect(p.csp, at).toContain(part);
         expect(p.csp, at).not.toContain("unsafe-");
-        expect([p.csp.includes("script-src 'self'"), p.csp.includes("script-src")], at).toEqual([APP.includes(name), APP.includes(name)]);
+        for (const link of p.body.matchAll(/<link\b[^>]*>/gi)) expect(link[0], at).toMatch(/^<link rel="(?:expect" href="#(?:end|share)" blocking="render"|stylesheet" href="\/assets\/app\.[0-9a-f]{12}\.css")>$/);
         expect(p.csp.includes("frame-src 'self'"), at).toBe(name.startsWith("viewer"));
-        if (name.startsWith("not found")) expect(p.csp, at).toContain("sandbox");
+        expect(/; sandbox;/.test(p.csp), at).toBe(name.startsWith("not found"));
         if (name.startsWith("viewer")) expect(p.body, at).toMatch(/<iframe class="share" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="\/[sp]\/ZQviewer0001\/raw\?v=\d"/);
         const ids = [...body.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]!);
         expect(new Set(ids).size, at).toBe(ids.length);
-        for (const m of body.matchAll(/\s(?:aria-labelledby|aria-describedby)="([^"]+)"|href="#([^"]+)"/g)) for (const ref of (m[1] ?? m[2])!.split(/\s+/)) expect(ids, `${at}: ${ref}`).toContain(ref);
+        for (const m of body.matchAll(/\s(?:aria-labelledby|aria-describedby|for|form|popovertarget|list)="([^"]+)"|href="#([^"]+)"/g)) for (const ref of (m[1] ?? m[2])!.split(/\s+/)) expect(ids, `${at}: ${ref}`).toContain(ref);
         expect(body.match(/<h1[\s>]/g), at).toHaveLength(1);
         const first = body.search(/<(a|button|input|summary)\b/);
-        expect(body.slice(first, first + 40), at).toContain('class="skip"');
+        // A page that is not there has no header to skip.
+        if (!name.startsWith("not found")) expect(body.slice(first, first + 40), at).toContain('class="skip"');
       }
     }
-    const en = await pages("en");
+    const en = pages("en");
     expect(en["home full"]!.body).toContain(ESCAPED);
+    expect(en["home erase confirm"]!.body).toContain(`<p>Erase <strong>${ESCAPED}</strong> for good?`);
+    expect(en["viewer older"]!.body).toContain(`<p>Erase <strong>${ESCAPED}</strong> for good?`);
     expect(en["viewer latest"]!.body).toContain(`<title>${ESCAPED}</title>`);
-    expect((await pages("pt-BR"))["tokens list"]!.body).toContain(`aria-label="Revogar ${ESCAPED}"`);
-    // The list keeps the order given; a Viewer's home has no row, count or Share link; a public viewer none into the gate.
+    expect(pages("pt-BR")["tokens list"]!.body).toContain(`aria-label="Revogar ${ESCAPED}"`);
+    // The list keeps the order given; a reader's home has no row, count or Share link; a public viewer none into the gate.
     expect([...en["home full"]!.body.matchAll(/href="\/s\/(ZQshare\d+)"/g)].map((m) => m[1])).toEqual(["ZQshare00003", "ZQshare00001", "ZQshare00002"]);
-    for (const text of ['class="hg-data-row"', "Shares ·", "/s/", 'href="/tokens"']) expect(bare(en["home viewer"]!.body), text).not.toContain(text);
+    for (const text of ['class="hg-data-row"', "Shares ·", "/s/", 'href="/tokens"']) expect(bare(en["home reader"]!.body), text).not.toContain(text);
     for (const text of ['href="/"', 'href="/tokens"', "ZQ-author", "/s/"]) expect(bare(en["viewer public"]!.body), text).not.toContain(text);
   });
 });

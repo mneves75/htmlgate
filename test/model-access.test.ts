@@ -60,7 +60,7 @@ async function accessWorld(): Promise<World> {
   };
 
   const get = async (url: string, who?: keyof typeof jwt) => {
-    const res = await worker.fetch!(new Request(url, who ? { headers: { "cf-access-jwt-assertion": jwt[who] } } : {}) as never, env, ctx);
+    const res = await worker.fetch(new Request(url, who ? { headers: { "cf-access-jwt-assertion": jwt[who] } } : {}), env, ctx);
     const text = await res.text();
     await settle();
     return { status: res.status, text };
@@ -95,7 +95,7 @@ async function accessWorld(): Promise<World> {
         headers: { "cf-access-jwt-assertion": jwt.author, origin: APP, "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ share: SLUG, confirm: "1" }).toString(),
       });
-      await worker.fetch!(req as never, env, ctx);
+      await worker.fetch(req, env, ctx);
       await settle();
     },
   };

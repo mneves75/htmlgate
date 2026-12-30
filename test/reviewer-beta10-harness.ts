@@ -45,8 +45,8 @@ export async function startInstance(vars: Vars = {}, opts: Parameters<typeof fak
   const pending: Promise<unknown>[] = [];
   const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
   const env: Env = {
-    DB: fake.db, BODIES: fake.bucket, WRITE_LIMIT: { limit: async () => ({ success: true }) } as RateLimit,
-    VIEW_LIMIT: windowLimit(1) as unknown as RateLimit,
+    DB: fake.db, BODIES: fake.bucket, WRITE_LIMIT: { limit: async () => ({ success: true }) },
+    VIEW_LIMIT: windowLimit(1),
     ACCESS_TEAM_URL: access.url, ACCESS_AUD: AUD, AUTHOR_EMAIL: AUTHOR, ALLOWLIST: VIEWER, TICKET_KEY, ...vars,
   };
   const settle = async () => {
@@ -67,7 +67,7 @@ export async function startInstance(vars: Vars = {}, opts: Parameters<typeof fak
     const headers = new Headers(rest.headers);
     if (as) headers.set("cf-access-jwt-assertion", await jwt(as, { aud: asAud }));
     // A new env each time, so a test can change a setting.
-    const res = await worker.fetch!(new Request(HOST + path, { ...rest, headers, redirect: "manual" }) as never, { ...env }, ctx);
+    const res = await worker.fetch(new Request(HOST + path, { ...rest, headers, redirect: "manual" }), { ...env }, ctx);
     await settle();
     return res;
   }
@@ -104,7 +104,7 @@ export async function startInstance(vars: Vars = {}, opts: Parameters<typeof fak
       const method = rq.method ?? "GET";
       seen.push({ method, url: rq.url ?? "", headers: rq.headers });
       const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      const res = await worker.fetch!(new Request(origin + rq.url, { method, headers, body: method === "GET" || method === "HEAD" ? undefined : Buffer.concat(chunks), redirect: "manual" }) as never, env, ctx);
+      const res = await worker.fetch(new Request(origin + rq.url, { method, headers, body: method === "GET" || method === "HEAD" ? undefined : Buffer.concat(chunks), redirect: "manual" }), env, ctx);
       await settle();
       rs.writeHead(res.status, Object.fromEntries(res.headers));
       rs.end(Buffer.from(await res.arrayBuffer()));
@@ -129,9 +129,9 @@ export async function startInstance(vars: Vars = {}, opts: Parameters<typeof fak
     const counted: Env = {
       ...env,
       DB: { prepare: (sql: string) => count(db.prepare(sql)), batch: (ss: FakeStatement[]) => db.batch(ss) } as unknown as D1Database,
-      BODIES: { ...fake.bucket, delete: (k: string | string[]) => (r2++, bucket.delete(k)) } as unknown as R2Bucket,
+      BODIES: { ...fake.bucket, delete: (k: string | string[]) => (r2++, bucket.delete(k)) },
     };
-    await worker.scheduled!({ cron: "17 * * * *", scheduledTime: Date.now(), noRetry() {} } as ScheduledController, counted);
+    await worker.scheduled({ cron: "17 * * * *", scheduledTime: Date.now(), noRetry() {} }, counted);
     return { d1, r2 };
   }
 

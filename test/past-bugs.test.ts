@@ -60,7 +60,7 @@ async function instance(vars: Record<string, string> = {}, before: () => void = 
   const pending: Promise<unknown>[] = [];
   const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
   const call = async (path: string, init: RequestInit = {}) => {
-    const res = await worker.fetch!(new Request(APP + path, init) as never, env, ctx);
+    const res = await worker.fetch(new Request(APP + path, init), env, ctx);
     while (pending.length) await pending.shift();
     return res;
   };
@@ -350,7 +350,7 @@ test("open returns what was sealed, and nothing for a changed ticket, audience, 
 test("only the canonical spelling of a 32-byte key is a key", async () => {
   await fc.assert(
     fc.property(key, async (k) => {
-      const loose = k.slice(0, 42) + B64[B64.indexOf(k[42]!) ^ 1]!;
+      const loose = k.slice(0, 42) + B64[B64.indexOf(k[42]) ^ 1]!;
       expect([isTicketKey(k), isTicketKey(loose)]).toEqual([true, false]);
       expect(await importTicketKey(loose)).toBeNull();
     }),

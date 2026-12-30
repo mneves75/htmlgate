@@ -2,17 +2,19 @@
 // so anything that is not one of these exact shapes gets the same not-found answer.
 import { guest, person } from "./access";
 import { handleApi } from "./api";
+import { asked, board, BOARDS, pageCount, type Ask } from "./board";
 import { purgeShares } from "./cache";
 import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs } from "./capability";
 import { readConfig, type Config, type Env, type Incoming } from "./config";
-import { fail, html, ok, readCapped, redirect, sameOrigin } from "./http";
+import type { Safe } from "./html";
+import { fail, ok, page, readCapped, redirect, sameOrigin, SEALED } from "./http";
 import { newToken, POSITIVE, randomHex, sha256Hex, SLUG } from "./ids";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
-import { HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, type HomeNote, type TokenError, type Visitor } from "./pages";
+import { homePage, metricsPage, notFoundPage, readerPage, tokensPage, type HomeNote, type Page, type TokenError, type Visitor } from "./pages";
 import { serveShare, serveSiteFile, serveTicketFile, serveTicketRaw } from "./serve";
 import { serveShareSettings } from "./share-settings";
-import { CLEANUP_BATCH, dayFrom, Store, type UiSharesQuery } from "./store";
-import { handleUiApi } from "./ui-api";
+import { CLEANUP_BATCH, dayFrom, Store } from "./store";
+import { tagOf } from "./tags";
 import { UI_ASSETS } from "./ui/generated-assets";
 
 export { BodyCache } from "./cache";
@@ -30,10 +32,7 @@ const REVOKE = /^\/tokens\/([0-9a-f]{12})\/revoke$/;
 /** What a person may paste into the erase form: a Share's slug, or any of its links. */
 const SHARE_INPUT = /^(?:(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s]+)?\/[sp]\/)?([A-Za-z0-9]{12})(?:\/(?:raw|pdf))?\/?(?:[?#]\S*)?$/;
 
-const METRICS_SHARES = 500;
 const MAX_FORM_BYTES = 4 * 1024;
-const newest = (pageSize: number): UiSharesQuery =>
-  ({ page: 1, pageSize, q: "", visibility: "all", tags: [], sortBy: "updated_at", sortDir: "desc", sinceDay: dayFrom(Date.now(), -29) });
 const reads = (req: Request) => req.method === "GET" || req.method === "HEAD";
 
 export default {
@@ -101,7 +100,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext, url: URL): P
   const path = url.pathname;
   const onContentHost = url.hostname === cfg.contentDomain;
   if (path === "/robots.txt" && reads(req)) return ok(req.method === "HEAD" ? "" : onContentHost ? CONTENT_ROBOTS : ROBOTS, "text/plain; charset=utf-8");
-  if (onContentHost) return (await contentHost(q)) ?? html(404, notFoundPage(cfg.language));
+  if (onContentHost) return (await contentHost(q)) ?? page(404, notFoundPage(cfg.language));
   if (path === "/api" || path.startsWith("/api/")) return handleApi(q);
   return (await openToAnyone(q)) ?? people(q);
 }
@@ -153,14 +152,14 @@ async function openToAnyone(q: Incoming): Promise<Response | null> {
     else if (ticket) found = await serveTicketFile(q, ticket[1]!, ticket[2]!);
   }
   const slug = view?.[2] ?? card?.[1] ?? file?.[1];
-  return found ?? html(404, notFoundPage(cfg.language, slug ? { signInPath: `/s/${slug}` } : {}));
+  return found ?? page(404, notFoundPage(cfg.language, slug ? { signInPath: `/s/${slug}` } : {}));
 }
 
 const mode = (suffix: string | undefined) => (suffix === "/pdf" ? "pdf" : suffix === "/raw" ? "raw" : "viewer");
 
 /** Everything behind the sign-in: Shares for whoever may read them, and the Author's own pages. */
 async function people(q: Incoming): Promise<Response> {
-  const { req, url, cfg, store } = q;
+  const { req, url, cfg } = q;
   const path = url.pathname;
   const signedIn = await person(req, cfg);
   const view = VIEW.exec(path);
@@ -168,11 +167,11 @@ async function people(q: Incoming): Promise<Response> {
     const viewer = signedIn ?? await guest(req, cfg);
     const reader = viewer && { email: viewer.email, member: signedIn !== null || cfg.allowlist.has(viewer.email), own: signedIn !== null };
     return (reader && await serveShare(q, view[2]!, mode(view[3]), reader))
-      ?? html(404, notFoundPage(cfg.language, { home: viewer?.email === cfg.author ? "author" : "viewer" }));
+      ?? page(404, notFoundPage(cfg.language, { home: viewer?.email === cfg.author ? "author" : "viewer" }));
   }
 
   const isAuthor = signedIn?.email === cfg.author;
-  const lost = () => html(404, notFoundPage(cfg.language, { home: isAuthor ? "author" : "viewer" }));
+  const lost = () => page(404, notFoundPage(cfg.language, { home: isAuthor ? "author" : "viewer" }));
   if (!signedIn) return lost();
   const { email, issuedAt } = signedIn;
   const visitor: Visitor = { email, isAuthor, origin: url.origin, lang: cfg.language };
@@ -181,34 +180,55 @@ async function people(q: Incoming): Promise<Response> {
 
   const asset = reads(req) && UI_ASSETS[path];
   if (asset) {
-    return ok(req.method === "HEAD" ? "" : asset.body, asset.contentType, {
-      "cache-control": "private, max-age=31536000, immutable",
-      "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
-    });
+    return ok(req.method === "HEAD" ? "" : asset.body, asset.type, { "cache-control": "private, max-age=31536000, immutable", "content-security-policy": SEALED });
   }
-  if (path.startsWith("/ui/api/")) return (await handleUiApi(q, issuedAt)) ?? lost();
   const settings = SETTINGS.exec(path);
   if (settings) return (await serveShareSettings(q, visitor, settings[1]!, issuedAt)) ?? lost();
-  if (path === "/metrics" && req.method === "GET") return html(200, metricsPage(visitor, await store.uiSharesPage(cfg.author, newest(METRICS_SHARES))));
+  if (path === "/metrics" && req.method === "GET") {
+    const list = await sharesBoard(q, "metrics");
+    return answer(req, list, () => metricsPage(visitor, list));
+  }
   if (path === "/erase" && req.method === "POST") return erase(q, visitor, issuedAt);
   if (path === "/tokens" || path.startsWith("/tokens/")) return (await tokens(q, visitor, issuedAt)) ?? lost();
   return lost();
 }
 
-async function home({ url, cfg, store }: Incoming, visitor: Visitor): Promise<Response> {
-  if (!visitor.isAuthor) return html(200, homePage(visitor, null));
+/** A board's script takes the parts that its question changes, and everyone else the page. */
+const inParts = (req: Request) => req.method === "GET" && req.headers.get("sec-fetch-dest") === "empty";
+const answer = (req: Request, list: { board: Safe }, whole: () => Page) => page(200, inParts(req) ? { body: list.board.s } : whole());
+
+/** Reads the page that is asked for, or the last one when there are not so many. */
+async function listed<L extends { filteredTotal: number }>(ask: Ask, read: () => Promise<L>): Promise<L> {
+  const list = await read();
+  const last = pageCount(ask, list.filteredTotal);
+  if (ask.page <= last) return list;
+  ask.page = last;
+  return read();
+}
+
+async function sharesBoard({ req, url, cfg, store }: Incoming, name: "home" | "metrics") {
+  const b = BOARDS[cfg.language][name];
+  const ask = asked(b, url.searchParams);
+  const list = await listed(ask, () => store.uiSharesPage(cfg.author, { ...ask, visibility: ask.filter || "all", tags: ask.tags.map(tagOf), sinceDay: dayFrom(Date.now(), -29) }));
+  return { ...list, board: board(b, ask, list.shares, list.filteredTotal, list.allTags, !inParts(req)) };
+}
+
+async function home(q: Incoming, visitor: Visitor): Promise<Response> {
+  const { req, url, cfg, store } = q;
+  if (!visitor.isAuthor) return page(200, readerPage(visitor));
   const slug = url.searchParams.get("erased") ?? "";
-  const [list, erased] = await Promise.all([store.uiSharesPage(cfg.author, newest(HOME_SHARES)), SLUG.test(slug) ? store.eraseTarget(cfg.author, slug, 0) : undefined]);
-  return html(200, homePage(visitor, list, erased?.title === null ? { erased: slug } : undefined, true));
+  const [list, erased] = await Promise.all([sharesBoard(q, "home"), SLUG.test(slug) ? store.eraseTarget(cfg.author, slug, 0) : undefined]);
+  return answer(req, list, () => homePage(visitor, list, erased?.title === null ? { erased: slug } : undefined, true));
 }
 
 /** The home's form names a Share, the Author confirms it, and it goes for good. */
-async function erase({ req, url, ctx, cfg, store }: Incoming, visitor: Visitor, issuedAt: number): Promise<Response> {
+async function erase(q: Incoming, visitor: Visitor, issuedAt: number): Promise<Response> {
+  const { req, url, ctx, cfg, store } = q;
   const own = sameOrigin(req, url);
   const form = own ? await readCapped(req, MAX_FORM_BYTES) : "";
   const fields = new URLSearchParams(form ?? "");
   const slug = SHARE_INPUT.exec((fields.get("share") ?? "").trim())?.[1];
-  const say = async (status: number, note: HomeNote) => html(status, homePage(visitor, await store.uiSharesPage(cfg.author, newest(HOME_SHARES)), note));
+  const say = async (status: number, note: HomeNote) => page(status, homePage(visitor, await sharesBoard(q, "home"), note));
   if (!own) return say(403, { error: "refused" });
   const { stale, title } = await store.eraseTarget(cfg.author, slug ?? "", issuedAt);
   if (stale) return say(403, { error: "stale-sign-in" });
@@ -248,10 +268,17 @@ function readTokenForm(form: URLSearchParams, cfg: Config) {
 
 async function tokens({ req, url, cfg, store }: Incoming, visitor: Visitor, issuedAt: number): Promise<Response | null> {
   const path = url.pathname;
-  const list = () => store.listTokens(cfg.author);
-  if (req.method === "GET" && path === "/tokens") return html(200, tokensPage(visitor, await list(), undefined, undefined, true));
+  const b = BOARDS[cfg.language].tokens;
+  const ask = asked(b, url.searchParams);
+  const query = () => ({ ...ask, status: ask.filter || "all" as const });
+  const show = ({ total, filteredTotal, tokens }: Awaited<ReturnType<Store["uiTokensPage"]>>) => ({ total, board: board(b, ask, tokens, filteredTotal, undefined, !inParts(req)) });
+  const read = async () => show(await listed(ask, () => store.uiTokensPage(cfg.author, query())));
+  if (req.method === "GET" && path === "/tokens") {
+    const list = await read();
+    return answer(req, list, () => tokensPage(visitor, list, undefined, true));
+  }
   if (req.method !== "POST") return null;
-  const refuse = async (status: number, error: TokenError) => html(status, tokensPage(visitor, await list(), undefined, error));
+  const refuse = async (status: number, error: TokenError) => page(status, tokensPage(visitor, await read(), { error }));
   if (!sameOrigin(req, url)) return refuse(403, "refused");
   const revoke = REVOKE.exec(path);
   if (revoke) {
@@ -260,12 +287,12 @@ async function tokens({ req, url, cfg, store }: Incoming, visitor: Visitor, issu
   if (path !== "/tokens") return null;
   const form = await readCapped(req, MAX_FORM_BYTES);
   if (form === null) return refuse(413, "too-large");
-  const asked = readTokenForm(new URLSearchParams(form), cfg);
-  if (typeof asked === "string") return refuse(400, asked);
+  const wanted = readTokenForm(new URLSearchParams(form), cfg);
+  if (typeof wanted === "string") return refuse(400, wanted);
 
   const id = randomHex(6);
-  const root = asked.attenuatable ? await mintCapabilityRoot(id) : null;
+  const root = wanted.attenuatable ? await mintCapabilityRoot(id) : null;
   const token = root?.token ?? newToken();
-  const all = await store.createToken(id, cfg.author, asked.name, root?.digest ?? await sha256Hex(token), Date.now(), issuedAt, { ...asked.scope, publicKey: root?.publicKey });
-  return all ? html(200, tokensPage(visitor, all, { name: asked.name, token })) : refuse(403, "stale-sign-in");
+  const all = await store.createToken(id, cfg.author, wanted.name, root?.digest ?? await sha256Hex(token), Date.now(), issuedAt, { ...wanted.scope, publicKey: root?.publicKey }, query());
+  return all ? page(200, tokensPage(visitor, show(all), { created: wanted.name, token })) : refuse(403, "stale-sign-in");
 }

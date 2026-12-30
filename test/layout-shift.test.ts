@@ -23,8 +23,8 @@ const SHOTS = process.env.HTMLGATE_UI_SHOTS;
 type Box = [x: number, y: number, top: number, w: number, h: number, flags: number];
 interface Shift { step: string; value: number; input: boolean; expected: boolean; nodes: string[] }
 interface Rec { page: string; width: number; ms: number; shifts: Shift[]; moves: string[] }
-interface StepOpts { after?: string; within?: string; query?: boolean; quiet?: number }
-declare const __ls: { begin: (step: string, after?: string, within?: string, quiet?: number) => Record<string, Box>; end: () => Promise<Record<string, Box>>; take: (wait: boolean) => Promise<Shift[]>; wide: () => string | null };
+interface StepOpts { after?: string; within?: string; query?: boolean }
+declare const __ls: { begin: (step: string, after?: string, within?: string) => Record<string, Box>; end: () => Promise<Record<string, Box>>; take: (wait: boolean) => Promise<Shift[]>; wide: () => string | null };
 
 /** Runs in the page before any of its scripts. Plain JavaScript in a string: the tests are typed for a Worker, not a DOM. */
 const PROBE = String.raw`(() => {
@@ -35,7 +35,7 @@ const PROBE = String.raw`(() => {
   };
   const ROWS = "tbody";
   const shifts = [];
-  let step = "load", anchor = null, within = "", pending = 0, quiet = 60, quietSince = performance.now();
+  let step = "load", anchor = null, within = "", pending = 0, quietSince = performance.now();
   // What the person asked to move: everything after the anchor in document order, or everything inside "within".
   const asked = (n) => Boolean((anchor && anchor.compareDocumentPosition(n) & 4) || (within && n.closest(within)));
   const path = (n) => {
@@ -71,9 +71,10 @@ const PROBE = String.raw`(() => {
     }
   };
   for (const type of ["input", "click", "keydown"]) addEventListener(type, () => { quietSince = performance.now(); }, true);
-  // Settled: loaded, no request out, none started for "quiet" ms, no animation running, and two frames painted.
+  // Settled: loaded, no request out, none ended in the last 60 ms, no board waiting for one, no animation running, and
+  // two frames painted.
   // The wait runs here, not as a poll from the test, so a slow host costs one round trip a step.
-  const busy = () => document.readyState !== "complete" || pending > 0 || performance.now() - quietSince < quiet || document.getAnimations().some((a) => a.playState === "running");
+  const busy = () => document.readyState !== "complete" || pending > 0 || performance.now() - quietSince < 60 || document.querySelector("[aria-busy=true]") || document.getAnimations().some((a) => a.playState === "running");
   const settled = () => new Promise((done) => {
     const tick = () => { if (busy()) setTimeout(tick, 16); else requestAnimationFrame(() => requestAnimationFrame(() => done())); };
     tick();
@@ -96,10 +97,9 @@ const PROBE = String.raw`(() => {
     return out;
   };
   window.__ls = {
-    begin(name, after, inside, wait) {
+    begin(name, after, inside) {
       record(observer.takeRecords());
       step = name;
-      quiet = wait || 60;
       anchor = after ? document.querySelector(after) : null;
       within = inside || "";
       quietSince = performance.now();
@@ -181,7 +181,7 @@ class Session {
   /** One thing a person does. `after` and `within` name what they asked to move; `query` says the rows change. */
   async step(name: string, act: () => Promise<unknown>, o: StepOpts = {}) {
     try {
-      const before = await this.page.evaluate(([n, a, w, q]) => __ls.begin(n as string, a as string, w as string, q as number), [name, o.after, o.within, o.quiet]);
+      const before = await this.page.evaluate(([n, a, w]) => __ls.begin(n!, a, w), [name, o.after, o.within]);
       await act();
       this.rec.moves.push(...moved(name, before, await this.page.evaluate(() => __ls.end()), o.query));
     } catch (e) {
@@ -257,7 +257,7 @@ async function startLanding() {
   } };
   const env = { ASSETS, SITE_ORIGIN: "https://htmlgate.com", APP_URL: "https://app.htmlgate.com/", PAGE_VIEWS: { writeDataPoint() {} } };
   const server = createServer((req, res) => void (async () => {
-    const r = await siteWorker.fetch(new Request(`http://${req.headers.host}${req.url}`, { method: req.method }) as never, env as never);
+    const r = await siteWorker.fetch(new Request(`http://${req.headers.host}${req.url}`, { method: req.method }), env as never);
     res.writeHead(r.status, Object.fromEntries(r.headers)).end(Buffer.from(await r.arrayBuffer()));
   })());
   return { base: await listen(server), stop: () => close(server) };
@@ -306,7 +306,7 @@ beforeAll(async () => {
     call("PUT", `/api/shares/${big.slugs[6]}`, { html: "<!doctype html><title>t</title><h1>Revised</h1>", title: "Report 06" }),
     ...WIDTHS.map((_, i) => call("PATCH", `/api/shares/${big.slugs[10 + i]}/settings`, { emails: EMAILS, tags: TAGS })),
   ]);
-  big.site = ((await site.json()) as { slug: string }).slug;
+  big.site = (await site.json<{ slug: string }>()).slug;
   // The newest rows are the ones on screen: publish the hard ones last, in order.
   const hard: string[] = [];
   for (const [i, title] of TITLES.entries()) hard.push((await publish(i, title, i === 0 ? TAGS : i === 2 ? { team: "design" } : {})).json.slug as string);
@@ -347,58 +347,52 @@ async function open(ctx: BrowserContext, width: number, name: string, url: strin
   if (app) {
     await until(page, `document.readyState !== 'loading' && [...document.querySelectorAll('link[rel=stylesheet]')].every((l) => l.sheet) && ${FRAMES}`);
     await s.shot("before its script");
-    await s.step("hydrate", async () => { release(); await until(page, "document.querySelector('[data-ui-mounted]')"); });
+    await s.step("its script", async () => release());
   } else {
     await s.collect();
   }
   await s.shot();
+  // The skip link is shown over the header: nothing makes room for it, and nothing moves back when the focus leaves.
+  if (await page.locator(".skip").count()) for (const step of ["Tab: the skip link", "Tab: past it"]) await s.step(step, () => page.keyboard.press("Tab"));
   return s;
 }
 
-/** Search, filter, sort, group, page, every popover and menu, and a read that fails and is retried. */
-async function board(s: Session, o: { tags: boolean; api: string; find: string }) {
-  const p = s.page, search = p.locator("input[type=search]"), option = (n: number) => p.locator("[role=option]").nth(n);
-  const table: StepOpts = { query: true, within: ".hg-table-wrap,.hg-empty-board" };
-  // A search waits 180 ms after the last key before it asks.
-  const typed: StepOpts = { ...table, quiet: 220 };
-  await s.step("search", () => search.fill(o.find), typed);
-  await s.step("search: no match", () => search.fill("zzzz-none"), typed);
-  await s.step("search: clear", () => p.locator(".hg-input-clear").click(), table);
-  const filter = p.locator(".hg-toolbar-controls button[aria-haspopup=listbox]").first();
-  await s.step("filter: open", () => filter.click());
-  await s.step("filter: pick", () => option(1).click(), table);
-  await s.step("filter: open again", () => filter.click());
-  await s.step("filter: all", () => option(0).click(), table);
+/** Search, filter, sort, group, page, the columns, a full load through Reset, and a read that fails and is retried. */
+async function board(s: Session, o: { tags: boolean; find: string }) {
+  const p = s.page, search = p.locator("[name=q]"), pick = (name: string, index: number) => () => p.locator(`select[name=${name}]`).selectOption({ index });
+  const table: StepOpts = { query: true, within: "#rows" };
+  // A chosen tag is put beside the tag menu, and what is in that field moves because the person put it there.
+  const tagged: StepOpts = { query: true, within: "#rows,.hg-tag-filter-chips" };
+  await s.step("search", () => search.fill(o.find), table);
+  await s.step("search: no match", () => search.fill("zzzz-none"), table);
+  await s.step("search: clear", () => search.fill(""), table);
+  const filter = o.tags ? "access" : "status";
+  await s.step("filter: pick", pick(filter, 1), table);
+  await s.step("filter: all", pick(filter, 0), table);
   if (await p.locator(".hg-sort-btn").first().isVisible()) await s.step("sort", () => p.locator(".hg-sort-btn").first().click(), table);
-  const group = p.locator(".hg-toolbar-controls button[aria-haspopup=listbox]").nth(1);
-  await s.step("group: open", () => group.click());
-  await s.step("group: pick", () => option(1).click(), table);
-  await s.step("group: collapse", () => p.locator(".hg-group-toggle").first().click(), table);
-  await s.step("group: none", async () => { await group.click(); await option(0).click(); }, table);
+  await s.step("group: pick", pick("group", 1), table);
+  await s.step("group: fold", () => p.locator(".hg-group-toggle").first().click(), table);
+  await s.step("group: none", pick("group", 0), table);
   await s.step("columns: open", () => p.locator(".hg-columns-btn").click());
   await s.step("columns: hide one", () => p.locator(".hg-check-row").first().click(), table);
   await s.step("columns: show it", () => p.locator(".hg-check-row").first().click(), table);
   await s.step("columns: close", () => p.keyboard.press("Escape"));
-  await s.step("rows: open", () => p.locator(".hg-size-trigger").click());
-  await s.step("rows: 10", () => option(0).click(), table);
-  await s.step("page: next", () => p.locator(".hg-page-next").click(), table);
-  await s.step("page: previous", () => p.locator(".hg-page-prev").click(), table);
-  // A chosen tag goes into the tag field: what is in that field moves because the person put it there.
-  const tagged: StepOpts = { query: true, within: `${table.within},.hg-tag-filter-chips` };
+  await s.step("rows: 10", () => p.locator("select[name=size]").selectOption("10"), table);
+  await s.step("page: next", () => p.locator("#next").click(), table);
+  await s.step("page: previous", () => p.locator("#previous").click(), table);
   if (o.tags) {
-    await s.step("tags: open", () => p.locator(".hg-combo-trigger").click());
-    await s.step("tags: pick", () => option(0).click(), tagged);
-    await s.step("tags: remove", () => p.locator(".hg-chip-remove").click(), tagged);
+    await s.step("tag: pick", pick("tag", 1), tagged);
+    await s.step("tag: remove", () => p.locator(".hg-chip-remove").click(), tagged);
     await s.step("row tag", () => p.locator(".hg-row-tag").first().click(), tagged);
   } else {
-    await s.step("filter: pick again", async () => { await filter.click(); await option(1).click(); }, table);
+    await s.step("filter: pick again", pick(filter, 1), table);
   }
-  await s.step("reset", () => p.locator(".hg-btn-ghost").click(), tagged);
+  await s.go("reset", () => p.locator(".hg-reset").click());
   let failing = true;
-  await p.route(`**${o.api}?*`, (route) => (failing ? route.fulfill({ status: 503, json: { error: { message: "Unavailable" } } }) : route.continue()));
-  await s.step("failed read", async () => { await search.fill(o.find.slice(0, -1)); await p.locator(".hg-query-error button").waitFor(); }, typed);
+  await p.route((url) => url.searchParams.has("q"), (route) => (failing ? route.fulfill({ status: 503 }) : route.continue()));
+  await s.step("failed read", async () => { await search.fill(o.find.slice(0, -1)); await p.locator("#failed button").waitFor(); }, table);
   failing = false;
-  await s.step("retry", () => p.locator(".hg-query-error button").click(), table);
+  await s.step("retry", () => p.locator("#failed button").click(), table);
 }
 
 async function author(width: number, height: number): Promise<void> {
@@ -428,28 +422,27 @@ async function author(width: number, height: number): Promise<void> {
       s = await open(ctx, width, "tokens, empty", `${empty.base}/tokens`);
       await s.step("scope: open", () => s.page.locator(".token-scope summary").click(), { after: ".token-scope summary" });
       await s.step("scope: close", () => s.page.locator(".token-scope summary").click(), { after: ".token-scope summary" });
-      await s.go("tokens, just created", async () => { await s.page.locator("#name").fill("laptop"); await s.page.locator("form.create button[type=submit]").click(); });
+      await s.go("tokens, just created", async () => { await s.page.locator("#name").fill("laptop"); await s.page.locator("form.create button").click(); });
       await s.step("select the token", () => s.page.locator("#new-token").click());
       const token = await s.page.locator("#new-token").textContent();
       await s.done();
       const one = (await api(token, empty.base)("POST", "/api/shares", { title: "Only report", html: "<!doctype html><title>t</title><h1>One</h1>" })).json.slug as string;
       s = await open(ctx, width, "home, 1 Share", `${empty.base}/`, true);
-      await s.step("search", () => s.page.locator("input[type=search]").fill("only"), { query: true, within: ".hg-table-wrap", quiet: 220 });
+      await s.step("search", () => s.page.locator("[name=q]").fill("only"), { query: true, within: "#rows" });
       await s.go("home, erase asked", async () => { await s.page.locator("#erase-share").fill(one); await s.page.locator("form.create button.danger").click(); });
       await s.go("home, kept", () => s.page.locator(".notice a.button").click());
       await s.done();
     }),
-    visit("home, 60 Shares", `${base}/`, true, (s) => board(s, { tags: true, api: "/ui/api/shares", find: "Report 1" })),
-    visit("metrics", `${base}/metrics`, true, (s) => board(s, { tags: true, api: "/ui/api/shares", find: "Report 1" })),
+    visit("home, 60 Shares", `${base}/`, true, (s) => board(s, { tags: true, find: "Report 1" })),
+    visit("metrics", `${base}/metrics`, true, (s) => board(s, { tags: true, find: "Report 1" })),
     visit("tokens", `${base}/tokens`, true, async (s) => {
-      await board(s, { tags: false, api: "/ui/api/tokens", find: "spare" });
+      await board(s, { tags: false, find: "spare" });
       const p = s.page, revoke = p.locator(".hg-btn-danger-ghost").first();
-      await s.step("find the token", () => p.locator("input[type=search]").fill(`revoke-${width}`), { query: true, within: ".hg-table-wrap", quiet: 220 });
+      await s.step("find the token", () => p.locator("[name=q]").fill(`revoke-${width}`), { query: true, within: "#rows" });
       await s.step("revoke: open", () => revoke.click());
       await s.shot("revoke asked");
       await s.step("revoke: close", () => p.keyboard.press("Escape"));
       await s.go("tokens, revoked", async () => { await revoke.click(); await p.locator(":popover-open button.danger").click(); });
-      await until(p, "document.querySelector('[data-ui-mounted]')");
     }),
     visit("settings", `${base}/shares/${mine}/settings`, true, async (s) => {
       const p = s.page, email = p.locator("#settings-emails-input"), tag = p.locator("#settings-tags-input");
@@ -463,7 +456,7 @@ async function author(width: number, height: number): Promise<void> {
       await s.shot("errors");
       await s.step("tag: remove", () => p.locator(".hg-chip-tag .hg-chip-remove").last().click(), tags);
       await s.step("tag: add", async () => { await tag.fill("extra:1"); await tag.press("Enter"); }, tags);
-      await s.step("save", () => p.locator(".hg-settings-form button[type=submit]").click());
+      await s.step("save", () => p.locator(".hg-save-btn").click());
       await s.step("email: remove", () => p.locator(".hg-chip-email .hg-chip-remove").first().click(), emails);
       await s.step("public", () => p.locator("label.hg-mode-card:has([value=public])").click());
     }),

@@ -1,12 +1,11 @@
+// What is typed into the settings page's two fields, read the way the Worker will read it.
 import { foldEmail } from "../email";
+import { MAX_TAGS, MAX_TAG_VALUE, TAG_KEY } from "../tags";
 import type { SettingsDict } from "./settings-i18n";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CONTROL_RE = /[\x00-\x1f\x7f]/;
 const MAX_EMAILS = 100;
-const TAG_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
-const MAX_TAGS = 10;
-const MAX_TAG_VALUE = 256;
 
 function validEmail(email: string): boolean {
   return email.length > 0 && email.length <= 254 && EMAIL_RE.test(email) && !CONTROL_RE.test(email);
@@ -38,10 +37,6 @@ export function parseEmailInputDraft(
   return { next, remainingDraft: "", error: null };
 }
 
-export function encodeTagToken(key: string, value: string): string {
-  return value === "" ? key : `${key}:${value}`;
-}
-
 export function decodeTagToken(raw: string): { key: string; value: string } | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -52,14 +47,8 @@ export function decodeTagToken(raw: string): { key: string; value: string } | nu
   return { key: trimmed.slice(0, sepIdx).trim(), value: trimmed.slice(sepIdx + 1).trim() };
 }
 
-export function cloneTagMap(src: Record<string, string>): Record<string, string> {
-  const out = Object.create(null) as Record<string, string>;
-  for (const [k, v] of Object.entries(src)) out[k] = v;
-  return out;
-}
-
 function applyTagEntry(next: Record<string, string>, k: string, v: unknown, dict: SettingsDict): string | null {
-  if (!TAG_KEY_RE.test(k)) return dict.tagInvalidKey(k);
+  if (!TAG_KEY.test(k)) return dict.tagInvalidKey(k);
   if (typeof v !== "string" || v.length > MAX_TAG_VALUE) return dict.tagInvalidValue;
   if (!Object.hasOwn(next, k) && Object.keys(next).length >= MAX_TAGS) return dict.tagLimit;
   next[k] = v;
@@ -73,7 +62,8 @@ export function parseTagInputDraft(
 ): { ok: true; next: Record<string, string> } | { ok: false; error: string } {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true, next: current };
-  const next = cloneTagMap(current);
+  // Without a prototype, so that a tag may be called "__proto__".
+  const next: Record<string, string> = Object.assign(Object.create(null), current);
 
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
     try {

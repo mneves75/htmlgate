@@ -11,7 +11,7 @@ import { randomHex, sha256Hex } from "./ids";
 import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility";
 import { assign, every, join, raw, sql, type Sql } from "./sql";
-import type { TagFacet, UiShare } from "./ui/types";
+import type { TagFacet } from "./ui/types";
 import { decodeCasEntry, decodeEntry, entryStream, type CasFileEntry, type SiteEntry } from "./zip";
 
 export const KEEP_VERSIONS = 20;
@@ -47,6 +47,21 @@ export interface TokenListItem extends Omit<TokenRow, "author" | "public_key"> {
   attenuatable: boolean;
   created_at: number;
   revoked_at: number | null;
+}
+/** The same as SQLite has it: it knows no booleans. */
+type ListedToken = Omit<TokenListItem, "attenuatable"> & { attenuatable: number };
+
+/** A Share as a board shows it. */
+export interface UiShare {
+  slug: string;
+  title: string;
+  visibility: ShareVisibility;
+  tags: Record<string, string>;
+  latest_version: number;
+  updated_at: number;
+  changed_by_name: string | null;
+  views_recent: number;
+  views_total: number;
 }
 
 export interface ShareRow extends ShareScope {
@@ -259,12 +274,12 @@ const AUDIENCE = "CASE WHEN d.public = 1 THEN 3 WHEN d.read_scope IS NULL THEN 2
 const AUDIENCES: Record<ShareVisibility, number> = { public: 3, gated: 2, restricted: 1, private: 0 };
 const STATE = `CASE WHEN k.revoked_at IS NOT NULL THEN 0 WHEN k.expires_at <= ${CLOCK.text} THEN 1 ELSE 2 END`;
 const STATES = { active: 2, expired: 1, revoked: 0 };
+export type TokenState = keyof typeof STATES;
 
 // What a board sorts by, and what decides between equals before the slug or the id does.
 type Order = [column: string, equals?: string];
 const SHARE_ORDER = {
   updated_at: ["d.updated_at"],
-  created_at: ["d.created_at"],
   title: ["LOWER(d.title)"],
   latest_version: ["d.latest_version", "d.updated_at DESC, "],
   views_recent: ["views_recent", "d.updated_at DESC, "],
@@ -278,13 +293,16 @@ const TOKEN_ORDER = {
   status: [STATE, "k.created_at DESC, "],
 } satisfies Record<string, Order>;
 
+export type ShareOrder = keyof typeof SHARE_ORDER;
+export type TokenOrder = keyof typeof TOKEN_ORDER;
+
 interface PageQuery<S> { page: number; pageSize: number; q: string; sortBy: S; sortDir: "asc" | "desc" }
-export interface UiSharesQuery extends PageQuery<keyof typeof SHARE_ORDER> {
+interface UiSharesQuery extends PageQuery<ShareOrder> {
   visibility: "all" | ShareVisibility;
   tags: [string, string | null][];
   sinceDay: string;
 }
-export interface UiTokensQuery extends PageQuery<keyof typeof TOKEN_ORDER> { status: "all" | keyof typeof STATES }
+interface UiTokensQuery extends PageQuery<TokenOrder> { status: "all" | TokenState }
 
 const onPage = ({ page, pageSize }: { page: number; pageSize: number }) => sql`LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`;
 const ordered = ([column, equals = ""]: Order, q: PageQuery<unknown>, last: string) => sql`ORDER BY ${raw(`${column} ${q.sortDir}, ${equals}${last}`)} ${onPage(q)}`;
@@ -293,7 +311,23 @@ const settingsOf = (row: Pick<SettingsRow, "public" | "read_scope" | "recipient_
   ({ visibility: shareVisibility(row), emails: JSON.parse(row.recipient_emails) as string[], tags: JSON.parse(row.tags) as Record<string, string> });
 const settingsNow = (row: SettingsRow): SettingsNow => ({ title: row.title, settings: settingsOf(row), revision: String(row.changed_at) });
 
-const listed = (tokens: TokenListItem[]) => tokens.map((t) => ({ ...t, attenuatable: Boolean(t.attenuatable) }));
+const listed = (tokens: ListedToken[]): TokenListItem[] => tokens.map((t) => ({ ...t, attenuatable: t.attenuatable === 1 }));
+
+/** The tokens' board: how many there are and match, and one page of them. */
+function tokensPage(author: string, q: UiTokensQuery): Sql[] {
+  const text = q.q.trim();
+  const asked = every(
+    q.status !== "all" && sql`${raw(STATE)} = ${STATES[q.status]}`,
+    text !== "" && sql`(${holds(text, "k.name", "k.id", "k.share_slug")})`,
+  );
+  return [
+    sql`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE ${asked}) AS filteredTotal FROM tokens k WHERE k.author = ${author}`,
+    sql`SELECT ${LISTED_TOKEN} FROM tokens k WHERE k.author = ${author} AND ${asked} ${ordered(TOKEN_ORDER[q.sortBy], q, "k.id")}`,
+  ];
+}
+type TokensPage = [{ total: number; filteredTotal: number }, ListedToken];
+const uiTokens = ([[counts], tokens]: Rows<TokensPage>) => ({ ...counts!, tokens: listed(tokens) });
+const NEWEST_TOKENS: UiTokensQuery = { page: 1, pageSize: 50, q: "", status: "all", sortBy: "created_at", sortDir: "desc" };
 
 /** Where a site's file is, from its entry in the index. A folder's index names each type; the names in a zip only suggest one. */
 function located(kind: Kind, key: string, path: string, entry: string): StoredBody & { contentType?: string } {
@@ -372,7 +406,7 @@ export class Store {
   }
 
   async useTokenWithTokens(t: TokenLookup, author: string, now: number) {
-    const { token, found: [tokens] } = await this.use<[TokenListItem]>(t, now, this.tokensOf(author));
+    const { token, found: [tokens] } = await this.use<[ListedToken]>(t, now, sql`SELECT ${LISTED_TOKEN} FROM tokens WHERE author = ${author} ORDER BY created_at DESC, id`);
     return { token, tokens: listed(tokens) };
   }
 
@@ -392,26 +426,18 @@ export class Store {
     return { token, shareFound: version !== undefined, version: version && version.n !== null ? version : null };
   }
 
-  private tokensOf(author: string): Sql {
-    return sql`SELECT ${LISTED_TOKEN} FROM tokens WHERE author = ${author} ORDER BY created_at DESC, id`;
-  }
-
-  async listTokens(author: string): Promise<TokenListItem[]> {
-    return listed(await this.all(this.tokensOf(author)));
-  }
-
-  /** The Author's tokens with the new one, or null when the sign-in that asked for it no longer counts, not even for a request it sent before. */
-  async createToken(id: string, author: string, name: string, digest: string, now: number, signedInAt: number, limits: NewToken = {}): Promise<TokenListItem[] | null> {
+  /** The board with the new token first, or null when the sign-in that asked for it no longer counts, not even for a request it sent before. */
+  async createToken(id: string, author: string, name: string, digest: string, now: number, signedInAt: number, limits: NewToken = {}, board = NEWEST_TOKENS) {
     const { role = "full", expiresAt = null, shareSlug = null, maxExpiryDays = null, allowPublicWrite = role === "full", publicKey = null } = limits;
     // A release before 0.6.0 knows no limits and looks for the bare digest, so that there a limited token is no token.
     const limited = publicKey === null && (role !== "full" || expiresAt !== null || maxExpiryDays !== null || !allowPublicWrite);
-    const [created, tokens] = await this.batch<[unknown, TokenListItem]>(
+    const [created, ...page] = await this.batch<[unknown, ...TokensPage]>(
       sql`INSERT INTO tokens (id, author, name, digest, created_at, role, expires_at, share_slug, max_expiry_days, allow_public_write, public_key)
         SELECT ${id}, ${author}, ${name}, ${limited ? `scoped:${digest}` : digest}, ${now}, ${role}, ${expiresAt}, ${role === "slug_writer" ? shareSlug : null}, ${maxExpiryDays}, ${Number(allowPublicWrite)}, ${publicKey}
         WHERE ${signedIn(signedInAt)} RETURNING id`,
-      this.tokensOf(author),
+      ...tokensPage(author, board),
     );
-    return created.length ? listed(tokens) : null;
+    return created.length ? uiTokens(page) : null;
   }
 
   async revokeToken(author: string, id: string, by: EffectiveToken, now: number): Promise<boolean> {
@@ -637,7 +663,7 @@ export class Store {
   }
 
   /** The Author's own change, made to the settings they saw: a change of who may read must say which those were. */
-  async saveSettings(author: string, slug: string, settings: Partial<ShareSettings>, signedInAt: number, now: number, revision?: number): Promise<{ status: "saved" | "conflict" } & SettingsNow | { status: "stale" | "missing" }> {
+  async saveSettings(author: string, slug: string, settings: Partial<ShareSettings>, signedInAt: number, now: number, revision?: number): Promise<{ status: "saved" | "conflict" } & SettingsNow | { status: "stale" } | { status: "missing" }> {
     const seen = revision ?? (settings.visibility || settings.emails ? -1 : undefined);
     const [[saved], stale, [current]] = await this.batch<[SettingsRow, unknown, SettingsRow]>(
       // A token's id is hex, so "author" is none.
@@ -690,18 +716,7 @@ export class Store {
   }
 
   async uiTokensPage(author: string, q: UiTokensQuery) {
-    const text = q.q.trim();
-    const asked = every(
-      q.status !== "all" && sql`${raw(STATE)} = ${STATES[q.status]}`,
-      text !== "" && sql`(${holds(text, "k.name", "k.id", "k.share_slug")})`,
-    );
-    const inState = (state: keyof typeof STATES) => sql`COUNT(*) FILTER (WHERE ${raw(STATE)} = ${STATES[state]})`;
-    const [[counts], tokens] = await this.batch<[{ total: number; activeTotal: number; revokedTotal: number; expiredTotal: number; filteredTotal: number }, TokenListItem]>(
-      sql`SELECT COUNT(*) AS total, ${inState("active")} AS activeTotal, ${inState("revoked")} AS revokedTotal, ${inState("expired")} AS expiredTotal,
-        COUNT(*) FILTER (WHERE ${asked}) AS filteredTotal FROM tokens k WHERE k.author = ${author}`,
-      sql`SELECT ${LISTED_TOKEN} FROM tokens k WHERE k.author = ${author} AND ${asked} ${ordered(TOKEN_ORDER[q.sortBy], q, "k.id")}`,
-    );
-    return { ...counts!, tokens: listed(tokens) };
+    return uiTokens(await this.batch<TokensPage>(...tokensPage(author, q)));
   }
 
   // Erasing and cleanup

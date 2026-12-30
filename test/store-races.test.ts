@@ -105,7 +105,7 @@ test.each(["while the run holds it", "after another run dropped it"])("dueNow in
   const remove = env.bucket.delete.bind(env.bucket);
   const selected = gate();
   let calls = 0;
-  const bucket = { ...env.bucket, delete: async (keys: string | string[]) => { const n = ++calls; await remove(keys); if (n === 1) await selected.pass(); } } as unknown as R2Bucket;
+  const bucket = { ...env.bucket, delete: async (keys: string | string[]) => { const n = ++calls; await remove(keys); if (n === 1) await selected.pass(); } };
   const store = new Store(db, bucket);
   env.sqlite.prepare("INSERT INTO trash (body_key, size, due_at, nonce) VALUES ('bodies/S1/k1', 100, ?, 'n0')").run(NOW);
   const held = store.emptyTrash();
@@ -139,7 +139,7 @@ test("a sweep that fails backs off and does not block a later one", async () => 
       if ([keys].flat().some((k) => k.startsWith("bodies/S1/"))) throw new Error("transient R2 failure");
       await remove(keys);
     },
-  } as unknown as R2Bucket;
+  };
   await env.bucket.put("bodies/S1/k1", "v1");
   await env.bucket.put("bodies/S2/k2", "v2");
   const now = Date.now();
@@ -185,7 +185,7 @@ test("one cron run stays under the Workers Free D1 call cap with 20 sweeps of 10
       try { return await batch(statements); } finally { inBatch = false; }
     },
   } as unknown as D1Database;
-  await worker.scheduled({} as ScheduledController, { DB: db, BODIES: env.bucket } as never);
+  await worker.scheduled({} as ScheduledController, { DB: db, BODIES: env.bucket });
   expect(calls).toBeLessThanOrEqual(43);
   expect(env.rows("SELECT slug FROM erase_sweeps")).toHaveLength(10);
   expect(env.rows("SELECT body_key FROM trash")).toHaveLength(0);

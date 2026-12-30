@@ -1,0 +1,272 @@
+// The Author's boards: the Shares (/), their views (/metrics) and the tokens (/tokens). What a board is asked is in its
+// address, the Worker answers with HTML, and the page's script only asks for the parts that change.
+import * as fc from "fast-check";
+import { afterEach, beforeAll, describe, expect, test } from "vitest";
+import type { Page } from "playwright-core";
+import { address, asked, BOARDS } from "../src/board";
+import { RELEASE_DATE, VERSION } from "../src/version";
+import { accessJwt, api, asPerson, base, mintToken, page as html, signedIn } from "./helpers";
+import { AUTHOR, VIEWER } from "./instance";
+import { axe, newPage, sideways, still, waitForExpr } from "./pw";
+
+describe("what a board is asked", () => {
+  const text = fc.array(fc.constantFrom("a", " ", "ç", "=", "&", "+", "%", "#", ":", '"', "{", "}"), { maxLength: 30 }).map((all) => all.join(""));
+  const name = fc.constantFrom("q", "access", "status", "group", "hide", "tag", "untag", "size", "sort", "by", "page", "other");
+  const value = fc.oneof(text, fc.constantFrom(
+    "gated", "active", "tag", "publisher", "visibility", "updated_at", "title.asc", "views_recent.desc", "title.up", "title", "name", "10", "25", "50", "7", "2", "0", "-1", "1e3",
+    "team", "team=", "team=design", "=x", "a b=c",
+  ));
+
+  test.each(["home", "metrics", "tokens"] as const)("%s: anything in its address is answered, and its own address asks the same again", async (which) => {
+    const b = BOARDS.en[which] as typeof BOARDS.en.home;
+    await fc.assert(fc.property(fc.array(fc.tuple(name, value), { maxLength: 25 }), (fields) => {
+      const ask = asked(b, new URLSearchParams(fields));
+      const own = address(b, ask);
+      expect(asked(b, new URLSearchParams(own))).toEqual({ ...ask, over: false });
+      expect(new URLSearchParams(own).getAll("tag")).toEqual(ask.tags);
+      expect(own).not.toMatch(/=(?:&|$)|\bpage=1(?:&|$)|size=50/);
+    }), { numRuns: 400 });
+    expect(address(b, asked(b, new URLSearchParams()))).toBe("");
+  });
+
+  test("a heading sorts by its column, then the other way round, then not at all", () => {
+    const b = BOARDS.en.home;
+    const press = (by: string) => [1, 2, 3].reduce<string[]>((seen) => [...seen, address(b, asked(b, new URLSearchParams(`${seen.at(-1) ?? ""}&by=${by}`)))], []);
+    expect(press("title")).toEqual(["sort=title.asc", "sort=title.desc", ""]);
+    expect(press("views_recent")).toEqual(["sort=views_recent.desc", "sort=views_recent.asc", ""]);
+    expect(press("updated_at")).toEqual(["sort=updated_at.asc", "", "sort=updated_at.asc"]);
+    expect(press("changed_by_name")).toEqual(["", "", ""]);
+  });
+});
+
+const slugs: string[] = [];
+let secret = "";
+
+beforeAll(async () => {
+  secret = await mintToken("board-publisher");
+  const call = api(secret);
+  for (let i = 0; i < 12; i++) {
+    const metadata = i % 3 === 0 ? { team: "finance", env: "prod" } : i % 3 === 1 ? { team: "design" } : { a: "1", b: "2", c: "3", d: "4", e: "5" };
+    slugs.push((await call("POST", "/api/shares", { title: `Board item ${String(i + 1).padStart(2, "0")}`, html: html(`item ${i}`), metadata })).json.slug as string);
+  }
+  await call("PATCH", `/api/shares/${slugs[0]}/settings`, { visibility: "restricted", emails: ["secret-guest@example.test"] });
+  await call("PATCH", `/api/shares/${slugs[1]}/settings`, { visibility: "private" });
+  await call("PATCH", `/api/shares/${slugs[2]}/settings`, { visibility: "public" });
+}, 120_000);
+
+describe("a board's answer", () => {
+  const ask = async (path: string, dest = "document") => {
+    const res = await fetch(base + path, await asPerson(AUTHOR, { headers: { "sec-fetch-dest": dest } }));
+    const body = await res.text();
+    const titles = [...body.matchAll(/class="hg-share-title" href="[^"]*">([^<]*)</g)].map((m) => m[1]!);
+    return { res, body, titles, status: /<p id="status"[^>]*>([^<]*)/.exec(body)?.[1] };
+  };
+  const post = async (path: string, fields: Record<string, string>) =>
+    fetch(base + path, await asPerson(AUTHOR, { method: "POST", headers: { "sec-fetch-site": "same-origin" }, body: new URLSearchParams(fields) }));
+
+  test("is for the Author alone, whole or in parts", async () => {
+    const guest = async (email: string) => ({ "cf-access-jwt-assertion": await accessJwt(email, { aud: "htmlgate-test-guests" }) });
+    const others = [{}, { "cf-access-jwt-assertion": await accessJwt(VIEWER) }, await guest("secret-guest@example.test"), await guest(AUTHOR)];
+    for (const dest of ["document", "empty"]) {
+      for (const who of others) {
+        const headers = { ...who, "sec-fetch-dest": dest } as Record<string, string>;
+        for (const path of ["/metrics", "/tokens", `/shares/${slugs[0]}/settings`]) expect((await fetch(base + path, { headers })).status, path).toBe(404);
+        expect(await (await fetch(base, { headers })).text()).not.toMatch(/Board item|id="rows"/);
+      }
+    }
+  });
+
+  test("has the rows that match, page by page, and the last page for one past the end", async () => {
+    const all = "q=board+item&size=10";
+    expect(await ask(`/?${all}`)).toMatchObject({ status: "Showing 1–10 of 12", titles: expect.objectContaining({ length: 10 }) });
+    expect(await ask(`/?${all}&page=2`)).toMatchObject({ status: "Showing 11–12 of 12", titles: ["Board item 02", "Board item 01"] });
+    expect(await ask(`/?${all}&page=9`)).toMatchObject({ status: "Showing 11–12 of 12", titles: ["Board item 02", "Board item 01"] });
+    expect(await ask("/?tag=team%3Dfinance&tag=env&sort=title.asc")).toMatchObject({ status: "Showing 1–4 of 4", titles: ["Board item 01", "Board item 04", "Board item 07", "Board item 10"] });
+    expect(await ask("/metrics?access=restricted")).toMatchObject({ status: "Showing 1–1 of 1", titles: ["Board item 01"] });
+    expect(await ask("/?q=nothing+has+this")).toMatchObject({ status: "0 shares", titles: [] });
+    expect((await ask(`/?${Array.from({ length: 11 }, (_, i) => `tag=t${i}`).join("&")}`)).body).toContain("At most 10 tag filters at once.");
+  });
+
+  test("has no recipient's address, no digest and no token", async () => {
+    for (const path of ["/", "/metrics", "/tokens"]) {
+      const { res, body } = await ask(path);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(body).not.toMatch(new RegExp(`secret-guest|digest|${secret}`));
+    }
+    expect((await ask("/tokens?q=board-publisher&status=active")).body).toContain('<span class="hg-token-name">board-publisher</span>');
+  });
+
+  test("in parts is what the page has, under a policy that loads and runs nothing", async () => {
+    for (const path of ["/?tag=team%3Ddesign&group=access", "/metrics?size=10&page=2", "/tokens?hide=status"]) {
+      const [whole, parts] = [await ask(path), await ask(path, "empty")];
+      expect(parts.res.headers.get("content-security-policy")).toBe("default-src 'none'; frame-ancestors 'none'");
+      const each = parts.body.split(/(?=<\w+ id="(?:tags|status|pager|rows)" )/);
+      expect(each.map((part) => /id="(\w+)"/.exec(part)![1])).toEqual(path.startsWith("/tokens") ? ["status", "pager", "rows"] : ["tags", "status", "pager", "rows"]);
+      for (const part of each) expect(whole.body).toContain(part);
+    }
+  });
+
+  test("runs no script beside a new token or a question that destroys", async () => {
+    for (const [res, has] of [[await post("/tokens", { name: "no script here" }), 'id="new-token"'], [await post("/erase", { share: slugs[0]! }), 'id="erase-check"']] as const) {
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-security-policy")).not.toContain("script-src");
+      const body = await res.text();
+      expect(body).toContain(has);
+      expect(body).not.toContain("<script");
+    }
+  });
+});
+
+describe("a board in a browser", () => {
+  let page: Page;
+  beforeAll(async () => {
+    page = await newPage({ ...(await signedIn(AUTHOR)), viewport: { width: 1280, height: 900 } });
+  });
+  afterEach(() => page.unrouteAll());
+
+  const count = (selector: string) => page.locator(selector).filter({ visible: true }).count();
+  const shows = (selector: string, n: number) => expect.poll(() => count(selector), { timeout: 10_000 }).toBe(n);
+  const rows = (n: number) => shows(".hg-data-row", n);
+  const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true }).first();
+  const focus = () => page.evaluate<string>("document.activeElement.id || document.activeElement.getAttribute('aria-label') || document.activeElement.textContent");
+  const query = () => new URL(page.url()).search;
+  const idle = () => waitForExpr(page, "!document.querySelector('[aria-busy=true]')");
+  const width = async (column: string) => Math.round((await page.locator(`th.hg-col-${column}`).boundingBox())!.width);
+
+  /** No WCAG 2.2 AA violation in light and dark, and at 320 px, where nothing scrolls sideways either. */
+  async function accessible() {
+    expect(await axe(page), "light").toEqual([]);
+    await page.emulateMedia({ colorScheme: "dark" });
+    expect(await axe(page), "dark").toEqual([]);
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.setViewportSize({ width: 320, height: 640 });
+    await still(page);
+    expect(await axe(page), "320 px").toEqual([]);
+    expect(await sideways(page)).toBeNull();
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
+
+  test.each([["/", "Filter shares"], ["/metrics", "Filter metrics"]])("%s: search, tags and pages change the rows and the address, which a reload keeps", async (path, label) => {
+    await page.goto(base + path);
+    expect(await page.locator("footer.foot").textContent()).toContain(`htmlgate ${VERSION} · ${RELEASE_DATE}`);
+    await page.getByLabel(label).fill("board item");
+    await rows(12);
+    await button("team: finance").click();
+    await rows(4);
+    expect(query()).toBe("?q=board+item&tag=team%3Dfinance");
+    await button("Remove tag filter team: finance").click();
+    await rows(12);
+    await page.getByLabel("Filter by tag…").selectOption("team=design");
+    await rows(4);
+    await page.getByRole("link", { name: "Reset" }).click();
+    await page.getByLabel(label).fill("board item");
+    await page.getByLabel("Rows").selectOption("10");
+    await rows(10);
+    await button("Next").click();
+    await rows(2);
+    // The pressed button has nowhere to go from here, so its neighbour takes the focus.
+    expect(await focus()).toBe("previous");
+    await page.reload();
+    await rows(2);
+    await page.locator("#previous").press("Enter");
+    await rows(10);
+    expect(query()).toBe("?q=board+item&size=10");
+  });
+
+  test("groups fold, columns hide and widths hold, whatever is asked next", async () => {
+    await page.goto(`${base}/?q=board+item`);
+    await page.getByLabel("Group by").selectOption("tag");
+    await shows(".hg-group-row", 3);
+    await page.locator(".hg-group-toggle", { hasText: "team: design" }).click();
+    await rows(8);
+    const before = await width("title");
+    await page.getByLabel("Resize Share column").focus();
+    for (const key of ["ArrowLeft", "ArrowLeft"]) await page.keyboard.press(key);
+    expect(await width("title")).toBe(before - 40);
+    await button("Share").click();
+    await idle();
+    expect([query(), await focus()]).toEqual(["?q=board+item&group=tag&sort=title.asc", "Share"]);
+    await rows(8);
+    expect(await width("title")).toBe(before - 40);
+    await page.getByLabel("Resize Share column").press("Home");
+    expect(await width("title")).toBe(before);
+    await button("Columns").click();
+    await page.getByRole("checkbox", { name: "Updated" }).check();
+    await shows("th.hg-col-updated_at", 0);
+    // The rest of a row's tags open in place, and the first of them takes the focus.
+    await page.keyboard.press("Escape");
+    await button("Show 2 more tags").click();
+    expect(await focus()).toBe("d: 4");
+    await accessible();
+  });
+
+  test("a newer question cancels the one before it", async () => {
+    await page.goto(base);
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    await page.route(/q=held/, () => {});
+    await page.route(/q=board/, async (route) => { await held; await route.continue(); });
+    const cancelled = page.waitForEvent("requestfailed", (r) => r.url().endsWith("q=held"));
+    const search = page.getByLabel("Filter shares");
+    await search.fill("held");
+    await page.waitForRequest(/q=held/);
+    await search.fill("board item 01");
+    await cancelled;
+    // The end of the old question is not a failure, nor the end of the new one.
+    expect([await count("#failed"), await page.locator("[aria-busy=true]").count()]).toEqual([0, 1]);
+    release();
+    await rows(1);
+    expect(await page.locator(".hg-share-title").textContent()).toBe("Board item 01");
+  });
+
+  test("a read that fails is tried again by itself, and then by hand, with the rows still there", async () => {
+    await page.goto(base);
+    let failing = 1;
+    await page.route(/\?q=/, (route) => (failing-- > 0 ? route.fulfill({ status: 503 }) : route.continue()));
+    await page.getByLabel("Filter shares").fill("board item 0");
+    await rows(9);
+    failing = 2;
+    await page.getByLabel("Filter shares").fill("board item 1");
+    await button("Retry").click();
+    await rows(3);
+    expect(await count("#failed")).toBe(0);
+  });
+
+  test("once signed out, the next question leaves the page and all it showed", async () => {
+    await page.goto(base);
+    await page.route(/\?q=/, (route) => (route.request().isNavigationRequest()
+      ? route.fulfill({ contentType: "text/html", body: "<h1>Sign in</h1>" })
+      : route.fulfill({ status: 302, headers: { location: "https://login.example.com/" } })));
+    await page.getByLabel("Filter shares").fill("board");
+    await expect.poll(() => page.locator("body").innerText(), { timeout: 10_000 }).toBe("Sign in");
+    expect(query()).toBe("?q=board");
+  });
+
+  test("/tokens filters by state and groups by it", async () => {
+    await page.goto(`${base}/tokens?q=board-publisher`);
+    const status = page.getByRole("combobox", { name: "Status" });
+    await status.selectOption("revoked");
+    await shows(".hg-empty-board", 1);
+    await status.selectOption("active");
+    await page.getByLabel("Group by").selectOption("status");
+    await shows(".hg-group-row", 1);
+    await rows(1);
+    await accessible();
+  });
+
+  test("works with no script: its form is all it needs, and nothing that needs the script is offered", async () => {
+    const plain = await newPage({ ...(await signedIn(AUTHOR)), javaScriptEnabled: false });
+    await plain.goto(base);
+    await plain.getByLabel("Filter shares").fill("board item");
+    await plain.getByLabel("Access").selectOption("private");
+    await plain.getByRole("button", { name: "Apply" }).click();
+    expect(await plain.locator(".hg-share-title").allTextContents()).toEqual(["Board item 02"]);
+    await plain.goto(`${base}/?q=board+item&group=tag&size=10`);
+    await plain.getByRole("button", { name: "Next" }).click();
+    expect(await plain.locator(".hg-data-row").count()).toBe(2);
+    await plain.getByRole("button", { name: "Share", exact: true }).click();
+    expect(await plain.locator(".hg-share-title").first().textContent()).toBe("Board item 01");
+    expect(await plain.locator(".hg-row-more, .hg-resizer").filter({ visible: true }).count()).toBe(0);
+    expect(await plain.locator(".hg-data-row", { hasText: "Board item 03" }).getByRole("group", { name: "Tags" }).getByRole("button").count()).toBe(5);
+  });
+});

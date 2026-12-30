@@ -73,7 +73,7 @@ describe("the view limit", () => {
     const env: Env = { ...i.env, VIEW_LIMIT: undefined };
     const pending: Promise<unknown>[] = [];
     const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
-    const res = await worker.fetch!(new Request(`${i.HOST}/p/${slug}`, { headers: { "sec-fetch-dest": "document", "cf-connecting-ip": "203.0.113.7" } }) as never, env, ctx);
+    const res = await worker.fetch(new Request(`${i.HOST}/p/${slug}`, { headers: { "sec-fetch-dest": "document", "cf-connecting-ip": "203.0.113.7" } }), env, ctx);
     await Promise.allSettled(pending);
     expect(res.status).toBe(200);
     expect(views(i, slug).v).toBe(0);
@@ -82,10 +82,10 @@ describe("the view limit", () => {
   test("the limiter refusing is not an error the reader sees", async () => {
     const i = await startInstance();
     const slug = await publicShare(i);
-    const env: Env = { ...i.env, VIEW_LIMIT: windowLimit(0) as unknown as RateLimit };
+    const env: Env = { ...i.env, VIEW_LIMIT: windowLimit(0) };
     const pending: Promise<unknown>[] = [];
     const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
-    const res = await worker.fetch!(new Request(`${i.HOST}/p/${slug}`, { headers: { "sec-fetch-dest": "document", "cf-connecting-ip": "203.0.113.7" } }) as never, env, ctx);
+    const res = await worker.fetch(new Request(`${i.HOST}/p/${slug}`, { headers: { "sec-fetch-dest": "document", "cf-connecting-ip": "203.0.113.7" } }), env, ctx);
     await Promise.allSettled(pending);
     expect(res.status).toBe(200);
     expect(views(i, slug).v).toBe(0);

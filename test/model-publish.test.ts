@@ -28,7 +28,7 @@ function publishWorld(): World {
     const held = taking;
     taking = null;
     await held?.pass();
-  }) as R2Bucket["delete"];
+  });
 
   const publish = [() => store.createShare({ ...aPage(SLUG), title: "t" }), () => store.addVersion(aPage(SLUG, { body: "<b>" }))];
   const act: World["act"] = {};

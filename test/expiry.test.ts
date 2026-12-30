@@ -121,7 +121,7 @@ describe("the hourly cleanup says what failed, and still does the rest", () => {
       return i.fake.db.batch(all);
     } } as unknown as D1Database } : i.env;
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const run = worker.scheduled!(controller, env);
+    const run = worker.scheduled(controller, env);
     if (database || bucket) await expect(run).rejects.toThrow(database ? "d1 down" : "bucket unavailable");
     else await run;
     expect(errors.mock.calls.filter((c) => c[0] === "scheduled").map((c) => c[1])).toEqual(logged);

@@ -24,7 +24,7 @@ describe("createToken after revoke-all", () => {
     expect(await store.createToken("aaaaaaaaaaaa", "a@example.com", "x", "d1", 9_000, 4_999)).toBeNull();
     expect(await store.createToken("aaaaaaaaaaaa", "a@example.com", "x", "d1", 9_000, 5_000)).toBeNull();
     expect(count(fake)).toBe(0);
-    expect(await store.createToken("aaaaaaaaaaaa", "a@example.com", "x", "d1", 9_000, 5_001)).toMatchObject([{ id: "aaaaaaaaaaaa", name: "x", attenuatable: false }]);
+    expect(await store.createToken("aaaaaaaaaaaa", "a@example.com", "x", "d1", 9_000, 5_001)).toMatchObject({ total: 1, filteredTotal: 1, tokens: [{ id: "aaaaaaaaaaaa", name: "x", attenuatable: false }] });
     expect(count(fake)).toBe(1);
   });
 

@@ -11,11 +11,14 @@ export const BASE: Record<string, string> = {
   "permissions-policy": "camera=(), geolocation=(), microphone=(), payment=(), usb=(), focus-without-user-activation=()",
 };
 
+/** The policy of an answer that is not a document. */
+export const SEALED = "default-src 'none'; frame-ancestors 'none'";
+
 /** Not compressed here: the edge does it with Brotli, smaller than the gzip the runtime has. */
 export function json(status: number, body: unknown, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...BASE, "content-type": "application/json; charset=utf-8", "content-security-policy": "default-src 'none'; frame-ancestors 'none'", "x-frame-options": "DENY", ...extra },
+    headers: { ...BASE, "content-type": "application/json; charset=utf-8", "content-security-policy": SEALED, "x-frame-options": "DENY", ...extra },
   });
 }
 
@@ -34,9 +37,8 @@ export function fail(status: number, code: ErrorCode | PageErrorCode, message: s
   return json(status, { error: { code, message } }, extra);
 }
 
-/** One of our own pages. */
-export async function html(status: number, page: { body: string; csp: string } | Promise<{ body: string; csp: string }>): Promise<Response> {
-  const { body, csp } = await page;
+/** One of our own pages, or the parts of one: those load and run nothing by themselves. */
+export function page(status: number, { body, csp = SEALED }: { body: string; csp?: string }): Response {
   return new Response(body, { status, headers: { ...BASE, "content-type": "text/html; charset=utf-8", "content-security-policy": csp, "x-frame-options": "DENY" } });
 }
 

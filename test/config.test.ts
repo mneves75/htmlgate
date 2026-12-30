@@ -6,7 +6,7 @@ const base = {
   ACCESS_TEAM_URL: "https://team.example.com", ACCESS_AUD: "aud", AUTHOR_EMAIL: "author@example.com",
   TICKET_KEY: "arx_oqk_HfZgIDMwWmF-0MNZrk_azyzkLwZL6MlJO3A",
 } as unknown as Env;
-const read = (over: Record<string, string | undefined>) => readConfig({ ...base, ...over } as Env);
+const read = (over: Record<string, string | undefined>) => readConfig({ ...base, ...over });
 
 test("the optional guest audience is distinct and participates in config caching", () => {
   expect(read({ ACCESS_GUEST_AUD: " guest " })?.guestAud).toBe("guest");

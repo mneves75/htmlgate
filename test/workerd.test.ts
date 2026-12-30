@@ -63,7 +63,7 @@ describe("zips other tools made, through workerd", () => {
     expect([name, r.status]).toEqual([name, 201]);
     const clone = await fetch(`${base}/api/shares/${r.json.slug}/clone`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
     expect([name, clone.status]).toEqual([name, 201]);
-    for (const slug of [r.json.slug, ((await clone.json()) as { slug: string }).slug]) {
+    for (const slug of [r.json.slug, (await clone.json<{ slug: string }>()).slug]) {
       const t = await ticket(slug);
       for (const [p, data] of Object.entries(FILES)) {
         const res = await fetch(`${base}/f/${t}/${p.split("/").map(encodeURIComponent).join("/")}`);

@@ -7,8 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { checkAppGated, checkTarget, deployPlan } from "../scripts/site-deploy.mjs";
 import worker from "../site/src/worker";
-import { axeViolations } from "./a11y";
-import { abSession, sharedBrowser, waitForExpr } from "./pw";
+import { axe, newPage, sideways, still } from "./pw";
 import { startSite } from "./wrangler";
 
 const APP = "https://app.htmlgate.com/";
@@ -183,7 +182,7 @@ describe("pages", () => {
     for (const p of [...PAGES, ...PRIVACY, { path: "/no-such-page" }]) {
       const { body } = await hit(p.path);
       const ids = new Set([...body.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
-      for (const m of body.matchAll(/(?:href="#|aria-labelledby=")([^"]+)"/g)) expect(ids.has(m[1]!), `${p.path} #${m[1]}`).toBe(true);
+      for (const m of body.matchAll(/(?:href="#|aria-labelledby=")([^"]+)"/g)) expect(ids.has(m[1]), `${p.path} #${m[1]}`).toBe(true);
       for (const m of body.matchAll(/(?:href|src)="(\/[^"#]*)"/g)) expect((await hit(m[1]!)).status, `${p.path} ${m[1]}`).toBe(200);
     }
   });
@@ -354,67 +353,49 @@ describe("headers", () => {
 });
 
 describe("in a real browser", () => {
-  const ab = abSession();
-
-  const violations = async () => (await axeViolations(ab)).map((v) => `${v.id} ${v.nodes.join(" ")}`);
-
-  test.each([
-    ["light", 1280, 900], ["dark", 1280, 900], ["light", 375, 812], ["dark", 375, 812], ["light", 320, 640], ["dark", 320, 640],
-  ] as const)("%s at %ipx: both pages pass axe for WCAG 2.2 AA and never scroll sideways", async (scheme, w, h) => {
-    await ab("open", "about:blank");
-    await ab("set", "viewport", String(w), String(h));
-    await ab("set", "media", scheme);
-    for (const p of [...PAGES, ...PRIVACY]) {
-      await ab("open", `${base}${p.path}`);
-      await ab("wait", "--fn", "document.readyState === 'complete' && document.getAnimations().length === 0");
-      if (PAGES.some((page) => page.path === p.path)) {
-        const beside = await ab("eval", "document.querySelector('.cmd').getBoundingClientRect().left >= document.querySelector('.copy').getBoundingClientRect().right");
-        expect(beside, `${p.path} command beside intro at desktop width`).toBe(String(w === 1280));
-      }
-      expect(await violations(), `${p.path} ${scheme} ${w}`).toEqual([]);
-      expect(await ab("eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${p.path} overflow at ${w}`).toBe("true");
-      // The first Tab shows the skip link, which must not cover another control (axe target-size).
-      await ab("press", "Tab");
-      expect(await ab("eval", "document.activeElement.classList.contains('skip')"), `${p.path} first Tab`).toBe("true");
-      expect(await violations(), `${p.path} ${scheme} ${w} skip link shown`).toEqual([]);
-      if (PAGES.some((page) => page.path === p.path)) {
-        await ab("click", ".film-picker > summary");
-        const videos = await ab("eval", "Array.from(document.querySelectorAll('.film video')).filter(v => v.controls && v.getBoundingClientRect().width > 0).length");
-        expect(videos, `${p.path} visible videos after expanding`).toBe("2");
-        expect(await violations(), `${p.path} ${scheme} ${w} videos expanded`).toEqual([]);
+  test.each([[1280, 900], [375, 812], [320, 640]])("at %i px every page passes axe for WCAG 2.2 AA in light and dark, and never scrolls sideways", async (width, height) => {
+    const page = await newPage({ viewport: { width, height } });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      for (const { path } of [...PAGES, ...PRIVACY, { path: "/en/not-a-page" }]) {
+        const at = `${path} ${colorScheme}`, landing = PAGES.some((p) => p.path === path), found = path !== "/en/not-a-page";
+        await page.goto(base + path);
+        await still(page);
+        expect(await axe(page), at).toEqual([]);
+        expect(await sideways(page), at).toBeNull();
+        // The first Tab shows the skip link, over the whole header: half a control would be too small a target (axe target-size).
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate("document.activeElement.className"), `${at}: first Tab`).toBe(found ? "skip" : "button");
+        expect(await axe(page), `${at}: skip link shown`).toEqual([]);
+        if (!landing) continue;
+        const [copy, command] = await Promise.all([".copy", ".cmd"].map(async (part) => (await page.locator(part).first().boundingBox())!));
+        expect(command!.x >= copy!.x + copy!.width, `${at}: the command is beside the intro`).toBe(width === 1280);
+        // The first click after it lands: the page does not move back from under the pointer.
+        await page.click(".film-picker > summary");
+        await expect.poll(() => page.locator(".film video[controls]").filter({ visible: true }).count()).toBe(2);
+        expect(await axe(page), `${at}: films shown`).toEqual([]);
       }
     }
-    if (w === 320) {
-      await ab("open", `${base}/en/not-a-page`);
-      await ab("wait", "--fn", "document.readyState === 'complete' && document.getAnimations().length === 0");
-      expect(await violations(), `404 ${scheme}`).toEqual([]);
-    }
-  }, 180_000);
+  }, 120_000);
 
   // The page-level scrollWidth check above misses a table that spills out of its own column without
   // reaching the viewport edge, so every board and frame is measured against its container's content box.
   test("at all responsive breakpoints every board and frame fits inside its column", async () => {
     const widths = [320, 375, 480, 481, 544, 545, 704, 705, 768, 1023, 1024, 1100, 1120, 1280, 1440];
-    const page = await (await sharedBrowser()).newPage({ viewport: { width: 1280, height: 900 } });
-    try {
-      for (const w of widths) {
-        await page.setViewportSize({ width: w, height: 900 });
-        for (const p of PAGES) {
-          await page.goto(`${base}${p.path}`, { waitUntil: "load" });
-          await waitForExpr(page, `document.readyState === 'complete' && document.getAnimations().length === 0`);
-          const spills = await page.evaluate(`[...document.querySelectorAll(".cmd, .board, .verbs, .frame")].flatMap((el) => {
-            const box = el.parentElement, cs = getComputedStyle(box), r = box.getBoundingClientRect();
-            const right = r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
-            const over = Math.round(el.getBoundingClientRect().right - right);
-            return over > 0 ? [el.className + " +" + over + "px"] : [];
-          })`) as string[];
-          expect(spills, `${p.path} at ${w}`).toEqual([]);
-        }
+    const page = await newPage();
+    for (const { path } of PAGES) {
+      await page.goto(base + path);
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(`[...document.querySelectorAll(".cmd, .board, .verbs, .frame")].flatMap((el) => {
+          const box = el.parentElement, cs = getComputedStyle(box), r = box.getBoundingClientRect();
+          const right = r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
+          const over = Math.round(el.getBoundingClientRect().right - right);
+          return over > 0 ? [el.className + " +" + over + "px"] : [];
+        })`), `${path} at ${width}`).toEqual([]);
       }
-    } finally {
-      await page.close();
     }
-  }, 120_000);
+  });
 });
 
 describe("deploying the landing", () => {

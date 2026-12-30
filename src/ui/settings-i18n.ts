@@ -1,26 +1,13 @@
 import type { ShareVisibility } from "../share-visibility";
-import type { UiLanguage } from "./types";
 
 const en = {
   accessLegend: "Who can open this link?",
   modes: {
-    private: {
-      title: "Private",
-      desc: "Author only. Stored recipient list stays saved for later.",
-    },
-    restricted: {
-      title: "Restricted",
-      desc: "Cloudflare Access sign-in for the exact email addresses below.",
-    },
-    gated: {
-      title: "Gated",
-      desc: "Anyone on your Instance allowlist after signing in.",
-    },
-    public: {
-      title: "Public",
-      desc: "Anyone with the /p/ link, no sign-in required. Clears recipients.",
-    },
-  } satisfies Record<ShareVisibility, { title: string; desc: string }>,
+    private: "Author only. Stored recipient list stays saved for later.",
+    restricted: "Cloudflare Access sign-in for the exact email addresses below.",
+    gated: "Anyone on your Instance allowlist after signing in.",
+    public: "Anyone with the /p/ link, no sign-in required. Clears recipients.",
+  } satisfies Record<ShareVisibility, string>,
   emailsLabel: "Recipient email addresses",
   emailsPlaceholder: "name@company.com",
   emailsHintActive: "Press Enter or comma, or paste a list. Only these addresses can open the link.",
@@ -38,8 +25,6 @@ const en = {
   tagsLabel: "Tags",
   tagsPlaceholder: "Add tag (e.g. finance or project:design)…",
   tagsHint: "Type a label (e.g. report) or key:value (e.g. project:design) and press Enter. Keys allow letters, digits, _, . and -.",
-  tagsEmptySuggestions: "Type a new tag and press Enter to add it.",
-  tagsSuggestionsHeading: "Existing tags",
   addTag: "Add tag",
   clearTags: "Clear all",
   removeTag: (tag: string) => `Remove tag ${tag}`,
@@ -55,30 +40,17 @@ const en = {
   staleError: "Your sign-in expired after a token revocation. Reload and sign in again to save.",
   conflictError: "Settings changed in another tab or session. Load the latest policy before saving access changes.",
   reloadLatest: "Load latest",
-  sessionExpired: "Session expired. Reload the page to sign in again.",
   unsavedChanges: "Unsaved changes",
 };
 
 const ptBR: typeof en = {
   accessLegend: "Quem pode abrir este link?",
   modes: {
-    private: {
-      title: "Privado",
-      desc: "Somente o autor. A lista de e-mails fica guardada para depois.",
-    },
-    restricted: {
-      title: "Restrito",
-      desc: "Login pelo Cloudflare Access apenas para os e-mails listados abaixo.",
-    },
-    gated: {
-      title: "Fechado",
-      desc: "Qualquer pessoa da lista de acesso da Instância após entrar.",
-    },
-    public: {
-      title: "Público",
-      desc: "Qualquer pessoa com o link /p/, sem login. Limpa a lista de e-mails.",
-    },
-  } satisfies Record<ShareVisibility, { title: string; desc: string }>,
+    private: "Somente o autor. A lista de e-mails fica guardada para depois.",
+    restricted: "Login pelo Cloudflare Access apenas para os e-mails listados abaixo.",
+    gated: "Qualquer pessoa da lista de acesso da Instância após entrar.",
+    public: "Qualquer pessoa com o link /p/, sem login. Limpa a lista de e-mails.",
+  } satisfies Record<ShareVisibility, string>,
   emailsLabel: "E-mails dos destinatários",
   emailsPlaceholder: "nome@empresa.com",
   emailsHintActive: "Pressione Enter ou vírgula, ou cole uma lista. Somente esses e-mails abrem o link.",
@@ -96,8 +68,6 @@ const ptBR: typeof en = {
   tagsLabel: "Tags",
   tagsPlaceholder: "Adicionar tag (ex.: financeiro ou projeto:design)…",
   tagsHint: "Digite um rótulo (ex.: relatorio) ou chave:valor (ex.: projeto:design) e pressione Enter. Chaves aceitam letras, dígitos, _, . e -.",
-  tagsEmptySuggestions: "Digite uma nova tag e pressione Enter para adicionar.",
-  tagsSuggestionsHeading: "Tags existentes",
   addTag: "Adicionar tag",
   clearTags: "Limpar todas",
   removeTag: (tag: string) => `Remover tag ${tag}`,
@@ -113,11 +83,10 @@ const ptBR: typeof en = {
   staleError: "Sua sessão expirou após uma revogação de tokens. Recarregue e entre novamente.",
   conflictError: "As configurações mudaram em outra aba ou sessão. Carregue o acesso atual antes de salvar alterações de acesso.",
   reloadLatest: "Carregar atual",
-  sessionExpired: "Sessão expirada. Recarregue a página para entrar novamente.",
   unsavedChanges: "Alterações não salvas",
 };
 
 export const SETTINGS_EN = en;
 export const SETTINGS_PT = ptBR;
-export const SETTINGS_STRINGS: Record<UiLanguage, typeof en> = { en, "pt-BR": ptBR };
+export const SETTINGS_STRINGS = { en, "pt-BR": ptBR };
 export type SettingsDict = typeof en;

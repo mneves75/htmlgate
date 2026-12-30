@@ -1,15 +1,12 @@
-/**
- * The parts of the settings form that change while it is used: the recipients, the tags and the tags on offer.
- * The Worker writes them into the page and the browser writes them again from here, so both are the same markup.
- * Strings only, and loaded by Node as it is: see table.ts.
- */
+// The parts of the settings form that change while it is used: the recipients, the tags and the tags on offer. The Worker
+// writes them into the page and the browser writes them again from here, so both are the same markup.
+import { html, ico, type Part, type Safe } from "../html";
+import { tagLabel } from "../tags";
 import type { SettingsDict } from "./settings-i18n";
-import { html, type Part, type Safe } from "./table.ts";
 import type { TagFacet } from "./types";
 
-const ico = (d: Part) => html`<svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
-export const ICO_X = ico(html`<path d="M18 6 6 18M6 6l12 12"/>`);
-export const ICO_PLUS = ico(html`<path d="M12 5v14M5 12h14"/>`);
+export const ICO_X = ico("M18 6 6 18M6 6l12 12");
+export const ICO_PLUS = ico("M12 5v14M5 12h14");
 export const ICO_MAIL = ico(html`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>`);
 export const ICO_TAG = ico(html`<path d="M12 2H2v10l9.3 9.3a2.1 2.1 0 0 0 3 0l6.4-6.4a2.1 2.1 0 0 0 0-3L12 2Z"/><circle cx="7.5" cy="7.5" r="1"/>`);
 
@@ -23,7 +20,6 @@ const chips = (label: string, empty: string, kind: string, all: { key: string; t
 export const emailChips = (t: SettingsDict, emails: readonly string[]): Safe =>
   chips(t.emailsLabel, t.emailsEmpty, "email", emails.map((e) => ({ key: e, text: e, remove: t.removeEmail(e) })));
 
-export const tagLabel = (key: string, value: string) => (value ? `${key}: ${value}` : key);
 export const tagChips = (t: SettingsDict, tags: Record<string, string>): Safe =>
   chips(t.tagsLabel, t.tagsEmpty, "tag", Object.entries(tags).map(([k, v]) => ({
     key: k, text: v ? html`<b>${k}</b><span class="hg-tag-sep">:</span>${v}` : k, remove: t.removeTag(tagLabel(k, v)),

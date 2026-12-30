@@ -91,7 +91,7 @@ export async function measureRoutes() {
     const headers = new Headers(rest.headers);
     if (as) headers.set("cf-access-jwt-assertion", await i.jwt(as));
     const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
-    const res = await worker.fetch!(new Request(i.HOST + path, { ...rest, headers, redirect: "manual" }) as never, i.env, ctx);
+    const res = await worker.fetch(new Request(i.HOST + path, { ...rest, headers, redirect: "manual" }), i.env, ctx);
     await res.arrayBuffer();
     answered = performance.now();
     while (pending.length) await Promise.allSettled(pending.splice(0));
@@ -118,17 +118,14 @@ export async function measureRoutes() {
       as: AUTHOR, method: "POST", headers: { origin: i.HOST },
       body: new URLSearchParams({ visibility: "public", emails: "", tags: "{}", revision: "1" }),
     }), 409],
-    ["GET /ui/api/shares", "GET /ui/api/shares", () => call("/ui/api/shares?page=1&pageSize=25", { as: AUTHOR }), 200],
-    ["GET /ui/api/tokens", "GET /ui/api/tokens", () => call("/ui/api/tokens?page=1&pageSize=25", { as: AUTHOR }), 200],
-    ["GET /ui/api/shares/<slug>/settings", "GET /ui/api/shares/<slug>/settings", () => call(`/ui/api/shares/${slug}/settings`, { as: AUTHOR }), 200],
-    ["PATCH /ui/api/shares/<slug>/settings", "PATCH /ui/api/shares/<slug>/settings", async () => {
+    ["PATCH /shares/<slug>/settings", "PATCH /shares/<slug>/settings", async () => {
       const rev = String(i.fake.one<{ changed_at: number }>("SELECT changed_at FROM shares WHERE slug = ?", slug).changed_at);
-      return call(`/ui/api/shares/${slug}/settings`, {
+      return call(`/shares/${slug}/settings`, {
         as: AUTHOR, method: "PATCH", headers: { origin: i.HOST, "content-type": "application/json" },
         body: JSON.stringify({ visibility: "gated", emails: [], tags: { demo: "yes" }, expectedRevision: rev }),
       });
     }, 200],
-    ["PATCH /ui/api/shares/<missing>/settings", "PATCH /ui/api/shares/<missing>/settings", () => call("/ui/api/shares/zzzzzzzzzzzz/settings", {
+    ["PATCH /shares/<missing>/settings", "PATCH /shares/<missing>/settings", () => call("/shares/zzzzzzzzzzzz/settings", {
       as: AUTHOR, method: "PATCH", headers: { origin: i.HOST, "content-type": "application/json" },
       body: JSON.stringify({ tags: { demo: "yes" } }),
     }), 404],

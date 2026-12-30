@@ -16,8 +16,8 @@ function makeEnv(teamUrl: string, over: Partial<Env> = {}) {
   const env: Env = {
     DB: f.db,
     BODIES: f.bucket,
-    WRITE_LIMIT: windowLimit(100) as unknown as RateLimit,
-    VIEW_LIMIT: windowLimit(100) as unknown as RateLimit,
+    WRITE_LIMIT: windowLimit(100),
+    VIEW_LIMIT: windowLimit(100),
     ACCESS_TEAM_URL: teamUrl,
     ACCESS_AUD: AUD,
     ACCESS_GUEST_AUD: "htmlgate-test-guests",
@@ -70,8 +70,8 @@ function makeCtx(env: Env, opts: {
               return bodyCache.purgeShare(slugs);
             },
           },
-        } as unknown as Cloudflare.Exports)
-      : ({} as Cloudflare.Exports),
+        })
+      : ({}),
     cache: {
       async invalidate() { throw new Error("Unexpected cache invalidation"); },
       async purge(arg: { tags?: string[] }) {
@@ -148,7 +148,7 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     const publish = async (path: string, body: object | Uint8Array<ArrayBuffer>, type?: string) => {
       const r = await write("POST", path, body, env, type);
       expect(r.status).toBe(201);
-      return ((await r.json()) as { slug: string }).slug;
+      return (await r.json<{ slug: string }>()).slug;
     };
     const author = async () => ({
       "cf-access-jwt-assertion": await accessJwt(AUTHOR), cookie: "CF_Authorization=sensitive-session-cookie", authorization: "Bearer top-secret",
@@ -194,7 +194,7 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     expect(exportsCalls).toHaveLength(2);
 
     // It serves no management, viewer or export path, even with the Author's sign-in.
-    for (const path of ["/", `/s/${page}`, `/s/${page}/raw`, `/p/${page}`, `/p/${page}/pdf`, `/p/${page}/card.jpg`, "/tokens", "/metrics", "/api/shares", "/ui/api/shares", `/shares/${page}/settings`]) {
+    for (const path of ["/", `/s/${page}`, `/s/${page}/raw`, `/p/${page}`, `/p/${page}/pdf`, `/p/${page}/card.jpg`, "/tokens", "/metrics", "/api/shares", `/shares/${page}/settings`]) {
       expect((await hit(content + path, { headers: await author() })).status, path).toBe(404);
     }
     const robots = await hit(`${content}/robots.txt`);
@@ -235,7 +235,7 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     expect(purges).toContainEqual(tag);
     purges.length = 0;
     sqlite.prepare("UPDATE shares SET expires_at = 100 WHERE slug = ?").run(site);
-    await worker.scheduled!({} as ScheduledController, env, ctx);
+    await worker.scheduled({} as ScheduledController, env, ctx);
     await settle();
     expect(purges).toContainEqual([`share-${site}`]);
     expect(gatewayPurges).toEqual([]);

@@ -1,7 +1,20 @@
+.settings { width: 100%; min-width: 0; max-width: 48rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+.settings-head { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: .45rem; }
+.settings-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; min-width: 0; color: var(--muted); font-size: .9375rem; overflow-wrap: anywhere; }
+.settings-sub > a { min-height: 1.5rem; align-content: center; }
+.settings-sub strong { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
+.settings fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.settings legend { font-weight: 650; padding: 0; }
+.settings label { display: flex; align-items: center; gap: .6rem; min-height: 2rem; }
+.settings input[type=radio] { width: 1rem; flex: 0 0 1rem; }
+.settings textarea { display: block; width: 100%; padding: .6rem; font: inherit; font-size: max(1rem, .9375rem); background: var(--ground); color: var(--ink); border: 1px solid var(--field); border-radius: var(--radius); resize: vertical; }
+.settings .hint { margin: .3rem 0 1rem; overflow-wrap: anywhere; }
+.settings button { justify-self: start; }
+.settings-danger { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 /* The Share's settings form. The Worker writes all of it and the script only rewrites the two lists, so every size
    here holds before and after the script starts. */
 .ui-ico { display: block; flex: none; width: .9rem; height: .9rem; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
-#htmlgate-settings-root, .hg-settings-form > *, .hg-field > * { min-width: 0; max-width: 100%; }
+.hg-settings-form, .hg-settings-form > *, .hg-field > * { min-width: 0; max-width: 100%; }
 .hg-settings-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
 /* What needs the script is not offered where none runs, and the plain fields are not shown where one does. */
 @media (scripting: none) { .hg-js { display: none !important; } }

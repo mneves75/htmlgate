@@ -54,16 +54,13 @@ describe("a Public Share's link unfurls", () => {
     expect(html).not.toContain("<img src=x");
   });
 
-  test("the card needs the public flag, not just the public path", async () => {
+  test("the card needs the public flag, not just the public path", () => {
     // `/p/` already refuses a Gated Share in the store, so this asserts the page's own guard: a view rendered on the
     // public path for a Share that is not public carries no card at all.
-    const gated = { slug: "AAAAAAAAAAAA", title: "Still gated", public: 0, updated_at: 0, expires_at: null };
-    const { body } = await viewerPage("en", gated, "p", 1, [1], 1, undefined, false, "https://instance.example");
-    expect(body).not.toContain('property="og:');
-    expect(body).not.toContain('name="twitter:');
-    const open = { ...gated, public: 1 };
-    const shown = await viewerPage("en", open, "p", 1, [1], 1, undefined, false, "https://instance.example");
-    expect(shown.body).toContain('name="twitter:card"');
+    const share = { slug: "AAAAAAAAAAAA", title: "Still gated", description: null, read_scope: null, updated_at: 0, expires_at: null, latest_version: 1 };
+    const shown = (open: number) => viewerPage("en", { prefix: "p", share: { ...share, public: open }, n: 1, versions: [1], origin: "https://instance.example" }).body;
+    expect(shown(0)).not.toMatch(/property="og:|name="twitter:/);
+    expect(shown(1)).toContain('name="twitter:card"');
   });
 
   test("a description with markup is escaped in the card too", async () => {

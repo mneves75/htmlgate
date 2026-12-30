@@ -410,7 +410,7 @@ describe("a token publishes and nothing more", () => {
     const fake = fakeEnv();
     const env = { ...settings("https://team.example.cloudflareaccess.com"), DB: { prepare: (sql: string) => (reads++, fake.db.prepare(sql)) }, BODIES: fake.bucket };
     for (const authorization of ["", "Bearer short", "Basic dXNlcjpwYXNz", "Bearer hg_" + "!".repeat(40), "Bearer hg_" + "A".repeat(41)]) {
-      const r = await worker.fetch!(new Request("https://gate.example.com/api/shares", { headers: authorization ? { authorization } : {} }) as never, env as never, {} as ExecutionContext);
+      const r = await worker.fetch(new Request("https://gate.example.com/api/shares", { headers: authorization ? { authorization } : {} }), env as never, {} as ExecutionContext);
       expect([r.status, reads], authorization).toEqual([401, 0]);
     }
   });

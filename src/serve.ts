@@ -3,7 +3,7 @@
 import { readBody } from "./cache";
 import type { Config, Incoming } from "./config";
 import { foldEmail } from "./email";
-import { contentTypeFor, html, ok, readStreamText, redirect } from "./http";
+import { contentTypeFor, ok, page, readStreamText, redirect } from "./http";
 import { POSITIVE } from "./ids";
 import { SHARE_SANDBOX, viewerPage } from "./pages";
 import { withPrintHelper } from "./print";
@@ -79,11 +79,14 @@ export async function serveShare(q: Incoming, slug: string, mode: "viewer" | "ra
     const n = asked ?? found?.share.latest_version ?? 0;
     const kind = found?.kinds.get(n);
     if (!found || !kind) return null;
-    const frame = kind === "page" && !cfg.contentDomain ? undefined : await bodyUrl(cfg, slug, n, kind, reader);
-    const isAuthor = reader?.email === cfg.author;
+    const settings = reader?.email === cfg.author;
+    const view = viewerPage(cfg.language, {
+      prefix: reader ? "s" : "p", share: found.share, n, versions: [...found.kinds.keys()], origin: url.origin,
+      frame: kind === "page" && !cfg.contentDomain ? undefined : await bodyUrl(cfg, slug, n, kind, reader), frames: contentOrigin(cfg) || undefined,
+      settings, erase: settings && reader.own,
+    });
     countView(q, slug);
-    return html(200, viewerPage(cfg.language, found.share, reader ? "s" : "p", n, [...found.kinds.keys()], found.share.latest_version, frame,
-      isAuthor && reader.own, url.origin, isAuthor, contentOrigin(cfg) || undefined));
+    return page(200, view);
   }
 
   const version = await store.viewableVersion(cfg.author, slug, asked, reader);

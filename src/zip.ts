@@ -213,7 +213,7 @@ function parseCentralEntry(
   const segments = path.split("/");
   const skip = isDir || segments[0] === "__MACOSX" || segments[segments.length - 1] === ".DS_Store";
   if (isDir && (size !== 0 || (csize !== 0 && !(method === 8 && csize === 2)))) throw invalid(`${quoted(raw)} is a folder with content.`);
-  return { entry: { path, offset: dataStart, csize, size, method: method as 0 | 8, start, end: entryEnd, isDir, skip, crc }, nextAt: at + recordLength };
+  return { entry: { path, offset: dataStart, csize, size, method: method, start, end: entryEnd, isDir, skip, crc }, nextAt: at + recordLength };
 }
 
 function checkZipLayoutAndTotals(found: ZipFound[], cdStart: number): void {

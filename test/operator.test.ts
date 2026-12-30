@@ -29,6 +29,14 @@ describe("the instance file", () => {
     expect(readInstance(file("u.json", { name: "my-bin", authorEmail: "me@example.com", allowlist: ["jörg@B.c"] })).allowlist).toEqual(["me@example.com", "jörg@b.c"]);
   });
 
+  test("refuses a name that could climb out of .instance/, which Git ignores", async () => {
+    for (const name of ["../evil", "a/b", ".hidden", "UPPER", "a b", "x".repeat(54), ""]) {
+      expect(() => readInstance(file("name.json", { name, authorEmail: "a@b.c", allowlist: [] })), JSON.stringify(name)).toThrow(/name must be/);
+    }
+    // A generated config names the Author and the Allowlist: it is never committed.
+    await expect(run("git", ["check-ignore", "-q", generatedConfig({ name: "htmlgate" })])).resolves.toBeDefined();
+  });
+
   test("refuses a non-ASCII capital, whose rows 0.1.24 stored under its Unicode lowercase", () => {
     expect(() => readInstance(file("u.json", { name: "my-bin", authorEmail: "me@example.com", allowlist: ["JÖRG@B.c"] }))).toThrow(/JÖRG@B\.c.*lowercase/);
     expect(() => readInstance(file("u.json", { name: "my-bin", authorEmail: "Ärger@example.com", allowlist: [] }))).toThrow(/Ärger@example\.com.*lowercase/);

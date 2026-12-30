@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { workerConfig } from "../scripts/setup.mjs";
+import { dayFrom } from "../src/store";
 import { windowLimit } from "./fake-env";
 import { AUTHOR, inProcess, type InProcess, PAGE } from "./instance";
 
@@ -26,11 +27,13 @@ test("opening a Share's page counts, at both addresses, and the Author sees it; 
   for (const path of [`/s/${unseen}/raw`, `/p/${unseen}/raw`, `/s/${unseen}/pdf`]) await open(i, path);
   await open(i, `/s/${unseen}`, undefined, { "sec-purpose": "prefetch" });
   await open(i, `/s/${unseen}`, undefined, { "sec-fetch-dest": "empty" });
+  // The 30 days are today and the 29 before it.
+  for (const ago of [-29, -30]) await i.store.countView(seen, dayFrom(Date.now(), ago));
 
   const page = await (await i.call("/metrics", { as: AUTHOR })).text();
   const row = (title: string) => page.split('<tr class="hg-data-row"').find((r) => r.includes(title)) ?? "";
-  for (const label of ["30 days", "All time"]) {
-    expect(row("Counted share")).toContain(`data-l="${label}"><span class="hg-views-num">2</span>`);
+  for (const [label, count] of [["30 days", 3], ["All time", 4]]) {
+    expect(row("Counted share")).toContain(`data-l="${label}"><span class="hg-views-num">${count}</span>`);
     // Marked, so that the column reads as "nothing yet" and not as an empty cell.
     expect(row("Never opened")).toContain(`data-l="${label}"><span class="hg-views-num hg-zero">0</span>`);
   }

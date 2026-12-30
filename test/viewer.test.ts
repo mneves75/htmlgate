@@ -72,6 +72,8 @@ describe("the gate verifies the Access token itself", () => {
       without("exp"), claims({ exp: now - 1 }), claims({ nbf: now + 600 }), without("email"),
       without("aud"), claims({ aud: ["another-app"] }), claims({ aud: ["a", "b"] }),
       without("iss"), claims({ iss: teamUrl + "/x" }), claims({ iss: "https://someone-else.cloudflareaccess.com" }),
+      // A session with the whole team is no sign-in to this application. And one past 8 KiB is not read.
+      claims({ type: "org" }), claims({ pad: "x".repeat(6100) }),
       // Not the one address: another type, two people, a longer or shorter one, and look-alikes. RFC 6532 makes every
       // non-ASCII code point legal in an address, so each padded or folded spelling names a different mailbox.
       ...[[VIEWER], 7, "outsider@example.com", `${VIEWER},${AUTHOR}`, `x${VIEWER}`, `${VIEWER}.evil`, "viewer@example.co", "v\u0130ewer@example.com",

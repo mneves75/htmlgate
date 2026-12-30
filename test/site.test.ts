@@ -389,7 +389,7 @@ describe("page counts", () => {
   test("a point holds only the page, status, country and referring host", async () => {
     const { points } = await run(navigation("/en/?utm_source=mail&email=a@b.test", { referer: "https://news.example.com/item?id=42&u=alice" }));
     expect(points).toEqual([{ indexes: ["/en/"], blobs: ["/en/", "200", "PT", "news.example.com"] }]);
-    for (const referer of [`${ORIGIN}/`, "https://www.htmlgate.com/"]) expect((await run(navigation("/privacidade/", { referer }))).points[0]!.blobs![3]).toBe("");
+    for (const referer of [`${ORIGIN}/`, "https://www.htmlgate.com/", "android-app://com.example.mail/", "not a URL"]) expect((await run(navigation("/privacidade/", { referer }))).points[0]!.blobs![3]).toBe("");
   });
 
   test("a frame, a prefetch, a HEAD, a file, a redirect, another host and a client that is no browser write nothing", async () => {

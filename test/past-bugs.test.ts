@@ -117,6 +117,16 @@ test.each<[number, string, string, object?]>([
   }
 });
 
+// fa76afb
+test("a read that fails says so to a live token only: any other is told it is no token", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {}); // The Worker logs what failed.
+  const world = await instance({}, (sql) => { if (/FROM (shares|tokens k ORDER)/.test(sql)) throw new Error("D1_ERROR"); });
+  for (const path of ["", "/Share0000001", "/Share0000001/settings", "/Share0000001/versions", "/Share0000001/versions/1"].map((at) => `/api/shares${at}`)) {
+    const status = async (token: string) => (await world.call(path, { headers: { authorization: `Bearer ${token}` } })).status;
+    expect([await status(TOKEN), await status(`hg_${"b".repeat(40)}`)], path).toEqual([500, 401]);
+  }
+});
+
 // 2d247ef, 2aa7818
 test("no chain of attenuations gains power over, or outlives, the link before it", async () => {
   const NOW = 1_700_000_000_000;

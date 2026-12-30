@@ -85,6 +85,13 @@ test("a list whose pages add up to more than any real one is refused", async () 
   expect([r.code, r.err?.code, pages]).toEqual([8, "bad_response", [1, 2, 3, 4, 5, 6]]);
 });
 
+test("a list whose pages never end is given up on", async () => {
+  let asked = 0;
+  const { url } = await standIn((_req, res) => answerJson(res, 200, { data: ++asked > 510 ? [] : [share(asked)], pagination: { total: 1e9, total_pages: 1e9 } }));
+  const r = await runCli(dir, env(url), ["list"]);
+  expect([r.err?.code, asked]).toEqual(["bad_response", 500]);
+});
+
 test("an Instance that never answers, or stops after its headers, is given up on after 30 s", async () => {
   const stalled = await standIn((_req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.write('{"data":['); });
   const silent = await standIn(() => {});

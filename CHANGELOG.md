@@ -2,6 +2,12 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.9.1] - 2026-12-29
+
+### Added
+
+- Optional `rateLimitNamespaceBase` in `instance.json` (`1000`–`999999998`, default `1001`), assigning `WRITE_LIMIT` to `<base>` and `VIEW_LIMIT` to `<base + 1>` so co-hosted Workers in the same Cloudflare account can avoid sharing rate-limit namespaces.
+
 ## [0.9.0] - 2026-12-27
 
 ### Added

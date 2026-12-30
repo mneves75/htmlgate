@@ -106,6 +106,10 @@ export function readInstance(path) {
     if (!domain) throw new Error("contentDomain requires domain to be set.");
     if (contentDomain === domain) throw new Error("contentDomain must be a different hostname from domain.");
   }
+  const rateLimitNamespaceBase = raw.rateLimitNamespaceBase;
+  if (rateLimitNamespaceBase !== undefined && (!Number.isSafeInteger(rateLimitNamespaceBase) || rateLimitNamespaceBase < 1000 || rateLimitNamespaceBase > 999999998)) {
+    throw new Error("rateLimitNamespaceBase must be a whole number from 1000 to 999999998.");
+  }
   return {
     name: raw.name, author, allowlist, domain, language, expiryDays, mfa, staging,
     ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}),
@@ -116,6 +120,7 @@ export function readInstance(path) {
     ...(r2Jurisdiction !== undefined ? { r2Jurisdiction } : {}),
     ...(bodyCache ? { bodyCache: true } : {}),
     ...(contentDomain !== undefined ? { contentDomain } : {}),
+    ...(rateLimitNamespaceBase !== undefined ? { rateLimitNamespaceBase } : {}),
     ...(raw.bootstrapStorage === undefined ? {} : { bootstrapStorage: raw.bootstrapStorage }),
   };
 }
@@ -199,6 +204,7 @@ export const bodiesBucket = (inst) => `${inst.name}-bodies`;
 // `open: false` deploys a Worker that answers at no hostname; only the gated deploy opens it, at the domain if there is
 // one and otherwise at workers.dev. With a domain, workers.dev stays off: it has no WAF and no Always Use HTTPS.
 export function workerConfig(inst, db, { open, vars, accountId }) {
+  const rateLimitBase = inst.rateLimitNamespaceBase ?? 1001;
   return {
     name: inst.name,
     ...(accountId === undefined ? {} : { account_id: accountId }),
@@ -221,8 +227,8 @@ export function workerConfig(inst, db, { open, vars, accountId }) {
       },
     } : {}),
     ratelimits: [
-      { name: "WRITE_LIMIT", namespace_id: "1001", simple: { limit: 60, period: 60 } },
-      { name: "VIEW_LIMIT", namespace_id: "1002", simple: { limit: 1, period: 60 } },
+      { name: "WRITE_LIMIT", namespace_id: String(rateLimitBase), simple: { limit: 60, period: 60 } },
+      { name: "VIEW_LIMIT", namespace_id: String(rateLimitBase + 1), simple: { limit: 1, period: 60 } },
     ],
     triggers: { crons: inst.staging ? [] : CRONS },
     rules: [{ type: "Data", globs: ["**/media/*.jpg"], fallthrough: true }],

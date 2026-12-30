@@ -136,6 +136,35 @@ describe("the instance file", () => {
     }
   });
 
+  test("rateLimitNamespaceBase defaults to 1001/1002, accepts 1000 to 999999998, and rejects invalid values", () => {
+    const baseCfg = { name: "ok", authorEmail: "a@b.c", allowlist: [] };
+    const db = { name: "ok-db", uuid: "u1" };
+
+    const omitted = readInstance(file("rl-default.json", baseCfg));
+    expect(omitted.rateLimitNamespaceBase).toBeUndefined();
+    expect(workerConfig(omitted, db, { open: false, vars: {} }).ratelimits).toEqual([
+      { name: "WRITE_LIMIT", namespace_id: "1001", simple: { limit: 60, period: 60 } },
+      { name: "VIEW_LIMIT", namespace_id: "1002", simple: { limit: 1, period: 60 } },
+    ]);
+
+    const custom = readInstance(file("rl-custom.json", { ...baseCfg, rateLimitNamespaceBase: 12000 }));
+    expect(custom.rateLimitNamespaceBase).toBe(12000);
+    expect(workerConfig(custom, db, { open: false, vars: {} }).ratelimits).toEqual([
+      { name: "WRITE_LIMIT", namespace_id: "12000", simple: { limit: 60, period: 60 } },
+      { name: "VIEW_LIMIT", namespace_id: "12001", simple: { limit: 1, period: 60 } },
+    ]);
+
+    expect(workerConfig(readInstance(file("rl-min.json", { ...baseCfg, rateLimitNamespaceBase: 1000 })), db, { open: false, vars: {} }).ratelimits)
+      .toMatchObject([{ namespace_id: "1000" }, { namespace_id: "1001" }]);
+    expect(workerConfig(readInstance(file("rl-max.json", { ...baseCfg, rateLimitNamespaceBase: 999999998 })), db, { open: false, vars: {} }).ratelimits)
+      .toMatchObject([{ namespace_id: "999999998" }, { namespace_id: "999999999" }]);
+
+    for (const bad of [999, 0, -1, "1001", 1.5, 999999999]) {
+      expect(() => readInstance(file("rl-bad.json", { ...baseCfg, rateLimitNamespaceBase: bad })), JSON.stringify(bad))
+        .toThrow("rateLimitNamespaceBase must be a whole number from 1000 to 999999998.");
+    }
+  });
+
   test.each([
     [{ name: "My Bin", authorEmail: "a@b.c", allowlist: [] }, /name/],
     [{ name: "ok", authorEmail: "nope", allowlist: [] }, /authorEmail/],

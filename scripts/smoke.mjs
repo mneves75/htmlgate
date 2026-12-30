@@ -43,7 +43,7 @@ async function paced(url, init) {
 async function visit(path) {
   await pause();
   const res = await new Promise((resolve, reject) => {
-    https.get(base + path, { headers: { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "user-agent": "Mozilla/5.0 (htmlgate-smoke)" }, signal: AbortSignal.timeout(10_000) }, resolve).on("error", reject);
+    https.get(new URL(path, base), { headers: { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "user-agent": "Mozilla/5.0 (htmlgate-smoke)" }, signal: AbortSignal.timeout(10_000) }, resolve).on("error", reject);
   });
   let text = "";
   for await (const chunk of res.setEncoding("utf8")) text += chunk;
@@ -153,7 +153,9 @@ try {
     must(raw.headers.get("x-content-type-options") === "nosniff", "no nosniff");
     must(raw.headers.get("cross-origin-resource-policy") === "same-origin", "no CORP");
     must((await raw.text()) === page("smoke"), "raw body differs");
-    must((await visit(`/p/${gated.slug}/raw`)) === page("smoke"), "a browser is sent another page than the one published: a Cloudflare feature changes it on the way");
+    const frame = /<iframe[^>]* src="([^"]+)"/.exec(await visit(`/p/${gated.slug}`))?.[1].replaceAll("&amp;", "&");
+    must(frame, "the viewer frames nothing");
+    must((await visit(frame)) === page("smoke"), "a browser is sent another page than the one published: a Cloudflare feature changes it on the way");
     must((await get(`/P/${gated.slug}`)).status === 404, "upper-case path was served");
     must((await api("POST", `/api/shares/${gated.slug}/visibility`, { public: false })).status === 200, "visibility off failed");
     must((await get(`/p/${gated.slug}`)).status === 404, "still served after gating again");

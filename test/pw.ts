@@ -1,24 +1,10 @@
 // The browser the page tests drive: one Chrome per test file through playwright-core, one context per page.
-// Prefers the Chrome for Testing binary cached by agent-browser (matches CI), falling back to system Chrome.
-import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright-core";
 import { afterAll } from "vitest";
 
-function cachedChrome(): string | undefined {
-  const root = join(homedir(), ".agent-browser", "browsers");
-  if (!existsSync(root)) return undefined;
-  const inside = ["Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing", "chrome"];
-  return readdirSync(root).sort().reverse().flatMap((dir) => inside.map((path) => join(root, dir, path))).find(existsSync);
-}
-
 /** A browser of the caller's own, which the caller closes. */
-export const launchTestBrowser = (): Promise<Browser> => {
-  const executablePath = cachedChrome();
-  return chromium.launch(executablePath ? { executablePath } : { channel: "chrome" });
-};
+export const launchTestBrowser = (): Promise<Browser> => chromium.launch({ channel: "chrome" });
 
 let shared: Promise<Browser> | undefined;
 afterAll(async () => (await shared)?.close());

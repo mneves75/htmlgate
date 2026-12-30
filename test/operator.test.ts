@@ -10,8 +10,6 @@ import { afterAll, describe, expect, test } from "vitest";
 import { accessApp, checkDomain, checkSameAccount, deploymentUrls, gated, generatedConfig, instanceVars, isGateRedirect, listWorkers, parseSetupArgs, r2NotEnabled, readInstance, guestAccessApp, findGuestApp, verifyGuestApp, reconcileManagementAccessApp, robotsApp, verifyAccessApp, workerConfig, wranglerWho } from "../scripts/setup.mjs";
 // @ts-expect-error plain JavaScript module
 import { parseArgs as parseTokenArgs } from "../scripts/token.mjs";
-// @ts-expect-error plain JavaScript module
-import { args as parseEdgeArgs, parseBase as parseEdgeBase } from "../scripts/perf/edge.mjs";
 import { AUTHOR, startInstance } from "./instance";
 
 const run = promisify(execFile);
@@ -569,27 +567,6 @@ describe("strict operator CLI flag and response validation", () => {
     expect(() => parseTokenArgs(["list", "--config"])).toThrow(/--config requires a path/);
     expect(() => parseTokenArgs(["list", "--bogus"])).toThrow(/Unknown flag/);
     expect(() => parseTokenArgs(["revoke", "0123456789ab", "extra"])).toThrow(/Unexpected argument/);
-  });
-
-  test("edge benchmark args refuse non-finite/negative --gap and cleartext remote --base without leaking rejected URLs", () => {
-    expect(parseEdgeBase("https://htmlgate.com/").url).toBe("https://htmlgate.com");
-    expect(parseEdgeBase("http://127.0.0.1:8787").url).toBe("http://127.0.0.1:8787");
-    expect(() => parseEdgeBase("http://htmlgate.com")).toThrow(/https or loopback/);
-    expect(() => parseEdgeBase("https://htmlgate.com|a=1|b=2")).toThrow(/at most one/);
-    for (const secretUrl of [
-      "https://user:SECRET_MARKER_1@htmlgate.com/",
-      "https://htmlgate.com/?token=SECRET_MARKER_2",
-      "https://htmlgate.com/#SECRET_MARKER_3",
-      "http://htmlgate.com/SECRET_MARKER_4",
-      "not a url SECRET_MARKER_5",
-    ]) {
-      let msg = "";
-      try { parseEdgeBase(secretUrl); } catch (e) { msg = String(e); }
-      expect(msg).not.toBe("");
-      expect(msg).not.toContain("SECRET_MARKER");
-    }
-    expect(() => parseEdgeArgs(["--base", "https://htmlgate.com", "--paths", "/", "--gap", "abc"])).toThrow(/non-negative/);
-    expect(() => parseEdgeArgs(["--base", "https://htmlgate.com", "--paths", "/", "--gap", "-1"])).toThrow(/non-negative/);
   });
 
   test("contentDomain reconciles /c/* Access overrides while preserving IdPs/policies and probes contentUrl gate", async () => {

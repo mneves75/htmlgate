@@ -25,6 +25,16 @@
       "gzip": 6000
     }
   },
+  "pages": {
+    "GET /": 12200,
+    "GET / (Viewer)": 2300,
+    "GET /metrics": 11700,
+    "GET /tokens": 10700,
+    "GET /shares/<slug>/settings": 10100,
+    "GET /s/<slug>": 3600,
+    "GET /p/<slug>": 3100,
+    "GET /p/<missing>": 2000
+  },
   "documents": {
     ".github/ISSUE_TEMPLATE/bug_report.md": 264,
     ".github/ISSUE_TEMPLATE/feature_request.md": 222,

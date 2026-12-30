@@ -1,5 +1,5 @@
 // A token's use: found and recorded at most once a minute, never for a revoked token. Its round trips are
-// counted in test/roundtrips.test.ts.
+// counted in test/route-costs.test.ts.
 import { describe, expect, test } from "vitest";
 import { Store } from "../src/store";
 // @ts-expect-error plain JavaScript module

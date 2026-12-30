@@ -1,9 +1,5 @@
 name: Set up the toolchain
-description: Node from .nvmrc, pnpm from package.json, frozen dependencies and, on request, the test browser.
-inputs:
-  browser:
-    description: Install the browser agent-browser drives
-    default: "false"
+description: Node from .nvmrc, pnpm from package.json and frozen dependencies.
 runs:
   using: composite
   steps:
@@ -17,7 +13,6 @@ runs:
         # package.json is the only place that names a version; nothing here can drift from it.
         npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
         echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
-        echo "browser=$(node -p 'require("./package.json").devDependencies["agent-browser"]')" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.tools.outputs.store }}
@@ -25,12 +20,3 @@ runs:
         restore-keys: ${{ runner.os }}-${{ runner.arch }}-pnpm-
     - shell: bash
       run: pnpm install --frozen-lockfile --prefer-offline
-    - id: browser
-      if: inputs.browser == 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.agent-browser/browsers
-        key: ${{ runner.os }}-${{ runner.arch }}-agent-browser-${{ steps.tools.outputs.browser }}
-    - if: inputs.browser == 'true' && steps.browser.outputs.cache-hit != 'true'
-      shell: bash
-      run: node_modules/.bin/agent-browser install

@@ -198,9 +198,6 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
-      agent-browser:
-        specifier: 0.45.1
-        version: 0.45.1
       axe-core:
         specifier: 4.12.1
         version: 4.12.1
@@ -236,45 +233,6 @@ importers:
         version: 4.177.0(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)))
 
 packages:
-
-  '@agent-browser/cli-darwin-arm64@0.45.1':
-    resolution: {integrity: sha512-aXZ6WQx0vTf+vnxytm1B7ycprkcJ82NA8PzCXj9XisvhTeD0OqlJGMeKxgXXtEdZWY1/CI0oEUbMotcX4p2mfg==}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@agent-browser/cli-darwin-x64@0.45.1':
-    resolution: {integrity: sha512-p8oXKsVm0upt1GrE0tWNouL4PtrBpW3GI0vfhzACjF8hDodB8kvEdDLj22OrolLUy+Gl0SskbbtAaKQ/hAWYJg==}
-    cpu: [x64]
-    os: [darwin]
-
-  '@agent-browser/cli-linux-arm64-gnu@0.45.1':
-    resolution: {integrity: sha512-9vX0bkQ/HbkJ5fkt/i2Yie2wM8uKZLE2jMn8PhhQwh/J8hTdSJu6yCmmmha2KJFHbefGtAfTu/AYk+8eN4T56A==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [glibc]
-
-  '@agent-browser/cli-linux-arm64-musl@0.45.1':
-    resolution: {integrity: sha512-5nwemF2F+afFQLzGoK4q+M0KeyU/tbgA9eTWkOizjWPVDj8V8WWLygJHGeBY8t6ewsn9xqnVIy3UoDdZnzaiaQ==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [musl]
-
-  '@agent-browser/cli-linux-x64-gnu@0.45.1':
-    resolution: {integrity: sha512-Qx8QtvN/t893L5IlOCPhM5N36k0687ER++Ha+z/80i7k9WiFbEwYM/uPbBuJIRntuoc6mHI5TSxeBNFm4RaQvA==}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
-  '@agent-browser/cli-linux-x64-musl@0.45.1':
-    resolution: {integrity: sha512-pNTzP0ISDf6u1jhoyqTM9ISfeFp/nE29fx3paYp52kugjG4TiB6dbPAkwX/Dk33rotxGBuUw4+4cp7p+hBDB3A==}
-    cpu: [x64]
-    os: [linux]
-    libc: [musl]
-
-  '@agent-browser/cli-win32-x64-msvc@0.45.1':
-    resolution: {integrity: sha512-9sarQzsBXqY5RqMi1ub+8IdPe6vHQMH9WaLEr3LQt2hnddsIV81EKLtXkhriAH9NbA36OWk4kb7VgTu9zs2Ydw==}
-    cpu: [x64, arm64]
-    os: [win32]
 
   '@axe-core/playwright@4.12.1':
     resolution: {integrity: sha512-rMd7xriptqKpP+w5265i4Hdkv2X5kbu6uiBi/B2I7uf3hieRBM3qDCfaKPtxfiYb2mKXfF+yLODJwIx+Jv1GDw==}
@@ -1159,11 +1117,6 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  agent-browser@0.45.1:
-    resolution: {integrity: sha512-Uqhols+f/lDzeUCIfbqlAFuDg2i0BoPRLruFN+hoXJVsGENUVfB77Cgs0MI5WgtqIw3Jp+dWFqsgsI+MyaM/6Q==}
-    engines: {node: '>=22.0.0'}
-    hasBin: true
-
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
     engines: {node: '>=12'}
@@ -1590,27 +1543,6 @@ packages:
     resolution: {integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==}
 
 snapshots:
-
-  '@agent-browser/cli-darwin-arm64@0.45.1':
-    optional: true
-
-  '@agent-browser/cli-darwin-x64@0.45.1':
-    optional: true
-
-  '@agent-browser/cli-linux-arm64-gnu@0.45.1':
-    optional: true
-
-  '@agent-browser/cli-linux-arm64-musl@0.45.1':
-    optional: true
-
-  '@agent-browser/cli-linux-x64-gnu@0.45.1':
-    optional: true
-
-  '@agent-browser/cli-linux-x64-musl@0.45.1':
-    optional: true
-
-  '@agent-browser/cli-win32-x64-msvc@0.45.1':
-    optional: true
 
   '@axe-core/playwright@4.12.1(playwright-core@1.66.1)':
     dependencies:
@@ -2140,16 +2072,6 @@ snapshots:
       vite: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)
 
   '@vitest/spy@5.1.2': {}
-
-  agent-browser@0.45.1:
-    optionalDependencies:
-      '@agent-browser/cli-darwin-arm64': 0.45.1
-      '@agent-browser/cli-darwin-x64': 0.45.1
-      '@agent-browser/cli-linux-arm64-gnu': 0.45.1
-      '@agent-browser/cli-linux-arm64-musl': 0.45.1
-      '@agent-browser/cli-linux-x64-gnu': 0.45.1
-      '@agent-browser/cli-linux-x64-musl': 0.45.1
-      '@agent-browser/cli-win32-x64-msvc': 0.45.1
 
   assertion-error@2.0.1: {}
 

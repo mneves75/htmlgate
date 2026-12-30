@@ -62,8 +62,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-        with:
-          browser: "true"
       - run: pnpm test --shard "${{ matrix.shard }}/4"
         env:
           TMPDIR: /dev/shm # the local D1 waits for each write to reach the disk, and a runner's disk stalls
@@ -77,8 +75,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-        with:
-          browser: "true"
       - run: pnpm test
       - run: pnpm run mutate --only "(macOS)"
 
@@ -91,8 +87,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-        with:
-          browser: "true"
       - run: pnpm run bench
         env:
           TMPDIR: /dev/shm
@@ -110,8 +104,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-        with:
-          browser: "true"
       - run: pnpm run mutate --shard "${{ matrix.shard }}/8"
       - name: The source is restored
         if: ${{ !cancelled() }}

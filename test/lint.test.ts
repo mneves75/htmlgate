@@ -86,7 +86,7 @@ test("the repository linter reports each planted violation, and nothing else", (
 });
 
 test("a ceiling goes only with the route it is for, never with a document, and CI must have main to compare with", () => {
-  plant("scripts/perf/roundtrips.ts", replace(/"GET \/metrics"/g, '"GET /boards"'));
+  plant("test/route-costs.test.ts", replace(/"GET \/metrics"/g, '"GET /boards"'));
   plant("docs/perf/budgets.json", replace('"GET /metrics": 1, ', '"GET /boards": 1, '));
   expect(lintRepo(root)).toEqual([]);
   plant("budgets.json", (was) => JSON.stringify({ ...JSON.parse(was), landing: {} }));

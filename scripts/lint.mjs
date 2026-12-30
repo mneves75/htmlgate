@@ -123,9 +123,9 @@ function* ratchet(root) {
     let was;
     try { was = JSON.parse(git(root, "show", `origin/main:${file}`)); } catch { continue; }
     const now = existsSync(join(root, file)) ? JSON.parse(read(root, file)) : {};
-    // A route that is gone takes its ceiling with it. test/roundtrips.test.ts wants one for every route it measures.
+    // A route that is gone takes its ceiling with it. test/route-costs.test.ts wants one for every route it measures.
     const waves = was.passFail?.d1WavesPerRoute ?? {};
-    for (const route of Object.keys(waves)) if (typeof waves[route] === "number" && !read(root, "scripts/perf/roundtrips.ts").includes(`"${route}"`)) delete waves[route];
+    for (const route of Object.keys(waves)) if (typeof waves[route] === "number" && !read(root, "test/route-costs.test.ts").includes(`"${route}"`)) delete waves[route];
     const { documents: before = {}, ...ceilings } = was;
     for (const change of raised(ceilings, now)) yield [file, `raises a ceiling (${change}).`];
     const kept = Object.fromEntries(Object.entries(before).filter(([doc]) => Object.hasOwn(now.documents ?? {}, doc)));

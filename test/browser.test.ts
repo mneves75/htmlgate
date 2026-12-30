@@ -255,6 +255,13 @@ describe("the token page in a real browser", () => {
     // Revoking takes two steps: open the row's Revoke control, then confirm.
     await pwPage.getByRole("button", { name: "Revoke browser revoke" }).click();
     await pwPage.locator(":popover-open").getByText("stop working on their next request").waitFor();
+    // Focus lands on the way back: Enter keeps the token, closes the question and returns to the control.
+    await waitForExpr(pwPage, `document.activeElement?.textContent === 'Keep it'`);
+    await pwPage.keyboard.press("Enter");
+    await waitForExpr(pwPage, `!document.querySelector(':popover-open') && document.activeElement?.getAttribute('aria-label') === 'Revoke browser revoke'`);
+    expect((await api(token)("GET", "/api/shares")).status).toBe(200);
+    await pwPage.keyboard.press("Enter");
+    await pwPage.locator(":popover-open").getByText("stop working on their next request").waitFor();
     await pwPage.getByRole("button", { name: "Confirm revoke" }).click();
     // After POST /tokens/:id/revoke redirects to GET /tokens, the interactive tokens board renders the revoked row.
     await waitForExpr(

@@ -1,6 +1,9 @@
 // The Publisher API, through the real entry point. Decisions: issues #9, #11, #13 and #14.
 import { beforeAll, describe, expect, test } from "vitest";
-import { api, base, mintToken, page } from "./helpers";
+import worker from "../src/index";
+import { fakeEnv } from "./fake-env";
+import { AUTHOR, settings } from "./instance";
+import { api, asPerson, base, mintToken, page } from "./helpers";
 
 let call: ReturnType<typeof api>;
 let token: string;
@@ -182,6 +185,22 @@ describe("shares", () => {
     expect(pass.status).toBe(400);
     expect(pass.json.error.code).toBe("invalid_arg");
     expect(pass.json.error.message).toMatch(/visibility/);
+    // Nor can a change: whatever the value, on a gated Share and on a public one, nothing is written.
+    const tag = "gate-" + Math.random().toString(36).slice(2, 8);
+    const { json: d } = await publish({ metadata: { t: tag } });
+    // Its own token: refused changes count against the 60 a minute too.
+    const caller = api(await mintToken("gate-fields"));
+    for (const open of [false, true]) {
+      if (open) expect((await call("POST", `/api/shares/${d.slug}/visibility`, { public: true })).status).toBe(200);
+      for (const gate of [{ public: true }, { public: false }, { public: null }, { public: "true" }, { passcode: "abcd1234" }]) {
+        for (const [m, p] of [["POST", "/api/shares"], ["PUT", `/api/shares/${d.slug}`], ["PATCH", `/api/shares/${d.slug}`]] as const) {
+          const body = m === "PATCH" ? { title: "sneak", ...gate } : { html: page("sneak"), title: "sneak", metadata: { t: tag }, ...gate };
+          expect((await caller(m, p, body)).status, `${m} ${JSON.stringify(gate)}`).toBe(400);
+        }
+      }
+      expect((await call("GET", `/api/shares/${d.slug}`)).json).toMatchObject({ public: open, latest_version: 1, title: "Hello" });
+    }
+    expect((await call("GET", `/api/shares?metadata.t=${tag}`)).json.pagination.total).toBe(1);
   });
 
   test("a body over 2 MiB is refused; exactly 2 MiB is accepted", async () => {
@@ -209,7 +228,7 @@ describe("shares", () => {
   });
 
   test("the size cap is on the HTML's bytes, not on how long its JSON escaping is", async () => {
-    const r = await publish({ html: "\u0001".repeat(600_000) });
+    const r = await publish({ html: "\u0001".repeat(2 * 1024 * 1024) });
     expect(r.status).toBe(201);
   });
 
@@ -232,9 +251,23 @@ describe("the public switch", () => {
     const off = await call("POST", `/api/shares/${d.slug}/visibility`, { public: false });
     expect(off.status).toBe(200);
     expect(off.json).toMatchObject({ public: false, url: `${base}/s/${d.slug}` });
-    const bad = await call("POST", `/api/shares/${d.slug}/visibility`, {});
-    expect(bad.status).toBe(400);
-    expect(bad.json.error.code).toBe("invalid_arg");
+    // The switch takes exactly {public: boolean}, by POST. Its own token, for the write limit.
+    const own = await mintToken("switch");
+    const caller = api(own);
+    for (const body of [{}, { public: "true" }, { public: 1 }, { public: null }, { public: true, title: "x" }, { public: true, role: "admin" }, [], "true", null, 5]) {
+      const bad = await caller("POST", `/api/shares/${d.slug}/visibility`, body);
+      expect(bad.status, JSON.stringify(body)).toBe(400);
+      expect(bad.json.error.code, JSON.stringify(body)).toMatch(/^invalid_/);
+    }
+    for (const [type, body] of [["application/json", "{public:true"], ["application/x-www-form-urlencoded", "public=1"]]) {
+      const raw = await fetch(`${base}/api/shares/${d.slug}/visibility`, { method: "POST", headers: { authorization: `Bearer ${own}`, "content-type": type! }, body });
+      expect([raw.status, ((await raw.json()) as any).error.code], type).toEqual([400, "invalid_json"]);
+    }
+    for (const method of ["GET", "PUT", "PATCH", "DELETE"]) {
+      expect((await caller(method, `/api/shares/${d.slug}/visibility`, method === "PUT" || method === "PATCH" ? { public: true } : undefined)).status, method).toBe(404);
+    }
+    expect((await caller("PUT", "/api/shares")).status).toBe(404);
+    expect((await call("GET", `/api/shares/${d.slug}`)).json.public).toBe(false);
   });
 
   test("list filters by state, so 'which Shares are public' is one call", async () => {
@@ -269,19 +302,24 @@ describe("after a token leaks", () => {
 
 describe("delete", () => {
   test("delete is soft and looks like a Share that never existed", async () => {
+    // Its own token, for the write limit.
+    const own = api(await mintToken("deleter"));
     const tag = "del-" + Math.random().toString(36).slice(2, 8);
     const { json: d } = await publish({ metadata: { t: tag } });
-    const del = await call("DELETE", `/api/shares/${d.slug}`);
+    const neighbour = (await publish()).json.slug;
+    const del = await own("DELETE", `/api/shares/${d.slug}`);
     expect(del.status).toBe(204);
     expect(del.text).toBe("");
     for (const [m, p] of [["GET", `/api/shares/${d.slug}`], ["GET", `/api/shares/${d.slug}/versions/1`], ["PUT", `/api/shares/${d.slug}`], ["DELETE", `/api/shares/${d.slug}`]] as const) {
-      const r = await call(m, p, m === "PUT" ? { html: page("x"), title: "x" } : undefined);
+      const r = await own(m, p, m === "PUT" ? { html: page("x"), title: "x" } : undefined);
       expect(r.status, `${m} ${p}`).toBe(404);
       expect(r.json.error.code).toBe("not_found");
     }
+    for (const open of [true, false]) expect((await own("POST", `/api/shares/${d.slug}/visibility`, { public: open })).status).toBe(404);
     const left = await call("GET", `/api/shares?metadata.t=${tag}`);
     expect(left.status).toBe(200);
     expect(left.json.data).toEqual([]);
+    expect((await call("GET", `/api/shares/${neighbour}`)).status).toBe(200);
   });
 });
 
@@ -369,5 +407,64 @@ describe("API input hardening", () => {
     });
     expect(r.status).toBe(400);
     expect(((await r.json()) as any).error.code).toBe("invalid_arg");
+  });
+});
+
+describe("a token publishes and nothing more", () => {
+  const list = async () => (await call("GET", "/api/tokens")).json.data as { id: string; name: string; revoked_at: number | null }[];
+
+  test("no API request creates a token or shows a secret", async () => {
+    const before = await list();
+    const id = before[0]!.id;
+    for (const [m, p] of [["POST", "/api/tokens"], ["PUT", "/api/tokens"], ["PATCH", "/api/tokens"], ["POST", "/api/tokens/"], ["POST", `/api/tokens/${id}`], ["PUT", `/api/tokens/${id}`],
+      ["POST", `/api/tokens/${id}/revoke`], ["POST", `/api/tokens/${id}/rotate`], ["POST", "/api/tokens/new"], ["POST", "/api/token"], ["POST", "/api/auth/start"], ["GET", "/api/auth/poll?token=x"]] as const) {
+      const r = await call(m, p, m === "GET" ? undefined : { name: "x" });
+      expect(r.status, `${m} ${p}`).toBeGreaterThanOrEqual(400);
+      expect(r.text, `${m} ${p}`).not.toMatch(/hg_[A-Za-z0-9]{40}/);
+    }
+    expect((await list()).length).toBe(before.length);
+  });
+
+  test("only a well-formed Bearer token authenticates, and a malformed one reads no database", async () => {
+    const tries: Record<string, string>[] = [
+      { authorization: `bearer ${token}` }, { authorization: `Basic ${btoa(token)}` }, { authorization: token }, { authorization: `Bearer  ${token}` },
+      { authorization: `Bearer ${token},` }, { authorization: `Bearer ${token.slice(0, -1)}` }, { authorization: `Bearer ${token}x` },
+      { authorization: `Bearer ${token.slice(0, -1)}${token.endsWith("a") ? "b" : "a"}` }, { "x-api-key": token }, { cookie: `token=${token}` },
+    ];
+    for (const headers of tries) expect((await fetch(`${base}/api/shares`, { headers })).status, JSON.stringify(headers)).toBe(401);
+    expect((await fetch(`${base}/api/shares?access_token=${token}&token=${token}`)).status).toBe(401);
+    expect((await fetch(`${base}/api/shares`, await asPerson(AUTHOR))).status).toBe(401);
+    let reads = 0;
+    const fake = fakeEnv();
+    const env = { ...settings("https://team.example.cloudflareaccess.com"), DB: { prepare: (sql: string) => (reads++, fake.db.prepare(sql)) }, BODIES: fake.bucket };
+    for (const authorization of ["", "Bearer short", "Basic dXNlcjpwYXNz", "Bearer hg_" + "!".repeat(40), "Bearer hg_" + "A".repeat(41)]) {
+      const r = await worker.fetch!(new Request("https://gate.example.com/api/shares", { headers: authorization ? { authorization } : {} }) as never, env as never, {} as ExecutionContext);
+      expect([r.status, reads], authorization).toEqual([401, 0]);
+    }
+  });
+
+  test("a token opens no page for people", async () => {
+    const { json: d } = await publish();
+    for (const p of [`/s/${d.slug}`, `/s/${d.slug}/raw`, "/", "/tokens"]) {
+      expect((await fetch(`${base}${p}`, { headers: { authorization: `Bearer ${token}` } })).status, p).toBe(404);
+    }
+  });
+
+  test("a revoked token is refused on every route from the next request on, and what it did stays", async () => {
+    const call = api(await mintToken("revoker"));
+    const victim = api(await mintToken("victim"));
+    const slug = (await victim("POST", "/api/shares", { html: page("made"), title: "Victim's" })).json.slug as string;
+    const id = (await list()).find((t) => t.name === "victim")!.id;
+    expect((await call("DELETE", `/api/tokens/${id}`)).status).toBe(204);
+    for (const [m, p] of [["GET", "/api/shares"], ["GET", `/api/shares/${slug}`], ["POST", "/api/shares"], ["PUT", `/api/shares/${slug}`], ["PATCH", `/api/shares/${slug}`],
+      ["POST", `/api/shares/${slug}/visibility`], ["GET", `/api/shares/${slug}/versions/1`], ["GET", "/api/tokens"], ["DELETE", `/api/tokens/${id}`], ["DELETE", `/api/shares/${slug}`]] as const) {
+      const r = await victim(m, p, m === "GET" || m === "DELETE" ? undefined : { html: page("y"), title: "y", public: true });
+      expect([r.status, r.json.error.code], `${m} ${p}`).toEqual([401, "unauthorized"]);
+    }
+    const burst = await Promise.all(Array.from({ length: 20 }, () => victim("POST", "/api/shares", { html: page("late"), title: "late" })));
+    expect(burst.map((r) => r.status)).toEqual(Array(20).fill(401));
+    expect((await call("GET", `/api/shares/${slug}`)).json).toMatchObject({ title: "Victim's", public: false, latest_version: 1 });
+    expect((await call("DELETE", `/api/tokens/${id}`)).status).toBe(404);
+    expect(typeof (await list()).find((t) => t.id === id)!.revoked_at).toBe("number");
   });
 });

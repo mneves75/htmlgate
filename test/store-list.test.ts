@@ -1,6 +1,7 @@
 // The API's Share list (Store.useTokenWithShares) against an independent SQL oracle on a varied database: the same total,
 // rows, order and tie-breaking for every filter, sort and page, including a page past the end. The list's total and
 // page are read in one batch; this pins that the batch changed nothing they return.
+import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import { Store } from "../src/store";
 import { fakeEnv } from "./fake-env";
@@ -62,5 +63,30 @@ describe("the API's Share list", () => {
     const fake = seeded();
     const [first] = (await new Store(fake.db, fake.bucket).useTokenWithShares("d", AUTHOR, { tags: [], sort: "updated_at", page: 1, pageSize: 1 }, NOW)).rows;
     expect(Object.keys(first!).sort()).toEqual(["changed_at", "changed_by", "changed_by_name", "created_at", "description", "expires_at", "latest_version", "public", "read_scope", "slug", "tags", "title", "updated_at", "author"].sort());
+  });
+});
+
+describe("the pages' own lists", () => {
+  test("no page number, page size or search text breaks them, returns every row, or reaches another Author's", async () => {
+    const fake = seeded();
+    const store = new Store(fake.db, fake.bucket);
+    fake.sqlite.exec(`UPDATE shares SET title = '100% safe_title\\check', deleted_at = NULL, expires_at = NULL WHERE slug = 's00000000001'`);
+    const shares = (page: number, pageSize: number, q = "") =>
+      store.uiSharesPage(AUTHOR, { page, pageSize, q, visibility: "all", tags: [], sortBy: "updated_at", sortDir: "desc", sinceDay: "2026-01-01" });
+    const tokens = (page: number, pageSize: number, q = "") => store.uiTokensPage(AUTHOR, { page, pageSize, q, status: "all", sortBy: "created_at", sortDir: "desc" });
+    const { total } = await shares(1, 25);
+    for (const page of [1e20, 1e307, Infinity, -5, 0, NaN]) {
+      await expect(shares(page, 25), String(page)).resolves.toMatchObject({ total });
+      await expect(tokens(page, 25), String(page)).resolves.toMatchObject({ total: 1 });
+    }
+    expect((await shares(1, -5)).shares).toHaveLength(1);
+    // LIKE wildcards are literal: "%" finds only the title that holds one.
+    expect((await shares(1, 25, "%")).shares.map((s) => s.slug)).toEqual(["s00000000001"]);
+    const needle = fc.oneof(fc.constantFrom("' OR '1'='1", '{"$ne":null}', "%_\\", "___", "\\", "a\u0000b", '"; DROP TABLE shares; --', "$[0].env"), fc.string({ maxLength: 60 }));
+    await fc.assert(fc.asyncProperty(needle, fc.integer({ min: -100, max: 1e9 }), fc.integer({ min: -10, max: 200 }), async (q, page, pageSize) => {
+      expect((await shares(page, pageSize, q)).total).toBeLessThanOrEqual(total);
+      expect((await tokens(page, pageSize, q)).total).toBeLessThanOrEqual(1);
+    }), { seed: 1, numRuns: 50 });
+    expect((await shares(1, 200, "t")).shares.every((s) => Number(s.slug.slice(1)) % 9 !== 0)).toBe(true);
   });
 });

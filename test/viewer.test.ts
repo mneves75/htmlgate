@@ -1,7 +1,10 @@
 // The people side: the gate, the viewer, raw HTML isolation and the token page. Decisions: #12, #13, #16.
-import { beforeAll, describe, expect, test } from "vitest";
-import { generateKeyPair } from "jose";
-import { AUTHOR, VIEWER } from "./instance";
+import { beforeAll, describe, expect, inject, test, vi } from "vitest";
+import { createServer } from "node:http";
+import { base64url, exportJWK, generateKeyPair, SignJWT } from "jose";
+import { person } from "../src/access";
+import { readConfig, type Env } from "../src/config";
+import { AUD, AUTHOR, close, listen, settings, startInstance, VIEWER } from "./instance";
 import { accessJwt, api, asPerson, base, mintToken, openPost, page } from "./helpers";
 
 const SANDBOX = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'";
@@ -39,34 +42,116 @@ describe("the gate verifies the Access token itself", () => {
     expect(r.body).toContain("Hello");
   });
 
-  test("no token, a forged signature, a wrong audience, a wrong issuer, an expired token, or an email off the Allowlist all get the same not-found page", async () => {
-    const d = await newShare();
+  test("no token, a forged or wrongly claimed one, or an email off the Allowlist all get the same not-found page", async () => {
+    const d = await newShare(page("SECRET-BODY-MARK"), "Secret title mark");
+    const teamUrl = inject("teamUrl");
+    const privateJwk = JSON.parse(inject("privateJwk")) as { kty: string; n: string; e: string };
+    const now = Math.floor(Date.now() / 1000);
+    const b64 = (o: unknown) => base64url.encode(new TextEncoder().encode(JSON.stringify(o)));
+    const claims = (over: object = {}) => ({ email: VIEWER, type: "app", iss: teamUrl, aud: [AUD], iat: now, nbf: now - 5, exp: now + 3600, sub: "sub", ...over });
+    const header = { alg: "RS256", kid: "test-key" };
+    const { privateKey: stranger, publicKey: strangerPublic } = await generateKeyPair("RS256");
+    const sign = (c: object, key?: CryptoKey, extra: object = {}) =>
+      key ? new SignJWT(c as never).setProtectedHeader({ ...header, ...extra }).sign(key) : accessKey.then((k) => new SignJWT(c as never).setProtectedHeader(header).sign(k));
+    const accessKey = import("jose").then((jose) => jose.importJWK(privateJwk, "RS256") as Promise<CryptoKey>);
+    const without = (name: string) => Object.fromEntries(Object.entries(claims()).filter(([k]) => k !== name));
+    const hs = (secret: string) => new SignJWT(claims()).setProtectedHeader({ alg: "HS256", kid: "test-key" }).sign(new TextEncoder().encode(secret));
+    const publicJwk = { kty: privateJwk.kty, n: privateJwk.n, e: privateJwk.e, kid: "test-key" };
+    const valid = await sign(claims());
+    const [h, p, sig] = valid.split(".") as [string, string, string];
+    const [, outsiderPayload, outsiderSig] = (await sign(claims({ email: "outsider@example.com" }))).split(".") as [string, string, string];
+
+    const bad: (string | undefined)[] = [
+      undefined, "", "not.a.jwt", `${valid}, ${valid}`, `Bearer ${valid}`,
+      `${b64({ alg: "none", typ: "JWT" })}.${b64(claims())}.`, `${b64({ alg: "none", kid: "test-key" })}.${b64(claims())}.${sig}`,
+      await hs(privateJwk.n), await hs(JSON.stringify(publicJwk)),
+      await sign(claims(), stranger), await sign(claims(), stranger, { jwk: await exportJWK(strangerPublic) }),
+      `${h}.${b64(claims())}.${outsiderSig}`, `${h}.${outsiderPayload}.${sig}`, `${h}.${p}.${sig.slice(0, -8)}`, `${h}.${p}.${sig.slice(0, -4)}AAAA`,
+    ];
+    const claimed: object[] = [
+      without("exp"), claims({ exp: now - 1 }), claims({ nbf: now + 600 }), without("email"),
+      without("aud"), claims({ aud: ["another-app"] }), claims({ aud: ["a", "b"] }),
+      without("iss"), claims({ iss: teamUrl + "/x" }), claims({ iss: "https://someone-else.cloudflareaccess.com" }),
+      // Not the one address: another type, two people, a longer or shorter one, and look-alikes. RFC 6532 makes every
+      // non-ASCII code point legal in an address, so each padded or folded spelling names a different mailbox.
+      ...[[VIEWER], 7, "outsider@example.com", `${VIEWER},${AUTHOR}`, `x${VIEWER}`, `${VIEWER}.evil`, "viewer@example.co", "v\u0130ewer@example.com",
+        ...["\u00a0", "\u3000", "\u2028", "\ufeff", "\u2003", "\u200b", "\n", "\u000b", "\f"].flatMap((c) => [c + VIEWER, VIEWER + c]),
+      ].map((email) => claims({ email })),
+    ];
+    for (const c of claimed) bad.push(await sign(c));
+
+    const routes = (slug: string) => [`/s/${slug}`, `/s/${slug}/raw`, `/s/${slug}?v=1`, `/s/${slug}/raw?v=1`, "/", "/tokens"];
     const control = shape(await get("/s/AAAAAAAAAAAA"));
     expect(control.status).toBe(404);
-    const { privateKey: stranger } = await generateKeyPair("RS256");
-    const now = Math.floor(Date.now() / 1000);
-    const bad = [
-      undefined,
-      await accessJwt(VIEWER, { key: stranger }),
-      await accessJwt(VIEWER, { aud: "another-app" }),
-      await accessJwt(VIEWER, { iss: "https://someone-else.cloudflareaccess.com" }),
-      await accessJwt(VIEWER, { exp: now - 60 }),
-      await accessJwt("outsider@example.com"),
-      "not.a.jwt",
+    for (const [n, jwt] of bad.entries()) {
+      const headers: Record<string, string> = jwt === undefined ? {} : { "cf-access-jwt-assertion": jwt };
+      for (const route of routes(d.slug)) expect(shape(await get(route, { headers })), `${route} with token ${n}`).toEqual(control);
+    }
+    // Controls: our audience in a list, another case of the address and ASCII padding are accepted.
+    for (const c of [claims({ aud: ["other", AUD] }), claims({ email: VIEWER.toUpperCase() }), claims({ email: ` \t${VIEWER} ` })]) {
+      expect((await get(`/s/${d.slug}`, { headers: { "cf-access-jwt-assertion": await sign(c) } })).status).toBe(200);
+    }
+    // Each request is judged on its own: interleaved good, bad and anonymous ones never bleed into each other.
+    const mixed = await Promise.all(Array.from({ length: 30 }, (_, i) => get(`/s/${d.slug}/raw`, { headers: i % 3 === 0 ? {} : { "cf-access-jwt-assertion": i % 3 === 1 ? valid : `${h}.${outsiderPayload}.${sig}` } })));
+    expect(mixed.map((r) => r.status)).toEqual(Array.from({ length: 30 }, (_, i) => (i % 3 === 1 ? 200 : 404)));
+    // A guest application's token opens none of the Instance's own pages.
+    expect((await get("/", { headers: { "cf-access-jwt-assertion": await accessJwt(AUTHOR, { aud: "htmlgate-test-guests" }) } })).status).toBe(404);
+  });
+
+  test("identity is never read from a cookie, a query string, a Bearer credential or a forwarding header", async () => {
+    const d = await newShare();
+    const jwt = await accessJwt(VIEWER);
+    const channels: Record<string, string>[] = [
+      { cookie: `CF_Authorization=${jwt}` }, { authorization: `Bearer ${jwt}` }, { "x-access-jwt": jwt, "cf-access-token": jwt },
+      { "cf-access-authenticated-user-email": AUTHOR, "x-forwarded-email": AUTHOR, "x-forwarded-user": AUTHOR, "x-auth-request-email": AUTHOR },
+      { "cf-access-client-id": "abc.access", "cf-access-client-secret": "x".repeat(64) },
     ];
-    for (const jwt of bad) {
-      const headers: Record<string, string> = jwt ? { "cf-access-jwt-assertion": jwt } : {};
-      for (const p of [`/s/${d.slug}`, `/s/${d.slug}/raw`, "/", "/tokens"]) {
-        expect(shape(await get(p, { headers })), `${p} with ${jwt?.slice(0, 12)}`).toEqual(control);
-      }
+    for (const route of [`/s/${d.slug}`, `/s/${d.slug}/raw`, "/", "/tokens"]) {
+      const anonymous = shape(await get(route));
+      for (const headers of channels) expect(shape(await get(route, { headers })), route).toEqual(anonymous);
+      expect((await get(`${route}?cf-access-jwt-assertion=${jwt}&CF_Authorization=${jwt}`)).status).toBe(anonymous.status);
     }
   });
 
-  test("a cookie is never identity", async () => {
-    const d = await newShare();
-    const jwt = await accessJwt(VIEWER);
-    const r = await get(`/s/${d.slug}`, { headers: { cookie: `CF_Authorization=${jwt}` } });
-    expect(r.status).toBe(404);
+  test("an empty ALLOWLIST admits the Author only, never everyone", async () => {
+    const inst = await startInstance(settings(inject("teamUrl"), { ALLOWLIST: "" }));
+    try {
+      const token = await mintToken("empty-allowlist", inst.base);
+      const slug = (await api(token, inst.base)("POST", "/api/shares", { html: page("x"), title: "t" })).json.slug as string;
+      const open = async (email: string) => (await fetch(`${inst.base}/s/${slug}/raw`, await asPerson(email))).status;
+      expect([await open(AUTHOR), await open(VIEWER), await open("outsider@example.com"), await open("")]).toEqual([200, 404, 404, 404]);
+    } finally {
+      await inst.stop();
+    }
+  });
+
+  // Anyone can send a forged header, so a refusal of the token itself must not fill the logs, and no log holds a token.
+  test("a forged token logs nothing and does not refetch the certs each time; an unreachable certs endpoint is logged without it", async () => {
+    let fetched = 0;
+    const certs = createServer((_req, res) => { fetched++; res.writeHead(200, { "content-type": "application/json" }).end('{"keys":[]}'); });
+    const url = await listen(certs);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const env = { ...settings(url), DB: {}, BODIES: {} } as unknown as Env;
+      const request = (token: string) => new Request("https://gate.example.com/", { headers: { "cf-access-jwt-assertion": token } });
+      const { privateKey } = await generateKeyPair("RS256");
+      const forged = (protectedHeader: object) => new SignJWT({ email: AUTHOR }).setProtectedHeader(protectedHeader as never).setExpirationTime("1h").sign(privateKey);
+      for (const protectedHeader of [{ alg: "RS256" }, { alg: "RS256", kid: "k".repeat(4000) }, { alg: "RS256", kid: { a: 1 } }]) {
+        expect(await person(request(await forged(protectedHeader)), readConfig(env)!)).toBeNull();
+      }
+      for (let n = 0; n < 10; n++) expect(await person(request(await forged({ alg: "RS256", kid: `k${n}` })), readConfig(env)!)).toBeNull();
+      expect(await person(request("not-a-jwt"), readConfig(env)!)).toBeNull();
+      expect(fetched).toBeLessThanOrEqual(3);
+      expect(errors).not.toHaveBeenCalled();
+      const token = await accessJwt(AUTHOR);
+      expect(await person(request(token), readConfig({ ...env, ACCESS_TEAM_URL: "http://127.0.0.1:9" })!)).toBeNull();
+      expect(errors.mock.calls.map((c) => c[0])).toEqual(["access"]);
+      const logged = errors.mock.calls.flat().map((a) => String(a)).join(" ");
+      for (const secret of [...token.split("."), AUTHOR]) expect(logged).not.toContain(secret);
+    } finally {
+      errors.mockRestore();
+      await close(certs);
+    }
   });
 });
 
@@ -146,6 +231,8 @@ describe("public Shares", () => {
       expect(norm(a, gated.slug)).toEqual(norm(c, missing));
       expect(norm(b, deleted.slug)).toEqual(norm(c, missing));
       expect(a.status).toBe(404);
+      // No sign-in of any kind opens a Gated Share on the public path.
+      for (const email of [AUTHOR, VIEWER]) expect(shape(await as(email, `/p/${gated.slug}${suffix}`))).toEqual(shape(a));
     }
     // Control: a Public Share does answer differently.
     const open = await newShare();
@@ -165,6 +252,17 @@ describe("public Shares", () => {
     expect(control.status).toBe(200);
     for (const p of [`/P/${d.slug}`, `//p/${d.slug}`, `/p/${d.slug}/`, `/p/${d.slug}/raw/x`, `/p/..%2Fd/${d.slug}`, `/p/${d.slug}%2Fraw`, `/p/${d.slug.toLowerCase()}x`]) {
       expect((await get(p)).status, p).toBe(404);
+    }
+    const own = await asPerson(AUTHOR, { headers: { origin: base } });
+    for (const p of ["/", "/tokens", "/erase", `/s/${d.slug}`, `/p/${d.slug}/raw`]) {
+      for (const method of ["HEAD", "PUT", "POST", "PATCH", "DELETE", "OPTIONS"]) {
+        // The two documented form posts, here naming neither a Share nor a token.
+        const expected = method === "POST" && (p === "/erase" || p === "/tokens") ? 400 : 404;
+        expect((await get(p, { ...own, method })).status, `${method} ${p}`).toBe(expected);
+      }
+    }
+    for (const p of ["/admin", "/API/shares", "/UI/API/shares", "/ui/api/shares;.json", "/ui/api/shares/", "//api/shares", "/tokens;.json", "/metrics/", "/signup", "/billing", "/webhooks", `/s/${d.slug};.json`, `/s/${d.slug}/..%2fraw`]) {
+      expect([401, 404], p).toContain((await get(p, own)).status);
     }
   });
 });
@@ -274,6 +372,14 @@ describe("pages for people", () => {
       expect(r.status, label).toBe(403);
       expect(r.body, label).not.toMatch(/hg_[A-Za-z0-9]{40}/);
     }
+    // Only the Author's verified sign-in mints: not a token, a cookie, a Viewer or an outsider.
+    const own = { ...form, origin: base };
+    for (const init of [{ headers: { ...own, authorization: `Bearer ${await mintToken("no-mint")}` } }, { headers: { ...own, cookie: `CF_Authorization=${await accessJwt(AUTHOR)}` } },
+      await asPerson(VIEWER, { headers: own }), await asPerson("outsider@example.com", { headers: own })]) {
+      const r = await get("/tokens", { ...init, method: "POST", body: "name=sneaky" });
+      expect(r.status).toBe(404);
+      expect(r.body).not.toMatch(/hg_[A-Za-z0-9]{40}/);
+    }
     // Control: the same request from the Instance's own page succeeds.
     const ok = await as(AUTHOR, "/tokens", { method: "POST", headers: { ...form, origin: base, "sec-fetch-site": "same-origin" }, body: "name=fine" });
     expect(ok.status).toBe(200);
@@ -315,6 +421,10 @@ describe("pages for people", () => {
     }
     const ok = await as(AUTHOR, "/tokens", { method: "POST", headers, body: new URLSearchParams({ name: "Relatório 2 (CI)" }).toString() });
     expect(ok.status).toBe(200);
+    // A zero-width joiner or non-joiner is part of ordinary names (emoji sequences, Persian).
+    for (const name of ["family \u{1F468}\u200D\u{1F469}", "\u0645\u06CC\u200C\u062E"]) {
+      expect((await as(AUTHOR, "/tokens", { method: "POST", headers, body: new URLSearchParams({ name }).toString() })).status, name).toBe(200);
+    }
   });
 
   test("revoking from the page stops the token on its next request", async () => {
@@ -326,6 +436,7 @@ describe("pages for people", () => {
     expect((await api(t)("GET", "/api/shares")).status).toBe(401);
     const refused = await as(AUTHOR, `/tokens/${id}/revoke`, { method: "POST", headers: { origin: "null" } });
     expect(refused.status).toBe(403);
+    expect((await as(VIEWER, `/tokens/${id}/revoke`, { method: "POST", headers: { origin: base } })).status).toBe(404);
   });
 
   test("the not-found page is sandboxed and not stored, like raw Share HTML", async () => {

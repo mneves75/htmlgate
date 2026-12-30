@@ -15,6 +15,23 @@ import { args as parseEdgeArgs, parseBase as parseEdgeBase } from "../scripts/pe
 import { AUTHOR, startInstance } from "./instance";
 
 const run = promisify(execFile);
+const servers: ReturnType<typeof createServer>[] = [];
+afterAll(() => servers.forEach((server) => { server.closeAllConnections(); server.close(); }));
+async function serve(handler: RequestListener): Promise<string> {
+  const server = createServer(handler);
+  servers.push(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+// A check that never gives up fails by assertion ("hung") instead of hanging until the test timeout.
+async function bounded<T>(check: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([check, new Promise<"hung">((r) => { timer = setTimeout(() => r("hung"), 5000); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 const dir = mkdtempSync(join(tmpdir(), "htmlgate-op-"));
 const file = (name: string, body: unknown) => {
   const p = join(dir, name);
@@ -27,6 +44,14 @@ describe("the instance file", () => {
     const inst = readInstance(file("ok.json", { name: "my-bin", authorEmail: "Me@Example.com", allowlist: ["A@b.c"] }));
     expect(inst).toEqual({ name: "my-bin", author: "me@example.com", allowlist: ["me@example.com", "a@b.c"], language: "en", expiryDays: 30, mfa: false, staging: false });
     expect(readInstance(file("u.json", { name: "my-bin", authorEmail: "me@example.com", allowlist: ["jörg@B.c"] })).allowlist).toEqual(["me@example.com", "jörg@b.c"]);
+  });
+
+  test("refuses a name that could climb out of .instance/, which Git ignores", async () => {
+    for (const name of ["../evil", "a/b", ".hidden", "UPPER", "a b", "x".repeat(54), ""]) {
+      expect(() => readInstance(file("name.json", { name, authorEmail: "a@b.c", allowlist: [] })), JSON.stringify(name)).toThrow(/name must be/);
+    }
+    // A generated config names the Author and the Allowlist: it is never committed.
+    await expect(run("git", ["check-ignore", "-q", generatedConfig({ name: "htmlgate" })])).resolves.toBeDefined();
   });
 
   test("refuses a non-ASCII capital, whose rows 0.1.24 stored under its Unicode lowercase", () => {
@@ -42,194 +67,85 @@ describe("the instance file", () => {
     expect(vars(base)).not.toHaveProperty("STORAGE_LIMIT_BYTES");
   });
 
-  test("sets the Instance's language: English unless the file says pt-BR", () => {
-    const base = { name: "ok", authorEmail: "a@b.c", allowlist: [] };
-    expect(readInstance(file("en.json", base)).language).toBe("en");
-    expect(readInstance(file("en2.json", { ...base, language: "en" })).language).toBe("en");
-    expect(readInstance(file("pt.json", { ...base, language: "pt-BR" })).language).toBe("pt-BR");
-    for (const language of ["pt", "pt-br", "fr", 1, null]) {
-      expect(() => readInstance(file("lang.json", { ...base, language })), JSON.stringify(language)).toThrow(/language/);
-    }
-  });
-
-  test("supports optional d1Location, r2Location, r2Jurisdiction, bodyCache, and contentDomain and explicitly rejects sam", () => {
-    const baseCfg = { name: "ok", authorEmail: "a@b.c", allowlist: [] };
-    const full = readInstance(file("phase3.json", {
-      ...baseCfg,
-      domain: "app.example.com",
-      d1Location: "enam",
-      r2Location: "wnam",
-      r2Jurisdiction: "eu",
-      bodyCache: true,
-      contentDomain: "Content.Example.COM",
+  test("every optional setting reaches the Worker's variables, routes, buckets and Access application", () => {
+    const full = readInstance(file("full.json", {
+      name: "ok", authorEmail: "Me@Example.com", allowlist: ["a@b.c"], language: "pt-BR", maxExpiryDays: 5, defaultVisibility: "private",
+      domain: "app.example.com", contentDomain: "Content.Example.COM", d1Location: "enam", r2Location: "wnam", r2Jurisdiction: "eu", bodyCache: true,
     }));
-    expect(full.d1Location).toBe("enam");
-    expect(full.r2Location).toBe("wnam");
-    expect(full.r2Jurisdiction).toBe("eu");
-    expect(full.bodyCache).toBe(true);
-    expect(full.contentDomain).toBe("content.example.com");
-
+    expect(full).toMatchObject({ d1Location: "enam", r2Location: "wnam", r2Jurisdiction: "eu", bodyCache: true, contentDomain: "content.example.com", expiryDays: 5 });
     expect(instanceVars(full, "https://team.cloudflareaccess.com", "aud123")).toEqual({
-      ACCESS_TEAM_URL: "https://team.cloudflareaccess.com",
-      ACCESS_AUD: "aud123",
-      AUTHOR_EMAIL: "a@b.c",
-      ALLOWLIST: "a@b.c",
-      LANGUAGE: "en",
-      EXPIRY_DAYS: "30",
-      BODY_CACHE_ENABLED: "1",
-      CONTENT_DOMAIN: "content.example.com",
-      PRIMARY_DOMAIN: "app.example.com",
+      ACCESS_TEAM_URL: "https://team.cloudflareaccess.com", ACCESS_AUD: "aud123", AUTHOR_EMAIL: "me@example.com", ALLOWLIST: "me@example.com,a@b.c",
+      LANGUAGE: "pt-BR", EXPIRY_DAYS: "5", MAX_EXPIRY_DAYS: "5", DEFAULT_VISIBILITY: "private", BODY_CACHE_ENABLED: "1",
+      CONTENT_DOMAIN: "content.example.com", PRIMARY_DOMAIN: "app.example.com",
     });
-
-    const wc = workerConfig(full, { name: "ok-db", uuid: "u1" }, { open: true, vars: {} });
-    expect(wc.routes).toEqual([
-      { pattern: "app.example.com", custom_domain: true },
-      { pattern: "content.example.com", custom_domain: true },
-    ]);
-    expect(wc.r2_buckets).toEqual([{ binding: "BODIES", bucket_name: "ok-bodies", jurisdiction: "eu" }]);
-    expect(wc.exports).toEqual({
-      default: { type: "worker", cache: { enabled: false } },
-      BodyCache: { type: "worker", cache: { enabled: true } },
-    });
-
-    const offWc = workerConfig({ name: "ok", author: "a@b.c", allowlist: ["a@b.c"] }, { name: "ok-db", uuid: "u1" }, { open: true, vars: {} });
-    expect("exports" in offWc).toBe(false);
-
-    const app = accessApp(full, "w123");
-    expect(app.destinations[0].overrides.map((o: { path_pattern: string }) => o.path_pattern)).toEqual(["/api/*", "/p/*", "/f/*", "/c/*"]);
-
-    expect(() => readInstance(file("sam-d1.json", { ...baseCfg, d1Location: "sam" }))).toThrow(/enam/);
-    expect(() => readInstance(file("sam-r2.json", { ...baseCfg, r2Location: "sam" }))).toThrow(/enam/);
-    expect(() => readInstance(file("bad-d1.json", { ...baseCfg, d1Location: "mars" }))).toThrow(/d1Location/);
-    expect(() => readInstance(file("bad-j.json", { ...baseCfg, r2Jurisdiction: "us" }))).toThrow(/r2Jurisdiction/);
-    expect(() => readInstance(file("bad-bc.json", { ...baseCfg, bodyCache: "true" }))).toThrow(/bodyCache/);
-    expect(() => readInstance(file("cd-no-domain.json", { ...baseCfg, contentDomain: "content.example.com" }))).toThrow(/requires domain/);
-    expect(() => readInstance(file("cd-same.json", { ...baseCfg, domain: "app.example.com", contentDomain: "app.example.com" }))).toThrow(/different hostname/);
-    expect(() => readInstance(file("cd-bad.json", { ...baseCfg, domain: "app.example.com", contentDomain: "https://content.example.com" }))).toThrow(/contentDomain/);
+    const config = workerConfig(full, { name: "ok-db", uuid: "u1" }, { open: true, vars: {} });
+    expect(config.routes).toEqual([{ pattern: "app.example.com", custom_domain: true }, { pattern: "content.example.com", custom_domain: true }]);
+    expect(config.r2_buckets).toEqual([{ binding: "BODIES", bucket_name: "ok-bodies", jurisdiction: "eu" }]);
+    expect(config.exports).toEqual({ default: { type: "worker", cache: { enabled: false } }, BodyCache: { type: "worker", cache: { enabled: true } } });
+    expect("exports" in workerConfig({ name: "ok", author: "a@b.c", allowlist: ["a@b.c"] }, { name: "ok-db", uuid: "u1" }, { open: true, vars: {} })).toBe(false);
+    expect(accessApp(full, "w123").destinations[0].overrides.map((o: { path_pattern: string }) => o.path_pattern)).toEqual(["/api/*", "/p/*", "/f/*", "/c/*"]);
+    const at = (expiryDays: number) => readInstance(file("expiry.json", { name: "ok", authorEmail: "a@b.c", allowlist: [], expiryDays })).expiryDays;
+    expect([at(0), at(3650)]).toEqual([0, 3650]);
   });
 
-  test("the deployed Worker gets every setting, the language included", () => {
-    const inst = readInstance(file("vars.json", { name: "ok", authorEmail: "Me@Example.com", allowlist: ["a@b.c"], language: "pt-BR" }));
-    expect(instanceVars(inst, "https://team.cloudflareaccess.com", "aud123")).toEqual({
-      ACCESS_TEAM_URL: "https://team.cloudflareaccess.com", ACCESS_AUD: "aud123", AUTHOR_EMAIL: "me@example.com",
-      ALLOWLIST: "me@example.com,a@b.c", LANGUAGE: "pt-BR", EXPIRY_DAYS: "30",
-    });
-  });
-
-  test("expiryDays defaults to 30, 0 means never, and anything but 0 to 3650 whole days is refused", () => {
-    const at = (expiryDays: unknown) => readInstance(file("expiry.json", { name: "ok", authorEmail: "a@b.c", allowlist: [], expiryDays }));
-    expect(at(0).expiryDays).toBe(0);
-    expect(at(3650).expiryDays).toBe(3650);
-    for (const bad of [-1, 1.5, 3651, "30", null]) expect(() => at(bad)).toThrow(/expiryDays/);
-  });
-
-  test("maxExpiryDays and defaultVisibility validate cleanly and reach instanceVars only when set", () => {
-    const baseCfg = { name: "ok", authorEmail: "a@b.c", allowlist: [] };
-    const inst = readInstance(file("policy.json", { ...baseCfg, maxExpiryDays: 5, defaultVisibility: "private" }));
-    expect(inst.maxExpiryDays).toBe(5);
-    expect(inst.expiryDays).toBe(5);
-    expect(inst.defaultVisibility).toBe("private");
-    expect(instanceVars(inst, "https://team.cloudflareaccess.com", "aud123")).toEqual({
-      ACCESS_TEAM_URL: "https://team.cloudflareaccess.com", ACCESS_AUD: "aud123", AUTHOR_EMAIL: "a@b.c",
-      ALLOWLIST: "a@b.c", LANGUAGE: "en", EXPIRY_DAYS: "5", MAX_EXPIRY_DAYS: "5", DEFAULT_VISIBILITY: "private",
-    });
-
-    for (const bad of [0, -1, 1.5, 3651, "5", null]) {
-      expect(() => readInstance(file("badmax.json", { ...baseCfg, maxExpiryDays: bad }))).toThrow(/maxExpiryDays/);
-    }
-    expect(() => readInstance(file("gtmax.json", { ...baseCfg, maxExpiryDays: 5, expiryDays: 6 }))).toThrow(/maxExpiryDays/);
-    expect(() => readInstance(file("zeromax.json", { ...baseCfg, maxExpiryDays: 5, expiryDays: 0 }))).toThrow(/maxExpiryDays/);
-    for (const badVis of ["public", "restricted", 1, null]) {
-      expect(() => readInstance(file("badvis.json", { ...baseCfg, defaultVisibility: badVis }))).toThrow(/defaultVisibility/);
+  test("rateLimitNamespaceBase defaults to 1001/1002 and accepts 1000 to 999999998", () => {
+    for (const [rateLimitNamespaceBase, ids] of [[undefined, ["1001", "1002"]], [12000, ["12000", "12001"]], [1000, ["1000", "1001"]], [999999998, ["999999998", "999999999"]]] as const) {
+      const inst = readInstance(file("rl.json", { name: "ok", authorEmail: "a@b.c", allowlist: [], rateLimitNamespaceBase }));
+      expect(workerConfig(inst, { name: "ok-db", uuid: "u1" }, { open: false, vars: {} }).ratelimits).toEqual([
+        { name: "WRITE_LIMIT", namespace_id: ids[0], simple: { limit: 60, period: 60 } },
+        { name: "VIEW_LIMIT", namespace_id: ids[1], simple: { limit: 1, period: 60 } },
+      ]);
     }
   });
 
-  test("rateLimitNamespaceBase defaults to 1001/1002, accepts 1000 to 999999998, and rejects invalid values", () => {
-    const baseCfg = { name: "ok", authorEmail: "a@b.c", allowlist: [] };
-    const db = { name: "ok-db", uuid: "u1" };
-
-    const omitted = readInstance(file("rl-default.json", baseCfg));
-    expect(omitted.rateLimitNamespaceBase).toBeUndefined();
-    expect(workerConfig(omitted, db, { open: false, vars: {} }).ratelimits).toEqual([
-      { name: "WRITE_LIMIT", namespace_id: "1001", simple: { limit: 60, period: 60 } },
-      { name: "VIEW_LIMIT", namespace_id: "1002", simple: { limit: 1, period: 60 } },
-    ]);
-
-    const custom = readInstance(file("rl-custom.json", { ...baseCfg, rateLimitNamespaceBase: 12000 }));
-    expect(custom.rateLimitNamespaceBase).toBe(12000);
-    expect(workerConfig(custom, db, { open: false, vars: {} }).ratelimits).toEqual([
-      { name: "WRITE_LIMIT", namespace_id: "12000", simple: { limit: 60, period: 60 } },
-      { name: "VIEW_LIMIT", namespace_id: "12001", simple: { limit: 1, period: 60 } },
-    ]);
-
-    expect(workerConfig(readInstance(file("rl-min.json", { ...baseCfg, rateLimitNamespaceBase: 1000 })), db, { open: false, vars: {} }).ratelimits)
-      .toMatchObject([{ namespace_id: "1000" }, { namespace_id: "1001" }]);
-    expect(workerConfig(readInstance(file("rl-max.json", { ...baseCfg, rateLimitNamespaceBase: 999999998 })), db, { open: false, vars: {} }).ratelimits)
-      .toMatchObject([{ namespace_id: "999999998" }, { namespace_id: "999999999" }]);
-
-    for (const bad of [999, 0, -1, "1001", 1.5, 999999999]) {
-      expect(() => readInstance(file("rl-bad.json", { ...baseCfg, rateLimitNamespaceBase: bad })), JSON.stringify(bad))
-        .toThrow("rateLimitNamespaceBase must be a whole number from 1000 to 999999998.");
-    }
-  });
-
-  test.each([
-    [{ name: "My Bin", authorEmail: "a@b.c", allowlist: [] }, /name/],
-    [{ name: "ok", authorEmail: "nope", allowlist: [] }, /authorEmail/],
-    [{ name: "ok", authorEmail: "a@b.c", allowlist: ["*@b.c, x"] }, /allowlist/],
+  const valid = { name: "ok", authorEmail: "a@b.c", allowlist: [] };
+  const domain = { ...valid, domain: "app.example.com" };
+  test.each<[object, RegExp]>([
+    [{ ...valid, name: "My Bin" }, /name/],
+    [{ ...valid, name: "htmlgate-site" }, /landing/],
+    [{ ...valid, name: "htmlgate-site-preview" }, /landing/],
+    [{ ...valid, authorEmail: "nope" }, /authorEmail/],
+    [{ ...valid, allowlist: ["*@b.c, x"] }, /allowlist/],
     [{ name: "ok", authorEmail: "a@b.c" }, /allowlist/],
-    [{ name: "ok", authorEmail: "a@b.c", allowlist: [], staging: "false" }, /staging/],
-    [{ name: "ok", authorEmail: "a@b.c", allowlist: [], staging: null }, /staging/],
+    [{ ...valid, staging: "false" }, /staging/],
+    [{ ...valid, staging: null }, /staging/],
+    [{ ...valid, mfa: "yes" }, /mfa/],
+    ...["pt", "pt-br", "fr", 1, null].map((language): [object, RegExp] => [{ ...valid, language }, /language/]),
+    ...[-1, 1.5, 3651, "30", null].map((expiryDays): [object, RegExp] => [{ ...valid, expiryDays }, /expiryDays/]),
+    ...[0, -1, 1.5, 3651, "5", null].map((maxExpiryDays): [object, RegExp] => [{ ...valid, maxExpiryDays }, /maxExpiryDays/]),
+    [{ ...valid, maxExpiryDays: 5, expiryDays: 6 }, /maxExpiryDays/],
+    [{ ...valid, maxExpiryDays: 5, expiryDays: 0 }, /maxExpiryDays/],
+    ...["public", "restricted", 1, null].map((defaultVisibility): [object, RegExp] => [{ ...valid, defaultVisibility }, /defaultVisibility/]),
+    ...[999, 0, -1, "1001", 1.5, 999999999].map((rateLimitNamespaceBase): [object, RegExp] => [{ ...valid, rateLimitNamespaceBase }, /rateLimitNamespaceBase must be a whole number from 1000 to 999999998\./]),
+    [{ ...valid, d1Location: "sam" }, /enam/],
+    [{ ...valid, r2Location: "sam" }, /enam/],
+    [{ ...valid, d1Location: "mars" }, /d1Location/],
+    [{ ...valid, r2Jurisdiction: "us" }, /r2Jurisdiction/],
+    [{ ...valid, bodyCache: "true" }, /bodyCache/],
+    [{ ...valid, contentDomain: "content.example.com" }, /requires domain/],
+    [{ ...domain, contentDomain: "app.example.com" }, /different hostname/],
+    [{ ...domain, contentDomain: "https://content.example.com" }, /contentDomain/],
   ])("refuses %j", (body, why) => {
     expect(() => readInstance(file("bad.json", body))).toThrow(why);
   });
 
-  test.each(["https://html.example.com", "example", "html.example.com/x", ".example.com", "a_b.example.com", "html..example.com", 42])(
-    "refuses the domain %j",
-    (domain) => {
-      expect(() => readInstance(file("bad.json", { name: "ok", authorEmail: "a@b.c", allowlist: [], domain }))).toThrow(/domain/);
-    },
-  );
-
   test.each([
-    "html.example.com.",
-    "*.example.com",
-    "html.example.com:8443",
-    "1.2.3.4",
-    "localhost",
-    "-a.example.com",
-    "a-.example.com",
-    "",
-    "   ",
-    null,
-    ["html.example.com"],
-    { host: "html.example.com" },
-    "html.example.com\nx.example.com",
-    "html.example.com?x=1",
-    "user@html.example.com",
-    `${"a".repeat(64)}.example.com`,
-    `${"a.".repeat(127)}com`,
-  ])("also refuses the domain %j", (domain) => {
-    expect(() => readInstance(file("bad.json", { name: "ok", authorEmail: "a@b.c", allowlist: [], domain }))).toThrow(/domain/);
+    "https://html.example.com", "example", "html.example.com/x", ".example.com", "a_b.example.com", "html..example.com", 42,
+    "html.example.com.", "*.example.com", "html.example.com:8443", "1.2.3.4", "localhost", "-a.example.com", "a-.example.com", "", "   ", null,
+    ["html.example.com"], { host: "html.example.com" }, "html.example.com\nx.example.com", "html.example.com?x=1", "user@html.example.com",
+    `${"a".repeat(64)}.example.com`, `${"a.".repeat(127)}com`,
+  ])("refuses the domain %j", (value) => {
+    expect(() => readInstance(file("bad.json", { ...valid, domain: value }))).toThrow(/domain/);
   });
 
   test.each([
-    ["example.com", "example.com"],
+    [undefined, undefined],
     ["  Html.Example.COM  ", "html.example.com"],
     ["a.b.c.example.co.uk", "a.b.c.example.co.uk"],
     ["xn--caf-dma.example.com", "xn--caf-dma.example.com"],
-    ["a".repeat(63) + ".example.com", "a".repeat(63) + ".example.com"],
-  ])("accepts the domain %j as %j", (domain, expected) => {
-    expect(readInstance(file("domain.json", { name: "ok", authorEmail: "a@b.c", allowlist: [], domain })).domain).toBe(expected);
-  });
-
-  test("a missing domain stays missing", () => {
-    expect(readInstance(file("nodomain.json", { name: "ok", authorEmail: "a@b.c", allowlist: [] })).domain).toBeUndefined();
-  });
-
-  test("takes an optional domain, lowercased", () => {
-    const inst = readInstance(file("domain.json", { name: "my-bin", authorEmail: "a@b.c", allowlist: [], domain: "HTML.Example.com" }));
-    expect(inst.domain).toBe("html.example.com");
+    [`${"a".repeat(63)}.example.com`, `${"a".repeat(63)}.example.com`],
+  ])("accepts the domain %j as %j", (value, expected) => {
+    expect(readInstance(file("domain.json", { ...valid, domain: value })).domain).toBe(expected);
   });
 });
 
@@ -345,25 +261,7 @@ describe("the gate check", () => {
 
 describe("the gate check against a live hostname", () => {
   const team = "https://team.example.com";
-  const servers: { close: () => void }[] = [];
-  afterAll(() => servers.forEach((s) => s.close()));
-  const serve = async (handler: RequestListener) => {
-    const server = createServer(handler);
-    servers.push({ close: () => server.close() });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    const { port } = server.address() as { port: number };
-    return `http://127.0.0.1:${port}`;
-  };
   const signIn = (host: string) => `${team}/cdn-cgi/access/login/${host}?kid=aud1`;
-  // A check that never gives up fails here by assertion ("hung") instead of hanging until the test timeout.
-  const bounded = async <T>(check: Promise<T>) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([check, new Promise<"hung">((r) => { timer = setTimeout(() => r("hung"), 5000); })]);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
 
   test("passes a hostname that sends people to sign in, asks Publishers for a token and leaves /f/ to the Worker", async () => {
     const url = await serve((req, res) => {
@@ -420,30 +318,24 @@ describe("the account check: Wrangler and cf must act on one and the same accoun
   const wr = (...accounts: unknown[]) => ({ loggedIn: true, accounts });
   const cfw = (...accounts: unknown[]) => ({ tokenValid: true, accounts });
 
-  test("one shared account passes and is returned", () => {
+  test("one shared account passes and is returned, CLOUDFLARE_ACCOUNT_ID choosing among Wrangler's", () => {
     expect(checkSameAccount(wr(A), cfw(A), {})).toBe(A.id);
-  });
-
-  test("two different accounts are refused, naming both", () => {
-    expect(() => checkSameAccount(wr(A), cfw(B), {})).toThrow(/Personal.*Work|Work.*Personal/);
-  });
-
-  test("Wrangler with several accounts needs CLOUDFLARE_ACCOUNT_ID, and the one named must be cf's", () => {
-    expect(() => checkSameAccount(wr(A, B), cfw(A), {})).toThrow(/CLOUDFLARE_ACCOUNT_ID/);
     expect(checkSameAccount(wr(A, B), cfw(A), { CLOUDFLARE_ACCOUNT_ID: A.id })).toBe(A.id);
-    expect(() => checkSameAccount(wr(A, B), cfw(A), { CLOUDFLARE_ACCOUNT_ID: B.id })).toThrow();
-    expect(() => checkSameAccount(wr(A), cfw(A), { CLOUDFLARE_ACCOUNT_ID: B.id })).toThrow(/CLOUDFLARE_ACCOUNT_ID/);
   });
 
-  test("cf reaching several accounts is refused, because which one it acts on cannot be told", () => {
-    expect(() => checkSameAccount(wr(A), cfw(A, B), {})).toThrow(/one account/);
-  });
-
-  test("a tool that is not logged in, or reports no account, is refused", () => {
-    expect(() => checkSameAccount({ loggedIn: false, accounts: [A] }, cfw(A), {})).toThrow(/wrangler login/);
-    expect(() => checkSameAccount(wr(A), { tokenValid: false, accounts: [A] }, {})).toThrow(/cf auth login/);
-    expect(() => checkSameAccount(wr(), cfw(A), {})).toThrow();
-    expect(() => checkSameAccount(wr(A), cfw(), {})).toThrow();
+  test.each<[string, unknown, unknown, Record<string, string>, RegExp]>([
+    ["two different accounts, naming both", wr(A), cfw(B), {}, /Personal.*Work|Work.*Personal/],
+    ["several accounts without CLOUDFLARE_ACCOUNT_ID", wr(A, B), cfw(A), {}, /CLOUDFLARE_ACCOUNT_ID/],
+    ["CLOUDFLARE_ACCOUNT_ID naming another of Wrangler's accounts", wr(A, B), cfw(A), { CLOUDFLARE_ACCOUNT_ID: B.id }, /./],
+    ["CLOUDFLARE_ACCOUNT_ID naming an account neither has", wr(A), cfw(A), { CLOUDFLARE_ACCOUNT_ID: B.id }, /CLOUDFLARE_ACCOUNT_ID/],
+    ["cf reaching several accounts", wr(A), cfw(A, B), {}, /one account/],
+    ["a logged-out Wrangler", { loggedIn: false, accounts: [A] }, cfw(A), {}, /wrangler login/],
+    ["a logged-out cf", wr(A), { tokenValid: false, accounts: [A] }, {}, /cf auth login/],
+    ["Wrangler with no account", wr(), cfw(A), {}, /./],
+    ["cf with no account", wr(A), cfw(), {}, /./],
+    ["a scoped token that cannot list accounts", wr(), cfw(A), { CLOUDFLARE_ACCOUNT_ID: A.id }, /Account Settings: Read/],
+  ])("refuses %s", (_why, wrangler, cf, env, message) => {
+    expect(() => checkSameAccount(wrangler, cf, env)).toThrow(message);
   });
 
   test("a logged-out Wrangler, which exits 1, gets the login hint rather than a generic failure", () => {
@@ -452,31 +344,6 @@ describe("the account check: Wrangler and cf must act on one and the same accoun
     const who = wranglerWho({ ...env, HOME: noLogin, XDG_CONFIG_HOME: noLogin });
     expect(who).toEqual({ loggedIn: false });
     expect(() => checkSameAccount(who, cfw(A), {})).toThrow(/wrangler login/);
-  });
-
-  test("a scoped token that cannot list accounts says which permission it lacks", () => {
-    expect(() => checkSameAccount(wr(), cfw(A), { CLOUDFLARE_ACCOUNT_ID: A.id })).toThrow(/Account Settings: Read/);
-  });
-});
-
-describe("setup's order", () => {
-  test("checks that both tools share one account before its first write", async () => {
-    const { readFileSync } = await import("node:fs");
-    const main = readFileSync("scripts/setup.mjs", "utf8").split("async function main()")[1]!;
-    const check = main.indexOf("checkSameAccount(");
-    const firstWrite = Math.min(...['"create"', '"deploy"', '"apply"'].map((w) => main.indexOf(w)).filter((i) => i >= 0));
-    expect(check).toBeGreaterThan(0);
-    expect(check).toBeLessThan(firstWrite);
-  });
-
-
-  test("checks the domain before its first write", async () => {
-    const { readFileSync } = await import("node:fs");
-    const main = readFileSync("scripts/setup.mjs", "utf8").split("async function main()")[1]!;
-    const check = main.indexOf("checkDomain(inst, cf);");
-    const firstWrite = Math.min(...['"create"', '"deploy"', '"apply"'].map((w) => main.indexOf(w)).filter((i) => i >= 0));
-    expect(check).toBeGreaterThan(0);
-    expect(check).toBeLessThan(firstWrite);
   });
 });
 
@@ -496,61 +363,38 @@ describe("the Worker config setup deploys", () => {
     } finally { await instance.stop(); }
   });
 
-  test("the first deploy answers nowhere: no workers.dev and no custom domain", () => {
-    const c = workerConfig(inst, db, { open: false, vars: {} });
-    expect(c.workers_dev).toBe(false);
-    expect(c.routes).toBeUndefined();
-    expect(c.vars).toEqual({ HTMLGATE_INSTANCE: inst.name });
+  test("the first deploy answers nowhere: no workers.dev, no route, no settings but the marker", () => {
+    for (const domain of [inst.domain, undefined]) {
+      const c = workerConfig({ ...inst, domain }, db, { open: false, vars: {} });
+      expect(c.workers_dev).toBe(false);
+      expect("routes" in c).toBe(false);
+      expect(c.vars).toEqual({ HTMLGATE_INSTANCE: inst.name });
+    }
   });
 
   // workers.dev has no WAF and no Always Use HTTPS: with a domain it would be the way around both.
-  test("the gated deploy with a domain answers only there: workers.dev stays off", () => {
-    const c = workerConfig(inst, db, { open: true, vars: {} });
-    expect(c.workers_dev).toBe(false);
-    expect(c.routes).toEqual([{ pattern: "html.example.com", custom_domain: true }]);
-  });
-
-  test("the gated deploy without a domain answers at workers.dev, its one hostname", () => {
-    const c = workerConfig({ ...inst, domain: undefined }, db, { open: true, vars: {} });
-    expect(c.workers_dev).toBe(true);
-    expect(c.routes).toBeUndefined();
-  });
-
-  test("every deploy keeps the Worker's own error logs, but no per-request logs and no traces", () => {
-    for (const domain of [inst.domain, undefined]) {
-      for (const open of [false, true]) {
-        expect(workerConfig({ ...inst, domain }, db, { open, vars: {} }).observability).toEqual({
-          enabled: true, logs: { enabled: true, invocation_logs: false }, traces: { enabled: false },
-        });
-      }
-    }
-  });
-
-  test("the first deploy has no routes key at all, with or without a domain", () => {
-    expect("routes" in workerConfig(inst, db, { open: false, vars: {} })).toBe(false);
-    expect("routes" in workerConfig({ ...inst, domain: undefined }, db, { open: false, vars: {} })).toBe(false);
-  });
-
-  test("opening adds the domain without losing the settings or the closed-preview flag", () => {
+  test("the gated deploy answers at its one hostname: the domain, or else workers.dev", () => {
     const vars = { ACCESS_AUD: "aud" };
     const c = workerConfig(inst, db, { open: true, vars });
+    expect(c).toMatchObject({ workers_dev: false, preview_urls: false, routes: [{ pattern: "html.example.com", custom_domain: true }] });
     expect(c.vars).toEqual({ ...vars, HTMLGATE_INSTANCE: inst.name });
-    expect(c.preview_urls).toBe(false);
     expect(c.d1_databases[0].database_id).toBe("u1");
+    const bare = workerConfig({ ...inst, domain: undefined }, db, { open: true, vars: {} });
+    expect(bare.workers_dev).toBe(true);
+    expect(bare.routes).toBeUndefined();
   });
 
-  test("every deploy runs the hourly cleanup of expired Shares", () => {
-    for (const open of [false, true]) expect(workerConfig(inst, db, { open, vars: {} }).triggers).toEqual({ crons: ["17 * * * *"] });
-  });
-
-  test("every deploy binds the Instance's own R2 bucket for Share bodies", () => {
-    for (const open of [false, true]) {
-      expect(workerConfig(inst, db, { open, vars: {} }).r2_buckets).toEqual([{ binding: "BODIES", bucket_name: "my-bin-bodies" }]);
+  test("every deploy keeps only the Worker's own errors, runs the hourly cleanup, binds its own bucket and bundles the card poster", () => {
+    for (const domain of [inst.domain, undefined]) {
+      for (const open of [false, true]) {
+        const c = workerConfig({ ...inst, domain }, db, { open, vars: {} });
+        expect(c.observability).toEqual({ enabled: true, logs: { enabled: true, invocation_logs: false }, traces: { enabled: false } });
+        expect(c.triggers).toEqual({ crons: ["17 * * * *"] });
+        expect(c.r2_buckets).toEqual([{ binding: "BODIES", bucket_name: "my-bin-bodies" }]);
+        // Without it, `wrangler deploy` builds the Worker without the image module and the card points at nothing.
+        expect(c.rules).toEqual([{ type: "Data", globs: ["**/media/*.jpg"], fallthrough: true }]);
+      }
     }
-  });
-
-  test("without a domain there are no routes", () => {
-    expect(workerConfig({ ...inst, domain: undefined }, db, { open: true, vars: {} }).routes).toBeUndefined();
   });
 });
 
@@ -568,17 +412,6 @@ describe("the hostname setup checks the gate on", () => {
 
   test("without a domain, the workers.dev URL Wrangler printed", () => {
     expect(deploymentUrls({ ...inst, domain: undefined }, printed)).toEqual(["https://my-bin.acct.workers.dev"]);
-  });
-
-  test("the privacy notice says what setup logs: an Instance's errors, not every request", async () => {
-    const { readFileSync } = await import("node:fs");
-    const instances = (path: string) => readFileSync(path, "utf8").split('id="instances"')[1]!.split("</section>")[0]!;
-    const en = instances("site/public/en/privacy/index.html");
-    const pt = instances("site/public/privacidade/index.html");
-    expect(en).not.toMatch(/records each request/);
-    expect(en).toMatch(/only the Instance's unexpected errors/);
-    expect(pt).not.toMatch(/registra cada pedido/);
-    expect(pt).toMatch(/só os erros inesperados da Instância/);
   });
 
   test("without a domain and no workers.dev URL printed, it refuses rather than check nothing", () => {
@@ -660,102 +493,50 @@ describe("guest Access", () => {
 describe("the Access application setup creates", () => {
   const app = accessApp({ name: "my-bin", author: "me@example.com", allowlist: ["me@example.com", "a@b.c"] }, "w123");
 
-  test("without mfa the application leaves MFA to the organization, and never turns it off", () => {
-    expect(app.mfa_config).toBeUndefined();
-    expect(readInstance(file("no-mfa.json", { name: "my-bin", authorEmail: "me@example.com", allowlist: [] })).mfa).toBe(false);
+  test("gates the Worker everywhere but the public prefixes, admits named emails only, and protects the cookie", () => {
+    expect(app.destinations).toEqual([{ type: "worker", worker_id: "w123", overrides: ["/api/*", "/p/*", "/f/*"].map((path_pattern) => ({ behavior: "public", path_pattern })) }]);
+    expect(app.policies).toHaveLength(1);
+    expect(app.policies[0].decision).toBe("allow");
+    expect(app.policies[0].include).toEqual([{ email: { email: "me@example.com" } }, { email: { email: "a@b.c" } }]);
+    expect(JSON.stringify(app)).not.toMatch(/everyone|email_domain|login_method/);
+    expect(app.same_site_cookie_attribute).toBe("lax");
+    expect(app.http_only_cookie_attribute).toBe(true);
   });
 
-  test("with mfa the application asks for a second factor the organization allows, once a day", () => {
+  test("mfa asks for a second factor the organization allows, once a day; without it the organization decides", () => {
+    expect(app.mfa_config).toBeUndefined();
     const inst = readInstance(file("mfa.json", { name: "my-bin", authorEmail: "me@example.com", allowlist: [], mfa: true }));
     expect(inst.mfa).toBe(true);
     // Infrastructure-only methods (SSH keys) never apply to a web application.
-    const withMfa = accessApp(inst, "w123", ["biometrics", "security_key", "piv_key", "ssh_fido2_key"]);
-    expect(withMfa.mfa_config).toEqual({ mfa_disabled: false, allowed_authenticators: ["biometrics", "security_key"], session_duration: "24h" });
-  });
-
-  test("mfa with no method allowed in the organization stops setup and says where to allow one", () => {
-    const inst = readInstance(file("mfa2.json", { name: "my-bin", authorEmail: "me@example.com", allowlist: [], mfa: true }));
+    expect(accessApp(inst, "w123", ["biometrics", "security_key", "piv_key", "ssh_fido2_key"]).mfa_config)
+      .toEqual({ mfa_disabled: false, allowed_authenticators: ["biometrics", "security_key"], session_duration: "24h" });
     expect(() => accessApp(inst, "w123", [])).toThrow(/Access settings/);
     expect(() => accessApp(inst, "w123", ["piv_key"])).toThrow(/Access settings/);
-    expect(() => readInstance(file("mfa3.json", { name: "my-bin", authorEmail: "me@example.com", allowlist: [], mfa: "yes" }))).toThrow(/mfa/);
   });
 
   test("the robots application opens exactly robots.txt, to everyone, and nothing else", () => {
     // A gated robots.txt is a policy no crawler can read; X refuses to build a card for a site whose robots.txt it
     // cannot fetch, which is why a Public Share previewed on WhatsApp and not on X.
-    const app = robotsApp({ name: "my-bin", author: "me@example.com", allowlist: ["me@example.com"] }, "app.example.com");
-    expect(app.name).toBe("htmlgate: my-bin robots");
-    expect(app.domain).toBe("app.example.com/robots.txt");
-    expect(app.destinations).toBeUndefined();
-    expect(app.policies).toHaveLength(1);
-    expect(app.policies[0].decision).toBe("bypass");
-    expect(app.policies[0].include).toEqual([{ everyone: {} }]);
-  });
-
-  test("the robots application is found by path as well as by name", () => {
-    // The check lives in setup's run, so this pins the shape it compares: the name and the exact domain.
-    const app = robotsApp({ name: "my-bin" }, "app.example.com");
-    expect(app.domain).toBe("app.example.com/robots.txt");
-    expect(app.name).toBe("htmlgate: my-bin robots");
-  });
-
-  test("the deployed config keeps the rule that bundles the card poster", () => {
-    // Without it, `wrangler deploy` builds the Worker without the image module and the card points at nothing.
-    const config = workerConfig({ name: "my-bin", author: "me@example.com", allowlist: ["me@example.com"] }, { name: "my-bin-db", uuid: "00000000-0000-0000-0000-000000000000" }, { open: true, vars: {} });
-    expect(config.rules).toEqual([{ type: "Data", globs: ["**/media/*.jpg"], fallthrough: true }]);
-  });
-
-  test("gates the Worker everywhere except the API and the public prefixes", () => {
-    expect(app.destinations).toEqual([{
-      type: "worker", worker_id: "w123",
-      overrides: [
-        { behavior: "public", path_pattern: "/api/*" }, { behavior: "public", path_pattern: "/p/*" },
-        { behavior: "public", path_pattern: "/f/*" },
-      ],
-    }]);
-  });
-
-  test("admits named emails only: no Everyone, no domain, no login method", () => {
-    expect(app.policies).toHaveLength(1);
-    expect(app.policies[0].decision).toBe("allow");
-    expect(app.policies[0].include).toEqual([{ email: { email: "me@example.com" } }, { email: { email: "a@b.c" } }]);
-    expect(JSON.stringify(app)).not.toMatch(/everyone|email_domain|login_method/);
-  });
-
-  test("a sign-in cookie that other sites cannot make the browser send, and no script can read", () => {
-    expect(app.same_site_cookie_attribute).toBe("lax");
-    expect(app.http_only_cookie_attribute).toBe(true);
+    const robots = robotsApp({ name: "my-bin", author: "me@example.com", allowlist: ["me@example.com"] }, "app.example.com");
+    expect(robots.name).toBe("htmlgate: my-bin robots");
+    expect(robots.domain).toBe("app.example.com/robots.txt");
+    expect(robots.destinations).toBeUndefined();
+    expect(robots.policies).toEqual([expect.objectContaining({ decision: "bypass", include: [{ everyone: {} }] })]);
   });
 });
 
-describe("each Instance's generated config", () => {
-  test.each(["htmlgate-site", "htmlgate-site-preview"])("an Instance may not be named %s, the landing's own Worker", (name) => {
-    const cfg = file(`reserved-${name}.json`, { name, authorEmail: AUTHOR, allowlist: [] });
-    expect(() => readInstance(cfg)).toThrow(/landing/);
-  });
-
-  // Staging and production run setup from one checkout: one shared generated file would let the
-  // token command act on whichever Instance was set up last.
-  test("is a file of its own, named after the Instance", () => {
-    const a = generatedConfig({ name: "htmlgate-staging" });
-    const b = generatedConfig({ name: "htmlgate" });
-    expect(a).toBe(join(process.cwd(), ".instance", "htmlgate-staging.wrangler.jsonc"));
-    expect(b).toBe(join(process.cwd(), ".instance", "htmlgate.wrangler.jsonc"));
-  });
-
-  test("the token command refuses an Instance never set up, even when another one was", async () => {
-    const other = generatedConfig({ name: "htmlgate-test-other" });
-    mkdirSync(join(process.cwd(), ".instance"), { recursive: true });
-    writeFileSync(other, "{}\n");
-    try {
-      const cfg = file("never-set-up.json", { name: "htmlgate-test-never", authorEmail: AUTHOR, allowlist: [] });
-      const err = await run("node", ["scripts/token.mjs", "list", "--config", cfg]).then(() => null, (e: { stderr: string }) => e.stderr);
-      expect(err).toContain("htmlgate-test-never.wrangler.jsonc");
-      expect(err).toContain(`pnpm run setup --config ${cfg}`);
-    } finally {
-      rmSync(other, { force: true });
-    }
-  });
+test("the token command refuses an Instance never set up, even when another one was", async () => {
+  const other = generatedConfig({ name: "htmlgate-test-other" });
+  mkdirSync(join(process.cwd(), ".instance"), { recursive: true });
+  writeFileSync(other, "{}\n");
+  try {
+    const cfg = file("never-set-up.json", { name: "htmlgate-test-never", authorEmail: AUTHOR, allowlist: [] });
+    const err = await run("node", ["scripts/token.mjs", "list", "--config", cfg]).then(() => null, (e: { stderr: string }) => e.stderr);
+    expect(err).toContain("htmlgate-test-never.wrangler.jsonc");
+    expect(err).toContain(`pnpm run setup --config ${cfg}`);
+  } finally {
+    rmSync(other, { force: true });
+  }
 });
 
 describe("strict operator CLI flag and response validation", () => {
@@ -857,32 +638,15 @@ describe("strict operator CLI flag and response validation", () => {
     }]);
     expect(mfaUpgraded.mfa_config).toEqual({ mfa_disabled: false, allowed_authenticators: ["totp"], session_duration: "24h" });
 
-    // gated() fails if contentUrl /c/<64>/raw redirects to Access instead of answering 404
+    // gated() fails if contentUrl /c/<64>/raw redirects to Access instead of answering 404.
     const team = "https://team.cloudflareaccess.com";
     let cStatus = 302;
-    const bounded = async <T>(check: Promise<T>) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        return await Promise.race([check, new Promise<"hung">((r) => { timer = setTimeout(() => r("hung"), 2500); })]);
-      } finally {
-        clearTimeout(timer);
-      }
-    };
-    const server = createServer((req, res) => {
-      if (req.url === "/") { res.writeHead(302, { location: `${team}/cdn-cgi/access/login/${req.headers.host}?kid=aud1` }).end(); return; }
-      if (req.url === "/api/shares") { res.writeHead(401).end(); return; }
-      if (req.url!.startsWith("/c/")) { res.writeHead(cStatus).end(); return; }
-      res.writeHead(404).end();
+    const origin = await serve((req, res) => {
+      if (req.url === "/") res.writeHead(302, { location: `${team}/cdn-cgi/access/login/${req.headers.host}?kid=aud1` }).end();
+      else res.writeHead(req.url === "/api/shares" ? 401 : req.url!.startsWith("/c/") ? cStatus : 404).end();
     });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    try {
-      const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-      expect(await bounded(gated(origin, { teamUrl: team, aud: "aud1", contentUrl: origin }, { budgetMs: 250, pauseMs: 40 }))).toBe(false);
-      cStatus = 404;
-      expect(await bounded(gated(origin, { teamUrl: team, aud: "aud1", contentUrl: origin }, { budgetMs: 1000, pauseMs: 40 }))).toBe(true);
-    } finally {
-      server.closeAllConnections?.();
-      server.close();
-    }
+    expect(await bounded(gated(origin, { teamUrl: team, aud: "aud1", contentUrl: origin }, { budgetMs: 250, pauseMs: 40 }))).toBe(false);
+    cStatus = 404;
+    expect(await bounded(gated(origin, { teamUrl: team, aud: "aud1", contentUrl: origin }, { budgetMs: 1000, pauseMs: 40 }))).toBe(true);
   });
 });

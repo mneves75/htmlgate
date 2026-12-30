@@ -681,3 +681,12 @@ describe("Redesigned Author UI in a real headless browser", () => {
     expect(parsedOverflow.sw).toBeLessThanOrEqual(parsedOverflow.iw);
   }, 120_000);
 });
+
+test("the settings API refuses a revision past MAX_SAFE_INTEGER", async () => {
+  const slug = (await api(await mintToken("revision"))("POST", "/api/shares", { title: "Rev", html: page("rev") })).json.slug as string;
+  const r = await fetch(`${base}/ui/api/shares/${slug}/settings`, await asPerson(AUTHOR, {
+    method: "PATCH", headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+    body: JSON.stringify({ visibility: "private", expectedRevision: "9999999999999999" }),
+  }));
+  expect(r.status).toBe(400);
+});

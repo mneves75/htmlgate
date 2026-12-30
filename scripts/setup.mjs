@@ -9,6 +9,8 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MAX_EXPIRY_DAYS, validHost } from "../src/config.ts";
+import { EMAIL, foldEmail } from "../src/email.ts";
 import { readArgs, send } from "./lib.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -31,6 +33,12 @@ function parseLocationHint(raw, field) {
   return raw;
 }
 
+function hostname(raw, field, example) {
+  const host = raw === undefined || typeof raw === "string" ? validHost(raw) : null;
+  if (host === null) throw new Error(`${field} must be a hostname such as ${example}, without https:// or a path.`);
+  return host;
+}
+
 export const generatedConfig = (inst) => join(ROOT, ".instance", `${inst.name}.wrangler.jsonc`);
 
 const SETTINGS = new Set([
@@ -47,31 +55,26 @@ export function readInstance(path) {
   }
   const unknown = Object.keys(raw).filter((key) => !SETTINGS.has(key));
   if (unknown.length) throw new Error(`${path} has unknown settings: ${unknown.join(", ")}. The settings are ${[...SETTINGS].join(", ")}.`);
-  const email = /^[^\s@,]+@[^\s@,]+$/;
   if (typeof raw.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,52}$/.test(raw.name)) {
     throw new Error("name must be 1 to 53 lowercase letters, digits or '-', starting with a letter or digit.");
   }
   if (raw.name === "htmlgate-site" || raw.name === "htmlgate-site-preview") {
     throw new Error(`name ${raw.name} belongs to the htmlgate landing's Worker. Pick another name.`);
   }
-  if (typeof raw.authorEmail !== "string" || !email.test(raw.authorEmail)) throw new Error("authorEmail must be an email address.");
-  if (!Array.isArray(raw.allowlist) || !raw.allowlist.every((e) => typeof e === "string" && email.test(e))) {
+  if (typeof raw.authorEmail !== "string" || !EMAIL.test(raw.authorEmail)) throw new Error("authorEmail must be an email address.");
+  if (!Array.isArray(raw.allowlist) || !raw.allowlist.every((e) => typeof e === "string" && EMAIL.test(e))) {
     throw new Error("allowlist must be a list of email addresses (it may be empty; the Author is always allowed).");
   }
-  const hostname = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-  const domain = typeof raw.domain === "string" ? raw.domain.trim().toLowerCase() : raw.domain;
-  if (domain !== undefined && (typeof domain !== "string" || !hostname.test(domain) || domain.length > 253)) {
-    throw new Error("domain must be a hostname such as html.example.com, without https:// or a path.");
-  }
+  const domain = hostname(raw.domain, "domain", "html.example.com");
   const language = raw.language === undefined ? "en" : raw.language;
   if (language !== "en" && language !== "pt-BR") throw new Error('language must be "en" or "pt-BR" (default "en").');
   const maxExpiryDays = raw.maxExpiryDays;
-  if (maxExpiryDays !== undefined && (!Number.isSafeInteger(maxExpiryDays) || maxExpiryDays < 1 || maxExpiryDays > 3650)) {
-    throw new Error("maxExpiryDays must be a whole number of days from 1 to 3650.");
+  if (maxExpiryDays !== undefined && (!Number.isSafeInteger(maxExpiryDays) || maxExpiryDays < 1 || maxExpiryDays > MAX_EXPIRY_DAYS)) {
+    throw new Error(`maxExpiryDays must be a whole number of days from 1 to ${MAX_EXPIRY_DAYS}.`);
   }
   const expiryDays = raw.expiryDays === undefined ? (maxExpiryDays !== undefined ? Math.min(30, maxExpiryDays) : 30) : raw.expiryDays;
-  if (!Number.isSafeInteger(expiryDays) || expiryDays < 0 || expiryDays > 3650) {
-    throw new Error("expiryDays must be a whole number of days from 0 (never) to 3650.");
+  if (!Number.isSafeInteger(expiryDays) || expiryDays < 0 || expiryDays > MAX_EXPIRY_DAYS) {
+    throw new Error(`expiryDays must be a whole number of days from 0 (never) to ${MAX_EXPIRY_DAYS}.`);
   }
   if (maxExpiryDays !== undefined && (expiryDays === 0 || expiryDays > maxExpiryDays)) {
     throw new Error("expiryDays must be from 1 to maxExpiryDays when maxExpiryDays is set.");
@@ -88,11 +91,10 @@ export function readInstance(path) {
   if (typeof mfa !== "boolean") throw new Error("mfa must be true or false (default false).");
   const staging = raw.staging === undefined ? false : raw.staging;
   if (typeof staging !== "boolean") throw new Error("staging must be true or false (default false).");
-  // ASCII letters only: the fold the Worker applies to a sign-in's email (src/access.ts).
   // A non-ASCII capital is refused: 0.1.24 stored its rows under the Unicode lowercase, which this fold no longer reaches.
   const fold = (e) => {
-    const folded = e.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
-    if (folded !== folded.toLowerCase()) throw new Error(`Write ${e.trim()} in lowercase: htmlgate lowercases only A to Z in an email.`);
+    const folded = foldEmail(e);
+    if (folded !== folded.toLowerCase()) throw new Error(`Write ${e} in lowercase: htmlgate lowercases only A to Z in an email.`);
     return folded;
   };
   const author = fold(raw.authorEmail);
@@ -106,11 +108,8 @@ export function readInstance(path) {
   if (r2Jurisdiction !== undefined && (typeof r2Jurisdiction !== "string" || !R2_JURISDICTIONS.includes(r2Jurisdiction))) {
     throw new Error('r2Jurisdiction must be "eu" or "fedramp".');
   }
-  const contentDomain = typeof raw.contentDomain === "string" ? raw.contentDomain.trim().toLowerCase() : raw.contentDomain;
+  const contentDomain = hostname(raw.contentDomain, "contentDomain", "content.example.com");
   if (contentDomain !== undefined) {
-    if (typeof contentDomain !== "string" || !hostname.test(contentDomain) || contentDomain.length > 253) {
-      throw new Error("contentDomain must be a hostname such as content.example.com, without https:// or a path.");
-    }
     if (!domain) throw new Error("contentDomain requires domain to be set.");
     if (contentDomain === domain) throw new Error("contentDomain must be a different hostname from domain.");
   }

@@ -1,11 +1,11 @@
 // The settings form the Worker wrote, made to work. Nothing here draws the form again: the script finds its parts and only
 // rewrites the two lists, so the page does not move when the script starts.
-import { html } from "../html";
-import type { ShareVisibility } from "../share-visibility";
-import { emailChips, tagChips } from "./chips";
-import { parseEmailInputDraft, parseTagInputDraft } from "./email-tag";
-import { SETTINGS_EN, SETTINGS_PT } from "./settings-i18n";
-import type { SettingsAnswer } from "./types";
+import { html } from "../html.ts";
+import type { ShareVisibility } from "../share-visibility.ts";
+import { emailChips, tagChips } from "./chips.ts";
+import { parseEmailInputDraft, parseTagInputDraft } from "./email-tag.ts";
+import { SETTINGS_EN, SETTINGS_PT } from "./settings-i18n.ts";
+import type { SettingsAnswer } from "./types.ts";
 
 declare const __UI_LANG__: "en" | "pt-BR";
 const t = __UI_LANG__ === "pt-BR" ? SETTINGS_PT : SETTINGS_EN;
@@ -96,8 +96,8 @@ const addEmails = (raw = E.input.value): boolean => {
 const addTags = (): boolean => {
   // One on offer is taken whole: its value may hold the comma that separates typed ones.
   const whole = offers.find((o) => o.option.value === T.input.value);
-  const res = parseTagInputDraft(whole ? JSON.stringify({ [whole.key]: whole.value }) : T.input.value, tags, t);
-  fail(T, res.ok ? null : res.error);
+  const res = parseTagInputDraft(whole ? JSON.stringify({ [whole.key]: whole.value }) : T.input.value, tags);
+  fail(T, res.ok ? null : res.error(t));
   if (res.ok) {
     tags = res.next;
     T.input.value = "";

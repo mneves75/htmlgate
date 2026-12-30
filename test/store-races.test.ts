@@ -82,7 +82,7 @@ test("erase and settings outcomes: a stale sign-in is told before a conflict or 
   const env = storeEnv();
   const SIGNED_IN = 1_000;
   const revision = (slug: string) => env.rows<{ changed_at: number }>(`SELECT changed_at FROM shares WHERE slug = '${slug}'`)[0]?.changed_at ?? 0;
-  const save = async (slug: string, expected: number) => (await env.store.saveSettings(AUTHOR, slug, { visibility: "private" }, SIGNED_IN, Date.now(), expected)).status;
+  const save = async (slug: string, expected: number) => (await env.store.saveSettings(AUTHOR, slug, { visibility: "private" }, Date.now(), SIGNED_IN, expected)).status;
   await env.store.createShare({ ...aPage("Settings0001"), title: "t" });
   expect(await save("Settings0001", -1)).toBe("conflict");
   expect(await save("Missing00001", 0)).toBe("missing");

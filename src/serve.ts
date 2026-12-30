@@ -1,14 +1,14 @@
 // What a Share answers: its page, its raw HTML, its print view and a site's files, to a person who signed in, to the bearer
 // of a sealed ticket, or, when it is Public, to anyone. Each returns null when there is nothing for this reader.
-import type { Config, Incoming } from "./config";
-import { foldEmail } from "./email";
-import { contentTypeFor, ok, page, readStreamText, redirect } from "./http";
-import { POSITIVE } from "./ids";
-import { SHARE_SANDBOX, viewerPage } from "./pages";
-import { withPrintHelper } from "./print";
-import { dayFrom, type Kind, type ShareReader, type StoredBody } from "./store";
-import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS, type Ticket } from "./ticket";
-import { SITE_LIMITS, siteRequestPath } from "./zip";
+import type { Config, Incoming } from "./config.ts";
+import { foldEmail } from "./email.ts";
+import { contentTypeFor, ok, page, readStreamText, redirect } from "./http.ts";
+import { POSITIVE } from "./ids.ts";
+import { SHARE_SANDBOX, viewerPage } from "./pages.ts";
+import { withPrintHelper } from "./print.ts";
+import { dayFrom, type Kind, type ShareReader, type StoredBody } from "./store.ts";
+import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS, type Ticket } from "./ticket.ts";
+import { SITE_LIMITS, siteRequestPath } from "./zip.ts";
 
 /** A person who signed in; `own` when at the Instance's own gate rather than the guests'. */
 interface Reader extends ShareReader { own: boolean }

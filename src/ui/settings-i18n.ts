@@ -1,4 +1,6 @@
-import type { ShareVisibility } from "../share-visibility";
+import { MAX_RECIPIENTS } from "../email.ts";
+import type { ShareVisibility } from "../share-visibility.ts";
+import { MAX_TAG_VALUE, MAX_TAGS } from "../tags.ts";
 
 const en = {
   accessLegend: "Who can open this link?",
@@ -17,10 +19,10 @@ const en = {
   addEmail: "Add",
   clearEmails: "Clear all",
   removeEmail: (email: string) => `Remove ${email}`,
-  emailCount: (n: number) => `${n} / 100`,
+  emailCount: (n: number) => `${n} / ${MAX_RECIPIENTS}`,
   emailInvalid: (bad: string) => `Invalid email address: ${bad}. Use format name@domain.com.`,
   emailDuplicate: (email: string) => `${email} is already in the list.`,
-  emailLimit: "At most 100 recipient email addresses per link.",
+  emailLimit: `At most ${MAX_RECIPIENTS} recipient email addresses per link.`,
   emailsEmpty: "No recipient emails added yet.",
   tagsLabel: "Tags",
   tagsPlaceholder: "Add tag (e.g. finance or project:design)…",
@@ -30,8 +32,8 @@ const en = {
   removeTag: (tag: string) => `Remove tag ${tag}`,
   tagCount: (n: number) => `${n} / 10`,
   tagInvalidKey: (key: string) => `Invalid tag "${key}". Use 1–64 letters, digits, "_", "." or "-" (optional :value).`,
-  tagInvalidValue: "Tag value is at most 256 characters.",
-  tagLimit: "At most 10 tags per link.",
+  tagInvalidValue: `Tag value is at most ${MAX_TAG_VALUE} characters.`,
+  tagLimit: `At most ${MAX_TAGS} tags per link.`,
   tagsEmpty: "No tags yet.",
   save: "Save settings",
   saving: "Saving…",
@@ -60,10 +62,10 @@ const ptBR: typeof en = {
   addEmail: "Adicionar",
   clearEmails: "Limpar todos",
   removeEmail: (email: string) => `Remover ${email}`,
-  emailCount: (n: number) => `${n} / 100`,
+  emailCount: (n: number) => `${n} / ${MAX_RECIPIENTS}`,
   emailInvalid: (bad: string) => `E-mail inválido: ${bad}. Use o formato nome@dominio.com.`,
   emailDuplicate: (email: string) => `${email} já está na lista.`,
-  emailLimit: "No máximo 100 endereços de e-mail por link.",
+  emailLimit: `No máximo ${MAX_RECIPIENTS} endereços de e-mail por link.`,
   emailsEmpty: "Nenhum destinatário adicionado ainda.",
   tagsLabel: "Tags",
   tagsPlaceholder: "Adicionar tag (ex.: financeiro ou projeto:design)…",
@@ -73,8 +75,8 @@ const ptBR: typeof en = {
   removeTag: (tag: string) => `Remover tag ${tag}`,
   tagCount: (n: number) => `${n} / 10`,
   tagInvalidKey: (key: string) => `Tag inválida "${key}". Use 1–64 letras, dígitos, "_", "." ou "-" (opcional :valor).`,
-  tagInvalidValue: "O valor da tag tem no máximo 256 caracteres.",
-  tagLimit: "No máximo 10 tags por link.",
+  tagInvalidValue: `O valor da tag tem no máximo ${MAX_TAG_VALUE} caracteres.`,
+  tagLimit: `No máximo ${MAX_TAGS} tags por link.`,
   tagsEmpty: "Nenhuma tag ainda.",
   save: "Salvar configurações",
   saving: "Salvando…",

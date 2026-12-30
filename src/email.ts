@@ -7,3 +7,9 @@ export type Email = string & { readonly email: unique symbol };
  */
 export const foldEmail = (raw: string): Email =>
   raw.replace(/^[ \t]+|[ \t]+$/g, "").replace(/[A-Z]/g, (letter) => letter.toLowerCase()) as Email;
+
+export const EMAIL = /^[^\s@,]+@[^\s@,]+$/;
+
+export const MAX_RECIPIENTS = 100;
+/** Who a Share may be restricted to. No invisible character: two addresses that look the same would be two people. */
+export const isRecipient = (email: string): boolean => email.length <= 254 && EMAIL.test(email) && !/[\p{Cc}\p{Cf}]/u.test(email);

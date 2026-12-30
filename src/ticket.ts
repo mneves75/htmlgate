@@ -1,4 +1,5 @@
-import { EMAIL, fromBase64url, SLUG, toBase64url } from "./ids";
+import { EMAIL } from "./email.ts";
+import { fromBase64url, SLUG, toBase64url } from "./ids.ts";
 
 export const TICKET_TTL_MS = 60 * 60 * 1000;
 

@@ -1,16 +1,14 @@
 // The Instance's own pages. Each works before a script has run, and none loads anything from another host: its style is in
 // the page where a page is opened once, and in a file that the browser keeps where the Author comes back all day.
-import { badge } from "./board";
-import type { Language } from "./config";
-import { html, Safe, type Part } from "./html";
-import type { ShareSettings } from "./share-settings";
-import { shareVisibility, type ShareVisibility } from "./share-visibility";
-import type { ShareRow } from "./store";
-import { emailChips, ICO_MAIL, ICO_PLUS, ICO_TAG, tagChips, tagOptions } from "./ui/chips";
-import { INLINE, SCRIPTS, STYLES } from "./ui/generated-assets";
-import { SETTINGS_STRINGS } from "./ui/settings-i18n";
-import type { TagFacet } from "./ui/types";
-import { RELEASE_DATE, VERSION } from "./version";
+import { badge } from "./board.ts";
+import type { Language } from "./config.ts";
+import { html, Safe, type Part } from "./html.ts";
+import { shareVisibility, type ShareVisibility } from "./share-visibility.ts";
+import type { SettingsNow, ShareRow } from "./store.ts";
+import { emailChips, ICO_MAIL, ICO_PLUS, ICO_TAG, tagChips, tagOptions } from "./ui/chips.ts";
+import { INLINE, SCRIPTS, STYLES } from "./ui/generated-assets.ts";
+import { SETTINGS_STRINGS } from "./ui/settings-i18n.ts";
+import { RELEASE_DATE, VERSION } from "./version.ts";
 
 /** What a Share may do, in the viewer's iframe and as a top-level page. No allow-same-origin: issue #12. */
 export const SHARE_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
@@ -381,7 +379,7 @@ ${total > 0 ? board : html`<section class="panel quiet"><h2>${t.empty}</h2><p>${
 }
 
 /** `script` is false on a page that shows a new token or refuses something: no script is ever near a token in plain text. */
-export function tokensPage(v: Visitor, { total, board }: Listed, note?: { created: string; token: string } | { error: TokenError; typed?: URLSearchParams | undefined }, script = false): Page {
+export function tokensPage(v: Visitor, { total, board, maxDays }: Listed & { maxDays: number }, note?: { created: string; token: string } | { error: TokenError; typed?: URLSearchParams | undefined }, script = false): Page {
   const t = STRINGS[v.lang];
   // A refused form comes back as it was filled: asked for again without its limits, the token would have more power.
   const typed = note && "error" in note ? note.typed : undefined;
@@ -407,7 +405,7 @@ ${note && ("error" in note ? notice("err", t.tokenErrors[note.error]) : html`<di
 ${field("role", t.roleLabel, select("role", [["full", t.roleFull], ["publisher", t.rolePublisher], ["slug_writer", t.roleSlugWriter]]))}
 ${field("share_slug", t.slugLabel, html`<input id="share_slug" name="share_slug" type="text"${filled("share_slug")} autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="12" pattern="[A-Za-z0-9]{12}" placeholder="${t.slugPlaceholder}">`)}
 ${field("expires_in", t.expiresLabel, html`<input id="expires_in" name="expires_in" type="text"${filled("expires_in")} autocapitalize="none" maxlength="16" placeholder="${t.expiresPlaceholder}">`)}
-${field("max_expiry_days", t.maxExpiryLabel, html`<input id="max_expiry_days" name="max_expiry_days" type="number"${filled("max_expiry_days")} inputmode="numeric" min="1" max="3650" placeholder="${t.maxExpiryPlaceholder}">`)}
+${field("max_expiry_days", t.maxExpiryLabel, html`<input id="max_expiry_days" name="max_expiry_days" type="number"${filled("max_expiry_days")} inputmode="numeric" min="1" max="${maxDays}" placeholder="${t.maxExpiryPlaceholder}">`)}
 ${field("allow_public_write", t.publicWriteLabel, select("allow_public_write", [["auto", t.publicWriteAuto], ["1", t.publicWriteYes], ["0", t.publicWriteNo]]))}
 </div>
 <label class="scope-check"><input type="checkbox" name="attenuatable" value="1"${typed?.has("attenuatable") && html` checked`}> <span>${t.attenuatable}</span></label>
@@ -420,7 +418,7 @@ ${total > 0 ? board : html`<p class="empty">${t.noTokens}</p>`}
 </section>`, { style: STYLES.tokens, script: script && total > 0 && SCRIPTS.board });
 }
 
-export function shareSettingsPage(v: Visitor, slug: string, now: { title: string; settings: ShareSettings; revision: string; suggestedTags?: TagFacet[] }, note?: SettingsNote, typed?: URLSearchParams): Page {
+export function shareSettingsPage(v: Visitor, slug: string, now: SettingsNow, note?: SettingsNote, typed?: URLSearchParams): Page {
   const t = STRINGS[v.lang], s = t.settings, f = SETTINGS_STRINGS[v.lang];
   const { title, revision, suggestedTags = [], settings: { visibility, emails, tags } } = now;
   const modes = ["private", "restricted", "gated", "public"] as const;

@@ -78,11 +78,11 @@ describe("every page, rendered from src/pages.ts in every state and both languag
     const b = BOARDS[lang][which];
     return { total: 80, publicTotal: 2, board: board(b, asked(b, new URLSearchParams(query)), rows, rows.length && 80, [{ key: "ZQ1", value: HOSTILE, count: 2 }], true) };
   };
-  const tokens = (lang: Language, query: string) => ({ total: 4, board: board(BOARDS[lang].tokens, asked(BOARDS[lang].tokens, new URLSearchParams(query)), TOKENS, 4, undefined, true) });
+  const tokens = (lang: Language, query: string) => ({ total: 4, maxDays: 3650, board: board(BOARDS[lang].tokens, asked(BOARDS[lang].tokens, new URLSearchParams(query)), TOKENS, 4, undefined, true) });
   const SCRIPTED = /^(?:home full|home grouped|home nothing found|metrics full|metrics by activity|tokens list|settings)$/;
 
   function pages(lang: Language): Record<string, Page> {
-    const v = visitor(lang), none = { total: 0, publicTotal: 0, board: tokens(lang, "").board }, full = shares(lang, "home", "");
+    const v = visitor(lang), none = { total: 0, publicTotal: 0, maxDays: 3650, board: tokens(lang, "").board }, full = shares(lang, "home", "");
     const view: View = { prefix: "s", share: { slug: "ZQviewer0001", title: HOSTILE, description: HOSTILE, public: 0, read_scope: null, updated_at: 1_700_000_000_000, expires_at: null, latest_version: 3 }, n: 3, versions: [3, 2, 1], origin: v.origin, frame: "/s/ZQviewer0001/raw?v=3" };
     const link = { title: HOSTILE, settings: { visibility: "restricted" as const, emails: ["ZQ@example.com"], tags: { ZQ1: HOSTILE } }, revision: "1", suggestedTags: [{ key: "ZQ2", value: HOSTILE, count: 1 }] };
     return {

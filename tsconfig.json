@@ -10,7 +10,7 @@
     "noUnusedLocals": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true
   },
   "include": ["src/*.ts", "src/ui/generated-assets.ts", "site/src", "test", "formal", "scripts/bench.ts"]

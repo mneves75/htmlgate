@@ -39,7 +39,6 @@ export async function sha256Hex(value: string): Promise<string> {
 }
 
 export const SLUG = /^[A-Za-z0-9]{12}$/;
-export const EMAIL = /^[^\s@,]+@[^\s@,]+$/;
 export const TOKEN_ID = /^[0-9a-f]{12}$/;
 export const SHA256 = /^[0-9a-f]{64}$/;
 export const PUBLISH_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;

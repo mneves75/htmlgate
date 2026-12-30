@@ -108,7 +108,7 @@ test("a ceiling goes only with the route it is for, never with a document, and C
   }
 });
 
-test("oxlint refuses what the types cannot: raw responses, unbounded requests, unproven identity, unlocalised numbers, lost promises", () => {
+test("oxlint refuses what the types cannot: raw responses, unbounded requests, unproven identity, unlocalised numbers, lost promises, imports Node cannot load", () => {
   const code: [string, string, string[]][] = [
     ["src/planted.ts", [
       "export const a = (b: string) => new Response(b);",
@@ -119,7 +119,8 @@ test("oxlint refuses what the types cannot: raw responses, unbounded requests, u
       "// @ts-ignore",
       "export const f = (r: Response): Response => r;",
       "export const g = () => { Promise.resolve(); };",
-    ].join("\n"), ["1 no-restricted-globals", "2 no-restricted-globals", "3 no-restricted-globals", "4 no-restricted-properties", "4 no-restricted-properties", "5 no-explicit-any", "6 ban-ts-comment", "8 no-floating-promises"]],
+      "export * from './file';",
+    ].join("\n"), ["1 no-restricted-globals", "2 no-restricted-globals", "3 no-restricted-globals", "4 no-restricted-properties", "4 no-restricted-properties", "5 no-explicit-any", "6 ban-ts-comment", "8 no-floating-promises", "9 extensions"]],
     ["scripts/planted.mjs", "export const a = () => fetch('https://a.example');\n", ["1 no-restricted-globals"]],
     ["packages/cli/src/planted.ts", "export const a = () => fetch('https://a.example');\n", ["1 no-restricted-globals"]],
     ["src/ui/planted.ts", "export const a = (n: number) => n.toFixed(1);\n", ["1 no-restricted-properties"]],

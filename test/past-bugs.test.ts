@@ -17,8 +17,8 @@ import { readConfig, type Env } from "../src/config";
 import { contentTypeFor, readCapped, readCappedBytes, readStreamText } from "../src/http";
 import { sha256Hex } from "../src/ids";
 import worker from "../src/index";
-import { readShareSettingsForm, type ShareSettings } from "../src/share-settings";
-import type { ShareVisibility } from "../src/share-visibility";
+import { readShareSettingsForm } from "../src/share-settings";
+import type { ShareSettings, ShareVisibility } from "../src/share-visibility";
 import { importTicketKey, isTicketKey, openTicket, sealTicket } from "../src/ticket";
 import { decodeEntry, encodeIndex, entryStream, listIndex, readSite, siteRequestPath } from "../src/zip";
 import { AUD, AUTHOR, settings, startCerts, VIEWER } from "./access";
@@ -293,7 +293,7 @@ test("an edit keeps what it does not name, moves updated_at for tags only, and n
       const want: ShareSettings = { visibility: "gated", emails: [], tags: {} };
       let updated = NOW;
       let revision = NOW;
-      const save = (patch: Partial<ShareSettings>, at: number, saw: number | undefined) => store.saveSettings(AUTHOR, "Share0000001", patch, NOW, at, saw);
+      const save = (patch: Partial<ShareSettings>, at: number, saw: number | undefined) => store.saveSettings(AUTHOR, "Share0000001", patch, at, NOW, saw);
       for (const [i, patch] of edits.entries()) {
         const at = NOW + (i + 1) * 1000;
         Object.assign(want, patch);

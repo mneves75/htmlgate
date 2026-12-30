@@ -1,15 +1,10 @@
 // What is typed into the settings page's two fields, read the way the Worker will read it.
-import { foldEmail } from "../email";
-import { MAX_TAGS, MAX_TAG_VALUE, TAG_KEY } from "../tags";
-import type { SettingsDict } from "./settings-i18n";
+import { foldEmail, isRecipient, MAX_RECIPIENTS } from "../email.ts";
+import { MAX_TAGS, MAX_TAG_VALUE, TAG_KEY } from "../tags.ts";
+import type { SettingsDict } from "./settings-i18n.ts";
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const CONTROL_RE = /[\x00-\x1f\x7f]/;
-const MAX_EMAILS = 100;
-
-function validEmail(email: string): boolean {
-  return email.length > 0 && email.length <= 254 && EMAIL_RE.test(email) && !CONTROL_RE.test(email);
-}
+/** The Worker takes an address without a dot in its domain. Typed by hand, one is a slip. */
+const isWhole = (email: string) => email.includes(".", email.indexOf("@"));
 
 export const typedEmails = (raw: string) => raw.split(/[\s,;]+/).map(foldEmail).filter(Boolean);
 
@@ -18,9 +13,9 @@ export function parseEmailInputDraft(raw: string, current: string[], dict: Setti
   const parts = typedEmails(raw), next = [...current], invalid: string[] = [], over: string[] = [];
   let duplicate: string | null = null;
   for (const part of parts) {
-    if (!validEmail(part)) invalid.push(part);
+    if (!isRecipient(part) || !isWhole(part)) invalid.push(part);
     else if (next.includes(part)) duplicate = part;
-    else (next.length < MAX_EMAILS ? next : over).push(part);
+    else (next.length < MAX_RECIPIENTS ? next : over).push(part);
   }
   const error = over.length > 0 ? dict.emailLimit : invalid[0] ? dict.emailInvalid(invalid[0]) : duplicate && parts.length === 1 ? dict.emailDuplicate(duplicate) : null;
   return { next, remainingDraft: [...invalid, ...over].join(", "), error };
@@ -30,15 +25,14 @@ export function parseEmailInputDraft(raw: string, current: string[], dict: Setti
 export function parseTagInputDraft(
   raw: string,
   current: Record<string, string>,
-  dict: SettingsDict,
-): { ok: true; next: Record<string, string> } | { ok: false; error: string } {
+): { ok: true; next: Record<string, string> } | { ok: false; error: (t: SettingsDict) => string } {
   const typed = raw.trim();
   let entries: [key: string, value: unknown][];
   if (typed.startsWith("{") && typed.endsWith("}")) {
     try {
       entries = Object.entries(JSON.parse(typed) as object);
     } catch {
-      return { ok: false, error: dict.tagInvalidKey(typed) };
+      return { ok: false, error: (t) => t.tagInvalidKey(typed) };
     }
   } else {
     entries = typed.split(/[,;\n]+/).map((token) => token.trim()).filter(Boolean).map((token) => {
@@ -49,9 +43,9 @@ export function parseTagInputDraft(
   // Without a prototype, so that a tag may be called "__proto__".
   const next: Record<string, string> = Object.assign(Object.create(null), current);
   for (const [key, value] of entries) {
-    if (!TAG_KEY.test(key)) return { ok: false, error: dict.tagInvalidKey(key) };
-    if (typeof value !== "string" || value.length > MAX_TAG_VALUE) return { ok: false, error: dict.tagInvalidValue };
-    if (!Object.hasOwn(next, key) && Object.keys(next).length >= MAX_TAGS) return { ok: false, error: dict.tagLimit };
+    if (!TAG_KEY.test(key)) return { ok: false, error: (t) => t.tagInvalidKey(key) };
+    if (typeof value !== "string" || value.length > MAX_TAG_VALUE) return { ok: false, error: (t) => t.tagInvalidValue };
+    if (!Object.hasOwn(next, key) && Object.keys(next).length >= MAX_TAGS) return { ok: false, error: (t) => t.tagLimit };
     next[key] = value;
   }
   return { ok: true, next };

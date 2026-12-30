@@ -43,6 +43,7 @@ async function setup(change: Scenario = {}) {
     copyFileSync("scripts/setup.mjs", join(dir, "scripts/setup.mjs"));
     copyFileSync("scripts/token.mjs", join(dir, "scripts/token.mjs"));
     copyFileSync("scripts/lib.ts", join(dir, "scripts/lib.ts"));
+    symlinkSync(join(process.cwd(), "src"), join(dir, "src"));
     mkdirSync(join(dir, ".instance"));
     const receiptPath = join(dir, ".instance", `${NAME}.bootstrap.json`);
     if (change.receipt !== undefined) writeFileSync(receiptPath, JSON.stringify(change.receipt), { mode: 0o600 });
@@ -575,8 +576,8 @@ test("setup and the landing deploy only committed source, from the root of their
     (await run(process.execPath, [...flags, "-e", "import('./scripts/setup.mjs').then(m=>{try{m.checkCleanTree();console.log('CLEAN')}catch(e){console.log('REFUSED '+e.message.replaceAll('\\n',' '))}})"], { cwd })).stdout.trim();
   try {
     const project = (dir: string) => {
-      cpSync("scripts", join(dir, "scripts"), { recursive: true });
-      for (const file of ["src/index.ts", "site/public/index.html", "migrations/0001.sql"]) {
+      for (const part of ["scripts", "src"]) cpSync(part, join(dir, part), { recursive: true });
+      for (const file of ["site/public/index.html", "migrations/0001.sql"]) {
         mkdirSync(join(dir, file, ".."), { recursive: true });
         writeFileSync(join(dir, file), "committed\n");
       }

@@ -1,14 +1,14 @@
 // The Author's three boards: the Shares, their views, and the tokens. Each is one GET form answered with HTML, so what
 // is asked is in the address: a board can be reloaded, kept and sent, and it works before any script has run.
 // src/ui/board.ts sends the same form in the background and puts the parts that change in the page.
-import type { Language } from "./config";
-import { html, ico, type Part, type Safe } from "./html";
-import { POSITIVE } from "./ids";
-import type { ShareVisibility } from "./share-visibility";
-import type { ShareOrder, TokenListItem, TokenOrder, TokenState, UiShare } from "./store";
-import { MAX_TAGS, TAG_KEY, tagLabel, tagOf } from "./tags";
-import { ICO_X } from "./ui/chips";
-import type { TagFacet } from "./ui/types";
+import type { Language } from "./config.ts";
+import { html, ico, type Part, type Safe } from "./html.ts";
+import { POSITIVE } from "./ids.ts";
+import type { ShareVisibility } from "./share-visibility.ts";
+import type { ShareOrder, TokenListItem, TokenOrder, TokenState, UiShare } from "./store.ts";
+import { MAX_TAGS, TAG_KEY, tagLabel, tagOf } from "./tags.ts";
+import { ICO_X } from "./ui/chips.ts";
+import type { TagFacet } from "./ui/types.ts";
 
 type Dir = "asc" | "desc";
 

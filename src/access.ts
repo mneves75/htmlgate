@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import type { Config } from "./config";
-import { foldEmail, type Email } from "./email";
+import type { Config } from "./config.ts";
+import { foldEmail, type Email } from "./email.ts";
 
 const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 

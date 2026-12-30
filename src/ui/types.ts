@@ -1,5 +1,5 @@
 // What the Worker and the script of the settings page tell each other.
-import type { ShareVisibility } from "../share-visibility";
+import type { ShareSettings } from "../share-visibility.ts";
 
 export interface TagFacet {
   key: string;
@@ -8,9 +8,6 @@ export interface TagFacet {
 }
 
 /** The settings as they are now, and the number of the change that made them so. */
-export interface SettingsAnswer {
-  visibility: ShareVisibility;
-  emails: string[];
-  tags: Record<string, string>;
+export interface SettingsAnswer extends ShareSettings {
   revision: string;
 }

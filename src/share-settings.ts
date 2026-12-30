@@ -1,19 +1,11 @@
 // The settings page of one Share. A browser without script posts its form; the page's own script sends the same change as
 // JSON, so that what is typed stays on the screen whatever the answer is.
-import { checkJsonShape, parseSettings, readBody } from "./api";
-import type { Incoming } from "./config";
-import { fail, HttpError, json, page, readCappedBytes, redirect, sameOrigin } from "./http";
-import { shareSettingsPage, type SettingsNote, type Visitor } from "./pages";
-import type { ShareVisibility } from "./share-visibility";
-import type { SettingsNow } from "./store";
-import { parseTagInputDraft, typedEmails } from "./ui/email-tag";
-import { SETTINGS_EN } from "./ui/settings-i18n";
-
-export interface ShareSettings {
-  visibility: ShareVisibility;
-  emails: string[];
-  tags: Record<string, string>;
-}
+import { checkJsonShape, parseSettings, readBody } from "./api.ts";
+import type { Incoming } from "./config.ts";
+import { fail, HttpError, json, page, readCappedBytes, redirect, sameOrigin } from "./http.ts";
+import { shareSettingsPage, type SettingsNote, type Visitor } from "./pages.ts";
+import type { SettingsNow } from "./store.ts";
+import { parseTagInputDraft, typedEmails } from "./ui/email-tag.ts";
 
 /** The number of the change that made the settings what the page shows, or null when that is not what this is. */
 const revisionOf = (raw: unknown) => (typeof raw === "string" && /^[0-9]{1,16}$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null);
@@ -37,7 +29,7 @@ function parseForm(fields: URLSearchParams): { visibility: string; emails: strin
     return 400;
   }
   if (typeof tags !== "object" || tags === null || Array.isArray(tags)) return 400;
-  const all = parseTagInputDraft(fields.get("tag") ?? "", tags as Record<string, string>, SETTINGS_EN);
+  const all = parseTagInputDraft(fields.get("tag") ?? "", tags as Record<string, string>);
   if (!all.ok) return 400;
   const lines = fields.get("emails")!.split(/\r\n|\r|\n/).filter((line) => /[^ \t]/.test(line));
   return { visibility: fields.get("visibility")!, emails: [...lines, ...typedEmails(fields.get("email") ?? "")], tags: all.next, revision };
@@ -82,7 +74,7 @@ async function save({ req, cfg, store }: Incoming, slug: string, issuedAt: numbe
   if (typeof wants === "number") return { note: wants === 413 ? "large" : "invalid", typed };
   const { revision, ...rest } = wants;
   try {
-    const answer = await store.saveSettings(cfg.author, slug, parseSettings(rest), issuedAt, Date.now(), revision);
+    const answer = await store.saveSettings(cfg.author, slug, parseSettings(rest), Date.now(), issuedAt, revision);
     return { note: answer.status, ...("settings" in answer && { found: answer }) };
   } catch (e) {
     if (e instanceof HttpError && e.status === 400) return { note: "invalid", typed };
@@ -100,7 +92,7 @@ async function patch({ req, url, cfg, store }: Incoming, slug: string, issuedAt:
     if (revision === undefined && (expectedRevision !== undefined || fields.visibility !== undefined || fields.emails !== undefined)) {
       return fail(400, "invalid_arg", "A change of who may read needs the expectedRevision it was made to.");
     }
-    const answer = await store.saveSettings(cfg.author, slug, fields, issuedAt, Date.now(), revision);
+    const answer = await store.saveSettings(cfg.author, slug, fields, Date.now(), issuedAt, revision);
     if (answer.status === "missing") return fail(404, "not_found", "No such Share.");
     if (answer.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");
     return json(answer.status === "saved" ? 200 : 409, { ...answer.settings, revision: answer.revision });

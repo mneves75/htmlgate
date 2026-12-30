@@ -1,40 +1,19 @@
 #!/usr/bin/env node
-import { createHash, generateKeyPairSync, randomBytes, randomInt } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs } from "../src/capability.ts";
+import { MAX_EXPIRY_DAYS } from "../src/config.ts";
+import { newToken, randomHex, sha256Hex, SLUG, TOKEN_ID } from "../src/ids.ts";
 import { readArgs } from "./lib.ts";
 import { bodiesBucket, cf, checkOwnership, checkSameAccount, d1, findDatabase, findGuestApp, generatedConfig, listApplications, listWorkers, matchesBucketJurisdiction, putTicketKey, readInstance, wranglerWho } from "./setup.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-
-const newToken = () => "hg_" + Array.from({ length: 40 }, () => ALPHABET[randomInt(62)]).join("");
 
 const USAGE = `Usage: pnpm run token create <name> [--role full|publisher|slug_writer] [--slug <slug>] [--expires <n>m|<n>h|<n>d]
          [--max-expiry-days <days>] [--allow-public-write | --no-allow-public-write] [--attenuatable]
        pnpm run token list | revoke <id> | revoke-all
 Each takes --config <path>, and --local --persist-to <directory> for the database of wrangler dev.`;
-const TTL_MS = { m: 60_000, h: 3_600_000, d: 86_400_000 };
-
-function parseTtlMs(raw) {
-  const m = /^([1-9][0-9]{0,5})([mhd])$/i.exec(raw.trim());
-  if (!m) return null;
-  const ms = Number(m[1]) * TTL_MS[m[2].toLowerCase()];
-  if (!Number.isSafeInteger(ms) || ms < 60_000 || ms > 3650 * 86_400_000) return null;
-  return ms;
-}
-
-function newCapabilityRoot(id) {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const pubJwk = publicKey.export({ format: "jwk" });
-  const privJwk = privateKey.export({ format: "jwk" });
-  if (!pubJwk.x || !privJwk.d) throw new Error("Failed to generate Ed25519 keypair.");
-  const payload = { v: 1, id, sk: privJwk.d, chain: [] };
-  const token = `hgcap1d.${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}`;
-  const digest = createHash("sha256").update(`ed25519:${pubJwk.x}`).digest("hex");
-  return { token, digest, publicKey: pubJwk.x };
-}
 
 export function readTokenArgs(args) {
   const text = { type: "string" }, yes = { type: "boolean", default: false };
@@ -124,36 +103,36 @@ function revokeSession(appId) {
 }
 
 /** The new token, and its row: what it may do is decided here. */
-export function newTokenRow(inst, flags, name) {
+export async function newTokenRow(inst, flags, name) {
   const { role, slug, expires, "max-expiry-days": days } = flags;
-  const ttl = expires === undefined ? null : parseTtlMs(expires);
-  const maxDays = days === undefined ? null : Number(days), mostDays = inst.maxExpiryDays ?? 3650;
+  const ttl = expires === undefined ? null : parseTokenTtlMs(expires);
+  const maxDays = days === undefined ? null : Number(days), mostDays = inst.maxExpiryDays ?? MAX_EXPIRY_DAYS;
   if (!name || !/^[A-Za-z0-9 ._-]{1,64}$/.test(name)) throw new Error("Give the token a name: 1 to 64 letters, digits, spaces, '.', '_' or '-'.");
-  if (!["full", "publisher", "slug_writer"].includes(role)) throw new Error(`There is no role "${role}": use full, publisher or slug_writer.`);
-  if (role === "slug_writer" ? !/^[A-Za-z0-9]{12}$/.test(slug ?? "") : slug !== undefined) throw new Error("--role slug_writer needs --slug <the Share's 12 characters>, and no other role takes one.");
-  if (expires !== undefined && ttl === null) throw new Error(`--expires "${expires}" is not <n>m, <n>h or <n>d, from 1m to 3650d.`);
+  if (!isTokenRole(role)) throw new Error(`There is no role "${role}": use full, publisher or slug_writer.`);
+  if (role === "slug_writer" ? !SLUG.test(slug ?? "") : slug !== undefined) throw new Error("--role slug_writer needs --slug <the Share's 12 characters>, and no other role takes one.");
+  if (expires !== undefined && ttl === null) throw new Error(`--expires "${expires}" is not <n>m, <n>h or <n>d, from 1m to ${MAX_EXPIRY_DAYS}d.`);
   if (maxDays !== null && !(Number.isInteger(maxDays) && maxDays >= 1 && maxDays <= mostDays)) throw new Error(`--max-expiry-days must be a whole number from 1 to ${mostDays}.`);
   if (flags["allow-public-write"] && flags["no-allow-public-write"]) throw new Error("Choose either --allow-public-write or --no-allow-public-write.");
 
   const now = Date.now();
-  const id = randomBytes(6).toString("hex");
+  const id = randomHex(6);
   const writesPublic = !flags["no-allow-public-write"] && (role === "full" || flags["allow-public-write"]);
-  const root = flags.attenuatable ? newCapabilityRoot(id) : null;
+  const root = flags.attenuatable ? await mintCapabilityRoot(id) : null;
   const token = root?.token ?? newToken();
   const limited = role !== "full" || ttl !== null || maxDays !== null || !writesPublic;
   const row = {
     id, author: inst.author, name, created_at: now, role, expires_at: ttl && now + ttl, share_slug: slug ?? null, max_expiry_days: maxDays,
     allow_public_write: Number(writesPublic), public_key: root?.publicKey ?? null,
     // A release that does not know limits does not find this digest, so a limited token never has all power there.
-    digest: root?.digest ?? (limited ? "scoped:" : "") + createHash("sha256").update(token).digest("hex"),
+    digest: root?.digest ?? (limited ? "scoped:" : "") + await sha256Hex(token),
   };
   return { token, row };
 }
 
 const quoted = (value) => (value === null ? "NULL" : typeof value === "number" ? value : `'${value.replaceAll("'", "''")}'`);
 
-function createTokenCmd(inst, flags, name) {
-  const { token, row } = newTokenRow(inst, flags, name);
+async function createTokenCmd(inst, flags, name) {
+  const { token, row } = await newTokenRow(inst, flags, name);
   d1(`INSERT INTO tokens (${Object.keys(row).join(", ")}) VALUES (${Object.values(row).map(quoted).join(", ")})`, inst, flags);
   console.error(`Token "${name}" created. It is shown once; store it where your Publisher reads it.`);
   console.log(token);
@@ -171,7 +150,7 @@ function listTokensCmd(inst, flags) {
 }
 
 function revokeSingleTokenCmd(inst, flags, arg) {
-  if (!arg || !/^[0-9a-f]{12}$/.test(arg)) throw new Error("Give the token id (12 hex characters) from `pnpm run token list`.");
+  if (!TOKEN_ID.test(arg ?? "")) throw new Error("Give the token id (12 hex characters) from `pnpm run token list`.");
   const changed = d1(`UPDATE tokens SET revoked_at = ${Date.now()} WHERE id = '${arg}' AND revoked_at IS NULL RETURNING id`, inst, flags).results;
   if (changed[0]?.id === arg) console.log(`Token ${arg} revoked.`);
   else if (d1(`SELECT id FROM tokens WHERE id = '${arg}' AND revoked_at IS NOT NULL`, inst, flags).results[0]?.id === arg) {
@@ -192,14 +171,14 @@ function rotateInstanceTicketKey(inst, targetConfig) {
   return "replaced; open tickets end as the new version propagates, unless another deployment or a rollback brings back an older version";
 }
 
-function main() {
+async function main() {
   const { cmd, arg, flags } = readTokenArgs(process.argv.slice(2));
   const inst = readInstance(resolve(ROOT, flags.config));
   if (!flags.local && !existsSync(generatedConfig(inst))) {
     throw new Error(`${generatedConfig(inst)} does not exist. Run \`pnpm run setup --config ${flags.config}\` first.`);
   }
 
-  if (cmd === "create") createTokenCmd(inst, flags, arg);
+  if (cmd === "create") await createTokenCmd(inst, flags, arg);
   else if (cmd === "list") listTokensCmd(inst, flags);
   else if (cmd === "revoke") revokeSingleTokenCmd(inst, flags, arg);
   else if (cmd === "revoke-all") {
@@ -242,7 +221,7 @@ function main() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    main();
+    await main();
   } catch (e) {
     console.error(`token failed: ${e.message}`);
     process.exit(1);

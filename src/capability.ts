@@ -1,6 +1,7 @@
 // A token its holder can narrow without asking anyone: a root key, then links, each signed by the key before it.
 // The CLI makes them (packages/cli/src/capability.ts); this reads one off a request and decides what it still allows.
-import { fromBase64url, sha256Hex, SLUG, toBase64url, TOKEN_ID } from "./ids";
+import { MAX_EXPIRY_DAYS } from "./config.ts";
+import { fromBase64url, sha256Hex, SLUG, toBase64url, TOKEN_ID } from "./ids.ts";
 
 export type TokenRole = "full" | "publisher" | "slug_writer";
 
@@ -44,12 +45,12 @@ export const isTokenRole = (v: unknown): v is TokenRole => v === "full" || v ===
 
 const TTL_MS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000 };
 
-/** Parses `<N>m`, `<N>h`, or `<N>d` up to 3650 days into milliseconds, or null if invalid. */
+/** Parses `<N>m`, `<N>h`, or `<N>d` up to MAX_EXPIRY_DAYS into milliseconds, or null if invalid. */
 export function parseTokenTtlMs(raw: string): number | null {
   const m = /^([1-9][0-9]{0,5})([mhd])$/i.exec(raw.trim());
   if (!m) return null;
   const ms = Number(m[1]) * TTL_MS[m[2]!.toLowerCase()]!;
-  return ms <= 3650 * TTL_MS.d! ? ms : null;
+  return ms <= MAX_EXPIRY_DAYS * TTL_MS.d! ? ms : null;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -72,7 +73,7 @@ const LINK_FIELDS: Record<keyof LinkBody, (v: unknown) => boolean> = {
   role: isTokenRole,
   slug: (v) => typeof v === "string" && SLUG.test(v),
   exp: (v) => isInt(v, MAX_TIME_MS),
-  maxExpiryDays: (v) => isInt(v, 3650),
+  maxExpiryDays: (v) => isInt(v, MAX_EXPIRY_DAYS),
   allowPublicWrite: (v) => typeof v === "boolean",
 };
 const isLinkBody = (v: unknown): v is LinkBody =>

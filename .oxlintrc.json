@@ -31,7 +31,9 @@
     },
     {
       "files": ["src/**"],
+      "plugins": ["import"],
       "rules": {
+        "import/extensions": ["error", "ignorePackages", { "checkTypeImports": true }],
         "eslint/no-restricted-globals": ["error",
           { "name": "fetch", "message": "The Worker makes no requests of its own; jose fetches the Access keys." },
           { "name": "Response", "message": "Build it in src/http.ts, which adds the hardening headers." }],

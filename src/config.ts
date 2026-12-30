@@ -1,7 +1,6 @@
-import { foldEmail, type Email } from "./email";
-import { EMAIL } from "./ids";
-import type { Store } from "./store";
-import { isTicketKey } from "./ticket";
+import { EMAIL, foldEmail, type Email } from "./email.ts";
+import type { Store } from "./store.ts";
+import { isTicketKey } from "./ticket.ts";
 
 export interface Env {
   DB: D1Database;
@@ -47,7 +46,7 @@ export interface Incoming { req: Request; url: URL; env: Env; ctx: ExecutionCont
 
 const DEFAULT_STORAGE_LIMIT = 5 * 1000 * 1000 * 1000;
 const DEFAULT_EXPIRY_DAYS = 30;
-const MAX_EXPIRY_DAYS = 3650;
+export const MAX_EXPIRY_DAYS = 3650;
 const TEAM_URL = /^(https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+|http:\/\/(127\.0\.0\.1|localhost)(:[0-9]{1,5})?)$/i;
 const HOSTNAME = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
@@ -60,7 +59,8 @@ export function readConfig(env: Env): Config | null {
   return config;
 }
 
-function validHost(raw: string | undefined): string | null | undefined {
+/** The name of a host as it is compared, or null when it is not one. */
+export function validHost(raw: string | undefined): string | null | undefined {
   if (raw === undefined) return undefined;
   const h = raw.trim().toLowerCase();
   if (!h || h.length > 253 || !HOSTNAME.test(h)) return null;

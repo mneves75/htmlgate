@@ -1,13 +1,12 @@
-import { claims, parseCapability, verifyCapability, type Capability, type TokenScope } from "./capability";
-import type { Config, Incoming } from "./config";
-import { foldEmail } from "./email";
-import { fail, HttpError, json, noContent, ok, readCapped, readCappedBytes, readStreamBytes, SEALED, type ErrorCode } from "./http";
-import { EMAIL, fromBase64url, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids";
-import { shareVisibility } from "./share-visibility";
-import { KEEP_VERSIONS, Store, type Content, type EffectiveToken, type Expiry, type Published, type ShareRow, type TokenLookup, type TokenRow, type VersionRow } from "./store";
-import type { ShareSettings } from "./share-settings";
-import { MAX_TAG_VALUE, MAX_TAGS, TAG_KEY } from "./tags";
-import { buildZip, encodeIndex, inflateUpload, listIndex, readManifest, readSite, SITE_LIMITS, type CasFileEntry } from "./zip";
+import { claims, parseCapability, verifyCapability, type Capability, type TokenScope } from "./capability.ts";
+import { MAX_EXPIRY_DAYS, type Config, type Incoming } from "./config.ts";
+import { foldEmail, isRecipient, MAX_RECIPIENTS } from "./email.ts";
+import { fail, HttpError, json, noContent, ok, readCapped, readCappedBytes, readStreamBytes, SEALED, type ErrorCode } from "./http.ts";
+import { fromBase64url, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids.ts";
+import { shareVisibility, type ShareSettings } from "./share-visibility.ts";
+import { KEEP_VERSIONS, Store, type Content, type EffectiveToken, type Expiry, type Published, type ShareRow, type TokenLookup, type TokenRow, type VersionRow } from "./store.ts";
+import { MAX_TAG_VALUE, MAX_TAGS, TAG_KEY } from "./tags.ts";
+import { buildZip, encodeIndex, inflateUpload, listIndex, readManifest, readSite, SITE_LIMITS, type CasFileEntry } from "./zip.ts";
 
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_TITLE = 200;
@@ -22,7 +21,6 @@ const MAX_GZIP_CAS_BYTES = 4 * 1024 * 1024;
 const COMPACT_CAS_HEADER = "x-htmlgate-compact-cas";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_EXPIRY_MS = 60 * 1000;
-const MAX_EXPIRY_MS = 3650 * DAY_MS;
 
 type Fields = {
   html?: string | Uint8Array;
@@ -217,7 +215,7 @@ function onboard(url: URL, cfg: Config): Response {
   const maxDays = cfg.maxExpiryDays;
   const expiryRule = maxDays !== undefined
     ? `A Share expires default_days after its latest publish, unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to ${maxDays} days ahead (never is refused on this Instance). A set date stays until changed, except PUT or PATCH to /api/shares/:slug without expires_at shortens any existing expiry beyond ${maxDays} days (or never) to the ceiling. `
-    : "A Share expires default_days after its latest publish (never when 0), unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to 3650 days ahead, or null for never. A set date stays until changed. ";
+    : "A Share expires default_days after its latest publish (never when 0), unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to ${MAX_EXPIRY_DAYS} days ahead, or null for never. A set date stays until changed. ";
   return json(200, {
     name: "htmlgate",
     api_url: url.origin,
@@ -397,15 +395,9 @@ export function parseSettings(body: Record<string, unknown>): Partial<ShareSetti
     settings.visibility = visibility;
   }
   if (emails !== undefined) {
-    if (!Array.isArray(emails) || emails.length > 100) throw invalid();
-    const recipients = new Set<string>();
-    for (const item of emails) {
-      if (typeof item !== "string" || item.length > 254) throw invalid();
-      const email = foldEmail(item);
-      if (!EMAIL.test(email) || /[\p{Cc}\p{Cf}]/u.test(email)) throw invalid();
-      recipients.add(email);
-    }
-    settings.emails = [...recipients];
+    if (!Array.isArray(emails) || emails.length > MAX_RECIPIENTS || !emails.every((email) => typeof email === "string")) throw invalid();
+    settings.emails = [...new Set(emails.map(foldEmail))];
+    if (!settings.emails.every(isRecipient)) throw invalid();
   }
   if (tags !== undefined) {
     settings.tags = parseFields({ metadata: tags }, ["metadata"]).metadata;
@@ -548,7 +540,7 @@ function parseMetadataField(m: unknown): Record<string, string> {
 function parseExpiryField(at: unknown, cfg?: Pick<Config, "maxExpiryDays">): number | null {
   const now = Date.now();
   const maxDays = cfg?.maxExpiryDays;
-  const maxMs = maxDays !== undefined ? maxDays * DAY_MS : MAX_EXPIRY_MS;
+  const maxMs = (maxDays ?? MAX_EXPIRY_DAYS) * DAY_MS;
   const badNull = at === null && maxDays !== undefined;
   const badRange = at !== null && (typeof at !== "number" || !Number.isSafeInteger(at) || at < now + MIN_EXPIRY_MS || at > now + maxMs);
   if (badNull || badRange) {
@@ -557,7 +549,7 @@ function parseExpiryField(at: unknown, cfg?: Pick<Config, "maxExpiryDays">): num
       "invalid_expiry",
       maxDays !== undefined
         ? `expires_at is milliseconds since the epoch, from 1 minute to ${maxDays} days ahead; never is not allowed on this Instance.`
-        : "expires_at is milliseconds since the epoch, from 1 minute to 3650 days ahead, or null for never.",
+        : `expires_at is milliseconds since the epoch, from 1 minute to ${MAX_EXPIRY_DAYS} days ahead, or null for never.`,
     );
   }
   return at;

@@ -1,9 +1,9 @@
 // The parts of the settings form that change while it is used: the recipients, the tags and the tags on offer. The Worker
 // writes them into the page and the browser writes them again from here, so both are the same markup.
-import { html, ico, type Part, type Safe } from "../html";
-import { tagLabel } from "../tags";
-import type { SettingsDict } from "./settings-i18n";
-import type { TagFacet } from "./types";
+import { html, ico, type Part, type Safe } from "../html.ts";
+import { tagLabel } from "../tags.ts";
+import type { SettingsDict } from "./settings-i18n.ts";
+import type { TagFacet } from "./types.ts";
 
 export const ICO_X = ico("M18 6 6 18M6 6l12 12");
 export const ICO_PLUS = ico("M12 5v14M5 12h14");

@@ -1,20 +1,20 @@
 // Entry point. Routes are matched exactly: Access matches its public paths loosely (issue #18),
 // so anything that is not one of these exact shapes gets the same not-found answer.
-import { guest, person } from "./access";
-import { handleApi } from "./api";
-import { asked, board, BOARDS, pageCount, type Ask } from "./board";
-import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs } from "./capability";
-import { readConfig, type Config, type Env, type Incoming } from "./config";
-import type { Safe } from "./html";
-import { compressed, fail, ok, page, readCapped, redirect, sameOrigin, SEALED } from "./http";
-import { newToken, POSITIVE, randomHex, sha256Hex, SLUG } from "./ids";
+import { guest, person } from "./access.ts";
+import { handleApi } from "./api.ts";
+import { asked, board, BOARDS, pageCount, type Ask } from "./board.ts";
+import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs } from "./capability.ts";
+import { MAX_EXPIRY_DAYS, readConfig, type Env, type Incoming } from "./config.ts";
+import type { Safe } from "./html.ts";
+import { compressed, fail, ok, page, readCapped, redirect, sameOrigin, SEALED } from "./http.ts";
+import { newToken, POSITIVE, randomHex, sha256Hex, SLUG } from "./ids.ts";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
-import { homePage, metricsPage, notFoundPage, readerPage, tokensPage, type HomeNote, type Page, type TokenError, type Visitor } from "./pages";
-import { serveShare, serveSiteFile, serveTicketFile, serveTicketRaw } from "./serve";
-import { serveShareSettings } from "./share-settings";
-import { CLEANUP_BATCH, dayFrom, Store } from "./store";
-import { tagOf } from "./tags";
-import { UI_ASSETS } from "./ui/generated-assets";
+import { homePage, metricsPage, notFoundPage, readerPage, tokensPage, type HomeNote, type Page, type TokenError, type Visitor } from "./pages.ts";
+import { serveShare, serveSiteFile, serveTicketFile, serveTicketRaw } from "./serve.ts";
+import { serveShareSettings } from "./share-settings.ts";
+import { CLEANUP_BATCH, dayFrom, Store } from "./store.ts";
+import { tagOf } from "./tags.ts";
+import { UI_ASSETS } from "./ui/generated-assets.ts";
 
 const ROBOTS = "User-agent: *\nAllow: /p/\nDisallow: /\n";
 const CONTENT_ROBOTS = "User-agent: *\nDisallow: /\n";
@@ -234,7 +234,7 @@ async function erase(q: Incoming, visitor: Visitor, issuedAt: number): Promise<R
 }
 
 /** What the form on /tokens asks for, or what is wrong with it. */
-function readTokenForm(form: URLSearchParams, cfg: Config) {
+function readTokenForm(form: URLSearchParams, maxDays: number) {
   const field = (name: string) => (form.get(name) ?? "").trim();
   const name = field("name");
   if (!name || name.length > 64 || /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u.test(name)) return "bad-name";
@@ -245,7 +245,7 @@ function readTokenForm(form: URLSearchParams, cfg: Config) {
   const days = field("max_expiry_days");
   const publicWrite = field("allow_public_write");
   if (!isTokenRole(role) || (role === "slug_writer" ? !SLUG.test(slug) : slug) || ttlMs === null
-    || (days && !(POSITIVE.test(days) && Number(days) <= (cfg.maxExpiryDays ?? 3650))) || !["", "auto", "0", "1"].includes(publicWrite)) return "bad-scope";
+    || (days && !(POSITIVE.test(days) && Number(days) <= maxDays)) || !["", "auto", "0", "1"].includes(publicWrite)) return "bad-scope";
   return {
     name, attenuatable: field("attenuatable") === "1",
     scope: {
@@ -257,10 +257,11 @@ function readTokenForm(form: URLSearchParams, cfg: Config) {
 
 async function tokens({ req, url, cfg, store }: Incoming, visitor: Visitor, issuedAt: number): Promise<Response | null> {
   const path = url.pathname;
+  const maxDays = cfg.maxExpiryDays ?? MAX_EXPIRY_DAYS;
   const b = BOARDS[cfg.language].tokens;
   const ask = asked(b, url.searchParams);
   const query = () => ({ ...ask, status: ask.filter || "all" as const });
-  const show = ({ total, filteredTotal, tokens }: Awaited<ReturnType<Store["uiTokensPage"]>>) => ({ total, board: board(b, ask, tokens, filteredTotal, undefined, !inParts(req)) });
+  const show = ({ total, filteredTotal, tokens }: Awaited<ReturnType<Store["uiTokensPage"]>>) => ({ total, maxDays, board: board(b, ask, tokens, filteredTotal, undefined, !inParts(req)) });
   const read = async () => show(await listed(ask, () => store.uiTokensPage(cfg.author, query())));
   if (req.method === "GET" && path === "/tokens") {
     const list = await read();
@@ -277,7 +278,7 @@ async function tokens({ req, url, cfg, store }: Incoming, visitor: Visitor, issu
   const form = await readCapped(req, MAX_FORM_BYTES);
   if (form === null) return refuse(413, "too-large");
   const typed = new URLSearchParams(form);
-  const wanted = readTokenForm(typed, cfg);
+  const wanted = readTokenForm(typed, maxDays);
   if (typeof wanted === "string") return refuse(400, wanted, typed);
 
   const id = randomHex(6);

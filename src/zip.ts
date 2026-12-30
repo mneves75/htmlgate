@@ -2,8 +2,8 @@
 // zip an Instance builds back. A zip is read whole, and refused unless each of its bytes belongs to one entry and both of
 // an entry's headers say the same, so that no other tool finds other files in it. How far it was compressed has no limit
 // of its own: SITE_LIMITS bounds what it holds once unzipped.
-import { concatChunks, contentTypeFor, HttpError } from "./http";
-import { SHA256 } from "./ids";
+import { concatChunks, contentTypeFor, HttpError } from "./http.ts";
+import { SHA256 } from "./ids.ts";
 
 export const SITE_LIMITS = {
   zipBytes: 10 * 1024 * 1024,

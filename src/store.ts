@@ -5,14 +5,14 @@
 // A Version is a page (one HTML body), a site (one zip, its file index in `versions.files`) or a site_cas (an index of
 // `blobs`: one object per distinct file, shared by all of the Author's Versions).
 // A Share past its `expires_at` is missing to every read and write, and `expire` purges it.
-import type { Claims, TokenRole, TokenScope } from "./capability";
-import type { Email } from "./email";
-import { randomHex, sha256Hex } from "./ids";
-import type { ShareSettings } from "./share-settings";
-import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility";
-import { assign, every, join, raw, sql, type Sql } from "./sql";
-import type { TagFacet } from "./ui/types";
-import { decodeEntry, entryStream, type CasFileEntry, type SiteEntry } from "./zip";
+import type { Claims, TokenRole, TokenScope } from "./capability.ts";
+import type { Email } from "./email.ts";
+import { randomHex, sha256Hex } from "./ids.ts";
+import type { ShareSettings } from "./share-visibility.ts";
+import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
+import { assign, every, join, raw, sql, type Sql } from "./sql.ts";
+import type { TagFacet } from "./ui/types.ts";
+import { decodeEntry, entryStream, type CasFileEntry, type SiteEntry } from "./zip.ts";
 
 export const KEEP_VERSIONS = 20;
 /** The most Shares, or bodies, that one step of the cleanup takes. */
@@ -666,7 +666,7 @@ export class Store {
   }
 
   /** The Author's own change, made to the settings they saw: a change of who may read must say which those were. */
-  async saveSettings(author: string, slug: string, settings: Partial<ShareSettings>, signedInAt: number, now: number, revision?: number): Promise<{ status: "saved" | "conflict" } & SettingsNow | { status: "stale" } | { status: "missing" }> {
+  async saveSettings(author: string, slug: string, settings: Partial<ShareSettings>, now: number, signedInAt: number, revision?: number): Promise<{ status: "saved" | "conflict" } & SettingsNow | { status: "stale" } | { status: "missing" }> {
     const seen = revision ?? (settings.visibility || settings.emails ? -1 : undefined);
     const [[saved], stale, [current]] = await this.batch<[SettingsRow, unknown, SettingsRow]>(
       // A token's id is hex, so "author" is none.

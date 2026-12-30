@@ -2,7 +2,7 @@
 // from this Instance's own page; every Version, the Share's record and its bodies in R2 go, and the hourly cleanup
 // finishes the bodies if R2 fails at the time. Runs the real Worker in-process (test/reviewer-beta10-harness.ts).
 import { afterAll, describe, expect, test } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { AUTHOR, PAGE, startInstance, stopAccess, VIEWER, type Instance } from "./reviewer-beta10-harness";
 
 afterAll(stopAccess);

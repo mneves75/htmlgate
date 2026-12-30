@@ -2,7 +2,8 @@
 /* The field is one line high whatever is chosen: the chosen tags scroll sideways inside it. */
 .hg-toolbar-tags { position: relative; min-width: 0; }
 .hg-tag-filter-row { display: flex; gap: .4rem; }
-.hg-tag-filter-chips { flex: 1; gap: .35rem; overflow-x: auto; scrollbar-width: none; }
+/* Reaching its end does not start the browser's swipe back to the last page. */
+.hg-tag-filter-chips { flex: 1; gap: .35rem; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .hg-chip {
   display: flex; align-items: center; gap: .3rem; flex: none; max-width: 14rem; padding: 0 .1rem 0 .5rem;
   border: 1px solid var(--field); border-radius: 4px; background: var(--sunken);

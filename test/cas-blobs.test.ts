@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { afterAll, describe, expect, test } from "vitest";
-import { attenuateCapability, mintCapabilityRoot, sealCapabilityPop } from "../src/capability";
+import { attenuateCapability, sealCapabilityPop } from "../packages/cli/src/capability";
+import { mintCapabilityRoot } from "../src/capability";
 import { sha256Hex, sha256HexBytes } from "../src/ids";
 import { readSite } from "../src/zip";
 import { AUTHOR, startInstance, stopAccess } from "./reviewer-beta10-harness";
@@ -141,7 +142,6 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect(cloned.slug).not.toBe(out1.slug);
     expect(cloned.visibility).toBe("gated");
     expect((await fetch(`${base}/p/${cloned.slug}`, { redirect: "manual" })).status).toBe(404);
-
   });
 
   test("CAS ref-counting, SHA-256 verification, anti-oracle scoping, quota enforcement, erase & expiry cleanup", async () => {

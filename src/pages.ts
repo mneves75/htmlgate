@@ -325,8 +325,12 @@ const BOARDS = {
 
 /** A board whose script is coming: the toolbar and the pager already have their height, and the rows are the ones
  *  the script would write. With no script, the rows alone. */
+/* The phone's status bar takes the colour of what is under it: the graphite of the header and of the viewer's bar,
+   which is --board. Light and dark differ by three steps in 255, so one value serves both. */
+const TOP_COLOR = "#191d23";
 function shell(id: "shares" | "metrics" | "tokens", rows: Safe, live: false | { lang: Language; shown: number; total: number; tagged?: boolean }): string {
-  if (!live) return rows.s;
+  // With no script the board is still measured by its own width: that is what turns the rows into cards on a phone.
+  if (!live) return `<div class="hg-board-shell">${rows.s}</div>`;
   return `<div id="htmlgate-${id}-root"><div class="hg-board-shell">
 <div class="hg-toolbar${live.tagged ? " has-tags" : ""}"></div>
 <div class="hg-board-status" role="status"><span>${BOARDS[live.lang].home.showing(1, live.shown, live.total)}</span></div>
@@ -556,7 +560,7 @@ const HOME_CSS = `
 .steps { margin: 0; padding-left: 1.25rem; display: grid; gap: .8rem; }
 .steps li { padding-left: .2rem; min-width: 0; }
 .steps li::marker { font-weight: 750; }
-pre { --focus: var(--signal); margin: .45rem 0 0; padding: .65rem .9rem; background: var(--board); color: var(--board-ink); border-radius: var(--radius); overflow-x: auto; line-height: 1.6; font-size: .8125rem; }
+pre { --focus: var(--signal); margin: .45rem 0 0; padding: .65rem .9rem; background: var(--board); color: var(--board-ink); border-radius: var(--radius); overflow-x: auto; overscroll-behavior-x: contain; line-height: 1.6; font-size: .8125rem; }
 .legend { display: grid; gap: .9rem; margin: 0; }
 .legend div { display: grid; gap: .35rem; justify-items: start; }
 .legend dd { margin: 0; color: var(--muted); font-size: .9375rem; }
@@ -683,7 +687,7 @@ function hashOf(css: string): string | Promise<string> {
   if (!pending) {
     pending = crypto.subtle.digest("SHA-256", ENC.encode(css))
       .then((d) => {
-        const h = btoa(String.fromCharCode(...new Uint8Array(d)));
+        const h = new Uint8Array(d).toBase64();
         resolvedHashes.set(css, h);
         return h;
       });
@@ -747,7 +751,7 @@ async function layout(lang: Language, title: string, body: string, opts: { css?:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light dark">${opts.sandbox ? "" : `\n<meta name="theme-color" content="${TOP_COLOR}">`}
 <meta name="robots" content="noindex, nofollow">
 <title>${escapeHtml(title)}</title>${opts.card ? "\n" + cardMeta(opts.card) : ""}
 <style>${css}</style>${opts.app ? `\n<link rel="stylesheet" href="${uiCssPath}">` : ""}
@@ -1058,7 +1062,7 @@ ${steps}
 <p>${t.eraseLead}</p>
 <form method="post" action="/erase" class="create">
 <label for="erase-share">${t.eraseField}</label>
-<div class="row-input"><input id="erase-share" name="share" type="text" required maxlength="512" autocomplete="off" spellcheck="false" aria-describedby="erase-hint"><button class="danger" type="submit">${t.eraseStart}</button></div>
+<div class="row-input"><input id="erase-share" name="share" type="text" required maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="erase-hint"><button class="danger" type="submit">${t.eraseStart}</button></div>
 <span id="erase-hint" class="hint">${t.eraseHint}</span>
 </form>
 </section>
@@ -1147,9 +1151,9 @@ ${created ? `<div class="pass reveal" role="status">
 <summary>${t.scopeSummary}</summary>
 <div class="scope-grid">
 <div class="scope-field"><label for="role">${t.roleLabel}</label><select id="role" name="role"><option value="full">${t.roleFull}</option><option value="publisher">${t.rolePublisher}</option><option value="slug_writer">${t.roleSlugWriter}</option></select></div>
-<div class="scope-field"><label for="share_slug">${t.slugLabel}</label><input id="share_slug" name="share_slug" type="text" maxlength="12" pattern="[A-Za-z0-9]{12}" placeholder="${t.slugPlaceholder}"></div>
-<div class="scope-field"><label for="expires_in">${t.expiresLabel}</label><input id="expires_in" name="expires_in" type="text" maxlength="16" placeholder="${t.expiresPlaceholder}"></div>
-<div class="scope-field"><label for="max_expiry_days">${t.maxExpiryLabel}</label><input id="max_expiry_days" name="max_expiry_days" type="number" min="1" max="3650" placeholder="${t.maxExpiryPlaceholder}"></div>
+<div class="scope-field"><label for="share_slug">${t.slugLabel}</label><input id="share_slug" name="share_slug" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="12" pattern="[A-Za-z0-9]{12}" placeholder="${t.slugPlaceholder}"></div>
+<div class="scope-field"><label for="expires_in">${t.expiresLabel}</label><input id="expires_in" name="expires_in" type="text" autocapitalize="none" maxlength="16" placeholder="${t.expiresPlaceholder}"></div>
+<div class="scope-field"><label for="max_expiry_days">${t.maxExpiryLabel}</label><input id="max_expiry_days" name="max_expiry_days" type="number" inputmode="numeric" min="1" max="3650" placeholder="${t.maxExpiryPlaceholder}"></div>
 <div class="scope-field"><label for="allow_public_write">${t.allowPublicWriteLabel}</label><select id="allow_public_write" name="allow_public_write"><option value="auto" selected>${t.allowPublicWriteAuto}</option><option value="1">${t.allowPublicWriteYes}</option><option value="0">${t.allowPublicWriteNo}</option></select></div>
 </div>
 <div class="scope-checks">

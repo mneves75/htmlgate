@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import siteWorker from "../site/src/worker";
 import { accessJwt, api, base, mintToken } from "./helpers";
 import { close, listen, settings, startInstance, AUTHOR, type Instance } from "./instance";
@@ -438,22 +438,25 @@ async function author(width: number, height: number): Promise<void> {
       const p = s.page, revoke = p.locator(".hg-btn-danger-ghost").first();
       await s.step("find the token", () => p.locator("input[type=search]").fill(`revoke-${width}`), { query: true, within: ".hg-table-wrap", quiet: 220 });
       await s.step("revoke: open", () => revoke.click());
+      await s.shot("revoke asked");
       await s.step("revoke: close", () => p.keyboard.press("Escape"));
       await s.go("tokens, revoked", async () => { await revoke.click(); await p.locator(":popover-open button.danger").click(); });
       await until(p, "document.querySelector('[data-ui-mounted]')");
     }),
     visit("settings", `${base}/shares/${mine}/settings`, true, async (s) => {
       const p = s.page, email = p.locator("#settings-emails-input"), tag = p.locator("#settings-tags-input");
+      // A value added or taken out makes its list longer or shorter, which the person asked for. Nothing else may move.
+      const emails: StepOpts = { after: "#settings-emails-add" }, tags: StepOpts = { after: "#settings-tags-add" };
       await s.step("restricted", () => p.locator("label.hg-mode-card:has([value=restricted])").click());
       await s.step("email: invalid", async () => { await email.fill("not-an-email"); await email.press("Enter"); });
-      await s.step("email: add", async () => { await email.fill("reader@example.test"); await email.press("Enter"); });
+      await s.step("email: add", async () => { await email.fill("reader@example.test"); await email.press("Enter"); }, emails);
       await s.step("tag: invalid", async () => { await tag.fill("bad key!"); await tag.press("Enter"); });
       await s.step("tag: one too many", async () => { await tag.fill("extra:1"); await tag.press("Enter"); });
       await s.shot("errors");
-      await s.step("tag: remove", () => p.locator(".hg-chip-tag .hg-chip-remove").last().click());
-      await s.step("tag: add", async () => { await tag.fill("extra:1"); await tag.press("Enter"); });
+      await s.step("tag: remove", () => p.locator(".hg-chip-tag .hg-chip-remove").last().click(), tags);
+      await s.step("tag: add", async () => { await tag.fill("extra:1"); await tag.press("Enter"); }, tags);
       await s.step("save", () => p.locator(".hg-settings-form button[type=submit]").click());
-      await s.step("email: remove", () => p.locator(".hg-chip-email .hg-chip-remove").first().click());
+      await s.step("email: remove", () => p.locator(".hg-chip-email .hg-chip-remove").first().click(), emails);
       await s.step("public", () => p.locator("label.hg-mode-card:has([value=public])").click());
     }),
     visit("viewer, gated", `${base}/s/${big.slugs[6]}`, false, async (s) => {
@@ -474,7 +477,7 @@ async function author(width: number, height: number): Promise<void> {
   await Promise.all([ctx.close(), anon.close()]);
 }
 
-test.concurrent.fails.each(WIDTHS)("at %i px nothing moves on load or after a step unless the person asked for it", async (width, height) => {
+test.concurrent.each(WIDTHS)("at %i px nothing moves on load or after a step unless the person asked for it", async (width, height) => {
   await author(width, height);
   const mine = recs.filter((r) => r.width === width);
   console.log(mine.map((r) => `${String(width).padStart(4)} ${r.page.padEnd(22)} ${String(r.ms).padStart(6)} ms  CLS ${score(r.shifts, false).toFixed(4)}  with input ${score(r.shifts, true).toFixed(4)}  shifts ${r.shifts.filter((s) => !s.expected).length}  moved ${r.moves.length}`).join("\n"));
@@ -483,4 +486,5 @@ test.concurrent.fails.each(WIDTHS)("at %i px nothing moves on load or after a st
     ...r.moves.map((m) => `${r.page} @${width} ${m}`),
   ]));
   expect(found).toEqual([]);
-});
+  // Four widths at once on a slow link take 25 s each on an idle machine and over a minute on a loaded one.
+}, 240_000);

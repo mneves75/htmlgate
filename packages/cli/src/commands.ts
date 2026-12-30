@@ -10,10 +10,10 @@ Usage:
   htmlgate logout [<instance-url>]
   htmlgate status
   htmlgate publish <page.html | site.zip | folder> [--title <t>] [--description <d>] [--metadata k=v]...
-                   [--upsert | --slug <slug> | --key <key>] [--if-match <v>] [--zip] [--provenance <json>]
+                   [--upsert | --slug <slug> | --key <key>] [--if-match <v>] [--provenance <json>]
                    [--expires <30d|12h|YYYY-MM-DD|never>]
   htmlgate update <slug> [--file <f>] [--title <t>] [--description <d>] [--metadata k=v]... [--clear-metadata]
-                  [--if-match <v>] [--zip] [--provenance <json>] [--expires <when>]
+                  [--if-match <v>] [--provenance <json>] [--expires <when>]
   htmlgate clone <slug> [--version <n>] [--title <t>] [--description <d>] [--metadata k=v]...
                  [--provenance <json>] [--expires <when>]
   htmlgate diff <slug> <from-version> <to-version>
@@ -27,7 +27,7 @@ Usage:
   htmlgate versions <slug>
   htmlgate tokens list
   htmlgate tokens revoke <id>
-  htmlgate tokens attenuate [--token <tok>] [--role full|publisher|slug_writer] [--slug <slug>]
+  htmlgate tokens attenuate [--token -] [--role full|publisher|slug_writer] [--slug <slug>]
                             [--expires <7d|12h|YYYY-MM-DD>] [--max-expiry-days <n>] [--allow-public-write] [--bearer]
 
 ${PUBLIC_SCOPE}
@@ -57,8 +57,8 @@ export const OPTIONS = {
   login: { "token-stdin": { type: "boolean" } },
   logout: {},
   status: {},
-  publish: { title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, upsert: { type: "boolean" }, slug: { type: "string" }, key: { type: "string" }, "if-match": { type: "string" }, zip: { type: "boolean" }, provenance: { type: "string" }, expires: { type: "string" } },
-  update: { file: { type: "string" }, title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" }, "if-match": { type: "string" }, zip: { type: "boolean" }, provenance: { type: "string" }, expires: { type: "string" } },
+  publish: { title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, upsert: { type: "boolean" }, slug: { type: "string" }, key: { type: "string" }, "if-match": { type: "string" }, provenance: { type: "string" }, expires: { type: "string" } },
+  update: { file: { type: "string" }, title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" }, "if-match": { type: "string" }, provenance: { type: "string" }, expires: { type: "string" } },
   clone: { version: { type: "string" }, title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, provenance: { type: "string" }, expires: { type: "string" } },
   diff: {},
   list: { metadata: { type: "string", multiple: true }, public: { type: "boolean" }, gated: { type: "boolean" }, limit: { type: "string", short: "n" } },

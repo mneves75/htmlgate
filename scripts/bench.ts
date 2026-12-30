@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { importJWK, SignJWT } from "jose";
 import budgets from "../budgets.json" with { type: "json" };
-import { writeZip } from "../packages/cli/src/zip.ts";
+import { writeZip } from "../test/fixtures/zip.ts";
 import { SLUG } from "../src/ids.ts";
 import { HOME_SHARES } from "../src/pages.ts";
 import { AUD, AUTHOR, VIEWER, settings, startCerts } from "../test/access.ts";

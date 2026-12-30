@@ -11,7 +11,7 @@ brew tap mneves75/htmlgate https://github.com/mneves75/htmlgate.git
 brew install mneves75/htmlgate/htmlgate
 ```
 
-For machines without Homebrew, install it from a checkout with Node 26: `pnpm run build:cli && npm install -g ./packages/cli`. Do not install both the Homebrew and npm versions; `npm uninstall -g @htmlgate/cli` removes the second.
+For machines without Homebrew, install it from a checkout with Node 26: `pnpm run build:cli && npm install -g ./packages/cli`. It needs an Instance of version 0.8.0 or later. Do not install both the Homebrew and npm versions; `npm uninstall -g @htmlgate/cli` removes the second.
 
 ## Sign in
 
@@ -43,10 +43,11 @@ htmlgate gate <slug>
 - **A new Version keeps its Share's audience**, whichever of `--key`, `--slug`, `--upsert` or `update --file` added it. Check who can open the Share first: `htmlgate settings <slug>`.
 - **`--key` finds the Share by a name, atomically.** `--upsert` finds it by its `--metadata`, in a separate request: two publishers at once can create two Shares.
 - **`--if-match "<slug>-v<n>"`** publishes only if the Share is still at that Version.
-- **`--expires`** takes `7d`, `12h`, `never`, a date (00:00 UTC) or a date and time with its zone. The date then stays through later publishes. Without it, the Instance's default counts from each publish.
+- **`--expires`** takes `7d`, `12h`, `never`, a date (through the end of that day where you are) or a date and time with its zone. It then stays through later publishes. Without it, the Instance's default counts from each publish.
 - **`--metadata k=v`**, repeated for each tag, replaces every tag the Share had.
 - **A folder** is sent file by file, only what changed. Names that start with `.` are left out, and a symbolic link in it refuses the publish. `htmlgate diff <slug> 1 2` compares two Versions published from folders.
-- **`htmlgate tokens attenuate`** turns an `hgcap1d` token into a narrower one, offline. That output is the only place the CLI prints a token.
+- **It warns, and still publishes,** when a page asks for something a Share cannot give: an address that starts with `/`, a file that is not there, or cookies and `localStorage`.
+- **`htmlgate tokens attenuate`** turns an `hgcap1d` token into a narrower one, offline: the one you signed in with, or with `--token -` the one on stdin. That output is the only place the CLI prints a token.
 
 Output is text, or JSON with `--output json` and whenever a coding agent runs it. Results go to stdout and errors to stderr, in JSON as `{"error": {"code", "message", "hint"?, "details"?}}`.
 

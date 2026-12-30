@@ -1,19 +1,23 @@
-// The CLI's side of sites and expiry, without an Instance: what `publish` reads from a folder or a .zip, and how
-// `--expires` is read. The zip it makes is read back by the Instance's own reader (src/zip.ts).
+// The CLI's side of a publish, without an Instance: what it reads from a page, a folder or a .zip, what it warns about,
+// how it reads `--expires`, and what it sends for a folder.
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { afterAll, describe, expect, test } from "vitest";
+import { InstanceApi } from "../packages/cli/src/api";
 import { CliError } from "../packages/cli/src/errors";
-import { loadPublishable, parseExpires } from "../packages/cli/src/files";
-import { writeZip } from "../packages/cli/src/zip";
-import { readSite } from "../src/zip";
+import { loadPublishable, parseExpires, type SiteFile } from "../packages/cli/src/files";
 import { writeFiles } from "./fixtures/write-files";
+import { writeZip } from "./fixtures/zip";
 
 const root = mkdtempSync(join(tmpdir(), "htmlgate-cli-site-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const folder = (name: string, files: Record<string, string>) => writeFiles(join(root, name), files);
+const paths = async (dir: string) => ((await loadPublishable(dir)).content as { files: SiteFile[] }).files.map((f) => f.path);
 
 async function refusal(path: string): Promise<CliError> {
   const e = await loadPublishable(path).then(() => null, (x: unknown) => x);
@@ -22,20 +26,17 @@ async function refusal(path: string): Promise<CliError> {
 }
 
 describe("publishing a folder", () => {
-  test("zips its files, leaving out dotfiles and __MACOSX, and accepts a trailing slash on the folder path", async () => {
+  test("reads its files, leaving out dotfiles and __MACOSX, and accepts a trailing slash on the folder path", async () => {
     const dir = folder("site", {
       "index.html": "<!doctype html><title>t</title>", "css/a.css": "p{}", "css-reset.css": "body{}", ".fixture-note": "local note", ".env": "SECRET=1", ".git/config": "x", "img/.DS_Store": "x", "__MACOSX/._index.html": "junk",
     });
-    const { content } = await loadPublishable(dir + "/");
-    expect(content.kind).toBe("site");
-    const site = await readSite((content as { zip: Uint8Array }).zip);
-    expect(site.map((e) => e.path)).toEqual(["css/a.css", "css-reset.css", "index.html"]);
+    expect(await paths(dir + "/")).toEqual(["css/a.css", "css-reset.css", "index.html"]);
   });
 
   test("applies one scan budget across folders, including ignored and empty entries", async () => {
     const dir = folder("scan-limit", { "index.html": "x", "assets/a.txt": "a" });
     for (let n = 0; n < 4093; n++) mkdirSync(join(dir, "assets", ".entry-" + n));
-    expect((await loadPublishable(dir)).content.kind).toBe("site");
+    expect(await paths(dir)).toHaveLength(2);
     mkdirSync(join(dir, "empty"));
     expect((await refusal(dir)).code).toBe("file_too_large");
   });
@@ -44,7 +45,7 @@ describe("publishing a folder", () => {
     const dir = folder("path-limit", { "index.html": "x" });
     const prefix = join("a".repeat(200), "b".repeat(200));
     mkdirSync(join(dir, prefix, "é".repeat(55)), { recursive: true });
-    expect((await loadPublishable(dir)).content.kind).toBe("site");
+    expect(await paths(dir)).toEqual(["index.html"]);
     mkdirSync(join(dir, prefix, "é".repeat(55) + "x"));
     expect((await refusal(dir)).code).toBe("site_invalid");
   });
@@ -58,17 +59,92 @@ describe("publishing a folder", () => {
   });
 
   test("refuses a folder without index.html at its top", async () => {
-    const e = await refusal(folder("noindex", { "page.html": "x" }));
-    expect(e.code).toBe("site_invalid");
+    expect((await refusal(folder("noindex", { "page.html": "x" }))).code).toBe("site_invalid");
   });
 
   test("sends a .zip as it is, and a page as HTML", async () => {
     const zip = writeZip([{ path: "index.html", data: new TextEncoder().encode("x") }]);
     writeFileSync(join(root, "ready.zip"), zip);
-    const z = await loadPublishable(join(root, "ready.zip"));
-    expect(z.content).toEqual({ kind: "site", zip: new Uint8Array(zip) });
+    expect((await loadPublishable(join(root, "ready.zip"))).content).toEqual({ kind: "site", zip });
     writeFileSync(join(root, "page.html"), "<p>hi</p>");
     expect((await loadPublishable(join(root, "page.html"))).content).toEqual({ kind: "page", html: "<p>hi</p>" });
+  });
+});
+
+describe("what cannot work in a Share is said before it is sent", () => {
+  test("an address outside it, a file that is not in it, and the browser's storage; nothing else", async () => {
+    const dir = folder("warn", {
+      "index.html": `<link rel="stylesheet" href="/css/a.css"><link href=css/a.css><script src='js/app.js?v=2'></script><img src="logo.png"><a href="docs/">d</a><a href="#top">t</a>
+        <a href="https://example.com/x">w</a><a href="//cdn.example.com/x">c</a><a href="mailto:a@example.com">m</a><img src="data:image/png;base64,AA"><a href="{{ next }}">n</a><a href="my%20notes.html">s</a>`,
+      "my notes.html": "x",
+      "docs/index.html": `<a href="/docs/">here</a><a href="../index.html">up</a>`,
+      "css/a.css": `p { background: url(../none.png) } i { background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'/>") }`,
+      "js/app.js": `const order = localStorage.getItem("order"); a.href = "/anywhere";`,
+    });
+    expect((await loadPublishable(dir)).warnings).toEqual([
+      "css/a.css refers to ../none.png, which is not in the Share.",
+      "docs/index.html refers to /docs/, which is outside the Share. Use index.html.",
+      "index.html refers to /css/a.css, which is outside the Share. Use css/a.css.",
+      "index.html refers to logo.png, which is not in the Share.",
+      "js/app.js uses localStorage. A Share has no storage or cookies: the script stops there unless it catches the error.",
+    ]);
+  });
+
+  test("a page sent without the files beside it", async () => {
+    writeFileSync(join(root, "alone.html"), `<link href="css/a.css"><a href="#x">x</a><script>document.cookie</script>`);
+    expect((await loadPublishable(join(root, "alone.html"))).warnings).toEqual([
+      "alone.html refers to css/a.css, which is not in the Share. Publish its folder instead of the page alone.",
+      "alone.html uses document.cookie. A Share has no storage or cookies: the script stops there unless it catches the error.",
+    ]);
+  });
+
+  test("five of them, and how many more; none for a page that sets its own base", async () => {
+    const links = Array.from({ length: 8 }, (_, n) => `<img src="/${n}.png">`).join("");
+    const { warnings } = await loadPublishable(folder("many", { "index.html": links }));
+    expect([warnings.length, warnings.at(-1)]).toEqual([6, "And 3 more like these."]);
+    expect((await loadPublishable(folder("base", { "index.html": `<base href="https://example.com/">${links}` }))).warnings).toEqual([]);
+  });
+});
+
+describe("sending a folder", () => {
+  /** An Instance that tells every request once to slow down, then answers the check with `check`. */
+  async function send(check: unknown) {
+    const dir = folder("send", { "index.html": "<p>one", "copy.html": "<p>one", "b.txt": "two" });
+    const requests: string[] = [];
+    let manifest: unknown;
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c)).on("end", () => {
+        const line = `${req.method} ${req.url}`;
+        const again = requests.includes(line);
+        requests.push(line);
+        if (req.url === "/api/shares") manifest = JSON.parse(gunzipSync(Buffer.concat(chunks)).toString("utf8"));
+        res.writeHead(again ? 200 : 429, { "content-type": "application/json", "retry-after": "0" });
+        res.end(JSON.stringify(req.url!.endsWith("/check") ? check : { slug: "Folder000001", title: "t", url: "/s/Folder000001", public: false, updated_at: 1 }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const { content } = await loadPublishable(dir);
+      const { files } = content as { files: SiteFile[] };
+      const sent = await new InstanceApi(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, `hg_${"a".repeat(40)}`).publish(content, { title: "t" }).catch((e: unknown) => e);
+      return { files, requests, manifest, sent };
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  }
+
+  test("asks once what is missing, sends only that, then the list, and waits when told to slow down", async () => {
+    const { files, requests, manifest, sent } = await send({ missing_indexes: [1] });
+    const twice = (line: string) => [line, line];
+    expect(requests).toEqual([...twice("POST /api/shares/blobs/check"), ...twice(`PUT /api/shares/blobs/${files[1]!.sha256}`), ...twice("POST /api/shares")]);
+    expect(manifest).toEqual({ kind: "site_cas", files: files.map((f) => [f.path, f.sha256, f.size]), title: "t" });
+    expect(sent).toMatchObject({ slug: "Folder000001", visibility: "gated" });
+  });
+
+  test.each([{ missing: [] }, { missing_indexes: [2] }, { missing_indexes: [-1] }, { missing_indexes: ["0"] }])("sends nothing after an answer to the check that makes no sense: %j", async (check) => {
+    const { requests, sent } = await send(check);
+    expect([requests.length, (sent as CliError).code]).toEqual([2, "bad_response"]);
   });
 });
 
@@ -78,7 +154,7 @@ describe("--expires", () => {
     ["never", null],
     ["30d", now + 30 * 86_400_000],
     ["12h", now + 12 * 3_600_000],
-    ["2026-12-31", Date.UTC(2026, 11, 31)],
+    ["2026-12-31", new Date(2027, 0, 1).getTime()],
     ["2026-12-31T18:00:00Z", Date.UTC(2026, 11, 31, 18)],
     ["2026-12-31T18:00:00-03:00", Date.UTC(2026, 11, 31, 21)],
   ])("%j", (raw, at) => {

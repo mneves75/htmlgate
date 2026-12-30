@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, test } from "vitest";
 import { VERSION_FLOOR } from "../src/store";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { startInstance, stopAccess, type Instance } from "./reviewer-beta10-harness";
 
 afterAll(stopAccess);

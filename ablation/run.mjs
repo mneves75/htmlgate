@@ -2,7 +2,7 @@
 //
 // Usage: node ablation/run.mjs <out dir> run|grade|judge|score <repo|use> [at once] [only, as C1]
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -118,7 +118,7 @@ async function runUse(run, dir) {
 
   const server = spawn(process.execPath, [SERVE, dir], { cwd: ROOT, stdio: ["pipe", "ignore", "inherit"] });
   const closed = new Promise((r) => server.on("close", r));
-  for (let i = 0; !existsSync(join(dir, "instance.json")); i++) {
+  for (let i = 0; !statSync(join(dir, "instance.json"), { throwIfNoEntry: false })?.size; i++) {
     if (i > 600) throw new Error("the Instance did not start");
     await new Promise((r) => setTimeout(r, 100));
   }

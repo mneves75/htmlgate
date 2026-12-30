@@ -42,7 +42,7 @@ htmlgate publish page.html --title "My page"
 htmlgate publish ./dist --title "My site"      # a folder with an index.html
 ```
 
-[packages/cli](packages/cli/README.md) has the other commands and the install without Homebrew. `GET /api/onboard` on your Instance describes the API. Agents can use the skill in [skills/htmlgate](skills/htmlgate/SKILL.md).
+[packages/cli](packages/cli/README.md) has the other commands and the install without Homebrew. `GET /api/onboard` on your Instance describes the API.
 
 A page is at most 2 MiB. A site is at most 1,000 files, 5 MiB a file and 25 MiB in all; a zip is at most 10 MiB. A site's links must be relative (`css/style.css`, not `/css/style.css`), and it cannot frame its own pages.
 

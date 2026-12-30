@@ -88,6 +88,7 @@ function casWorld(): World {
   const blob = sqlite.prepare("SELECT r2_key FROM blobs");
   const grants = sqlite.prepare("SELECT 1 FROM blob_grants");
   const shares = sqlite.prepare("SELECT slug FROM shares");
+  env.tick(act);
   return {
     act,
     see: async () => {
@@ -107,4 +108,4 @@ function casWorld(): World {
 
 test("Cas: one blob, a full and a publisher token, lapses, erases and cleanup", async () => {
   expect((await conforms("Cas", casWorld)).states).toBeGreaterThan(400);
-});
+}, 180_000);

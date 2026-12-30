@@ -16,7 +16,6 @@ import { CLEANUP_BATCH, dayFrom, Store, type ShareReader } from "./store";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS, type Ticket } from "./ticket";
 import { handleUiApi } from "./ui-api";
 import { UI_ASSETS } from "./ui/generated-assets";
-import { decideUiAssetResponse } from "./state-machines";
 import { decodeCasEntry, decodeEntry, SITE_LIMITS, siteRequestPath } from "./zip";
 
 async function html(status: number, page: PageResult | Promise<PageResult>): Promise<Response> {
@@ -383,6 +382,20 @@ async function handleTokenPost(req: Request, url: URL, path: string, cfg: Config
   return redirect("/tokens");
 }
 
+// RFC 9110 §13.1.2 uses weak comparison. Commas and asterisks inside a quoted opaque tag are data, never list separators.
+function matchesEtag(ifNoneMatch: string | null, etag: string): boolean {
+  const list = ifNoneMatch?.trim();
+  if (!list) return false;
+  if (list === "*" || list === etag) return true;
+  // Sticky scans cannot skip malformed members to find a later match.
+  const member = /[ \t,]*(?:W\/)?("[^"]*")[ \t]*/y;
+  for (let match = member.exec(list); match; match = member.exec(list)) {
+    if (match[1] === etag) return true;
+    if (list[member.lastIndex] !== ",") break;
+  }
+  return false;
+}
+
 function serveUiAsset(method: "GET" | "HEAD", req: Request, path: string): Response | null {
   const asset = Object.hasOwn(UI_ASSETS, path) ? UI_ASSETS[path] : undefined;
   if (!asset) return null;
@@ -391,9 +404,8 @@ function serveUiAsset(method: "GET" | "HEAD", req: Request, path: string): Respo
     "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
     etag: asset.etag,
   };
-  const phase = decideUiAssetResponse(method, req.headers.get("if-none-match"), asset.etag);
-  if (phase === "not-modified") return notModified(headers);
-  return text(200, phase === "body" ? asset.body : "", asset.contentType, headers);
+  if (matchesEtag(req.headers.get("if-none-match"), asset.etag)) return notModified(headers);
+  return text(200, method === "HEAD" ? "" : asset.body, asset.contentType, headers);
 }
 
 async function handleAuthorHomeGet(url: URL, cfg: Config, visitor: Visitor, isAuthor: boolean, store: Store): Promise<Response> {

@@ -18,7 +18,6 @@ import {
   type CasFileEntry,
   type SiteEntry,
 } from "./zip";
-import { decideEraseShareOutcome, decideShareSettingsOutcome } from "./state-machines";
 
 export const KEEP_VERSIONS = 20;
 export const ERASE_SWEEP_BATCH = 10;
@@ -993,8 +992,9 @@ export class Store {
     ]);
     const updated = results[0]?.results?.[0] as SettingsRevRow | undefined;
     const existing = results[2]?.results?.[0] as SettingsMetaRow | undefined;
-    const outcome = decideShareSettingsOutcome(Boolean(updated), results[1]?.results?.length ?? 0, Boolean(existing));
-    if (outcome === "saved" && updated) return { status: "saved", settings: settingsFromRow(updated), revision: String(updated.changed_at) };
+    // A stale sign-in is told before a conflict or a missing Share, so a revoked session cannot probe a Share's state.
+    const outcome = updated ? "saved" : results[1]?.results?.length ? "stale" : existing ? "conflict" : "missing";
+    if (updated) return { status: "saved", settings: settingsFromRow(updated), revision: String(updated.changed_at) };
     const suggestedTags = includeMeta
       ? ((results[3]?.results ?? []) as TagFacet[]).map((t) => ({ key: String(t.key), value: String(t.value), count: Number(t.count) }))
       : undefined;
@@ -1057,7 +1057,8 @@ export class Store {
       this.db.prepare(`DELETE FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`).bind(slug, author, signedInAt),
       this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(signedInAt),
     ]);
-    return decideEraseShareOutcome(results.at(-2)!.meta.changes, results.at(-1)!.results?.length ?? 0);
+    if (results.at(-2)!.meta.changes > 0) return "erased";
+    return results.at(-1)!.results?.length ? "stale-sign-in" : "not-found";
   }
 
   async eraseStep1(author: string, slug: string, signedInAt: number, limit: number, sinceDay: string) {

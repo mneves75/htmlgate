@@ -1,4 +1,6 @@
-// What the Store's model tours share: a gate to pause the real code at an await, and a fresh Store over fake-env.
+// What the Store's model tours share: a gate to pause the real code at an await, a fresh Store over fake-env, and
+// one clock.
+import { vi } from "vitest";
 import { fakeEnv } from "./fake-env";
 import { Store } from "../src/store";
 
@@ -22,8 +24,19 @@ export function storeEnv() {
   const compile = env.sqlite.prepare.bind(env.sqlite);
   const compiled = new Map<string, ReturnType<typeof compile>>();
   env.sqlite.prepare = (sql: string) => compiled.get(sql) ?? compiled.set(sql, compile(sql)).get(sql)!;
+  // Date.now() and SQLite read this clock, which only a tour moves: a ledger time reads the same on every host.
+  // (With two clocks, one a millisecond ahead makes a row that is due read as reserved.) Set it up before any
+  // statement that reads the time is compiled.
+  let now = Date.now();
+  env.sqlite.function("unixepoch", { deterministic: false, varargs: true }, () => (now + 0.5) / 1000);
   env.sqlite.prepare("INSERT INTO tokens (id, author, name, digest, created_at) VALUES (?, ?, 'cli', 'd', 0)").run(BY, AUTHOR);
-  return { ...env, store: new Store(env.db, env.bucket) };
+  const advance = (ms: number) => void (now += ms);
+  /** Puts Date.now() on this clock and moves it on before every operation. */
+  const tick = (act: Record<string, () => unknown>) => {
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    for (const [name, run] of Object.entries(act)) act[name] = () => (advance(1), run());
+  };
+  return { ...env, store: new Store(env.db, env.bucket), advance, tick };
 }
 
 /** A ledger time as a model sees it: no row, due now, or `later`. */

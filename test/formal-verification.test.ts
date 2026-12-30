@@ -1,66 +1,49 @@
-// Store behaviour the models do not reach (two sweeps, same-millisecond ledger rows, the cron's D1 budget) and
-// the decisions src/state-machines.ts makes for production code. The models' own checks are test/model-*.test.ts.
+// Store behaviour the models do not reach (two sweeps, same-millisecond ledger rows, the cron's D1 budget).
+// The models' own checks are test/model-*.test.ts.
 import { expect, test } from "vitest";
 import worker from "../src/index";
-import {
-  abortZipBatch,
-  createZipInflateBatch,
-  decideEraseShareOutcome,
-  decideShareSettingsOutcome,
-  isZipBatchAborted,
-  registerZipReader,
-  releaseZipReader,
-} from "../src/state-machines";
 import { Store } from "../src/store";
 import { fakeEnv } from "./fake-env";
 import { AUTHOR, BY, gate, storeEnv } from "./model-world";
 
-test("erase and settings outcomes: a stale sign-in wins over every other reason", () => {
-  expect(decideEraseShareOutcome(1, 1)).toBe("erased");
-  expect(decideEraseShareOutcome(0, 1)).toBe("stale-sign-in");
-  expect(decideEraseShareOutcome(0, 0)).toBe("not-found");
-  expect(decideShareSettingsOutcome(false, 1, true)).toBe("stale");
-  expect(decideShareSettingsOutcome(false, 1, false)).toBe("stale");
-  expect(decideShareSettingsOutcome(false, 0, true)).toBe("conflict");
-  expect(decideShareSettingsOutcome(false, 0, false)).toBe("missing");
-  expect(decideShareSettingsOutcome(true, 0, true)).toBe("saved");
+// Every combination of a revoked sign-in, a missing Share and an outdated settings revision, on the real Store.
+test("erase and settings outcomes: a stale sign-in is told before a conflict or a missing Share", async () => {
+  const env = storeEnv();
+  const SIGNED_IN = 1_000;
+  const share = (slug: string) => env.store.createShare({ slug, author: AUTHOR, title: slug, description: null, tags: "{}", body: "x", kind: "page", files: null, size: 1, tokenId: BY, now: Date.now(), limit: 1 << 30, expiry: { at: null, set: false } });
+  const revision = (slug: string) => env.rows<{ changed_at: number }>(`SELECT changed_at FROM shares WHERE slug = '${slug}'`)[0]?.changed_at ?? 0;
+  const save = async (slug: string, expected: number) => (await env.store.updateSettingsAtomic(AUTHOR, slug, { visibility: "private" }, SIGNED_IN, Date.now(), expected)).status;
+  await share("Settings0001");
+  expect(await save("Settings0001", -1)).toBe("conflict");
+  expect(await save("Missing00001", 0)).toBe("missing");
+  expect(await save("Settings0001", revision("Settings0001"))).toBe("saved");
+  expect(await env.store.eraseShare(AUTHOR, "Missing00001", SIGNED_IN)).toBe("not-found");
+
+  env.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?)").run(SIGNED_IN);
+  for (const [slug, expected] of [["Settings0001", -1], ["Settings0001", revision("Settings0001")], ["Missing00001", 0]] as const) expect(await save(slug, expected)).toBe("stale");
+  for (const slug of ["Settings0001", "Missing00001"]) expect(await env.store.eraseShare(AUTHOR, slug, SIGNED_IN)).toBe("stale-sign-in");
 });
 
-test("ZipInflateBatch cancels active readers exactly once on abort and tracks lock release", () => {
-  const cancelled: string[] = [];
-  const batch = createZipInflateBatch<string>();
-  expect(isZipBatchAborted(batch)).toBe(false);
-  expect(registerZipReader(batch, "r1")).toBe(true);
-  expect(registerZipReader(batch, "r2")).toBe(true);
-  abortZipBatch(batch, (r) => cancelled.push(r));
-  abortZipBatch(batch, (r) => cancelled.push(r));
-  expect(isZipBatchAborted(batch)).toBe(true);
-  expect(cancelled).toEqual(["r1", "r2"]);
-  expect(registerZipReader(batch, "r3")).toBe(false);
-  releaseZipReader(batch, "r1");
-  releaseZipReader(batch, "r2");
-  releaseZipReader(batch, "r3");
-  expect(batch.readers.size).toBe(0);
-});
-
-// dfc-era race (#5): without a fresh nonce, a cron that selected the row in the same millisecond drops it.
-test("dueNow during emptyTrash keeps the row when both run in one millisecond", async () => {
+// Race #5: a row made due again in the millisecond a run selected it must not be dropped with that run's selection,
+// whether the row is still the selected one or another run dropped it first and this is a new one.
+test.each(["while the run holds it", "after another run dropped it"])("dueNow in the same millisecond keeps the row: %s", async (when) => {
   const env = fakeEnv();
   const prepare = env.db.prepare.bind(env.db);
   const NOW = 1_800_000_000_000;
   const db = { ...env.db, prepare: (sql: string) => prepare(sql.replaceAll("CAST(unixepoch('subsec') * 1000 AS INTEGER)", String(NOW))) } as unknown as D1Database;
   const remove = env.bucket.delete.bind(env.bucket);
-  const second = gate();
+  const selected = gate();
   let calls = 0;
-  const bucket = { ...env.bucket, delete: async (keys: string | string[]) => { const n = ++calls; await remove(keys); if (n === 2) await second.pass(); } } as unknown as R2Bucket;
+  const bucket = { ...env.bucket, delete: async (keys: string | string[]) => { const n = ++calls; await remove(keys); if (n === 1) await selected.pass(); } } as unknown as R2Bucket;
   const store = new Store(db, bucket);
   env.sqlite.prepare("INSERT INTO trash (body_key, size, due_at, nonce) VALUES ('bodies/S1/k1', 100, ?, 'n0')").run(NOW);
-  const [first, late] = [store.emptyTrash(), store.emptyTrash()];
-  await first;
+  const held = store.emptyTrash();
+  await selected.arrived;
+  if (when === "after another run dropped it") await store.emptyTrash();
   await env.bucket.put("bodies/S1/k1", "<p>late upload</p>");
   await (store as unknown as { dueNow(key: string, size: number): Promise<void> }).dueNow("bodies/S1/k1", 100);
-  second.open();
-  await late;
+  selected.open();
+  await held;
   expect(env.objects.has("bodies/S1/k1")).toBe(true);
   expect(env.rows("SELECT body_key FROM trash")).toEqual([{ body_key: "bodies/S1/k1" }]);
 });

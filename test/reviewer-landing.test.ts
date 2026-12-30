@@ -205,10 +205,16 @@ describe("links", () => {
   });
 });
 
-describe("what the strict CSP (default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self') allows", () => {
-  test("no inline style, no <style>, no @import, no @font-face, no data: or external url() anywhere", () => {
+describe("what the strict CSP (default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self') allows", () => {
+  test("no inline style, no <style>, no inline/third-party script, no @import, no @font-face, no data: or external url() anywhere", () => {
+    const allowedScripts = [
+      '<script defer src="/_glass/s.js" referrerpolicy="no-referrer" fetchpriority="low"></script>',
+      '<script defer src="/glass-boot.js" data-project="htmlgate" data-persistence="cookieless" data-host="/_glass" referrerpolicy="no-referrer" fetchpriority="low"></script>',
+    ];
     for (const [name, html] of Object.entries({ pt: PT, en: EN, "404": NOT_FOUND })) {
-      expect(html, name).not.toMatch(/\sstyle=|<style\b|<script\b|<iframe\b|<object\b|<embed\b|<form\b|<base\b|<meta[^>]+http-equiv/i);
+      expect(html, name).not.toMatch(/\sstyle=|<style\b|<iframe\b|<object\b|<embed\b|<form\b|<base\b|<meta[^>]+http-equiv/i);
+      const scripts = [...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)].map((m) => m[0]);
+      expect(scripts, name).toEqual(name === "404" ? [] : allowedScripts);
     }
     expect(CSS).not.toMatch(/@import|@font-face|url\(\s*["']?(?:data:|https?:|\/\/)/i);
     // A font-face or an image through url() would be silently blocked by default-src 'none'.
@@ -406,11 +412,12 @@ describe("the running Worker", () => {
   });
 
   test("every local link and resource on every page answers 200 with the right type", async () => {
-    const types: Record<string, RegExp> = { ".css": /^text\/css/, ".svg": /^image\/svg\+xml/, "/": /^text\/html/ };
+    const types: Record<string, RegExp> = { ".css": /^text\/css/, ".svg": /^image\/svg\+xml/, ".js": /(?:text|application)\/javascript/, "/": /^text\/html/ };
     for (const [name, html] of Object.entries({ pt: PT, en: EN, "404": NOT_FOUND })) {
       for (const m of html.matchAll(/(?:href|src)="(\/[^"#]*)"/g)) {
         const path = m[1]!;
         if (name === "404" && path === "/en/") continue;
+        if (path === "/_glass/s.js") continue;
         const r = await hit(path, { host: "htmlgate.com" });
         expect(r.status, `${name}: ${path}`).toBe(200);
         const key = path.endsWith("/") ? "/" : path.slice(path.lastIndexOf("."));

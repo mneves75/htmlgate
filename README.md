@@ -187,7 +187,7 @@ cleanup erases an expired Share's counts with its bodies.
 
 After editing landing copy or styles, run `pnpm exec vitest run test/site.test.ts`. The browser checks both languages at 320 px and across column changes, including 480 and 481 px. A table can spill into a panel’s padding while the page still fits the screen. See [the reflow plan](plans/024-landing-reflow.md) for the measurements.
 
-The Worker also counts each page a browser opens, in the Workers Analytics Engine dataset `htmlgate_site_page_views`: the page (`blob1`, a missing one as `404`), the status (`blob2`), the country (`blob3`) and the referring site's hostname (`blob4`). It sets no cookie, runs no script and stores no IP address or browser details, so the landing needs no cookie banner; the privacy notice says so. Each view is one row with its time; Cloudflare keeps them 3 months.
+The Worker also counts each page a browser opens, in the Workers Analytics Engine dataset `htmlgate_site_page_views`: the page (`blob1`, a missing one as `404`), the status (`blob2`), the country (`blob3`) and the referring site's hostname (`blob4`). It sets no cookie and stores no IP address or browser details; in production, the landing pages also load first-party cookieless analytics (`/_glass/s.js` + `/glass-boot.js`) with no local storage, query/hash stripping, origin-only external referrers, and cleared visitor/session IDs. The privacy notice discloses both. Each Analytics Engine view is one row with its time; Cloudflare keeps them 3 months.
 
 Read them by hand:
 

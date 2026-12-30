@@ -13,7 +13,11 @@ import { launchTestBrowser, waitForExpr } from "./pw";
 import { startSite } from "./global-setup";
 
 const APP = "https://app.htmlgate.com/";
-const CSP = "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const GLASS_SCRIPTS = [
+  '<script defer src="/_glass/s.js" referrerpolicy="no-referrer" fetchpriority="low"></script>',
+  '<script defer src="/glass-boot.js" data-project="htmlgate" data-persistence="cookieless" data-host="/_glass" referrerpolicy="no-referrer" fetchpriority="low"></script>',
+];
 const PAGES = [
   {
     path: "/", lang: "pt-BR", canonical: "https://htmlgate.com/", other: "/en/",
@@ -167,11 +171,12 @@ describe("pages", () => {
     for (const h of hosts.filter((h) => h!.endsWith("htmlgate.com"))) expect(["htmlgate.com"]).toContain(h);
   });
 
-  test.each(PAGES)("$path loads nothing from elsewhere and runs no script", async (p) => {
+  test.each(PAGES)("$path loads nothing from elsewhere and runs only first-party cookieless Dataflare scripts", async (p) => {
     const { body } = await hit(p.path);
-    expect(body).not.toMatch(/<script/i);
+    const scripts = [...body.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)].map((m) => m[0]);
+    expect(scripts).toEqual(GLASS_SCRIPTS);
     expect(body).not.toMatch(/\son[a-z]+=/i);
-    for (const m of body.matchAll(/<(?:link|img|source)\b[^>]*\s(?:src|href)="([^"]+)"/g)) {
+    for (const m of body.matchAll(/<(?:link|img|source|script)\b[^>]*\s(?:src|href)="([^"]+)"/g)) {
       if (/rel="(?:canonical|alternate)"/.test(m[0])) continue;
       expect(m[1], m[0]).toMatch(/^\/(?!\/)/);
     }
@@ -193,7 +198,7 @@ describe("pages", () => {
     expect(r.body).toContain(`<link rel="alternate" hreflang="en-US" href="https://htmlgate.com/en/privacy/">`);
     expect(r.body).toMatch(new RegExp(`<a [^>]*href="${p.other.replace(/\//g, "\\/")}"[^>]*hreflang=`));
     expect(r.body).toContain('<a href="mailto:privacidade@htmlgate.com">privacidade@htmlgate.com</a>');
-    expect(r.body).not.toMatch(/<script/i);
+    expect([...r.body.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)].map((m) => m[0])).toEqual(GLASS_SCRIPTS);
     expect(r.headers["content-security-policy"]).toBe(CSP);
     // The landing in the same language links to it from its footer.
     expect((await hit(p.home)).body).toMatch(new RegExp(`<footer>[\\s\\S]*href="${p.path.replace(/\//g, "\\/")}"[\\s\\S]*</footer>`));

@@ -95,7 +95,7 @@ describe("property tests for historical htmlgate bug classes", () => {
     const setExpiry = inst.fake.sqlite.prepare("UPDATE shares SET expires_at = ?, expiry_set = 1 WHERE slug = ?");
     for (const method of ["PUT", "PATCH"]) {
       for (const cap of [1, rng.int(2, 90), 3650]) {
-        inst.env.MAX_EXPIRY_DAYS = String(cap);
+        Object.assign(inst.env, { MAX_EXPIRY_DAYS: String(cap) });
         for (const offset of [null, -rng.int(1, day - 1), -1, 0, 1, rng.int(2, day)]) {
           const before = Date.now() + cap * day;
           const previous = offset === null ? null : before + offset;

@@ -103,7 +103,7 @@ function parseDomains(env: Env): { contentDomain?: string; primaryDomain?: strin
 }
 
 function parseConfig(env: Env): Config | null {
-  const teamUrl = env.ACCESS_TEAM_URL?.trim().replace(/\/+$/, "");
+  const teamUrl = env.ACCESS_TEAM_URL?.trim().replace(/(?<!\/)\/+$/, "");
   const aud = env.ACCESS_AUD?.trim();
   const author = env.AUTHOR_EMAIL === undefined ? undefined : foldEmail(env.AUTHOR_EMAIL);
   if (!teamUrl || !TEAM_URL.test(teamUrl) || !URL.canParse(teamUrl) || !aud || !author || !EMAIL.test(author)) return null;

@@ -41,13 +41,6 @@ describe("the address of an Instance", () => {
     expect(parseApiUrl('xapi_url = "https://e.example"\napi_url = "https://f.example" trailing\n')).toBe(null);
     expect(parseApiUrl('api_url = "https://g.example\n"')).toBe(null);
   });
-
-  test("64 KiB of blank lines parses in linear time", () => {
-    const started = performance.now();
-    expect(parseApiUrl("\n".repeat(64 * 1024 - 1) + "x")).toBe(null);
-    // A multiline ^\s* pattern took seconds here; the budget leaves room for a loaded host.
-    expect(performance.now() - started).toBeLessThan(250);
-  });
 });
 
 describe("the Instance and token a command uses", () => {

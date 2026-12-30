@@ -166,6 +166,8 @@ describe("what cannot work in a Share is said before it is sent", () => {
     const uses = (what: string) => [`index.html uses ${what}. A Share has no storage or cookies: the script stops there unless it catches the error.`];
     expect(await said("onload", '<body class="a" onload="localStorage.getItem(1)">')).toEqual(uses("localStorage"));
     expect(await said("onclick", "<button onclick='if (a > 1) sessionStorage.clear()'>x</button>")).toEqual(uses("sessionStorage"));
+    expect(await said("after", '<a title="a > b" onclick="localStorage.clear()">x</a>')).toEqual(uses("localStorage"));
+    expect(await said("quoted", '<a title="write onclick=localStorage.clear()">x</a>')).toEqual([]);
     expect(await said("babel", '<script type="text/babel">localStorage.a = 1</script>')).toEqual(uses("localStorage"));
     expect(await said("data", '<script id="d" type="application/json">{"name": "localStorage"}</script><pre>&lt;body onload="localStorage.a"></pre>')).toEqual([]);
   });

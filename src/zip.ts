@@ -87,7 +87,7 @@ function checkFiles(paths: string[], where: "zip" | "site manifest"): void {
 /** A path as it is kept: from the top, though a zip made from "." names its entries "./index.html". */
 const fromTop = (raw: string) => raw.replace(/^(?:\.\/)+/, "").normalize("NFC");
 
-const SAFE_CONTENT_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}(?:\s*;\s*charset=[a-z0-9._-]+)?$/i;
+const SAFE_CONTENT_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}(?:[ \t]*;[ \t]*charset=[a-z0-9._-]+)?$/i;
 
 /** The files of a folder, from the list its publisher sent. */
 export function readManifest(files: unknown): CasFileEntry[] {

@@ -2,7 +2,8 @@
 // tools (Info-ZIP, macOS ditto, Python's zipfile) from one folder, so the reader is not only tested against our own writer.
 import { readFileSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
-import { buildZip, entryStream, readSite, SITE_LIMITS, type SiteEntry } from "../src/zip";
+import { HttpError } from "../src/http";
+import { buildZip, entryStream, readManifest, readSite, SITE_LIMITS, type SiteEntry } from "../src/zip";
 import { writeZip, type ZipFile } from "./fixtures/zip";
 
 const INDEX = { path: "index.html", data: "<!doctype html><title>t</title>" };
@@ -149,6 +150,14 @@ describe("a site's zip is refused", () => {
     expect(Math.max(...writes)).toBeLessThanOrEqual(1024);
     expect(reads.reduce((sum, n) => sum + n, 0)).toBeLessThan(8 * 1024 * 1024);
   });
+});
+
+test("a folder's list says for each file a path inside it, a digest, a size and a type that can be a header", () => {
+  const file = { path: "./index.html", sha256: "0".repeat(64), size: 1, contentType: "Text/HTML ;\tcharset=UTF-8" };
+  expect(readManifest([file])).toEqual([{ ...file, path: "index.html" }]);
+  for (const bad of [null, [], { path: "" }, { path: "../index.html" }, { sha256: "A".repeat(64) }, { size: -1 }, { size: 0.5 }, { contentType: "html" }, { contentType: "text/html\n;charset=utf-8" }, { contentType: "text/html; charset=utf-8; x=1" }]) {
+    expect(() => readManifest([bad && !Array.isArray(bad) ? { ...file, ...bad } : bad]), JSON.stringify(bad)).toThrow(HttpError);
+  }
 });
 
 test("the zip an Instance builds from a site's files reads back unchanged, has the length it announced, and ends in the error of a failed read", async () => {

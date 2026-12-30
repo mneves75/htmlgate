@@ -381,12 +381,11 @@
   font-weight: 450;
 }
 
+/* This page is where a recipient or a tag is read in full: a long one wraps, it is never cut. */
 .hg-chip-text {
   min-width: 0;
   flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .hg-chip-remove {

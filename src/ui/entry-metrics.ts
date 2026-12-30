@@ -1,11 +1,11 @@
 import type { ShareVisibility } from "../share-visibility";
 import { fetchUiShares } from "./api";
 import { createBoard, timeCell, visibilityBadge, type BoardColumn } from "./board";
-import { METRICS_STRINGS_EN, METRICS_STRINGS_PT } from "./board-i18n";
+import { METRICS_STRINGS_EN, METRICS_STRINGS_PT, num, unformat } from "./board-i18n";
 import { mountRoot, parseSsrTags, readBootPayload } from "./boot";
 import { boardQuery, formatTagDisplay, formatTagFilterParam, primaryTagOf } from "./components/board-utils";
 import { createRequestController, el } from "./dom";
-import { createTagFilterBar, createTagSelection } from "./tag-filter";
+import { createTagFilterBar, createTagSelection, rowTags } from "./tag-filter";
 import type { TagFacet, UiShare, UiSharesResponse } from "./types";
 
 declare const __UI_LANG__: "en" | "pt-BR";
@@ -28,8 +28,8 @@ function hydrateRows(): UiShare[] {
     const title = li.querySelector(".m-title")?.textContent ?? slug;
     const visibility = (li.getAttribute("data-v") ?? "gated") as ShareVisibility;
     const updated_at = Number(li.getAttribute("data-u") ?? "0") || 0;
-    const views_recent = Number(li.querySelector(".m-views")?.lastChild?.textContent?.trim() ?? "0") || 0;
-    const views_total = Number(li.querySelector(".m-total")?.lastChild?.textContent?.trim() ?? "0") || 0;
+    const views_recent = unformat(li.querySelector(".m-views")?.lastChild?.textContent);
+    const views_total = unformat(li.querySelector(".m-total")?.lastChild?.textContent);
     const tags = parseSsrTags(li.getAttribute("data-t") ?? undefined);
     out.push({ slug, title, visibility, tags, updated_at, views_recent, views_total });
   }
@@ -76,6 +76,7 @@ if (boot?.kind === "metrics") {
 
   const tagBar = createTagFilterBar(t, tagLabelOf, (list) => tagSel.set(list));
 
+  const allTagsOf = new Set<string>();
   const columns: BoardColumn<UiShare>[] = [
     {
       id: "title", header: t.colShare, size: 270, minSize: 180, maxSize: 520, sort: "asc", fixed: true,
@@ -84,23 +85,10 @@ if (boot?.kind === "metrics") {
     { id: "visibility", header: t.colStatus, size: 118, minSize: 96, maxSize: 180, sort: "asc", cell: (s) => visibilityBadge(s.visibility, t.visibility[s.visibility]) },
     {
       id: "tags", header: t.colTags, size: 200, minSize: 120, maxSize: 380,
-      cell(s) {
-        const entries = Object.entries(s.tags);
-        if (entries.length === 0) return el("span", { class: "hg-by-cell" }, "—");
-        return el(
-          "div",
-          { class: "hg-row-tags-inline" },
-          ...entries.map(([k, v]) => {
-            const param = formatTagFilterParam(k, v);
-            const active = tagSel.selected.includes(param);
-            const label = formatTagDisplay(k, v);
-            return el("button", { type: "button", class: `hg-row-tag${active ? " is-active" : ""}`, "aria-pressed": String(active), "aria-label": t.filterByTag(label), onclick: () => tagSel.toggle(param) }, label);
-          }),
-        );
-      },
+      cell: (s) => rowTags(s.slug, s.tags, tagSel, t, allTagsOf, () => board.refreshView()),
     },
-    { id: "views_recent", header: t.colViews, size: 108, minSize: 88, maxSize: 160, sort: "desc", cell: (s) => el("span", { class: `hg-views-num${s.views_recent === 0 ? " hg-zero" : ""}` }, s.views_recent) },
-    { id: "views_total", header: t.colTotalViews, size: 108, minSize: 88, maxSize: 160, sort: "desc", cell: (s) => el("span", { class: `hg-views-num${s.views_total === 0 ? " hg-zero" : ""}` }, s.views_total ?? 0) },
+    { id: "views_recent", header: t.colViews, size: 108, minSize: 88, maxSize: 160, sort: "desc", cell: (s) => el("span", { class: `hg-views-num${s.views_recent === 0 ? " hg-zero" : ""}` }, num(s.views_recent)) },
+    { id: "views_total", header: t.colTotalViews, size: 108, minSize: 88, maxSize: 160, sort: "desc", cell: (s) => el("span", { class: `hg-views-num${s.views_total === 0 ? " hg-zero" : ""}` }, num(s.views_total ?? 0)) },
     { id: "updated_at", header: t.colUpdated, size: 144, minSize: 112, maxSize: 220, sort: "desc", cell: (s) => timeCell(s.updated_at) },
     {
       id: "actions", header: t.colActions, size: 168, minSize: 132, maxSize: 230, fixed: true,

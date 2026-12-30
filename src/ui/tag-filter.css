@@ -50,11 +50,12 @@
 }
 @media (hover: hover) and (pointer: fine) { .hg-settings-link:hover { text-decoration-color: var(--signal); } }
 .hg-row-tags-inline { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.1rem; width: 100%; min-width: 0; max-width: 100%; }
+/* A block, not a flex box: only a block can end a long tag with an ellipsis instead of cutting both of its ends. */
 .hg-row-tag {
-  display: inline-flex; align-items: center; font: inherit; font-family: var(--mono); font-size: 0.75rem; font-weight: 500;
+  display: block; align-content: center; font: inherit; font-family: var(--mono); font-size: 0.75rem; font-weight: 500;
   min-width: 0; max-width: 100%; min-height: 1.5rem; padding: 0.1rem 0.45rem;
   border: 1px solid var(--board-rule); border-radius: 3px; background: var(--cell); color: var(--board-ink);
-  text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-align: start; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 @media (hover: hover) and (pointer: fine) { .hg-row-tag:hover { border-color: var(--signal); background: var(--cell); } }
 .hg-row-tag.is-active { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); font-weight: 700; }
@@ -70,3 +71,4 @@
   .hg-row-tag, .hg-share-title, .hg-settings-link { min-height: 2.25rem; }
 }
 @media (forced-colors: active) { .hg-chip { border: 1px solid CanvasText; } }
+.hg-row-more { border-style: dashed; color: var(--board-dim); }

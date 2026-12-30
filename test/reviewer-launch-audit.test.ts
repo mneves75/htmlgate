@@ -3,12 +3,12 @@
 import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { generateKeyPair, SignJWT } from "jose";
 import worker from "../src/index";
 import { person } from "../src/access";
 import { readConfig, type Env } from "../src/config";
 import { writeZip } from "../packages/cli/src/zip";
-import { AUD, AUTHOR, PAGE, startInstance, stopAccess } from "./reviewer-beta10-harness";
+import { AUTHOR, PAGE, startInstance, stopAccess } from "./reviewer-beta10-harness";
 
 afterAll(stopAccess);
 afterEach(() => vi.restoreAllMocks());

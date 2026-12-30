@@ -396,7 +396,7 @@ describe("publishing a zip", () => {
     expect(v.json.files.map((f: { path: string }) => f.path).sort()).toEqual(Object.keys(FILES).sort());
     expect(v.json.html).toBeUndefined();
   });
-  test("zips made by Info-ZIP and ditto (what a person has) publish and serve their bytes", async () => {
+  test.skipIf(process.platform !== "darwin")("zips made by Info-ZIP and ditto (what a person has) publish and serve their bytes", async () => {
     const tree = join(work, "app");
     mkdirSync(join(tree, "js"), { recursive: true });
     const js = "export const a = 1;\n".repeat(500);

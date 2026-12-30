@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { axeViolations } from "./a11y";
 import { readConfig, type Env } from "../src/config";
-import { AUD, AUTHOR, TICKET_KEY, VIEWER, settings, startInstance, type Instance } from "./global-setup";
+import { AUD, AUTHOR, TICKET_KEY, VIEWER, settings, startInstance, type Instance } from "./instance";
 import { accessJwt, api, asPerson, mintToken, page } from "./helpers";
 
 describe("the LANGUAGE setting", () => {
@@ -30,8 +30,7 @@ describe("a pt-BR Instance", () => {
     const r = await fetch(`${inst.base}${path}`, email ? await asPerson(email, { redirect: "manual", ...init }) : { redirect: "manual", ...init });
     return { status: r.status, headers: r.headers, body: await r.text() };
   };
-  const sql = (command: string) => promisify(execFile)(join(process.cwd(), "node_modules/.bin/wrangler"),
-    ["d1", "execute", "htmlgate-dev", "--local", "--persist-to", inst.state, "--command", command], { env: { ...process.env, CI: "1" } });
+  const sql = (command: string) => inst.sql(command);
   const form = (body: string) => ({
     method: "POST", body, headers: { "content-type": "application/x-www-form-urlencoded", origin: inst.base, "sec-fetch-site": "same-origin" },
   });

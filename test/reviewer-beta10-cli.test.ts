@@ -71,7 +71,7 @@ describe("publishing with the CLI", () => {
     const down = await i.call(`/api/shares/${r.out.slug}/versions/1/zip`, { headers: { authorization: `Bearer ${i.token}` } });
     expect(Buffer.from(await down.arrayBuffer()).equals(readFileSync(zip))).toBe(true);
   });
-  test("a .zip made by ditto (Finder) publishes", async () => {
+  test.skipIf(process.platform !== "darwin")("a .zip made by ditto (Finder) publishes", async () => {
     const dir = folder("site3", SITE);
     const zip = join(work, "site3.zip");
     await run("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", dir, zip]);

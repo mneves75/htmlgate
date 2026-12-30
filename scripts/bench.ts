@@ -6,7 +6,8 @@ import { importJWK, SignJWT } from "jose";
 import { writeZip } from "../packages/cli/src/zip.ts";
 import { SLUG } from "../src/ids.ts";
 import { HOME_SHARES } from "../src/pages.ts";
-import { AUD, AUTHOR, VIEWER, settings, startCerts, startInstance, startSite } from "../test/global-setup.ts";
+import { AUD, AUTHOR, VIEWER, settings, startCerts } from "../test/access.ts";
+import { startSite, startWorkerd } from "../test/wrangler.ts";
 
 const run = promisify(execFile);
 const BIN = join(process.cwd(), "node_modules/.bin/agent-browser");
@@ -161,7 +162,7 @@ async function local(): Promise<number> {
 
 async function instancePages(): Promise<number> {
   const certs = await startCerts();
-  const instance = await startInstance(settings(certs.teamUrl));
+  const instance = await startWorkerd(settings(certs.teamUrl));
   try {
     const key = await importJWK(certs.priv, "RS256");
     const now = Math.floor(Date.now() / 1000);

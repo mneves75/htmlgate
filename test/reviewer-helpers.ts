@@ -1,7 +1,7 @@
 // Independent reviewer's helpers. Everything here is built from the stated requirements, not from src/.
 import { inject } from "vitest";
 import { base64url, importJWK, SignJWT } from "jose";
-import { AUD } from "./global-setup";
+import { AUD } from "./instance";
 import { api, base, mintToken } from "./helpers";
 
 export const teamUrl = inject("teamUrl");

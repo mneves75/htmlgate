@@ -4,7 +4,7 @@
 //   generated Wrangler config per Instance.
 // LANDING_DIR points the whole file at another copy of site/ (used to prove these tests fail on broken input).
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -28,13 +28,6 @@ const CSS = read(join(PUBLIC, "style.css"));
 const NOT_FOUND = read(join(PUBLIC, "404.html"));
 const PAGES = { pt: PT, en: EN } as const;
 
-/** Every file under a directory, as paths relative to it. */
-function walk(dir: string, base = dir): string[] {
-  return readdirSync(dir).flatMap((n) => {
-    const p = join(dir, n);
-    return statSync(p).isDirectory() ? walk(p, base) : [p.slice(base.length + 1)];
-  });
-}
 const visibleText = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&");
 
 // ---------------------------------------------------------------------------------------------

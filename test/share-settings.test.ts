@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { tmpdir } from "node:os";
 import { accessJwt, api, asPerson, base, htmlgate, localSql, mintToken, page } from "./helpers";
-import { AUTHOR, VIEWER } from "./global-setup";
+import { AUTHOR, VIEWER } from "./instance";
 
 test("the Worker saves the Author's management form", async () => {
   const token = await mintToken("settings form");

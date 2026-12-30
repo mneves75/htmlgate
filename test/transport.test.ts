@@ -2,7 +2,7 @@
 // Loopback stays http for `wrangler dev`. Every answer carries Strict-Transport-Security.
 import { request } from "node:http";
 import { beforeAll, describe, expect, test } from "vitest";
-import { AUTHOR } from "./global-setup";
+import { AUTHOR } from "./instance";
 import { api, asPerson, base, mintToken, page } from "./helpers";
 
 const HSTS = "max-age=31536000";

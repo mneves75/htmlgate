@@ -856,7 +856,6 @@ async function serveSiteFile(env: Env, cfg: Config, slug: string, n: number, res
 }
 
 async function resolveTicket(
-  env: Env,
   cfg: Config,
   sealed: string,
 ): Promise<{ ok: false; error: Response } | { ok: true; instanceTicket: Awaited<ReturnType<typeof openTicket>>; t: Awaited<ReturnType<typeof openTicket>> }> {
@@ -869,7 +868,7 @@ async function resolveTicket(
 }
 
 async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: string, rest: string, ctx?: ExecutionContext): Promise<Response> {
-  const opened = await resolveTicket(env, cfg, sealed);
+  const opened = await resolveTicket(cfg, sealed);
   if (!opened.ok) return opened.error;
   const { instanceTicket, t } = opened;
   if (instanceTicket && !cfg.allowlist.has(instanceTicket.email)) return notFound(cfg.language);
@@ -891,7 +890,7 @@ async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: stri
 }
 
 async function serveTicketRaw(env: Env, cfg: Config, sealed: string, ctx?: ExecutionContext): Promise<Response> {
-  const opened = await resolveTicket(env, cfg, sealed);
+  const opened = await resolveTicket(cfg, sealed);
   if (!opened.ok) return opened.error;
   const { instanceTicket, t } = opened;
   if (!t || (instanceTicket && !cfg.allowlist.has(instanceTicket.email))) return notFound(cfg.language);

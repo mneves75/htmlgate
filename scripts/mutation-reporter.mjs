@@ -36,7 +36,8 @@ export function classifyMutation(report, status, signal, testFile, stderr = "") 
   if (!object(report) || !["passed", "failed"].includes(report.reason) || !validErrors(report.errors) || report.errors.length || !Array.isArray(report.modules) || report.modules.length !== 1) return broken("missing, interrupted or invalid report; or an unhandled error");
   const m = report.modules[0];
   if (!object(m) || m.name !== testFile || !["passed", "failed"].includes(m.state) || !validErrors(m.errors) || m.errors.length || !Array.isArray(m.suites) || !Array.isArray(m.tests) || !m.tests.length) return broken("missing test control or module/startup failure");
-  if (m.suites.some((s) => !object(s) || !["passed", "failed"].includes(s.state) || !validErrors(s.errors) || s.errors.length)) return broken("suite/hook failure or an invalid control");
+  const suite = m.suites.find((s) => !object(s) || !["passed", "failed"].includes(s.state) || !validErrors(s.errors) || s.errors.length);
+  if (suite) return broken(`suite/hook failure or an invalid control: ${suite.errors?.[0]?.message ?? "no error recorded"}`);
   if (m.tests.some((t) => !object(t) || typeof t.name !== "string" || !["passed", "failed"].includes(t.state) || !validErrors(t.errors))) return broken("invalid, skipped or pending test control");
   const failed = m.tests.filter((t) => t.state === "failed");
   if (failed.some((t) => !t.errors.length || t.errors.some((e) => e.name !== "AssertionError"))) return broken("test timeout or runtime failure, not an assertion", failed);

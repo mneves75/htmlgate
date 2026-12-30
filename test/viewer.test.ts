@@ -1,7 +1,7 @@
 // The people side: the gate, the viewer, raw HTML isolation and the token page. Decisions: #12, #13, #16.
 import { beforeAll, describe, expect, test } from "vitest";
 import { generateKeyPair } from "jose";
-import { AUTHOR, VIEWER } from "./global-setup";
+import { AUTHOR, VIEWER } from "./instance";
 import { accessJwt, api, asPerson, base, mintToken, openPost, page } from "./helpers";
 
 const SANDBOX = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'";

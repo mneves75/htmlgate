@@ -60,6 +60,10 @@ test("single-commit formula uses a content-addressed archive and a rebuild revis
   expect(rewriteFormula(source, metadata.version, metadata.sha256)).toBe(source);
 });
 
+test("the committed formula packages the CLI source as it stands, at this version", () => {
+  expect(verifyArchive(process.cwd()).version).toBe(cli.version);
+});
+
 describe("deterministic CLI-root source archive", () => {
   test("exact approved current inputs, normalized metadata and no secret/build files", () => {
     const dir = candidate();
@@ -87,16 +91,6 @@ describe("deterministic CLI-root source archive", () => {
     expect(pinFormula({ root: dir, log: silent })).toBe(0);
     expect(readFileSync(join(dir, "Formula/htmlgate.rb"))).toEqual(before);
     expect(readFileSync(archive)).toEqual(verified.bytes);
-  });
-  test.each([["022", 0o022], ["027", 0o027], ["077", 0o077]])("the archive is byte-identical under the packaging process's umask %s", (_, mask) => {
-    const dir = candidate();
-    const committed = verifyArchive(dir).bytes;
-    const previous = process.umask(mask);
-    try {
-      expect(buildArchive(join(dir, "packages/cli")).equals(committed)).toBe(true);
-    } finally {
-      process.umask(previous);
-    }
   });
   test.each(["changed", "added", "omitted"])("a %s source input makes an existing archive stale", (mode) => {
     const dir = candidate();

@@ -116,16 +116,6 @@ test("an interrupt restores the planted source, rebuilds the CLI and exits 130",
   expect(r.exit).toBe(130);
 });
 
-test("installer mutation controls cannot be made conditional on release tags", () => {
-  const installer = readFileSync(join(root, "test/cli-brew.test.ts"), "utf8");
-  expect(installer).not.toMatch(/\b(?:test|it|describe)\.(?:skip|skipIf|runIf|todo)\b/);
-  const tags = readFileSync(join(root, "test/cli-release-tags.test.ts"), "utf8");
-  expect(tags).toContain('test.skipIf(formulaDecision === "skip")');
-  expect(tags).toContain('test.skipIf(packageDecision === "skip")');
-  const mutator = readFileSync(join(root, "scripts/mutate.mjs"), "utf8");
-  expect(mutator).not.toContain('"test/cli-release-tags.test.ts"');
-});
-
 test.each([4, 6])("%i shards partition all mutations disjointly and cover 100%% of MUTATIONS", async (total) => {
   const full = await mutationRun("assertion", { argv: [] });
   expect(full.exit).toBe(0);

@@ -1,7 +1,7 @@
 // Failing closed, the storage cap and the write rate limit. Decisions: #13, #14.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { inject } from "vitest";
-import { AUTHOR, settings, startInstance, type Instance } from "./global-setup";
+import { AUTHOR, settings, startInstance, type Instance } from "./instance";
 import { api, asPerson, mintToken, openPost, page } from "./helpers";
 
 const teamUrl = inject("teamUrl");

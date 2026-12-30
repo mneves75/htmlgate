@@ -172,22 +172,23 @@ describe("a zip made by a common tool is accepted and serves exactly its files",
     writeFileSync(out, bytes);
     await check(out);
   });
-  test("macOS ditto, as Finder compresses (top folder + __MACOSX)", async () => {
+  const darwin = test.skipIf(process.platform !== "darwin"); // ditto and bsdtar ship with macOS
+  darwin("macOS ditto, as Finder compresses (top folder + __MACOSX)", async () => {
     const out = join(work, "ditto-keep.zip");
     sh("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", tree, out], work);
     await check(out);
   });
-  test("macOS ditto without the parent", async () => {
+  darwin("macOS ditto without the parent", async () => {
     const out = join(work, "ditto-flat.zip");
     sh("ditto", ["-c", "-k", "--sequesterRsrc", tree, out], work);
     await check(out);
   });
-  test("bsdtar -a -cf site.zip site (the folder)", async () => {
+  darwin("bsdtar -a -cf site.zip site (the folder)", async () => {
     const out = join(work, "bsdtar-parent.zip");
     sh("bsdtar", ["-a", "-cf", out, "-C", join(tree, ".."), "site"], work);
     await check(out);
   });
-  test("bsdtar -a -cf site.zip -C site . (names start with ./)", async () => {
+  darwin("bsdtar -a -cf site.zip -C site . (names start with ./)", async () => {
     const out = join(work, "bsdtar-dot.zip");
     sh("bsdtar", ["-a", "-cf", out, "-C", tree, "."], work);
     await check(out);

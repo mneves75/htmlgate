@@ -1,7 +1,7 @@
 // Views per Share: counted on the server from the request a browser already sends, shown to the Author on the home and
 // on /metrics. No cookie, no script, no visitor: a row per Share and UTC day says how often, never by whom.
 import { describe, expect, test } from "vitest";
-import { AUTHOR } from "./global-setup";
+import { AUTHOR } from "./instance";
 import { asPerson, api, base, mintToken } from "./helpers";
 
 const VIEWER = "viewer@example.com";

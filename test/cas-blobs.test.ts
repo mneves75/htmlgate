@@ -10,7 +10,7 @@ import { attenuateCapability, mintCapabilityRoot, sealCapabilityPop } from "../s
 import { sha256Hex, sha256HexBytes } from "../src/ids";
 import { readSite } from "../src/zip";
 import { AUTHOR, startInstance, stopAccess } from "./reviewer-beta10-harness";
-import { AUTHOR as LIVE_AUTHOR } from "./global-setup";
+import { AUTHOR as LIVE_AUTHOR } from "./instance";
 import { asPerson, base, CLI } from "./helpers";
 
 const runFile = promisify(execFile);

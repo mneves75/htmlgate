@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import worker from "../site/src/worker.ts";
-import { startSite } from "./global-setup";
+import { startSite } from "./wrangler";
 
 const ORIGIN = "https://htmlgate.com";
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");

@@ -14,8 +14,8 @@ import { Store } from "../src/store";
 import { sha256Hex } from "../src/ids";
 import { writeZip } from "../packages/cli/src/zip";
 import { fakeEnv } from "./fake-env";
-import { AUTHOR, STORAGE_LIMIT, TICKET_KEY, VIEWER } from "./global-setup";
-import { accessJwt, api, asPerson, base, localSql, mintToken, page } from "./helpers";
+import { AUTHOR, STORAGE_LIMIT, TICKET_KEY, VIEWER } from "./instance";
+import { accessJwt, api, asPerson, base, mintToken, page } from "./helpers";
 
 const enc = new TextEncoder();
 

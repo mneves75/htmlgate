@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { beforeAll, describe, expect, test } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
 import { importTicketKey, sealTicket, TICKET_TTL_MS } from "../src/ticket";
-import { AUD, AUTHOR, TICKET_KEY, VIEWER } from "./global-setup";
+import { AUD, AUTHOR, TICKET_KEY, VIEWER } from "./instance";
 import { accessJwt, api, asPerson, base, mintToken, page } from "./helpers";
 
 const enc = new TextEncoder();

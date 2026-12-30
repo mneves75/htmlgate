@@ -1,30 +1,18 @@
 // Share bodies live in R2 (issue #14, revised): one object per Version under a key that is never reused,
 // pruned objects really go, concurrent publishes never overwrite each other, and soft delete keeps bodies.
-import { readdirSync, existsSync } from "node:fs";
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
-import { settings, startInstance, type Instance } from "./global-setup";
+import { settings, startInstance, type Instance } from "./instance";
 import { api, mintToken, page } from "./helpers";
 
 let inst: Instance;
 let call: ReturnType<typeof api>;
 
-/** Objects in the local R2 bucket, read from Miniflare's own store: the bucket itself, not the API. */
-function objectCount(state = inst.state): number {
-  const r2 = join(state, "v3", "r2");
-  if (!existsSync(r2)) return 0;
-  let n = 0;
-  for (const bucket of readdirSync(r2)) {
-    const blobs = join(r2, bucket, "blobs");
-    if (existsSync(blobs)) n += readdirSync(blobs).length;
-  }
-  return n;
-}
+const objectCount = (of = inst) => of.objects();
 
 /** Polls until the bucket reaches a count; R2 deletes run after the response. */
-async function untilObjects(count: number, ms = 10_000, state = inst.state) {
+async function untilObjects(count: number, ms = 10_000, of = inst) {
   const end = Date.now() + ms;
-  while (objectCount(state) !== count && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+  while (objectCount(of) !== count && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
 }
 
 beforeAll(async () => {
@@ -70,11 +58,11 @@ describe("bodies in R2", () => {
       const big = page("z".repeat(1_000_000));
       expect((await c("POST", "/api/shares", { html: big, title: "a" })).status).toBe(201);
       expect((await c("POST", "/api/shares", { html: big, title: "b" })).status).toBe(201);
-      const stored = objectCount(small.state);
+      const stored = objectCount(small);
       for (let i = 0; i < 3; i++) {
         expect((await c("POST", "/api/shares", { html: big, title: "refused" })).status).toBe(507);
         // Room is reserved before the upload, so a refused publish never puts a body in the bucket at all.
-        expect(objectCount(small.state)).toBe(stored);
+        expect(objectCount(small)).toBe(stored);
       }
     } finally {
       await small.stop();

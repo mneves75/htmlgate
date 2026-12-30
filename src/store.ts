@@ -256,7 +256,6 @@ function digestCandidates(digest: string): [string, string] {
 }
 // A token is checked before its request's body is read, so every write it authorizes re-checks at commit that the
 // token is still live and unexpired: revocation or expiry also stops a write still in flight.
-const TOKEN_ACTIVE = `revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK})`;
 const LIVE_TOKEN = `EXISTS (SELECT 1 FROM tokens WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${CLOCK}))`;
 const PUBLIC_WRITE_GUARD = "(public = 0 OR ? = 1)";
 // revoke-all records its time on D1's clock before it revokes the tokens; a sign-in issued at or before it mints nothing.

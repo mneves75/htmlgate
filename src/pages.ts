@@ -369,7 +369,7 @@ h2 { font-size: 1.0625rem; line-height: 1.3; font-weight: 700; letter-spacing: -
 .top nav a[aria-current] { border-bottom-color: var(--signal); }
 .who { margin-left: auto; color: var(--board-dim); font-size: .875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16rem; }
 @media (max-width: 40rem) { .host, .who { display: none; } }
-@media (max-width: 24rem) { .top { gap: .6rem; padding-inline: max(.75rem, env(safe-area-inset-left)) max(.75rem, env(safe-area-inset-right)); } .top nav { gap: .75rem; } .top nav a { font-size: .875rem; } }
+@media (max-width: 24rem) { .top { flex-wrap: wrap; gap: 0 .6rem; padding-inline: max(.75rem, env(safe-area-inset-left)) max(.75rem, env(safe-area-inset-right)); } .top nav { gap: .75rem; min-height: 2.75rem; } .top nav a { font-size: .875rem; } }
 main.page { max-width: 76rem; margin: 0 auto; padding: 2.25rem max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-right)) 4rem max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-left)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
 .lead { color: var(--muted); margin-top: .45rem; max-width: 62ch; font-variant-numeric: tabular-nums; }
 /* The release an Operator is running: a footer under the Instance's pages, a chip in the viewer's bar. */
@@ -670,7 +670,6 @@ function hashOf(css: string): string | Promise<string> {
 const MARK = `<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5.5 20.5V10a6.5 6.5 0 0 1 13 0v10.5"/><path d="M3 20.5h18"/><path d="M12 12.5v4"/></svg>`;
 const ARROW = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg>`;
 
-const VER = `htmlgate ${VERSION}`;
 const VER_HTML = `htmlgate ${VERSION} · <time datetime="${RELEASE_DATE}">${RELEASE_DATE}</time>`;
 
 function safeJsonScript(data: unknown): string {

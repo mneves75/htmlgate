@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
 import type { Browser } from "playwright-core";
 import { launchTestBrowser, waitForExpr } from "./pw";
-import { AUTHOR, VIEWER } from "./global-setup";
+import { AUTHOR, VIEWER } from "./instance";
 import { axeViolations } from "./a11y";
 import { accessJwt, api, base } from "./helpers";
 
@@ -39,7 +39,6 @@ async function createTokenIn(session: string, name: string): Promise<string> {
   await settle(session);
   return abIn(session, "get", "text", "#new-token");
 }
-const createTokenInPage = (name: string) => createTokenIn(SESSION, name);
 
 beforeAll(async () => {
   await ab("open", "about:blank");

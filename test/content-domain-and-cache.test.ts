@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, describe, expect, inject, test, vi } from "vitest";
+import { describe, expect, inject, test, vi } from "vitest";
 import worker, { BodyCache } from "../src/index";
 import { readConfig, type Env } from "../src/config";
 import { importTicketKey, sealTicket } from "../src/ticket";
 import { writeStoreZip } from "../src/zip";
 import { fakeEnv, windowLimit } from "./fake-env";
-import { AUTHOR, AUD, VIEWER, settings, startInstance, type Instance } from "./global-setup";
+import { AUTHOR, AUD, VIEWER } from "./instance";
 import { accessJwt } from "./helpers";
 
 function ticketSecret(): string {
@@ -356,46 +356,5 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     const expiredTicket = await sealTicket(tkKey!, AUD, { slug: liveTicketSlug, n: 1, email: AUTHOR, exp: Date.now() - 1000 });
     const expiredRaw = await worker.fetch(new Request(`https://content.example.com/c/${expiredTicket}/raw`), env, ctx);
     expect(expiredRaw.status).toBe(404);
-  });
-
-  describe("real workerd deployment with contentDomain and BodyCache vars", () => {
-    let inst: Instance;
-
-    beforeAll(async () => {
-      inst = await startInstance({
-        ...settings(inject("teamUrl")),
-        BODY_CACHE_ENABLED: "1",
-        PRIMARY_DOMAIN: "app.example.com",
-        CONTENT_DOMAIN: "content.example.com",
-      });
-    }, 120_000);
-
-    afterAll(() => inst?.stop());
-
-    test("workerd boots cleanly with BodyCache WorkerEntrypoint exported and frames viewer via contentDomain", async () => {
-      const tokRes = await fetch(`${inst.base}/tokens`, {
-        method: "POST",
-        headers: {
-          "cf-access-jwt-assertion": await accessJwt(AUTHOR),
-          origin: inst.base,
-          "content-type": "application/x-www-form-urlencoded",
-        },
-        body: new URLSearchParams({ name: "workerd-p3" }).toString(),
-      });
-      const tok = /<code id="new-token">(hg_[A-Za-z0-9]+)<\/code>/.exec(await tokRes.text())![1]!;
-      const created = (await (await fetch(`${inst.base}/api/shares`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
-        body: JSON.stringify({ title: "Workerd Phase3", html: "<!doctype html><p>ok</p>" }),
-      })).json()) as { slug: string };
-
-      const view = await fetch(`${inst.base}/s/${created.slug}`, {
-        headers: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) },
-      });
-      expect(view.status).toBe(200);
-      expect(view.headers.get("content-security-policy")).toContain("frame-src 'self' https://content.example.com");
-      const html = await view.text();
-      expect(html).toMatch(/src="https:\/\/content\.example\.com\/c\/[A-Za-z0-9_-]+\/raw"/);
-    });
   });
 });

@@ -1,7 +1,7 @@
 // Expiry end to end (plan 008): the default date, a set date, and an expired Share missing on every path until the
 // hourly cleanup deletes its bodies. Runs against the real Worker under wrangler dev.
 import { beforeAll, describe, expect, test } from "vitest";
-import { AUTHOR } from "./global-setup";
+import { AUTHOR } from "./instance";
 import { api, asPerson, base, localObjects, localSql, mintToken, page } from "./helpers";
 
 const DAY = 24 * 60 * 60 * 1000;

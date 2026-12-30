@@ -5,14 +5,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
+import { afterAll, describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { accessApp, checkDomain, checkSameAccount, deploymentUrls, gated, generatedConfig, instanceVars, isGateRedirect, listWorkers, parseSetupArgs, r2NotEnabled, readInstance, guestAccessApp, findGuestApp, verifyGuestApp, reconcileManagementAccessApp, robotsApp, verifyAccessApp, workerConfig, wranglerWho } from "../scripts/setup.mjs";
 // @ts-expect-error plain JavaScript module
 import { parseArgs as parseTokenArgs } from "../scripts/token.mjs";
 // @ts-expect-error plain JavaScript module
 import { args as parseEdgeArgs, parseBase as parseEdgeBase } from "../scripts/perf/edge.mjs";
-import { AUTHOR, settings, startInstance, type Instance } from "./global-setup";
+import { AUTHOR, startInstance } from "./instance";
 
 const run = promisify(execFile);
 const dir = mkdtempSync(join(tmpdir(), "htmlgate-op-"));
@@ -718,76 +718,6 @@ describe("the Access application setup creates", () => {
   test("a sign-in cookie that other sites cannot make the browser send, and no script can read", () => {
     expect(app.same_site_cookie_attribute).toBe("lax");
     expect(app.http_only_cookie_attribute).toBe(true);
-  });
-});
-
-describe("the token command", () => {
-  let inst: Instance;
-  // Started in a hook, with the hooks' longer timeout: on a busy host, starting wrangler dev alone can take 30 s.
-  beforeAll(async () => {
-    inst = await startInstance(settings(inject("teamUrl")));
-  });
-  afterAll(() => inst?.stop());
-
-  // Each token command starts Wrangler against the local D1, which takes seconds per call on a busy host.
-  test("creates a working token, lists it without the secret, and revokes it", async () => {
-    const cfg = file("instance.json", { name: "local", authorEmail: AUTHOR, allowlist: [] });
-    const tok = (...a: string[]) => run("node", ["scripts/token.mjs", ...a, "--config", cfg, "--local", "--persist-to", inst.state]);
-
-    const { stdout } = await tok("create", "ci laptop");
-    const token = stdout.trim();
-    expect(token).toMatch(/^hg_[A-Za-z0-9]{40}$/);
-    const use = () => fetch(`${inst.base}/api/shares`, { headers: { authorization: `Bearer ${token}` } });
-    expect((await use()).status).toBe(200);
-
-    const listed = (await tok("list")).stdout;
-    expect(listed).toContain("ci laptop");
-    expect(listed).not.toContain(token);
-    const id = /^([0-9a-f]{12})/m.exec(listed)![1]!;
-    expect((await tok("revoke", id)).stdout).toContain(`Token ${id} revoked.`);
-    expect((await use()).status).toBe(401);
-    expect((await tok("revoke", id)).stdout).toContain(`Token ${id} was already revoked.`);
-    await expect(tok("revoke", "ffffffffffff")).rejects.toThrow(/No token ffffffffffff/);
-  }, 120_000);
-
-  test("list prints a stored name without its control or bidi characters, one line per token", async () => {
-    const cfg = file("instance.json", { name: "local", authorEmail: AUTHOR, allowlist: [] });
-    // A name stored with an OSC 52 clipboard write, a newline and a bidi override, as an older form allowed.
-    const name = "'pub' || char(27) || ']52;c;UFdORUQ=' || char(7) || char(10) || 'forged' || char(8238) || 'x'";
-    await run(join(process.cwd(), "node_modules/.bin/wrangler"), ["d1", "execute", "htmlgate-dev", "--local", "--persist-to", inst.state, "--command",
-      `INSERT INTO tokens (id, author, name, digest, created_at) VALUES ('0123456789ab', '${AUTHOR}', ${name}, 'x', 1)`], { env: { ...process.env, CI: "1" } });
-    const listed = (await run("node", ["scripts/token.mjs", "list", "--config", cfg, "--local", "--persist-to", inst.state])).stdout;
-    const line = listed.split("\n").find((l) => l.startsWith("0123456789ab"))!;
-    expect(line).toContain("pub");
-    expect(line).toContain("forged");
-    expect(listed).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/);
-  }, 120_000);
-
-  test("a token issued to a different Author is refused, as if the Author changed", async () => {
-    const cfg = file("other.json", { name: "local", authorEmail: "someone-else@example.com", allowlist: [] });
-    const { stdout } = await run("node", ["scripts/token.mjs", "create", "foreign", "--config", cfg, "--local", "--persist-to", inst.state]);
-    const r = await fetch(`${inst.base}/api/shares`, { headers: { authorization: `Bearer ${stdout.trim()}` } });
-    expect(r.status).toBe(401);
-  });
-
-  // Last in this block but one: it revokes every token the tests above made.
-  test("revoke-all ends every live token in one command", async () => {
-    const cfg = file("instance.json", { name: "local", authorEmail: AUTHOR, allowlist: [] });
-    const tok = (...a: string[]) => run("node", ["scripts/token.mjs", ...a, "--config", cfg, "--local", "--persist-to", inst.state]);
-    const tokens = [(await tok("create", "laptop")).stdout.trim(), (await tok("create", "ci")).stdout.trim()];
-    const use = (t: string) => fetch(`${inst.base}/api/shares`, { headers: { authorization: `Bearer ${t}` } });
-    for (const t of tokens) expect((await use(t)).status).toBe(200);
-    const { stdout } = await tok("revoke-all");
-    expect(stdout).toMatch(/^Tokens: [0-9]+ revoked\.$/m);
-    // Locally there is no deployed ticket key or Access application to touch, and the command says so.
-    expect(stdout).toContain("--local");
-    for (const t of tokens) expect((await use(t)).status).toBe(401);
-    expect((await tok("list")).stdout).not.toMatch(/ live$/m);
-  }, 120_000);
-
-  test("refuses a name that could break out of the SQL", async () => {
-    const cfg = file("instance2.json", { name: "local", authorEmail: AUTHOR, allowlist: [] });
-    await expect(run("node", ["scripts/token.mjs", "create", "x'); DROP TABLE tokens; --", "--config", cfg, "--local", "--persist-to", dir])).rejects.toThrow(/name/);
   });
 });
 

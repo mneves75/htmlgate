@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { afterAll, describe, expect, test } from "vitest";
 import { readConfig, type Env } from "../src/config";
 import { readCapped, readCappedBytes } from "../src/http";
-import { SLUG, TOKEN } from "../src/ids";
+import { TOKEN } from "../src/ids";
 import { homePage, metricsPage, notFoundPage, SHARE_SANDBOX, tokensPage, viewerPage } from "../src/pages";
 import { Store } from "../src/store";
 import { importTicketKey, openTicket, sealTicket } from "../src/ticket";

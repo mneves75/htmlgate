@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { axeViolations } from "./a11y";
-import { AUTHOR, VIEWER, settings, startInstance, type Instance } from "./global-setup";
+import { AUTHOR, VIEWER, settings, startInstance, type Instance } from "./instance";
 import { accessJwt, api, asPerson, mintToken, page } from "./helpers";
 
 const run = promisify(execFile);
@@ -70,9 +70,7 @@ describe("with Shares", () => {
     slugs.deleted = (await publish("Deleted draft")).slug;
     await call("DELETE", `/api/shares/${slugs.deleted}`);
     // A Share of another Author, as if the Operator changed the Author: it is in the database but not this Author's.
-    await run(join(process.cwd(), "node_modules/.bin/wrangler"), ["d1", "execute", "htmlgate-dev", "--local", "--persist-to", inst.state, "--command",
-      `INSERT INTO shares (slug, author, title, public, latest_version, created_at, updated_at, changed_by, changed_at) VALUES ('ForeignShare', 'someone-else@example.com', 'Foreign secret', 1, 1, ${Date.now()}, ${Date.now() + 60_000}, 'x', 1)`],
-      { env: { ...process.env, CI: "1" } });
+    await inst.sql(`INSERT INTO shares (slug, author, title, public, latest_version, created_at, updated_at, changed_by, changed_at) VALUES ('ForeignShare', 'someone-else@example.com', 'Foreign secret', 1, 1, ${Date.now()}, ${Date.now() + 60_000}, 'x', 1)`);
     // The newest change: a second Version of the oldest Share moves it to the top.
     await call("PUT", `/api/shares/${slugs.old}`, { html: page("Oldest report, again") });
   }, 120_000);

@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { checkAppGated, checkTarget, deployPlan } from "../scripts/site-deploy.mjs";
 import { axeViolations } from "./a11y";
 import { launchTestBrowser, waitForExpr } from "./pw";
-import { startSite } from "./global-setup";
+import { startSite } from "./wrangler";
 
 const APP = "https://app.htmlgate.com/";
 const CSP = "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -369,7 +369,7 @@ describe("in a real browser", () => {
   // The page-level scrollWidth check above misses a table that spills out of its own column without
   // reaching the viewport edge, so every board and frame is measured against its container's content box.
   test("at all responsive breakpoints every board and frame fits inside its column", async () => {
-    const widths = [320, 375, 480, 481, 704, 705, 768, 1023, 1024, 1100, 1120, 1280, 1440];
+    const widths = [320, 375, 480, 481, 544, 545, 704, 705, 768, 1023, 1024, 1100, 1120, 1280, 1440];
     const browser = await launchTestBrowser();
     try {
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });

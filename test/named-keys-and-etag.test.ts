@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from "vitest";
 import { attenuateCapability, mintCapabilityRoot } from "../src/capability";
 import { sha256Hex } from "../src/ids";
 import { AUTHOR, PAGE, startInstance, stopAccess } from "./reviewer-beta10-harness";
-import { AUTHOR as LIVE_AUTHOR } from "./global-setup";
+import { AUTHOR as LIVE_AUTHOR } from "./instance";
 import { asPerson, base, CLI } from "./helpers";
 
 const runFile = promisify(execFile);

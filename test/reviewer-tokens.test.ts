@@ -1,7 +1,7 @@
 // Reviewer tests, from the requirements: tokens cannot mint tokens; revocation holds on the very next request.
 import { beforeAll, describe, expect, test } from "vitest";
 import { generateKeyPair, SignJWT } from "jose";
-import { AUTHOR, VIEWER } from "./global-setup";
+import { AUTHOR, VIEWER } from "./instance";
 import { accessJwt, api, asPerson, base, mintToken, page } from "./helpers";
 import { claims, get, jwtHeader, newCaller } from "./reviewer-helpers";
 

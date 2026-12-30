@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
-import { VIEWER } from "./global-setup";
+import { VIEWER } from "./instance";
 import { accessJwt, api, base, htmlgate as run, mintToken, page } from "./helpers";
 import { get, jwtHeader } from "./reviewer-helpers";
 

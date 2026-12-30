@@ -6,6 +6,7 @@
     "lib": ["es2024", "esnext.typedarrays", "dom", "dom.iterable"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true

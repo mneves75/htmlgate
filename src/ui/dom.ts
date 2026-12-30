@@ -421,7 +421,7 @@ export function createPopover(opts: {
 const FRESH_MS = 15_000;
 const CACHE_PAGES = 16;
 
-export interface RequestController<T> {
+export interface RequestController {
   fetchKey: (key: string, force?: boolean) => void;
   retry: () => void;
 }
@@ -431,7 +431,7 @@ export function createRequestController<T>(
   initialData: T,
   load: (query: string, signal: AbortSignal) => Promise<T>,
   onUpdate: (state: { data: T; isFetching: boolean; isError: boolean }) => void,
-): RequestController<T> {
+): RequestController {
   const cache = new Map<string, { data: T; at: number }>([[initialKey, { data: initialData, at: Date.now() }]]);
   let lastKey = initialKey;
   let lastData = initialData;

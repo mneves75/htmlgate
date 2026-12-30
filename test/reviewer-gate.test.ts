@@ -1,7 +1,7 @@
 // Reviewer tests, from the requirements: publishing never changes the gate; soft delete hides a Share everywhere;
 // Share HTML is always under the sandbox CSP with no-store.
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { AUTHOR, VIEWER } from "./global-setup";
+import { AUTHOR, VIEWER } from "./instance";
 import { accessJwt, base, page } from "./helpers";
 import { full, get, jwtHeader, MISSING, newCaller, type Res } from "./reviewer-helpers";
 

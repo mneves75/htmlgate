@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Browser, Page } from "playwright-core";
 import { launchTestBrowser, waitForExpr } from "./pw";
-import { AUTHOR, VIEWER } from "./global-setup";
+import { AUTHOR, VIEWER } from "./instance";
 import { axeViolations } from "./a11y";
 import { accessJwt, api, asPerson, base, localSql, mintToken, page } from "./helpers";
 import { RELEASE_DATE, VERSION } from "../src/version";

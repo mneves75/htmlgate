@@ -4,7 +4,7 @@
 // One-time full battery: .scratch/attacks/{identity,limits,external}/report.md.
 import { beforeAll, describe, expect, test } from "vitest";
 import { importTicketKey, sealTicket } from "../src/ticket";
-import { AUD, AUTHOR, TICKET_KEY } from "./global-setup";
+import { AUD, AUTHOR, TICKET_KEY } from "./instance";
 import { asPerson, base, page } from "./helpers";
 import { full, get, newCaller } from "./reviewer-helpers";
 

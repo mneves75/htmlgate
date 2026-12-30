@@ -2,7 +2,7 @@
 // served on /p/ or to anyone off the Allowlist; a refused request looks exactly like a missing one.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { generateKeyPair, SignJWT } from "jose";
-import { AUD, AUTHOR, settings, startInstance, VIEWER, type Instance } from "./global-setup";
+import { AUD, AUTHOR, settings, startInstance, VIEWER, type Instance } from "./instance";
 import { accessJwt, asPerson, page } from "./helpers";
 import { b64, claims, full, get, jwtHeader, MISSING, newCaller, publicJwk, signed, teamUrl, type Res } from "./reviewer-helpers";
 

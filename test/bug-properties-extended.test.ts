@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/config";
-import { newToken, randomHex, sha256Hex } from "../src/ids";
+import { newToken, sha256Hex } from "../src/ids";
 import { Store, VERSION_FLOOR } from "../src/store";
 import { parseApiUrl } from "../packages/cli/src/config";
 import { writeZip } from "../packages/cli/src/zip";

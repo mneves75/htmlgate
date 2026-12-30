@@ -61,7 +61,7 @@
  * structural integrity and `exp > 0`.
  */
 import * as fc from "fast-check";
-import { differs, oracleProperty, pass, type Observation } from "@tanstack/oracles";
+import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import { importTicketKey, isTicketKey, openTicket, sealTicket, type Ticket } from "../src/ticket";
 import { contentTypeFor, readCapped, readCappedBytes, readStreamText } from "../src/http";
 

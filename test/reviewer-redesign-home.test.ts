@@ -1,18 +1,12 @@
 // Reviewer tests for the Author's home against a real pt-BR Instance: the edges of "50 most recently updated",
-// the last-Publisher join, the counts, and the headers of every page. Rows go in with `wrangler d1 execute`.
-import { execFile } from "node:child_process";
-import { join } from "node:path";
-import { promisify } from "node:util";
+// the last-Publisher join, the counts, and the headers of every page.
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
-import { AUTHOR, VIEWER, settings, startInstance, type Instance } from "./global-setup";
+import { AUTHOR, VIEWER, settings, startInstance, type Instance } from "./instance";
 import { api, asPerson, mintToken, page } from "./helpers";
 
-const run = promisify(execFile);
 let inst: Instance;
-let call: ReturnType<typeof api>;
 
-const sql = (command: string) =>
-  run(join(process.cwd(), "node_modules/.bin/wrangler"), ["d1", "execute", "htmlgate-dev", "--local", "--persist-to", inst.state, "--command", command], { env: { ...process.env, CI: "1" } });
+const sql = (command: string) => inst.sql(command);
 const get = async (path: string, email?: string) => {
   const r = await fetch(`${inst.base}${path}`, email ? await asPerson(email, { redirect: "manual" }) : { redirect: "manual" });
   return { status: r.status, headers: r.headers, body: await r.text() };

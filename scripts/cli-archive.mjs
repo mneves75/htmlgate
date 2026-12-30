@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,42 +24,51 @@ export function tar(args, input) {
   return result.stdout;
 }
 
-export function buildArchive(cliRoot = join(ROOT, "packages/cli")) {
-  const staging = temporaryBuild();
-  try {
-    if (!lstatSync(cliRoot).isDirectory() || lstatSync(cliRoot).isSymbolicLink()) throw new Error("Unsafe CLI source root.");
-    const paths = [];
-    const copy = (name) => {
-      if (!name.split("/").every((part) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(part))) throw new Error(`Unsafe source path: ${name}`);
-      const input = join(cliRoot, name);
-      const stat = lstatSync(input);
-      if (stat.isSymbolicLink()) throw new Error(`Source symlink is forbidden: ${name}`);
-      if (stat.isDirectory()) {
-        if (name !== "src" && !name.startsWith("src/")) throw new Error(`Unapproved source directory: ${name}`);
-        mkdirSync(join(staging, name));
-        for (const child of readdirSync(input).sort()) copy(`${name}/${child}`);
-        chmodSync(join(staging, name), 0o755);
-      } else if (stat.isFile()) {
-        if (name.startsWith("src/") && !name.endsWith(".ts")) throw new Error(`Unapproved source input: ${name}`);
-        writeFileSync(join(staging, name), readFileSync(input), { mode: 0o644 });
-        chmodSync(join(staging, name), 0o644); // the umask masks writeFileSync's mode, and the mode is in the archive
-      } else {
-        throw new Error(`Unsupported source type: ${name}`);
-      }
-      utimesSync(join(staging, name), 0, 0);
-      paths.push(name);
-    };
-    for (const name of CLI_INPUTS) copy(name);
-    const config = JSON.parse(readFileSync(join(staging, "tsconfig.json"), "utf8"));
-    if (config.extends || JSON.stringify(config.include) !== '["src"]' || config.files || config.references) {
-      throw new Error("CLI tsconfig must use only the approved standalone src inputs.");
-    }
-    // ustar has no host-specific extended metadata; the explicit list includes every src entry.
-    return tar(["-cf", "-", "--format", "ustar", "--uid", "0", "--gid", "0", "--uname", "", "--gname", "",
-      "--no-recursion", "-C", staging, ...paths.sort()]);
-  } finally {
-    rmSync(staging, { recursive: true, force: true });
+/** A ustar archive with no owner, date or host metadata, so the same source gives the same bytes on every machine. */
+function ustar(entries) {
+  const parts = [];
+  for (const { name, data } of entries) {
+    const header = Buffer.alloc(512);
+    const put = (at, value) => header.write(value, at, "latin1");
+    const octal = (n, width) => n.toString(8).padStart(width, "0");
+    put(0, data ? name : `${name}/`);
+    put(100, data ? "000644 \0" : "000755 \0");
+    for (const id of [108, 116, 329, 337]) put(id, "000000 \0");
+    put(124, `${octal(data?.length ?? 0, 11)} 00000000000         ${data ? "0" : "5"}`);
+    put(257, "ustar\x0000");
+    put(148, `${octal(header.reduce((sum, byte) => sum + byte, 0), 6)}\0 `);
+    parts.push(header);
+    if (data) parts.push(data, Buffer.alloc(-data.length & 511));
   }
+  const size = parts.reduce((sum, part) => sum + part.length, 0) + 1024;
+  return Buffer.concat(parts, Math.ceil(size / 10240) * 10240);
+}
+
+export function buildArchive(cliRoot = join(ROOT, "packages/cli")) {
+  if (!lstatSync(cliRoot).isDirectory()) throw new Error("Unsafe CLI source root.");
+  const entries = [];
+  const add = (name) => {
+    if (!name.split("/").every((part) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(part)) || name.length > 99) throw new Error(`Unsafe source path: ${name}`);
+    const input = join(cliRoot, name);
+    const stat = lstatSync(input);
+    if (stat.isSymbolicLink()) throw new Error(`Source symlink is forbidden: ${name}`);
+    if (stat.isDirectory()) {
+      if (name !== "src" && !name.startsWith("src/")) throw new Error(`Unapproved source directory: ${name}`);
+      entries.push({ name });
+      for (const child of readdirSync(input)) add(`${name}/${child}`);
+    } else if (stat.isFile()) {
+      if (name.startsWith("src/") && !name.endsWith(".ts")) throw new Error(`Unapproved source input: ${name}`);
+      entries.push({ name, data: readFileSync(input) });
+    } else {
+      throw new Error(`Unsupported source type: ${name}`);
+    }
+  };
+  for (const name of CLI_INPUTS) add(name);
+  const config = JSON.parse(readFileSync(join(cliRoot, "tsconfig.json"), "utf8"));
+  if (config.extends || JSON.stringify(config.include) !== '["src"]' || config.files || config.references) {
+    throw new Error("CLI tsconfig must use only the approved standalone src inputs.");
+  }
+  return ustar(entries.sort((a, b) => (a.name < b.name ? -1 : 1)));
 }
 
 export function formulaMetadata(source) {

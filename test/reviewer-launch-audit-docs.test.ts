@@ -1,7 +1,7 @@
 // Reviewer tests for the launch-audit change: the deploy guard against a real git checkout, and the statements in
 // docs/operator.md, SECURITY.md and the landing against the code. A failing test here is a finding.
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, constants, cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -16,7 +16,7 @@ describe("checkCleanTree against a real checkout of the current candidate (the w
   beforeAll(() => {
     sandbox = mkdtempSync(join(tmpdir(), "reviewer-clean-tree-"));
     clone = join(sandbox, "checkout");
-    git(REPO, "clone", "-q", "--no-hardlinks", REPO, clone);
+    git(REPO, "-c", "advice.detachedHead=false", "clone", "-q", "--no-hardlinks", REPO, clone);
     // Include uncommitted candidate changes and planted mutations, not just HEAD.
     const patch = git(REPO, "diff", "HEAD", "--binary");
     if (patch) execFileSync("git", ["apply", "--binary", "-"], { cwd: clone, input: patch });
@@ -31,8 +31,7 @@ describe("checkCleanTree against a real checkout of the current candidate (the w
     return r.stdout.trim() + r.stderr.trim();
   };
   const copyProject = (directory: string) => {
-    mkdirSync(directory, { recursive: true });
-    execFileSync("cp", ["-cR", join(clone, "scripts"), join(clone, "src"), join(clone, "site"), join(clone, "migrations"), directory]);
+    for (const part of ["scripts", "src", "site", "migrations"]) cpSync(join(clone, part), join(directory, part), { recursive: true, mode: constants.COPYFILE_FICLONE });
   };
   const reset = () => {
     git(clone, "reset", "-q", "--hard");

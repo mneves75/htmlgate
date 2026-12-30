@@ -1,10 +1,12 @@
 // The htmlgate CLI (packages/cli) against a local Instance: every command, login and which token it uses.
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
-import { api, base, htmlgate, mintToken, page } from "./helpers";
+import { api, base, CLI, htmlgate, mintToken, page } from "./helpers";
 
 let dir: string;
 let token: string;
@@ -60,9 +62,8 @@ describe("the htmlgate CLI against an Instance", () => {
   test("the title defaults to the file name, and text output prints the URL", async () => {
     const r = await cli("publish", "page2.html");
     expect((await api(token)("GET", `/api/shares/${r.out.slug}`)).json.title).toBe("page2");
-    const { execFileSync } = await import("node:child_process");
-    const text = execFileSync(process.execPath, [join(process.cwd(), "packages/cli/dist/bin.js"), "url", r.out.slug], { cwd: dir, env: { PATH: process.env.PATH!, ...env() }, encoding: "utf8" });
-    expect(text).toBe(`${base}/s/${r.out.slug}\n`);
+    const text = await promisify(execFile)(process.execPath, [CLI, "url", r.out.slug], { cwd: dir, env: { PATH: process.env.PATH!, ...env() } });
+    expect(text.stdout).toBe(`${base}/s/${r.out.slug}\n`);
   });
 
   test("public and gate move the gate; list --public and --gated filter by it; url follows it", async () => {

@@ -110,7 +110,8 @@ const MUTATIONS = [
   ["the CLI reads an answer of any size", "packages/cli/src/api.ts", "if (size > MAX_RESPONSE_BYTES) break;", "", "test/cli-safety.test.ts"],
   ["a title's newline forges a row", "packages/cli/src/bin.ts", 'const cell = (s: string) => s.replace(/[\\t\\n]/g, " ");', "const cell = (s: string) => s;", "test/cli-safety.test.ts"],
   ["a server's error message forges a hint line", "packages/cli/src/bin.ts", "`error: ${cell(e.message)}", "`error: ${e.message}", "test/cli-safety.test.ts"],
-  ["publish follows a link on the way to the file", "packages/cli/src/files.ts", "open(real, flags | O_NOFOLLOW_ANY)", "open(real, flags)", "test/cli-safety.test.ts"],
+  ["publish follows a link on the way to the file (macOS)", "packages/cli/src/files.ts", "open(real, flags | O_NOFOLLOW_ANY)", "open(real, flags)", "test/cli-safety.test.ts", "darwin"],
+  ["publish follows a link on the way to the file (Linux)", "packages/cli/src/files.ts", "if (resolved !== path) {", "if (false) {", "test/cli-safety.test.ts", "linux"],
   ["a token name may carry control characters", "src/index.ts", "if (!name || name.length > 64 || /(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}]/u.test(name)) {", "if (!name || name.length > 64) {", "test/viewer.test.ts"],
   ["the token command prints control characters", "scripts/token.mjs", 'const name = t.name.replace(/(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}]/gu, "");', "const name = t.name;", "test/operator.test.ts"],
   ["the CLI prints tokens", "packages/cli/src/bin.ts", 'const redact = (s: string) => s.replace(/hg_[A-Za-z0-9]{40}/g, "hg_…");', "const redact = (s: string) => s;", "test/cli-safety.test.ts"],
@@ -442,7 +443,8 @@ function shardMutations(matched, total, index) {
 
 const onlyAt = process.argv.indexOf("--only");
 const only = onlyAt > 0 ? process.argv[onlyAt + 1] ?? "" : "";
-const matched = MUTATIONS.filter(([name]) => name.includes(only));
+// A mutation of platform-specific code names its platform and runs only there.
+const matched = MUTATIONS.filter(([name, , , , , platform = process.platform]) => name.includes(only) && platform === process.platform);
 if (matched.length === 0) throw new Error(`No mutation name contains "${only}".`);
 const chosen = shard ? shardMutations(matched, shard.total, shard.index) : matched;
 if (shard) console.log(`Shard ${shard.index}/${shard.total}: ${chosen.length} of ${matched.length} mutations`);

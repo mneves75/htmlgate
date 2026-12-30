@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, test } from "vitest";
 import { attenuateCapability, parseCapabilityHeader, sealCapabilityPop } from "../src/capability";
-import { AUTHOR } from "./global-setup";
+import { AUTHOR } from "./instance";
 import { asPerson, base, CLI, page } from "./helpers";
 
 const runFile = promisify(execFile);

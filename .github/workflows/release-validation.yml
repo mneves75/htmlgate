@@ -43,6 +43,11 @@ jobs:
           rc=0
           for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
           exit "$rc"
+      - name: On main, the version's tag holds this CLI source and formula
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git fetch --depth 1 origin "refs/tags/v$(node -p 'require("./package.json").version')"
+          git diff --exit-code FETCH_HEAD -- Formula packages/cli
 
   test:
     name: test (${{ matrix.shard }}/4)
@@ -59,27 +64,21 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           browser: "true"
-      - run: pnpm exec vitest run --exclude test/cli-release-tags.test.ts --shard "${{ matrix.shard }}/4"
+      - run: pnpm test --shard "${{ matrix.shard }}/4"
 
+  # What only macOS shows: Finder's zips, bsdtar, and the CLI's own way to refuse a link swapped in on the way to a file.
   macos:
-    name: macos (full suite and release tags)
     runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-          fetch-tags: true
       - uses: ./.github/actions/setup
         with:
           browser: "true"
-      - run: pnpm exec vitest run --exclude test/cli-release-tags.test.ts
-      - name: The formula archive reproduces the CLI source
-        run: pnpm exec vitest run test/cli-release-tags.test.ts -t "current formula archive|release validation tag policy"
-      - name: The formula and the CLI source equal the release tag
-        if: github.ref == 'refs/heads/main'
-        run: pnpm exec vitest run test/cli-release-tags.test.ts
+      - run: pnpm test
+      - run: pnpm run mutate --only "(macOS)"
 
   bench:
     name: bench (every page's p95 within 150 ms)
@@ -95,13 +94,13 @@ jobs:
       - run: pnpm run bench
 
   mutate:
-    name: mutate (${{ matrix.shard }}/12)
+    name: mutate (${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,7 +108,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           browser: "true"
-      - run: pnpm run mutate --shard "${{ matrix.shard }}/12"
+      - run: pnpm run mutate --shard "${{ matrix.shard }}/8"
       - name: The source is restored
         if: ${{ !cancelled() }}
         run: git diff --exit-code

@@ -39,6 +39,7 @@ async function setup(change: Scenario = {}) {
     mkdirSync(join(dir, "scripts"));
     copyFileSync("scripts/setup.mjs", join(dir, "scripts/setup.mjs"));
     copyFileSync("scripts/token.mjs", join(dir, "scripts/token.mjs"));
+    copyFileSync("scripts/lib.ts", join(dir, "scripts/lib.ts"));
     mkdirSync(join(dir, ".instance"));
     const receiptPath = join(dir, ".instance", `${NAME}.bootstrap.json`);
     if (change.receipt !== undefined) writeFileSync(receiptPath, JSON.stringify(change.receipt), { mode: 0o600 });

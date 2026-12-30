@@ -116,7 +116,7 @@ export function revokeAll({ checkAccount, revokeSessions, revokeTokens, rotateTi
     try {
       result = step();
     } catch (e) {
-      throw new Error(`${name}: ${e.message}\nThe steps after it did not run. Every step is safe to repeat: run ${retry} again.`);
+      throw new Error(`${name}: ${e.message}\nThe steps after it did not run. Every step is safe to repeat: run ${retry} again.`, { cause: e });
     }
     say(`${name}: ${result}.`);
   }

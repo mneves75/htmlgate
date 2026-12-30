@@ -16,7 +16,7 @@
     "build:ui": "node scripts/build-ui.mjs",
     "cli:install": "node scripts/cli-install.mjs",
     "cli:formula": "node scripts/cli-formula.mjs",
-    "lint": "node scripts/lint.mjs",
+    "lint": "oxlint && node scripts/lint.mjs",
     "verify:model": "node formal/verify.ts --replay-bugs",
     "version:sync": "node scripts/sync-version.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit && tsc -p packages/cli --noEmit",
@@ -30,7 +30,8 @@
     "smoke": "node scripts/smoke.mjs",
     "bench": "node scripts/bench.ts",
     "site:dev": "wrangler dev -c site/wrangler.jsonc",
-    "site:deploy": "node scripts/site-deploy.mjs"
+    "site:deploy": "node scripts/site-deploy.mjs",
+    "site:views": "cf analytics-engine sql query --body \"SELECT blob1 AS page, SUM(_sample_interval) AS views FROM htmlgate_site_page_views WHERE timestamp > NOW() - INTERVAL '30' DAY GROUP BY page ORDER BY views DESC\""
   },
   "dependencies": {
     "jose": "6.3.1"
@@ -46,6 +47,7 @@
     "esbuild": "0.28.2",
     "everystate": "0.4.14",
     "fast-check": "4.11.1",
+    "oxlint": "1.99.0",
     "playwright-core": "1.66.1",
     "tla": "0.0.24",
     "typescript": "7.1.2",

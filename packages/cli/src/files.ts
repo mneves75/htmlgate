@@ -255,7 +255,7 @@ export function parseExpires(raw: string, now: number): number | null {
     if (real && Number.isFinite(at)) return at;
   }
   throw new CliError("invalid_arg", `--expires "${raw}" is not a time.`, {
-    hint: "Use never, 30d, 12h, 2026-12-31 (00:00 UTC) or 2026-12-31T18:00:00Z.",
+    hint: "Use never, 30d, 12h, YYYY-MM-DD (00:00 UTC) or YYYY-MM-DDT18:00:00Z.",
   });
 }
 

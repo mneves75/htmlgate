@@ -69,7 +69,7 @@ const MUTATIONS = [
   ["guest Access accepts a different IdP list", "scripts/setup.mjs", " || !sameStrings(app.allowed_idps, expected.allowed_idps)", "", "test/operator.test.ts"],
   ["smoke sends its requests back to back", "scripts/smoke.mjs", "  if (wait > 0) await new Promise((r) => setTimeout(r, wait));\n", "", "test/reviewer-release-tools.test.ts"],
   ["bench --live loads pages back to back", "scripts/bench.ts", "    await pace(2);\n", "", "test/reviewer-release-tools.test.ts"],
-  ["bench --live sends its API requests back to back", "scripts/bench.ts", "  await pace(1);\n  return fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });", "  return fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });", "test/reviewer-release-tools.test.ts"],
+  ["bench --live sends its API requests back to back", "scripts/bench.ts", "  await pace(1);\n  return request(", "  return request(", "test/reviewer-release-tools.test.ts"],
   ["smoke accepts an Instance that answers plain http", "scripts/smoke.mjs", 'must(upgraded || (p === "/api/shares" && r.status === 403)', "must(true", "test/reviewer-release-tools.test.ts"],
   ["the not-found page is not sandboxed", "src/pages.ts", "</main>`, { sandbox: true });", "</main>`);", "test/viewer.test.ts"],
   ["a token of another Author is accepted", "src/api.ts", 'if (token.author !== cfg.author) return fail(401, "unauthorized", "This token belongs to no Author on this Instance.");', "", "test/operator.test.ts"],
@@ -86,7 +86,7 @@ const MUTATIONS = [
   ["a written Version leaves its upload in the ledger", "src/store.ts", "const results = await this.db.batch([...statements, claim]);", "const results = await this.db.batch([...statements]);", "test/limits.test.ts"],
   ["an expired reservation can be claimed", "src/store.ts", "due_at > ${CLOCK}", "due_at > 0", "test/store-expiry.test.ts"],
   ["no storage cap", "src/store.ts", 'const ROOM = `(SELECT COALESCE(SUM(${COST}), 0) FROM versions) + (SELECT COALESCE(SUM(CASE WHEN body_key LIKE \'blobs/%\' THEN size ELSE MAX(size, ${VERSION_FLOOR}) END), 0) FROM trash) + (SELECT COALESCE(SUM(size), 0) FROM blobs WHERE ref_count > 0) + ? <= ?`;', 'const ROOM = "(? > -1 OR ? > -1)";', "test/limits.test.ts"],
-  ["the gate check follows API redirects", "scripts/setup.mjs", 'api = await fetch(url + "/api/shares", { redirect: "manual", signal });', 'api = await fetch(url + "/api/shares", { signal });', "test/operator.test.ts"],
+  ["the gate check follows API redirects", "scripts/lib.ts", "redirect: \"manual\", ", "", "test/operator.test.ts"],
   ["gate requests have no deadline", "scripts/setup.mjs", "const signal = AbortSignal.timeout(Math.min(10_000, left));", "const signal = undefined;", "test/operator.test.ts"],
   ["the gate check polls past its budget", "scripts/setup.mjs", "    if (left <= 0) break;\n", "", "test/operator.test.ts"],
   ["setup lets Wrangler and cf use different accounts", "scripts/setup.mjs", "if (c[0].id !== mine.id) throw new Error(", "if (false) throw new Error(", "test/operator.test.ts"],
@@ -141,7 +141,7 @@ const MUTATIONS = [
   ["erasing answers a GET", "src/index.ts", "if (!isAuthor || req.method !== \"POST\") return lost();\n    const again", "if (!isAuthor) return lost();\n    const again", "test/erase.test.ts"],
   ["erasing skips the Origin check", "src/index.ts", "    if (!sameOrigin(req, url)) return again(403, { error: \"refused\" });\n", "", "test/erase.test.ts"],
   ["the erase form takes any size", "src/index.ts", "    if (form === null) return again(413, { error: \"too-large\" });\n", "", "test/erase.test.ts"],
-  ["erasing leaves the bodies to the hourly cleanup", "src/index.ts", "    ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error(\"erase cleanup\", e)));\n", "", "test/erase.test.ts"],
+  ["erasing leaves the bodies to the hourly cleanup", "src/index.ts", "    ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error(\"erase cleanup\", e, \"The hourly cleanup deletes these bodies instead.\")));\n", "", "test/erase.test.ts"],
   ["an erased Share keeps its Versions", "src/store.ts", "this.db.prepare(`DELETE FROM versions WHERE slug IN (${own})`)", "this.db.prepare(`DELETE FROM versions WHERE 0 AND slug IN (${own})`)", "test/erase.test.ts"],
   ["erasing reaches another Author's Versions", "src/store.ts", "const own = `SELECT slug FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`;", "const own = `SELECT slug FROM shares WHERE slug = ? AND ? IS NOT NULL AND ${NOT_REVOKED_SINCE}`;", "test/erase.test.ts"],
   ["erasing reaches another Author's Share", "src/store.ts", "this.db.prepare(`DELETE FROM shares WHERE slug = ? AND author = ? AND ${NOT_REVOKED_SINCE}`).bind(slug, author, signedInAt),", "this.db.prepare(`DELETE FROM shares WHERE slug = ? AND ? IS NOT NULL AND ${NOT_REVOKED_SINCE}`).bind(slug, author, signedInAt),", "test/erase.test.ts"],
@@ -162,8 +162,7 @@ const MUTATIONS = [
   ["omitted description overwrites a concurrent change", "src/store.ts", "CASE WHEN ? = 1 THEN ? ELSE description END", "CASE WHEN ? = 1 THEN ? ELSE 'lost' END", "test/concurrent-fields.test.ts"],
   ["the CLI loses literal metadata keys", "packages/cli/src/files.ts", "const out: Record<string, string> = Object.create(null);", "const out: Record<string, string> = {};", "test/cli-metadata.test.ts"],
   ["the live benchmark sends a token over remote HTTP", "scripts/bench.ts", 'if (target.protocol !== "https:" && !(target.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname))) {', "if (false) {", "test/reviewer-release-tools.test.ts"],
-  ["the benchmark follows an authenticated publish redirect", "scripts/bench.ts", 'method: "POST", headers, redirect: "manual", body: JSON.stringify({ html: sampleShare()', 'method: "POST", headers, body: JSON.stringify({ html: sampleShare()', "test/reviewer-release-tools.test.ts"],
-  ["smoke follows an authenticated redirect", "scripts/smoke.mjs", '    redirect: "manual",\n', "", "test/reviewer-release-tools.test.ts"],
+  ["bench and smoke follow an authenticated redirect", "scripts/lib.ts", "redirect: \"manual\", ", "", "test/reviewer-release-tools.test.ts"],
   ["the benchmark trusts an unsafe cleanup slug", "scripts/bench.ts", ' || !SLUG.test(value.slug)', "", "test/reviewer-release-tools.test.ts"],
   ["smoke trusts an unsafe cleanup slug", "scripts/smoke.mjs", "  must(typeof slug === \"string\" && /^[A-Za-z0-9]{12}$/.test(slug), \"publish: invalid slug in the created Share response\");\n", "", "test/reviewer-release-tools.test.ts"],
   ["a mutation timeout is mistaken for an assertion", "scripts/mutation-reporter.mjs", '  if (failed.some((t) => !t.errors.length || t.errors.some((e) => e.name !== "AssertionError"))) return broken("test timeout or runtime failure, not an assertion", failed);\n', "", "test/mutation-gate.test.ts"],
@@ -175,7 +174,7 @@ const MUTATIONS = [
   ["the benchmark accepts out-of-order navigation timing", "scripts/bench.ts", " || t.loadEventEnd < t.responseStart", "", "test/reviewer-release-tools.test.ts"],
   ["the benchmark accepts a missing HTTP status", "scripts/bench.ts", "t.responseStatus < 100", "t.responseStatus < 0", "test/reviewer-release-tools.test.ts"],
   ["the benchmark measures a browser's slow first sandboxed loads", "scripts/bench.ts", "const WARMUP = 10;", "const WARMUP = 3;", "test/reviewer-release-tools.test.ts"],
-  ["a mutation accepts an incomplete global teardown", "scripts/mutate.mjs", "if (teardown " + '!== "complete")', "if (false)", "test/mutation-gate.test.ts"],
+  ["a mutation accepts an incomplete global teardown", "scripts/mutate.mjs", 'if (teardown \x21== "complete")', "if (false)", "test/mutation-gate.test.ts"],
   ["a mutation accepts a late runner close error", "scripts/mutation-reporter.mjs", '  if (stderr.trim()) return broken(`runner stderr must be diagnosed: ${stderr.trim().slice(0, 1000)}`);\n', "", "test/mutation-gate.test.ts"],
   ["site files lose the sandbox header", "src/index.ts", "const SITE_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX}; frame-ancestors 'self'`,", "const SITE_HEADERS = {\n  \"content-security-policy\": `frame-ancestors 'self'`,", "test/sites.test.ts"],
   ["site files send a referrer", "src/index.ts", '  "access-control-allow-origin": "*",\n  "referrer-policy": "no-referrer",\n', '  "access-control-allow-origin": "*",\n', "test/sites.test.ts"],
@@ -183,7 +182,7 @@ const MUTATIONS = [
   ["a Gated site's files are served on /p/", "src/store.ts", "${live(\"d.\")} ${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, path, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "${live(\"d.\")} ${publicOnly ? \"\" : READER}`)\n      .bind(n, path, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "test/sites.test.ts"],
   ["a deleted Share's site files stay readable", "src/store.ts", "AND ${live(\"d.\")} ${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, path, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "${publicOnly ? \"AND d.public = 1\" : READER}`)\n      .bind(n, path, slug, author, ...(publicOnly ? [] : readerArgs(reader)))", "test/sites.test.ts"],
   ["an expired ticket still opens files", "src/index.ts", "  if (t.exp <= now) {", "  if (false) {", "test/sites.test.ts"],
-  ["a ticket outlives its person's place on the Allowlist", "src/index.ts", "  if (instanceTicket && !cfg.allowlist.has(instanceTicket.email)) return notFound(cfg.language);", "  ", "test/sites.test.ts"],
+  ["a ticket outlives its person's place on the Allowlist", "src/index.ts", "own && !member ? null : { t, reader: { email, member } }", "{ t, reader: { email, member: true } }", "test/sites.test.ts"],
   ["a ticket opens another Version", "src/index.ts", "serveSiteFile(env, cfg, t.slug, t.n, rest, false, reader)", "serveSiteFile(env, cfg, t.slug, 1, rest, false, reader)", "test/sites.test.ts"],
   ["pdf export drops the sandbox header", "src/index.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,", "const PRINT_HEADERS = {\n  \"content-security-policy\": \"frame-ancestors 'none'\",", "test/pdf-export.test.ts"],
   ["pdf export allows framing", "src/index.ts", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors 'none'`,", "const PRINT_HEADERS = {\n  \"content-security-policy\": `sandbox ${SHARE_SANDBOX} allow-modals; frame-ancestors *`,", "test/pdf-export.test.ts"],
@@ -229,8 +228,8 @@ const MUTATIONS = [
   ["Homebrew accepts a formula/archive candidate mismatch", "scripts/cli-install.mjs", "if (!archive.equals(expectedArchive) || source !== selectedSource || verified.version !== version) {", "if (false) {", "test/cli-brew.test.ts"],
   ["an Instance without its write limit takes changes", "src/api.ts", 'if (!env.WRITE_LIMIT) limit = { kind: "missing_binding" };', 'if (!env.WRITE_LIMIT) limit = { kind: "allowed" };', "test/launch-audit.test.ts"],
   ["a request of fields alone may be as large as a page", "src/api.ts", "fieldsOnly ? MAX_FIELDS_BYTES : MAX_REQUEST_BYTES", "MAX_REQUEST_BYTES", "test/launch-audit.test.ts"],
-  ["a failed purge stops the trash from being emptied", "src/index.ts", '        console.error("scheduled", name, e);\n        failures.push(e);', '        console.error("scheduled", name, e);\n        throw e;', "test/launch-audit.test.ts"],
-  ["a sign-in failure logs the token", "src/access.ts", 'e instanceof Error ? e.message : "");', 'e instanceof Error ? e.message : "", token);', "test/launch-audit.test.ts"],
+  ["a failed purge stops the trash from being emptied", "src/index.ts", "        failures.push(e);\n", "        throw e;\n", "test/launch-audit.test.ts"],
+  ["a sign-in failure logs the token", "src/access.ts", "\"Nobody can sign in until the team's keys can be read.\");", "token);", "test/launch-audit.test.ts"],
   ["setup deploys uncommitted source", "scripts/setup.mjs", "  if (dirty) throw new Error(", "  if (false) throw new Error(", "test/launch-audit.test.ts"],
   ["the visibility switch takes unknown fields", "src/api.ts", "Object.keys(body).length !== 1", "false", "test/redteam.test.ts"],
   ["the landing cannot play its own video", "site/src/worker.ts", `media-src 'self'; `, "", "test/site.test.ts"],
@@ -249,7 +248,7 @@ const MUTATIONS = [
   ["smoke accepts a cleartext Access redirect","scripts/smoke.mjs","to?.protocol === \"https:\"","true","test/reviewer-release-tools.test.ts"],
   ["smoke accepts Access text outside the team hostname","scripts/smoke.mjs","/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.cloudflareaccess\\.com$/.test(to.hostname)","true","test/reviewer-release-tools.test.ts"],
   ["smoke accepts credentials or a port in an Access redirect","scripts/smoke.mjs","&& !to.username && !to.password && !to.port","","test/reviewer-release-tools.test.ts"],
-  ["smoke leaves fetch and body reads unbounded","scripts/smoke.mjs","return fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });","return fetch(url, init);","test/reviewer-release-tools.test.ts"],
+  ["smoke leaves fetch and body reads unbounded", "scripts/lib.ts", ", signal: init.signal ?? AbortSignal.timeout(ms) }", " }", "test/reviewer-release-tools.test.ts"],
   ["the mutation reporter certifies mixed skipped controls","scripts/mutation-reporter.mjs","typeof t.name !== \"string\" || ![\"passed\", \"failed\"].includes(t.state)","typeof t.name !== \"string\" || ![\"passed\", \"failed\", \"skipped\"].includes(t.state)","test/mutation-gate.test.ts"],
   ["setup creates a database before R2 safety discovery","scripts/setup.mjs","  step(\"finding or creating the R2 bucket\");","  if (freshDb) sh(WRANGLER, [\"d1\", \"create\", dbName]);\n  step(\"finding or creating the R2 bucket\");","test/setup-ownership.test.ts"],
   ["setup ignores malformed competing Access destinations","scripts/setup.mjs","if (!validDestinations) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","if (false) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","test/setup-ownership.test.ts"],
@@ -284,7 +283,7 @@ const MUTATIONS = [
   ["revoke-all skips the account check","scripts/token.mjs","[[\"Account\", checkAccount], [\"Access sign-ins\", revokeSessions], [\"Tokens\", revokeTokens], [\"Ticket key\", rotateTicketKey]]","[[\"Access sign-ins\", revokeSessions], [\"Tokens\", revokeTokens], [\"Ticket key\", rotateTicketKey]]","test/token-revoke-all.test.ts"],
   ["revoke-all's account step checks nothing", "scripts/token.mjs", 'const accountId = checkSameAccount(wranglerWho(), cf("auth", "whoami"), process.env);', 'const accountId = "account-control";', "test/setup-ownership.test.ts"],
   ["setup adopts unknown bootstrap storage", "scripts/setup.mjs", "if ((db && !proof.databaseId) || (existingBucket && !proof.bucket)) {", "if (false) {", "test/setup-ownership.test.ts"],
-  ["setup trusts a stale bootstrap receipt", "scripts/setup.mjs", 'if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt");', "void receipt;", "test/setup-ownership.test.ts"],
+  ["setup trusts a stale bootstrap receipt", "scripts/setup.mjs", "    if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, \"receipt\", inst.r2Jurisdiction);\n", "", "test/setup-ownership.test.ts"],
   ["revoke-all ignores the active Access audience", "scripts/token.mjs", "requireAppAudience: true, guestAudience:", "requireAppAudience: false, guestAudience:", "test/setup-ownership.test.ts"],
   ["single revocation reports unknown IDs as revoked", "scripts/token.mjs", 'else throw new Error(`No token ${arg} exists.`);', 'else console.log(`Token ${arg} revoked.`);', "test/operator.test.ts"],
   ["Instance ownership ignores the bucket jurisdiction", "scripts/setup.mjs", 'jurisdiction === undefined || jurisdiction === "default";', 'true;', "test/setup-ownership.test.ts"],
@@ -314,12 +313,12 @@ const MUTATIONS = [
   ["a failed local revoke-all's retry targets the deployed Instance", "scripts/token.mjs", '${local ? ` --local --persist-to ${quote(persistTo)}` : ""}', "", "test/token-revoke-all.test.ts"],
   ["revoke-all trusts a new ticket key while an old version stays deployed", "scripts/token.mjs", "if (trigger !== \"secret\" || after.length !== 1 || after[0].percentage !== 100 || before.has(after[0].version_id)) {", "if (false) {", "test/setup-ownership.test.ts"],
   ["revoke-all trusts a rollout that races the new ticket key", "scripts/token.mjs", "if (trigger !== \"secret\" || after.length", "if (after.length", "test/setup-ownership.test.ts"],
-  ["setup runs a cf found on PATH", "scripts/setup.mjs", "JSON.parse(sh(CF, args))", "JSON.parse(sh(\"cf\", args))", "test/setup-ownership.test.ts"],
+  ["setup runs a cf found on PATH", "scripts/setup.mjs", "JSON.parse(sh(CF, cfArgs(args)))", "JSON.parse(sh(\"cf\", cfArgs(args)))", "test/setup-ownership.test.ts"],
   ["setup creates its storage with a cf found on PATH", "scripts/setup.mjs", "const out = sh(CF, [...args, \"--name\", name]);", "const out = sh(\"cf\", [...args, \"--name\", name]);", "test/setup-ownership.test.ts"],
   ["revoke-all trusts a new ticket key beside another deployed version", "scripts/token.mjs", "|| after.length !== 1 ||", "||", "test/setup-ownership.test.ts"],
   ["revoke-all trusts a new ticket key serving part of the traffic", "scripts/token.mjs", "|| after[0].percentage !== 100 ||", "||", "test/setup-ownership.test.ts"],
   ["revoke-all trusts a version from before the new ticket key", "scripts/token.mjs", " || before.has(after[0].version_id)) {", ") {", "test/setup-ownership.test.ts"],
-  ["a sign-in email folds Unicode onto an Allowlisted address", "src/access.ts", 'payload.email.replace(/^[ \\t]+|[ \\t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase())', "payload.email.trim().toLowerCase()", "test/reviewer-identity.test.ts"],
+  ["a sign-in email folds Unicode onto an Allowlisted address", "src/email.ts", "raw.replace(/^[ \\t]+|[ \\t]+$/g, \"\").replace(/[A-Z]/g, (letter) => letter.toLowerCase()) as Email", "raw.trim().toLowerCase() as Email", "test/reviewer-identity.test.ts"],
   ["a sign-in without an issue time counts as new", "src/access.ts", 'typeof payload.iat === "number" ? payload.iat * 1000 : 0', 'typeof payload.iat === "number" ? payload.iat * 1000 : Number.MAX_SAFE_INTEGER', "test/revoke-in-flight.test.ts"],
   ["a revoked token can still revoke another token", "src/store.ts", "AND (? IS NULL OR ${LIVE_TOKEN})", "AND (? IS NULL OR ? IS NOT NULL)", "test/revoke-in-flight.test.ts"],
   ["a failed write by a revoked token reports its cause", "src/state-machines.ts", '? { kind: "fail_401_revoked" }', "? resolveLiveFailure(state.pending)", "test/revoke-in-flight.test.ts"],
@@ -333,7 +332,7 @@ const MUTATIONS = [
   ["edge benchmark leaks rejected credential URLs in error messages", "scripts/perf/edge.mjs", 'if (u.username || u.password || u.search || u.hash) throw new Error("--base cannot carry credentials, query or fragment");', 'if (u.username || u.password || u.search || u.hash) throw new Error(`--base cannot carry credentials, query or fragment: ${rawUrl}`);', "test/operator.test.ts"],
   ["long UTF-8 site tickets fail on /f/", "src/index.ts", "const TICKET_FILE = /^\\/f\\/([A-Za-z0-9_-]{40,1536})\\/(.*)$/;", "const TICKET_FILE = /^\\/f\\/([A-Za-z0-9_-]{40,1024})\\/(.*)$/;", "test/security-28point.test.ts"],
   ["Store pagination allows overflowing OFFSET or unbounded LIMIT", "src/store.ts", "  return { limit: safeSize, offset: (safePage - 1) * safeSize };", "  return { limit: pageSize, offset: (page - 1) * pageSize };", "test/security-28point.test.ts"],
-  ["UI settings API accepts unsafe >MAX_SAFE_INTEGER revision", "src/ui-api.ts", '        expectedRevision = Number(revRaw);\n        if (!Number.isSafeInteger(expectedRevision)) {\n          return fail(400, "invalid_arg", "Invalid expectedRevision.");\n        }', '        expectedRevision = Number(revRaw);', "test/security-28point.test.ts"],
+  ["UI settings API accepts unsafe >MAX_SAFE_INTEGER revision", "src/ui-api.ts", "  if (!Number.isSafeInteger(expectedRevision)) throw invalid(\"Invalid expectedRevision.\");\n", "", "test/security-28point.test.ts"],
   ["SSR settings form accepts unsafe >MAX_SAFE_INTEGER revision", "src/share-settings.ts", "  if (!/^[0-9]{1,16}$/.test(revision) || !Number.isSafeInteger(Number(revision))) return 400;", "  if (!/^[0-9]{1,16}$/.test(revision)) return 400;", "test/security-28point.test.ts"],
   ["non-finite signedInAt bypasses revocations fence on token mint", "src/store.ts", "    if (!Number.isFinite(signedInAt)) return false;\n    if (signedInAt <= 0) return false;", "    if (signedInAt <= 0) return false;", "test/security-28point.test.ts"],
   ["non-finite signedInAt bypasses revocations fence on share erase", "src/store.ts", '    if (!Number.isFinite(signedInAt) || signedInAt <= 0) return "stale-sign-in";', '    if (signedInAt <= 0) return "stale-sign-in";', "test/security-28point.test.ts"],
@@ -458,13 +457,13 @@ if (process.argv.includes("--check")) {
 
 // The violation is planted in a throwaway copy, never in the tracked source. A signal stops the running tests (their
 // process groups, which a terminal's Ctrl-C does not reach), starts nothing more, and removes the copies.
-let interrupted = false;
+const interrupt = new AbortController();
 const running = new Set();
 const signalGroup = (child, signal) => { try { process.kill(-child.pid, signal); } catch {} };
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
-    if (interrupted) return;
-    interrupted = true;
+    if (interrupt.signal.aborted) return;
+    interrupt.abort();
     for (const child of running) signalGroup(child, "SIGINT");
     setTimeout(() => { for (const child of running) signalGroup(child, "SIGKILL"); }, 15_000).unref();
   });
@@ -510,7 +509,7 @@ function makeCopy(directory) {
   symlinkSync(resolve("node_modules"), join(directory, "node_modules"), "dir");
 }
 
-async function runMutation(copy, [name, file, from, to, testFile]) {
+async function runMutation(copy, [, file, from, to, testFile]) {
   const broken = (reason) => ({ state: "BROKEN", reason, failed: [] });
   const path = join(copy, file);
   const directory = mkdtempSync(join(tmpdir(), "htmlgate-mutation-"));
@@ -557,12 +556,12 @@ async function gate() {
     mkdirSync(home, { recursive: true });
     for (const copy of copies) makeCopy(copy);
     await Promise.all(copies.map(async (copy) => {
-      while (queue.length && !interrupted) {
+      while (queue.length && !interrupt.signal.aborted) {
         const mutation = queue.shift();
         const [name, , , , testFile] = mutation;
         const begun = Date.now();
         const result = await runMutation(copy, mutation);
-        if (interrupted) break;
+        if (interrupt.signal.aborted) break;
         completed++;
         console.log([
           `${result.state.padEnd(7)} ${name} (${testFile}): ${result.reason} [${((Date.now() - begun) / 1000).toFixed(1)} s]`,
@@ -575,7 +574,7 @@ async function gate() {
     for (const copy of copies) rmSync(copy, { recursive: true, force: true, maxRetries: 3 });
     try { rmdirSync(home); } catch {}
   }
-  if (interrupted) {
+  if (interrupt.signal.aborted) {
     console.log(`Interrupted after ${completed} of ${chosen.length}: the gate did not complete.`);
     return 130;
   }

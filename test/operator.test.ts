@@ -605,7 +605,7 @@ describe("guest Access", () => {
   };
 
   test("copies live sign-in requirements and verifies them on the independent guest audience", () => {
-    const { id, aud, ...body } = app;
+    const { id: _id, aud: _aud, ...body } = app;
     expect(guestAccessApp(inst, management)).toEqual(body);
     expect(findGuestApp(inst, [app])).toBe(app);
     expect(verifyGuestApp(app, inst, management)).toBeUndefined();

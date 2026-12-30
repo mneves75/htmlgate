@@ -7,7 +7,7 @@ import { installCli, releaseTag } from "../scripts/cli-install.mjs";
 // @ts-expect-error plain JavaScript module
 import { pinFormula, rewriteFormula } from "../scripts/cli-formula.mjs";
 // @ts-expect-error plain JavaScript module
-import { buildArchive, digest, formulaMetadata, tar, verifyArchive } from "../scripts/cli-archive.mjs";
+import { buildArchive, formulaMetadata, tar, verifyArchive } from "../scripts/cli-archive.mjs";
 
 const cli = JSON.parse(readFileSync("packages/cli/package.json", "utf8"));
 const root = JSON.parse(readFileSync("package.json", "utf8"));

@@ -2,9 +2,10 @@
 // Every D1 change is one batch, which D1 runs as one transaction. D1 and R2 cannot commit together, so:
 // a body is uploaded under a key used once, before the batch that points at it; a body that leaves the
 // window is queued in `trash` by that same batch and deleted from R2 afterwards, with retries.
-// A Version is a page (one HTML body) or a site (one zip, its file index in `versions.files`, plan 009).
-// A Share past its `expires_at` is missing to every read and write, and `expire` purges it (plan 008).
+// A Version is a page (one HTML body), a site (one zip, its file index in `versions.files`) or a site_cas (one object per distinct file).
+// A Share past its `expires_at` is missing to every read and write, and `expire` purges it.
 import { isTokenRole, type TokenRole } from "./capability";
+import type { Email } from "./email";
 import { newSlug, randomHex, sha256Hex } from "./ids";
 import type { ShareSettings } from "./share-settings";
 import { shareVisibility, type ShareScope } from "./share-visibility";
@@ -155,6 +156,9 @@ export interface UiShareItem extends ShareScope {
   views_total: number;
 }
 
+/** The UTC day that is `offsetDays` from `ms`, as view counts are keyed. */
+export const dayFrom = (ms: number, offsetDays: number) => new Date(ms + offsetDays * 86_400_000).toISOString().slice(0, 10);
+
 export type UiShareSortBy = "updated_at" | "created_at" | "title" | "latest_version" | "views_recent" | "views_total" | "visibility";
 
 export interface UiSharesQuery {
@@ -197,7 +201,7 @@ type SettingsAuthority = { kind: "token"; id: string } | { kind: "author"; issue
 type SettingsRow = ShareScope & { recipient_emails: string; tags: string };
 type SettingsRevRow = SettingsRow & { changed_at: number };
 type SettingsMetaRow = SettingsRevRow & { title: string };
-export type ShareReader = { email: string; member: boolean };
+export type ShareReader = { email: Email; member: boolean };
 
 const SETTINGS_COLUMNS = "public, read_scope, recipient_emails, tags";
 
@@ -401,13 +405,18 @@ export class Store {
     ];
   }
 
+  private async object(key: string, options?: { range: { offset: number; length: number } }): Promise<R2ObjectBody | null> {
+    const object = await this.bodies.get(key, options);
+    if (!object) console.error("missing body", key, "R2 has no such object, so its reader gets a 404.");
+    return object;
+  }
+
   async body(key: string): Promise<string | null> {
-    const obj = await this.bodies.get(key);
-    return obj ? obj.text() : null;
+    return (await this.object(key))?.text() ?? null;
   }
 
   async bodyStream(key: string): Promise<ReadableStream<Uint8Array> | null> {
-    return (await this.bodies.get(key))?.body ?? null;
+    return (await this.object(key))?.body ?? null;
   }
 
   async expire(now: number, expiredSlugs?: Set<string>): Promise<number> {
@@ -1137,7 +1146,7 @@ export class Store {
         done++;
       } catch (e) {
         if (firstErr === undefined) firstErr = e;
-        console.error("erase sweep", row.slug, e);
+        console.error("erase sweep", row.slug, e, "The hourly cleanup tries again.");
         // Back off failing slug so it does not head-of-line block later sweeps.
         await this.db
           .prepare(`UPDATE erase_sweeps SET due_at = ${CLOCK} + 300000 WHERE slug = ?`)
@@ -1441,7 +1450,6 @@ export class Store {
     const meta = { n: row.n, kind: row.kind, body_key: row.body_key, size: row.size, created_at: row.created_at, token_id: row.token_id, provenance: row.provenance };
     if (row.kind === "site" || row.kind === "site_cas") return { ...meta, body: null, files: listIndex(row.files ?? "{}") };
     const body = await this.body(row.body_key);
-    if (body === null) console.error("missing body", row.body_key);
     return body === null ? null : { ...meta, body, files: null };
   }
 
@@ -1499,20 +1507,10 @@ export class Store {
     if (f.entry) {
       // An empty file has no bytes to read, and R2 has no zero-length range.
       if (f.entry.csize === 0) return new Blob([]).stream();
-      const obj = await this.bodies.get(f.key, { range: { offset: f.entry.offset, length: f.entry.csize } });
-      if (!obj) {
-        console.error("missing body", f.key);
-        return null;
-      }
-      return entryStream(obj.body, f.entry);
+      const object = await this.object(f.key, { range: { offset: f.entry.offset, length: f.entry.csize } });
+      return object && entryStream(object.body, f.entry);
     }
-    if (f.size === 0) return new Blob([]).stream();
-    const obj = await this.bodies.get(f.key);
-    if (!obj) {
-      console.error("missing body", f.key);
-      return null;
-    }
-    return obj.body;
+    return f.size === 0 ? new Blob([]).stream() : this.bodyStream(f.key);
   }
 
   async checkBlobs(

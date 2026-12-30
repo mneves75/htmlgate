@@ -358,3 +358,24 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     expect(expiredRaw.status).toBe(404);
   });
 });
+
+test("BodyCache purges every changed tag once, 100 to a call, and a failed call does not stop the rest", async () => {
+  const slugs = Array.from({ length: 201 }, (_, i) => String(i).padStart(12, "0"));
+  const calls: string[][] = [];
+  const purge = async ({ tags }: { tags: string[] }) => {
+    calls.push(tags);
+    if (calls.length === 1) return { success: false, errors: ["refused once"] };
+    if (calls.length === 2) throw new Error("thrown once");
+    return { success: true };
+  };
+  const cache = new BodyCache({ cache: { purge } } as unknown as ExecutionContext, {} as Env);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const result = await cache.purgeShare([...slugs, ...slugs, "not a slug"]);
+    expect(result).toEqual({ ok: false, errors: [expect.stringContaining("refused once"), "thrown once"] });
+  } finally {
+    log.mockRestore();
+  }
+  expect(calls.map((tags) => tags.length)).toEqual([100, 100, 1]);
+  expect(calls.flat()).toEqual(slugs.map((slug) => `share-${slug}`));
+});

@@ -220,4 +220,23 @@ describe("scoped publisher and slug_writer tokens", () => {
     expect((await noPub("PATCH", `/api/shares/${slug}/settings`, { visibility: "public" })).status).toBe(403);
     expect((await inst.api("GET", `/api/shares/${slug}`)).json.public).toBe(false);
   });
+
+  test("a refused form comes back as it was filled, so that sending it again never asks for a wider token", async () => {
+    const asked = { name: 'ci "main"', role: "publisher", share_slug: "", expires_in: "7days", max_expiry_days: "5", allow_public_write: "0", attenuatable: "1" };
+    const res = await inst.call("/tokens", {
+      as: AUTHOR, method: "POST", headers: { "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(asked).toString(),
+    });
+    expect(res.status).toBe(400);
+    const form = /<form method="post" action="\/tokens"[^]*?<\/form>/.exec(await res.text())![0];
+    const again: Record<string, string> = {};
+    for (const [input] of form.matchAll(/<input [^>]*>/g)) {
+      const of = (attribute: string) => new RegExp(` ${attribute}="([^"]*)"`).exec(input)?.[1];
+      if (of("type") !== "checkbox" || / checked/.test(input)) again[of("name")!] = (of("value") ?? "").replaceAll("&quot;", '"');
+    }
+    for (const [, name, options] of form.matchAll(/<select [^>]*name="(\w+)"[^>]*>([^]*?)<\/select>/g)) {
+      again[name!] = (/value="(\w+)" selected/.exec(options!) ?? /value="(\w+)"/.exec(options!))![1]!;
+    }
+    expect(again).toEqual(asked);
+    expect(form).toContain('<details class="token-scope" open>');
+  });
 });

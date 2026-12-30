@@ -1,6 +1,6 @@
 // The settings page of one Share: the form that works by itself, the same change sent as JSON by the page's script, and the
 // script in a browser. test/share-settings.test.ts has the same settings over the Publisher API.
-import { beforeAll, describe, expect, test } from "vitest";
+import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { Page } from "playwright-core";
 import { readShareSettingsForm } from "../src/share-settings";
 import { api, asPerson, base, localSql, mintToken, page as html, signedIn } from "./helpers";
@@ -30,7 +30,7 @@ const post = async (path: string, fields: Record<string, string>) =>
 const revisionOf = async (path: string) => /name="revision" value="(\d+)"/.exec(await (await fetch(base + path, await asPerson(AUTHOR))).text())![1]!;
 
 describe("the form", () => {
-  const read = (fields: Record<string, string> | string) => readShareSettingsForm(new Request("https://a.example", { method: "POST", body: new URLSearchParams(fields) }));
+  const read = async (fields: Record<string, string> | string) => (await readShareSettingsForm(new Request("https://a.example", { method: "POST", body: new URLSearchParams(fields) }))).wants;
   const form = { visibility: "private", emails: "", tags: "", revision: "1" };
 
   test("keeps a tag's value as it is, drops empty lines and clears what is blank", async () => {
@@ -39,12 +39,19 @@ describe("the form", () => {
     expect(await read(form)).toEqual({ visibility: "private", emails: [], tags: {}, revision: 1 });
   });
 
+  test("adds what is typed in the two fields and not yet in their lists", async () => {
+    expect(await read({ ...form, emails: "one@example.test", tags: '{"team":"design"}', email: "two@example.test; Three@Example.Test", tag: "urgent, team:finance" }))
+      .toEqual({ visibility: "private", emails: ["one@example.test", "two@example.test", "three@example.test"], tags: { team: "finance", urgent: "" }, revision: 1 });
+  });
+
   test.each<[string, Record<string, string> | string, number]>([
     ["fields are missing", { visibility: "private" }, 400],
     ["there is no revision", { visibility: "private", emails: "", tags: "{}" }, 400],
     ["the tags are a list", { ...form, tags: "[]" }, 400],
     ["it is too large", { ...form, tags: "x".repeat(102_400) }, 413],
     ["a field comes twice", "visibility=private&visibility=public&emails=&tags=&revision=1", 400],
+    ["a field is unknown", { ...form, other: "1" }, 400],
+    ["what is typed is no tag", { ...form, tag: "not a key" }, 400],
     // Past MAX_SAFE_INTEGER it would compare equal to its neighbour.
     ["the revision is not a safe integer", { ...form, revision: "9999999999999999" }, 400],
     ["the tags are nested too deep", { ...form, tags: `${"[".repeat(20)}1${"]".repeat(20)}` }, 400],
@@ -104,12 +111,14 @@ describe("the page in a browser", () => {
   beforeAll(async () => {
     page = await newPage({ ...(await signedIn(AUTHOR)), viewport: { width: 1280, height: 900 } });
   });
+  afterEach(() => page.unrouteAll());
   const emails = () => page.locator("#settings-emails-input");
   const tags = () => page.locator("#settings-tags-input");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const says = (text: string) => expect.poll(() => page.locator("#settings").innerText(), { timeout: 10_000 }).toContain(text);
 
   test("recipients and tags are typed, checked, taken out and saved, and the page passes axe", async () => {
+    await share({ tags: { region: "east,west" } });
     const { slug, path } = await share({ visibility: "gated" });
     await page.goto(base + path);
     await page.getByRole("radio", { name: /^Restricted/ }).check();
@@ -121,10 +130,15 @@ describe("the page in a browser", () => {
     await button("Remove bob@example.test").click();
     await tags().fill("urgent, owner:marcus");
     await button("Add tag").click();
+    // One on offer is taken whole, though its value holds the comma that separates typed ones.
+    await tags().fill("region:east,west");
+    await button("Add tag").click();
     await says("Unsaved changes");
     await button("Save settings").click();
     await says("Settings saved.");
-    expect(await settings(slug)).toMatchObject({ visibility: "restricted", emails: ["alice@example.test"], tags: { urgent: "", owner: "marcus" } });
+    expect(await settings(slug)).toMatchObject({ visibility: "restricted", emails: ["alice@example.test"], tags: { urgent: "", owner: "marcus", region: "east,west" } });
+    await tags().fill("later");
+    expect(await page.locator("#settings-status").textContent()).toBe("Unsaved changes");
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
       await page.goto(base + path);
@@ -148,10 +162,54 @@ describe("the page in a browser", () => {
     await says("Settings changed in another tab or session.");
     expect(await settings(slug)).toMatchObject({ visibility: "private", emails: [] });
     await expect.poll(() => button("Load latest").count()).toBe(1);
+    // The other session is not done: what loads is what holds when it is asked for.
+    expect((await patch(path, { visibility: "gated", expectedRevision: await revisionOf(path) })).status).toBe(200);
     await button("Load latest").click();
     await says("No recipient emails added yet.");
-    expect(await page.getByRole("radio", { name: /^Private/ }).isChecked()).toBe(true);
+    expect(await page.getByRole("radio", { name: /^Gated/ }).isChecked()).toBe(true);
     expect(await page.locator("#settings").innerText()).not.toMatch(/another tab|carol@/);
+  });
+
+  test("a choice made before the script has run is a change like any other", async () => {
+    const { slug, path } = await share({ visibility: "public" });
+    let start = () => {};
+    const held = new Promise<void>((done) => { start = done; });
+    await page.route(/\.js$/, async (route) => { await held; await route.continue(); });
+    await page.goto(base + path, { waitUntil: "commit" });
+    await page.getByRole("radio", { name: /^Private/ }).check();
+    start();
+    await says("Unsaved changes");
+    await button("Save settings").click();
+    await says("Settings saved.");
+    expect((await settings(slug)).visibility).toBe("private");
+  });
+
+  test("where the script never came, the same fields are sent by the form, and a refusal gives back what was in them", async () => {
+    const { slug, path } = await share({ visibility: "restricted", emails: ["alice@example.test"], tags: { team: "design" } });
+    let missing = 1;
+    await page.route(/\.js$/, (route) => (missing-- > 0 ? route.abort() : route.continue()));
+    await page.goto(base + path);
+    await page.getByRole("radio", { name: /^Gated/ }).check();
+    await emails().fill("bob@example.test");
+    await tags().fill("not a key");
+    await button("Save settings").click();
+    await says("Check the visibility, email addresses and tags.");
+    expect([await emails().inputValue(), await tags().inputValue(), await page.getByRole("radio", { name: /^Gated/ }).isChecked()]).toEqual(["bob@example.test", "not a key", true]);
+    expect(await settings(slug)).toMatchObject({ visibility: "restricted", emails: ["alice@example.test"], tags: { team: "design" } });
+    // The script came with this page, and knows that none of it is saved.
+    await tags().fill("owner:marcus");
+    await button("Save settings").click();
+    await says("Settings saved.");
+    expect(await settings(slug)).toMatchObject({ visibility: "gated", emails: ["alice@example.test", "bob@example.test"], tags: { team: "design", owner: "marcus" } });
+  });
+
+  test("a list longer than there is room for leaves the rest in its field", async () => {
+    const { path } = await share({ visibility: "restricted" });
+    await page.goto(base + path);
+    await emails().fill(Array.from({ length: 102 }, (_, i) => `p${i}@example.test`).join(" "));
+    await button("Add").click();
+    await says("At most 100 recipient email addresses per link.");
+    expect(await emails().inputValue()).toBe("p100@example.test, p101@example.test");
   });
 
   test("a refused save keeps what was typed, and a signed-out one leaves the page with everything on it", async () => {
@@ -166,6 +224,5 @@ describe("the page in a browser", () => {
     answer = { status: 302, headers: { location: "https://login.example.com/" } };
     await button("Save settings").click();
     await expect.poll(() => page.locator("body").innerText(), { timeout: 10_000 }).toBe("Sign in");
-    await page.unrouteAll();
   });
 });

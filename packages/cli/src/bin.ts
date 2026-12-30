@@ -66,7 +66,8 @@ function parse(argv: string[]) {
   const first = parseArgs({ args: argv, options: GLOBAL, strict: false, allowPositionals: true });
   if (first.values.output === "json" || first.values.output === "text") json = first.values.output === "json";
   const name = first.positionals[0];
-  if (first.values.version === true) return { cmd: "version" as const };
+  // `clone` has a --version of its own, which names one of the Share's.
+  if (first.values.version === true && !(isCommand(name) && "version" in OPTIONS[name])) return { cmd: "version" as const };
   if (first.values.help === true || name === undefined) return { cmd: "help" as const, error: name === undefined && first.values.help !== true };
   if (!isCommand(name)) throw new CliError("invalid_arg", `Unknown command "${name}".`, { hint: "Run `htmlgate --help`." });
   let parsed;
@@ -366,7 +367,8 @@ async function tokens(p: Paths, args: string[], v: Values) {
   const api = await connect(p);
   if (sub === "list") {
     const all = await api.tokens();
-    emit(all, () => table(all.map((t) => [t.id, t.name, t.revoked_at ? "revoked" : "live", t.last_used_at ? minute(t.last_used_at) : "never"]), ["ID", "NAME", "STATE", "LAST USED"]));
+    const state = (t: (typeof all)[number]) => (t.revoked_at ? "revoked" : t.expires_at && t.expires_at <= Date.now() ? "expired" : "live");
+    emit(all, () => table(all.map((t) => [t.id, t.name, state(t), t.last_used_at ? minute(t.last_used_at) : "never"]), ["ID", "NAME", "STATE", "LAST USED"]));
   } else {
     await api.revokeToken(id);
     emit({ revoked: true, id }, () => `revoked ${id}\n`);

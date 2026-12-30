@@ -259,7 +259,7 @@ test("accepted emails are trimmed, folded in ASCII only and unique; controls, em
   expect(() => parseSettings({ visibility: undefined })).toThrow();
   const nested = '{"a":'.repeat(20) + "1" + "}".repeat(20);
   const form = new Request(`${APP}/shares/aaaaaaaaaaaa/settings`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `visibility=gated&emails=&tags=${encodeURIComponent(nested)}&revision=1` });
-  expect(await readShareSettingsForm(form)).toBe(400);
+  expect((await readShareSettingsForm(form)).wants).toBe(400);
 });
 
 // f044238, 9263641, a9e5dc7, 2982c6d

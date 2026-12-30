@@ -52,6 +52,8 @@ function casWorld(): World {
   tokens.forEach((token, i) => {
     const t = state[i]!;
     const n = `(${i + 1})`;
+    // Another's upload of the same file is no news for the publisher to have.
+    const told = i === 1 ? "created" : "exists";
     act[`Begin${n}`] = async () => {
       if (t.sent) return false;
       t.sent = true;
@@ -59,13 +61,14 @@ function casWorld(): World {
       putting = { token: i, gate: held };
       const done = store.putBlob(AUTHOR, sha, bytes, 1 << 30, token);
       if (await Promise.race([held.arrived.then(() => true), done.then(() => false)])) t.put = { gate: held, done };
+      else expect(await done).toBe(told);
     };
     act[`Finish${n}`] = async () => {
       if (!t.put) return false;
       t.put.gate.open();
       const result = await t.put.done;
       const winner = env.one<{ r2_key: string } | undefined>("SELECT r2_key FROM blobs WHERE ref_count > 0 OR r2_key IN (SELECT body_key FROM trash WHERE due_at > ?)", Date.now())?.r2_key;
-      expect(result).toBe(winner === keys[i] ? "created" : winner ? "exists" : "gone");
+      expect(result).toBe(winner === keys[i] ? "created" : winner ? told : "gone");
       t.put = null;
     };
     act[`Resolve${n}`] = async () => {

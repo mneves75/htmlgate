@@ -267,7 +267,7 @@ async function tokens({ req, url, cfg, store }: Incoming, visitor: Visitor, issu
     return answer(req, list, () => tokensPage(visitor, list, undefined, true));
   }
   if (req.method !== "POST") return null;
-  const refuse = async (status: number, error: TokenError) => page(status, tokensPage(visitor, await read(), { error }));
+  const refuse = async (status: number, error: TokenError, typed?: URLSearchParams) => page(status, tokensPage(visitor, await read(), { error, typed }));
   if (!sameOrigin(req, url)) return refuse(403, "refused");
   const revoke = REVOKE.exec(path);
   if (revoke) {
@@ -276,8 +276,9 @@ async function tokens({ req, url, cfg, store }: Incoming, visitor: Visitor, issu
   if (path !== "/tokens") return null;
   const form = await readCapped(req, MAX_FORM_BYTES);
   if (form === null) return refuse(413, "too-large");
-  const wanted = readTokenForm(new URLSearchParams(form), cfg);
-  if (typeof wanted === "string") return refuse(400, wanted);
+  const typed = new URLSearchParams(form);
+  const wanted = readTokenForm(typed, cfg);
+  if (typeof wanted === "string") return refuse(400, wanted, typed);
 
   const id = randomHex(6);
   const root = wanted.attenuatable ? await mintCapabilityRoot(id) : null;

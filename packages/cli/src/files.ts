@@ -117,7 +117,13 @@ export async function loadPublishable(file: string): Promise<{ path: string; con
     return { path, content: { kind: "site_cas", files }, warnings };
   }
   if (/\.zip$/i.test(path)) return { path, content: { kind: "site", zip: new Uint8Array(await readAll(path, file, LIMITS.zipBytes)) }, warnings: [] };
-  const html = DEC.decode(await readAll(path, file, LIMITS.htmlBytes));
+  const bytes = await readAll(path, file, LIMITS.htmlBytes);
+  let html: string;
+  try {
+    html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch (cause) {
+    throw new CliError("file_unreadable", `${file} is not UTF-8 text.`, { hint: "Save it as UTF-8, so that no letter is lost.", cause });
+  }
   const name = basename(path);
   return { path, content: { kind: "page", html }, warnings: warningsFor([name], [[name, needs("html", html)]], "Publish its folder instead of the page alone.") };
 }
@@ -174,28 +180,44 @@ export async function scanFolder(root: string, shown: string): Promise<{ files: 
   return { files, warnings: warningsFor(files.map((f) => f.path), needed) };
 }
 
-interface Needs { links: string[]; storage: string | undefined }
+interface Needs { base: string; links: string[]; storage: string | undefined }
 
-const LINK = /\b(?:src|href|poster)\s*=\s*(?:"([^"{]+)"|'([^'{]+)'|([^\s"'>{]+))|\burl\(\s*["']?([^"')\s]+)/gi;
+/** What a page does not ask for by itself: what is in a comment, and what a script may write. */
+const UNREAD = /<!--[\s\S]*?(?:-->|$)|(<script\b[^<>]*>)([\s\S]*?)(?:<\/script|$)/gi;
+const BASE = /<base\b[^<>]*?\shref\s*=\s*["']?([^"'\s<>]*)[^<>]*>/i;
+const LINK = /(?<=[\s"'/])(?:src|href|poster)\s*=\s*(?:"([^"{]+)"|'([^'{]+)'|([^\s"'>{]+))|\burl\(\s*["']?([^"')\s]+)/gi;
 const STORAGE = /\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\.cookie\b/;
 
-/** What a page, a style or a script asks for: other files, and the browser's storage. */
+/** What a page, a style or a script asks for: other files, from where its addresses start, and the browser's storage. */
 function needs(type: string, text: string): Needs {
-  const links = type.endsWith("js") || /<base\s/i.test(text) ? [] : [...text.matchAll(LINK)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4])!);
-  return { links: [...new Set(links)], storage: type === "css" ? undefined : STORAGE.exec(text)?.[0] };
+  let scripts = type.endsWith("js") ? text : "";
+  const markup = scripts ? "" : text.replace(UNREAD, (_, tag = "", script = "") => {
+    scripts += script + "\n";
+    return tag;
+  });
+  const base = BASE.exec(markup);
+  const links = [...markup.replace(base?.[0] ?? "", "").matchAll(LINK)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4])!);
+  return { base: base?.[1] ?? "", links: [...new Set(links)], storage: STORAGE.exec(scripts)?.[0] };
 }
+
+/** Where the files are taken to be, so that an address that climbs out of the Share is seen to. */
+const TOP = "/~/";
 
 /** A Share is served under a path of its own in a sandbox, so an address from the top of the host and the browser's storage are out of its reach. */
 function warningsFor(paths: string[], needed: [string, Needs][], instead = ""): string[] {
-  const there = new Set(paths);
+  // The Instance reads both spellings of an accented letter as one.
+  const there = new Set(paths.map((path) => path.normalize("NFC")));
   const out: string[] = [];
-  for (const [page, { links, storage }] of needed) {
-    const from = page.split("/").map(encodeURIComponent).join("/");
-    for (const link of links) {
-      const url = URL.parse(link, `http://share/${from}`);
+  for (const [page, { base, links, storage }] of needed) {
+    const from = URL.parse(base, `http://share${TOP}${page.split("/").map(encodeURIComponent).join("/")}`);
+    const lost = from?.host === "share" && !from.pathname.startsWith(TOP);
+    if (lost) out.push(`${page} sets its base to ${base}, which is outside the Share: none of its relative addresses work.`);
+    for (const link of lost ? [] : links) {
+      const url = URL.parse(link, from?.href);
       if (url?.host !== "share") continue;
-      const wanted = unescape(url.pathname.slice(1)).replace(/(^|\/)$/, "$1index.html");
-      if (link.startsWith("/")) out.push(`${page} refers to ${link}, which is outside the Share.${there.has(wanted) ? ` Use ${posix.relative(posix.dirname(page), wanted)}.` : ""}`);
+      const inside = url.pathname.startsWith(TOP);
+      const wanted = unescape(url.pathname.slice(inside ? TOP.length : 1)).replace(/(^|\/)$/, "$1index.html").normalize("NFC");
+      if (!inside) out.push(`${page} refers to ${link}, which is outside the Share.${there.has(wanted) ? ` Use ${posix.relative(posix.dirname(page), wanted)}.` : ""}`);
       else if (!there.has(wanted)) out.push(`${page} refers to ${link}, which is not in the Share. ${instead}`.trimEnd());
     }
     if (storage) out.push(`${page} uses ${storage}. A Share has no storage or cookies: the script stops there unless it catches the error.`);

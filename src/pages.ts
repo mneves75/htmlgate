@@ -381,10 +381,13 @@ ${total > 0 ? board : html`<section class="panel quiet"><h2>${t.empty}</h2><p>${
 }
 
 /** `script` is false on a page that shows a new token or refuses something: no script is ever near a token in plain text. */
-export function tokensPage(v: Visitor, { total, board }: Listed, note?: { created: string; token: string } | { error: TokenError }, script = false): Page {
+export function tokensPage(v: Visitor, { total, board }: Listed, note?: { created: string; token: string } | { error: TokenError; typed?: URLSearchParams | undefined }, script = false): Page {
   const t = STRINGS[v.lang];
+  // A refused form comes back as it was filled: asked for again without its limits, the token would have more power.
+  const typed = note && "error" in note ? note.typed : undefined;
+  const filled = (name: string) => typed && html` value="${typed.get(name)}"`;
   const field = (name: string, label: string, control: Part) => html`<div class="scope-field"><label for="${name}">${label}</label>${control}</div>`;
-  const select = (name: string, options: [value: string, text: string][]) => html`<select id="${name}" name="${name}">${options.map(([value, text]) => html`<option value="${value}">${text}</option>`)}</select>`;
+  const select = (name: string, options: [value: string, text: string][]) => html`<select id="${name}" name="${name}">${options.map(([value, text]) => html`<option value="${value}"${typed?.get(name) === value && html` selected`}>${text}</option>`)}</select>`;
   return page(v, "/tokens", `${t.tokens} · htmlgate`, html`${heading(t.tokens, t.tokensLead)}
 ${note && ("error" in note ? notice("err", t.tokenErrors[note.error]) : html`<div class="pass reveal" role="status">
 <h2>${t.created} ${note.created}</h2>
@@ -396,18 +399,18 @@ ${note && ("error" in note ? notice("err", t.tokenErrors[note.error]) : html`<di
 <h2 id="create">${t.createTitle}</h2>
 <form method="post" action="/tokens" class="create">
 <label for="name">${t.name}</label>
-<div class="row-input"><input id="name" name="name" type="text" required maxlength="64" placeholder="${t.namePlaceholder}" aria-describedby="name-hint"><button>${t.create}</button></div>
+<div class="row-input"><input id="name" name="name" type="text"${filled("name")} required maxlength="64" placeholder="${t.namePlaceholder}" aria-describedby="name-hint"><button>${t.create}</button></div>
 <span id="name-hint" class="hint">${t.nameHint}</span>
-<details class="token-scope">
+<details class="token-scope"${typed && html` open`}>
 <summary>${t.scopeSummary}</summary>
 <div class="scope-grid">
 ${field("role", t.roleLabel, select("role", [["full", t.roleFull], ["publisher", t.rolePublisher], ["slug_writer", t.roleSlugWriter]]))}
-${field("share_slug", t.slugLabel, html`<input id="share_slug" name="share_slug" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="12" pattern="[A-Za-z0-9]{12}" placeholder="${t.slugPlaceholder}">`)}
-${field("expires_in", t.expiresLabel, html`<input id="expires_in" name="expires_in" type="text" autocapitalize="none" maxlength="16" placeholder="${t.expiresPlaceholder}">`)}
-${field("max_expiry_days", t.maxExpiryLabel, html`<input id="max_expiry_days" name="max_expiry_days" type="number" inputmode="numeric" min="1" max="3650" placeholder="${t.maxExpiryPlaceholder}">`)}
+${field("share_slug", t.slugLabel, html`<input id="share_slug" name="share_slug" type="text"${filled("share_slug")} autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="12" pattern="[A-Za-z0-9]{12}" placeholder="${t.slugPlaceholder}">`)}
+${field("expires_in", t.expiresLabel, html`<input id="expires_in" name="expires_in" type="text"${filled("expires_in")} autocapitalize="none" maxlength="16" placeholder="${t.expiresPlaceholder}">`)}
+${field("max_expiry_days", t.maxExpiryLabel, html`<input id="max_expiry_days" name="max_expiry_days" type="number"${filled("max_expiry_days")} inputmode="numeric" min="1" max="3650" placeholder="${t.maxExpiryPlaceholder}">`)}
 ${field("allow_public_write", t.publicWriteLabel, select("allow_public_write", [["auto", t.publicWriteAuto], ["1", t.publicWriteYes], ["0", t.publicWriteNo]]))}
 </div>
-<label class="scope-check"><input type="checkbox" name="attenuatable" value="1"> <span>${t.attenuatable}</span></label>
+<label class="scope-check"><input type="checkbox" name="attenuatable" value="1"${typed?.has("attenuatable") && html` checked`}> <span>${t.attenuatable}</span></label>
 </details>
 </form>
 </section>
@@ -417,11 +420,13 @@ ${total > 0 ? board : html`<p class="empty">${t.noTokens}</p>`}
 </section>`, { style: STYLES.tokens, script: script && total > 0 && SCRIPTS.board });
 }
 
-export function shareSettingsPage(v: Visitor, slug: string, now: { title: string; settings: ShareSettings; revision: string; suggestedTags?: TagFacet[] }, note?: SettingsNote): Page {
+export function shareSettingsPage(v: Visitor, slug: string, now: { title: string; settings: ShareSettings; revision: string; suggestedTags?: TagFacet[] }, note?: SettingsNote, typed?: URLSearchParams): Page {
   const t = STRINGS[v.lang], s = t.settings, f = SETTINGS_STRINGS[v.lang];
   const { title, revision, suggestedTags = [], settings: { visibility, emails, tags } } = now;
-  const mode = (m: ShareVisibility) => html`<label class="hg-mode-card${m === "public" && " is-public"}"><span class="hg-mode-top"><input type="radio" class="hg-radio" name="visibility" value="${m}"${m === visibility && html` checked`}>${badge(v.lang, m)}</span><span class="hg-mode-desc">${f.modes[m]}</span></label>`;
-  const typed = (name: string, icon: Safe, more: Part) => html`<span class="hg-input-lead" aria-hidden="true">${icon}</span><input id="settings-${name}-input"${more} autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="settings-${name}-desc settings-${name}-err">`;
+  const modes = ["private", "restricted", "gated", "public"] as const;
+  const chosen = modes.find((m) => m === typed?.get("visibility")) ?? visibility;
+  const mode = (m: ShareVisibility) => html`<label class="hg-mode-card${m === "public" && " is-public"}"><span class="hg-mode-top"><input type="radio" class="hg-radio" name="visibility" value="${m}"${m === chosen && html` checked`}>${badge(v.lang, m)}</span><span class="hg-mode-desc">${f.modes[m]}</span></label>`;
+  const input = (list: string, name: string, icon: Safe, more: Part) => html`<span class="hg-input-lead" aria-hidden="true">${icon}</span><input id="settings-${list}-input" name="${name}"${typed && html` value="${typed.get(name)}"`}${more} autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="settings-${list}-desc settings-${list}-err">`;
   /* One list of the form: its heading and count, what to type, the field with its Add, and the list. The script works
      on these parts as they are and draws only the list again. `plain` is what a browser running no script edits
      instead, and where the script reads the values it starts with. The error shares the hint's place, so neither
@@ -438,25 +443,25 @@ export function shareSettingsPage(v: Visitor, slug: string, now: { title: string
 <h1>${s.title}</h1>
 <p class="settings-sub"><strong>${title}</strong><span><a href="/s/${slug}">${s.open}</a> <code>${slug}</code></span><a href="/">${t.backToShares}</a></p>
 </div>
-<form id="settings" method="post" action="/shares/${slug}/settings" class="panel hg-settings-form">
+<form id="settings" method="post" action="/shares/${slug}/settings" class="panel hg-settings-form"${typed && html` data-typed`}>
 <input type="hidden" name="revision" value="${revision}">
-<fieldset class="hg-field"><legend class="hg-field-label">${f.accessLegend}</legend><div class="hg-mode-grid">${(["private", "restricted", "gated", "public"] as const).map(mode)}</div></fieldset>
+<fieldset class="hg-field"><legend class="hg-field-label">${f.accessLegend}</legend><div class="hg-mode-grid">${modes.map(mode)}</div></fieldset>
 ${field({
     name: "emails", label: s.emails, n: emails.length, count: f.emailCount(emails.length), clear: f.clearEmails, add: f.addEmail,
     // Every hint is in the page, one over the other: the chosen mode shows its own, and the tallest holds the height.
     hint: html`<span data-m="restricted">${f.emailsHintActive}</span><span data-m="private">${f.emailsHintRetained}</span><span data-m="gated">${f.emailsHintIgnored}</span><span data-m="public">${f.emailsHintCleared}</span>`,
-    input: typed("emails", ICO_MAIL, html` type="email" placeholder="${f.emailsPlaceholder}"`),
+    input: input("emails", "email", ICO_MAIL, html` type="email" placeholder="${f.emailsPlaceholder}"`),
     list: emailChips(f, emails),
     plain: html`<textarea id="settings-emails" name="emails" rows="4" spellcheck="false" autocomplete="off" aria-label="${s.emails}" aria-describedby="settings-email-hint">
-${emails.join("\n")}</textarea><p id="settings-email-hint" class="hint">${s.emailHint}</p>`,
+${typed?.get("emails") ?? emails.join("\n")}</textarea><p id="settings-email-hint" class="hint">${s.emailHint}</p>`,
   })}
 ${field({
     name: "tags", label: s.tags, n: Object.keys(tags).length, count: f.tagCount(Object.keys(tags).length), clear: f.clearTags, add: f.addTag,
     hint: f.tagsHint,
-    input: html`${typed("tags", ICO_TAG, html` placeholder="${f.tagsPlaceholder}" list="settings-offer"`)}<datalist id="settings-offer">${tagOptions(suggestedTags, tags)}</datalist>`,
+    input: html`${input("tags", "tag", ICO_TAG, html` placeholder="${f.tagsPlaceholder}" list="settings-offer"`)}<datalist id="settings-offer">${tagOptions(suggestedTags, tags)}</datalist>`,
     list: tagChips(f, tags),
     plain: html`<textarea id="settings-tags" name="tags" rows="5" spellcheck="false" autocomplete="off" aria-label="${s.tags}" aria-describedby="settings-tag-hint">
-${JSON.stringify(tags, null, 2)}</textarea><p id="settings-tag-hint" class="hint">${s.tagHint}</p>`,
+${typed?.get("tags") ?? JSON.stringify(tags, null, 2)}</textarea><p id="settings-tag-hint" class="hint">${s.tagHint}</p>`,
   })}
 <div class="hg-settings-actions"><button class="button hg-save-btn">${f.save}</button><span id="settings-status" role="status"></span><div id="settings-banner" class="hg-banner">${note && notice(note === "saved" ? "ok" : "err", s.notes[note])}</div></div>
 </form>

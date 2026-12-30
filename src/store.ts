@@ -629,20 +629,22 @@ export class Store {
     const find = sql`FROM blobs b WHERE b.author = ${author} AND b.sha256 = ${sha256} AND ${KEPT} AND ${alive(by)}`;
     const look = [
       sql`SELECT b.r2_key ${find}`,
-      ...(scope === null ? [] : [sql`INSERT OR IGNORE INTO blob_grants (author, scope_key, sha256, created_at) SELECT b.author, ${scope}, b.sha256, ${now} ${find}`]),
+      ...(scope === null ? [] : [sql`INSERT OR IGNORE INTO blob_grants (author, scope_key, sha256, created_at) SELECT b.author, ${scope}, b.sha256, ${now} ${find} RETURNING 1`]),
     ];
-    if ((await this.batch(...look))[0]!.length) return "exists";
+    // A limited token's first upload is "created" whatever the Author has: that is not for it to know.
+    const [[kept], first] = await this.batch<[unknown, unknown?]>(...look);
+    if (kept) return first?.length ? "created" : "exists";
 
     const key = `blobs/${(await sha256Hex(author)).slice(0, 16)}/${sha256}/${randomHex(8)}`;
     if (!(await this.upload(key, bytes, "application/octet-stream", size, limit, by))) return this.fullOrGone(size, limit);
-    const [, [winner]] = await this.batch<[unknown, { r2_key: string }]>(
+    const [, [winner], granted] = await this.batch<[unknown, { r2_key: string }, unknown?]>(
       sql`INSERT INTO blobs AS b (author, sha256, r2_key, size, ref_count, created_at) SELECT ${author}, ${sha256}, ${key}, ${size}, 0, ${now} WHERE ${reserved(key)} AND ${alive(by)}
         ON CONFLICT (author, sha256) DO UPDATE SET r2_key = excluded.r2_key, size = excluded.size, created_at = excluded.created_at WHERE NOT ${KEPT}`,
       ...look,
     );
-    if (winner?.r2_key === key) return "created";
-    await this.dueNow(key, size);
-    return winner ? "exists" : "gone";
+    const won = winner?.r2_key === key;
+    if (!won) await this.dueNow(key, size);
+    return !winner ? "gone" : won || granted?.length ? "created" : "exists";
   }
 
   // Changing a Share

@@ -11,81 +11,48 @@ function validEmail(email: string): boolean {
   return email.length > 0 && email.length <= 254 && EMAIL_RE.test(email) && !CONTROL_RE.test(email);
 }
 
-export function parseEmailInputDraft(
-  raw: string,
-  current: string[],
-  dict: SettingsDict,
-): { next: string[]; remainingDraft: string; error: string | null } {
-  const parts = raw.split(/[\s,;]+/).map(foldEmail).filter(Boolean);
-  if (parts.length === 0) return { next: current, remainingDraft: "", error: null };
+export const typedEmails = (raw: string) => raw.split(/[\s,;]+/).map(foldEmail).filter(Boolean);
 
-  const next = [...current];
-  const invalid: string[] = [];
+/** What could not be added stays in the field: `remainingDraft`. */
+export function parseEmailInputDraft(raw: string, current: string[], dict: SettingsDict): { next: string[]; remainingDraft: string; error: string | null } {
+  const parts = typedEmails(raw), next = [...current], invalid: string[] = [], over: string[] = [];
   let duplicate: string | null = null;
-  let limitHit = false;
-
   for (const part of parts) {
-    if (!validEmail(part)) { invalid.push(part); continue; }
-    if (next.includes(part)) { duplicate = part; continue; }
-    if (next.length >= MAX_EMAILS) { limitHit = true; break; }
-    next.push(part);
+    if (!validEmail(part)) invalid.push(part);
+    else if (next.includes(part)) duplicate = part;
+    else (next.length < MAX_EMAILS ? next : over).push(part);
   }
-
-  if (limitHit) return { next, remainingDraft: invalid.join(", "), error: dict.emailLimit };
-  if (invalid.length > 0) return { next, remainingDraft: invalid.join(", "), error: dict.emailInvalid(invalid[0]!) };
-  if (duplicate && parts.length === 1) return { next, remainingDraft: "", error: dict.emailDuplicate(duplicate) };
-  return { next, remainingDraft: "", error: null };
+  const error = over.length > 0 ? dict.emailLimit : invalid[0] ? dict.emailInvalid(invalid[0]) : duplicate && parts.length === 1 ? dict.emailDuplicate(duplicate) : null;
+  return { next, remainingDraft: [...invalid, ...over].join(", "), error };
 }
 
-export function decodeTagToken(raw: string): { key: string; value: string } | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const colonIdx = trimmed.indexOf(":");
-  const eqIdx = trimmed.indexOf("=");
-  const sepIdx = colonIdx !== -1 && eqIdx !== -1 ? Math.min(colonIdx, eqIdx) : colonIdx !== -1 ? colonIdx : eqIdx;
-  if (sepIdx === -1) return { key: trimmed, value: "" };
-  return { key: trimmed.slice(0, sepIdx).trim(), value: trimmed.slice(sepIdx + 1).trim() };
-}
-
-function applyTagEntry(next: Record<string, string>, k: string, v: unknown, dict: SettingsDict): string | null {
-  if (!TAG_KEY.test(k)) return dict.tagInvalidKey(k);
-  if (typeof v !== "string" || v.length > MAX_TAG_VALUE) return dict.tagInvalidValue;
-  if (!Object.hasOwn(next, k) && Object.keys(next).length >= MAX_TAGS) return dict.tagLimit;
-  next[k] = v;
-  return null;
-}
-
+/** Reads `key: value` or `key=value` between commas, or one JSON object of them. */
 export function parseTagInputDraft(
   raw: string,
   current: Record<string, string>,
   dict: SettingsDict,
 ): { ok: true; next: Record<string, string> } | { ok: false; error: string } {
-  const trimmed = raw.trim();
-  if (!trimmed) return { ok: true, next: current };
+  const typed = raw.trim();
+  let entries: [key: string, value: unknown][];
+  if (typed.startsWith("{") && typed.endsWith("}")) {
+    try {
+      entries = Object.entries(JSON.parse(typed) as object);
+    } catch {
+      return { ok: false, error: dict.tagInvalidKey(typed) };
+    }
+  } else {
+    entries = typed.split(/[,;\n]+/).map((token) => token.trim()).filter(Boolean).map((token) => {
+      const at = token.search(/[:=]/);
+      return at < 0 ? [token, ""] : [token.slice(0, at).trim(), token.slice(at + 1).trim()];
+    });
+  }
   // Without a prototype, so that a tag may be called "__proto__".
   const next: Record<string, string> = Object.assign(Object.create(null), current);
-
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        return { ok: false, error: dict.tagInvalidKey(trimmed) };
-      }
-      for (const [k, v] of Object.entries(parsed)) {
-        const err = applyTagEntry(next, k, v, dict);
-        if (err) return { ok: false, error: err };
-      }
-      return { ok: true, next };
-    } catch {
-      return { ok: false, error: dict.tagInvalidKey(trimmed) };
-    }
-  }
-
-  for (const part of trimmed.split(/[,;\n]+/).map((p) => p.trim()).filter(Boolean)) {
-    const parsed = decodeTagToken(part);
-    if (!parsed) continue;
-    const err = applyTagEntry(next, parsed.key, parsed.value, dict);
-    if (err) return { ok: false, error: err };
+  for (const [key, value] of entries) {
+    if (!TAG_KEY.test(key)) return { ok: false, error: dict.tagInvalidKey(key) };
+    if (typeof value !== "string" || value.length > MAX_TAG_VALUE) return { ok: false, error: dict.tagInvalidValue };
+    if (!Object.hasOwn(next, key) && Object.keys(next).length >= MAX_TAGS) return { ok: false, error: dict.tagLimit };
+    next[key] = value;
   }
   return { ok: true, next };
 }

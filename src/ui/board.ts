@@ -4,7 +4,7 @@
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const form = $<HTMLFormElement>("board"), rows = $("rows"), failed = $("failed");
 const shell = form.parentElement!;
-const pick = form.querySelector<HTMLSelectElement>("select[name=tag]");
+const pick = form.querySelector<HTMLSelectElement>("select[name=tag]"), order = form.querySelector<HTMLSelectElement>("select[name=sort]")!;
 
 const shown = () => (rows.firstElementChild as HTMLElement).dataset.q!;
 const address = (query: string) => (query ? `?${query}` : location.pathname);
@@ -13,15 +13,18 @@ const rowOf = (el: Element) => el.closest("tr")?.querySelector(".flap")?.textCon
 
 /** What the board shows or, while a request runs, what that one asks. */
 let asked = shown();
+/** The page of what is asked, and nothing for the first one. */
+const pageOf = () => new URLSearchParams(asked).get("page") ?? "";
 /** The buttons pressed since the last answer. What is asked next still has them, except a page: that was one of another list. */
 let pressed: [name: string, value: string][] = [];
 let running: AbortController | undefined;
 let typing: ReturnType<typeof setTimeout> | undefined;
 
-function ask(button?: HTMLButtonElement | null): void {
+function ask(button = "", value = ""): void {
   clearTimeout(typing);
+  typing = undefined;
   pressed = pressed.filter(([name]) => name !== "page");
-  if (button?.name) pressed.push([button.name, button.value]);
+  if (button) pressed.push([button, value]);
   const fields = [...(new FormData(form) as Iterable<[string, string]>), ...pressed].filter(([, value]) => value !== "");
   const query = new URLSearchParams(fields).toString();
   if (query !== asked || !failed.hidden) void send(query);
@@ -65,6 +68,7 @@ function show(answer: Document): void {
   asked = shown();
   pressed = [];
   if (pick) pick.value = "";
+  order.value = new URLSearchParams(asked).get("sort") ?? "";
   history.replaceState(null, "", address(asked));
   dress();
   if (!part) return;
@@ -77,15 +81,21 @@ function show(answer: Document): void {
 }
 
 const folded = new Set<string>(), opened = new Set<string>();
-const widths = new Map<string, number>();
+/** Of each column: the width the style sheet gave it, and the one it has since a column was resized by hand. */
+const widths = new Map<string, { own: number; now: number }>();
 
-/** New rows are folded, opened and sized as the ones before them were. Only this script can use the handles, so it makes them. */
+/** New rows are folded, opened and sized as the ones before them were. Only this script can fold and resize, so it makes what does. */
 function dress(): void {
   for (const th of rows.querySelectorAll(".hg-th:not(:has(.hg-resizer))")) {
     th.append(Object.assign(document.createElement("span"), {
       className: "hg-resizer", role: "separator", tabIndex: 0, ariaOrientation: "vertical", ariaLabel: shell.dataset.resize!.replace("%", th.textContent),
       ariaValueMin: "64", ariaValueMax: "640", ariaValueNow: "64",
     }));
+  }
+  for (const head of rows.querySelectorAll("span.hg-group-toggle")) {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: head.className, value: head.firstElementChild!.textContent });
+    b.append(...head.childNodes);
+    head.replaceWith(b);
   }
   for (const b of rows.querySelectorAll<HTMLButtonElement>(".hg-group-toggle")) b.ariaExpanded = String(!folded.has(b.value));
   for (const tags of rows.querySelectorAll(".hg-row-tags-inline")) tags.classList.toggle("is-open", opened.has(rowOf(tags)));
@@ -97,38 +107,49 @@ function size(): void {
   if (!table) return;
   let total = 0;
   for (const th of table.tHead!.rows[0]!.cells) {
-    const width = widths.get(th.className);
+    const width = widths.get(th.className)?.now;
     th.style.inlineSize = width ? `${width}px` : "";
     if (widths.size) total += width ?? th.offsetWidth;
-    if (width) th.lastElementChild!.ariaValueNow = String(width);
   }
   table.style.inlineSize = widths.size ? `${total}px` : "";
   table.parentElement!.classList.toggle("is-sized", widths.size > 0);
 }
 
-/** A width set by hand fixes every column: until then the style sheet shares the room between them. */
-function resize(th: HTMLElement, width: number): void {
-  if (!widths.size) for (const each of (th.parentElement as HTMLTableRowElement).cells) widths.set(each.className, each.offsetWidth);
-  widths.set(th.className, Math.round(Math.min(Math.max(width, 64), 640)));
+/**
+ * A width set by hand fixes every column: until then the style sheet shares the room between them. With no width named
+ * the column has its own again, and once each has, the style sheet has them back.
+ */
+function resize(th: HTMLElement, to?: number): void {
+  for (const { className, offsetWidth } of (th.parentElement as HTMLTableRowElement).cells) {
+    if (!widths.has(className)) widths.set(className, { own: offsetWidth, now: offsetWidth });
+  }
+  const width = widths.get(th.className)!;
+  width.now = to === undefined ? width.own : Math.round(Math.min(Math.max(to, 64), 640));
+  if ([...widths.values()].every(({ own, now }) => own === now)) widths.clear();
   size();
+  th.lastElementChild!.ariaValueNow = String(width.now);
 }
 
 dress();
 form.addEventListener("submit", (e) => {
   e.preventDefault();
-  ask(e.submitter as HTMLButtonElement | null);
+  const b = e.submitter as HTMLButtonElement | null;
+  // Pressed again before the next page came, it is the one after that.
+  const step = b?.id === "next" ? 1 : b?.id === "previous" ? -1 : 0;
+  ask(b?.name, step ? String(Math.max(1, Number(pageOf() || 1) + step)) : b?.value);
 });
 form.addEventListener("input", (e) => {
   if ((e.target as HTMLInputElement).type !== "search") return;
   shell.ariaBusy = "true";
   clearTimeout(typing);
-  typing = setTimeout(ask, 160);
+  typing = setTimeout(() => ask(), 160);
 });
 shell.addEventListener("change", (e) => {
   const { name } = e.target as HTMLInputElement;
   if (name === "group") folded.clear();
-  // These two only show the same rows another way, so the page stays.
-  ask(name === "group" || name === "hide" ? $("pager").querySelector<HTMLButtonElement>("[aria-current]") : null);
+  // These two only show the same rows another way, so the page stays: the one shown, or the one on its way.
+  if ((name === "group" || name === "hide") && !typing) ask("page", pageOf());
+  else ask();
 });
 failed.querySelector("button")!.addEventListener("click", () => void send(asked));
 
@@ -159,16 +180,13 @@ rows.addEventListener("focusin", (e) => {
   if (bar) bar.ariaValueNow = String(bar.parentElement!.offsetWidth);
 });
 rows.addEventListener("dblclick", (e) => {
-  if (!handle(e)) return;
-  widths.clear();
-  size();
+  const bar = handle(e);
+  if (bar) resize(bar.parentElement!);
 });
 rows.addEventListener("keydown", (e) => {
   const th = handle(e)?.parentElement;
   const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
   if (!th || (!step && e.key !== "Home")) return;
   e.preventDefault();
-  if (step) return resize(th, th.offsetWidth + step * (e.shiftKey ? 32 : 20));
-  widths.clear();
-  size();
+  resize(th, step ? th.offsetWidth + step * (e.shiftKey ? 32 : 20) : undefined);
 });

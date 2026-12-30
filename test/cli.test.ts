@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
 import { writeZip } from "./fixtures/zip";
 import { writeFiles } from "./fixtures/write-files";
-import { api, base, CLI, htmlgate, mintToken, page, runCli } from "./helpers";
+import { api, base, CLI, htmlgate, localSql, mintToken, page, runCli } from "./helpers";
 
 let dir: string;
 let token: string;
@@ -107,21 +107,31 @@ describe("the htmlgate CLI against an Instance", () => {
     expect((await cli("public", "AAAAAAAAAAAA")).code).toBe(4);
   });
 
-  test("versions lists the kept Versions and the token that wrote each", async () => {
+  test("versions lists the kept Versions and the token that wrote each; clone takes the one it names", async () => {
     const { out } = await cli("publish", "page.html", "--title", "V");
     await cli("update", out.slug, "--file", "page2.html");
     const v = await cli("versions", out.slug);
     expect(v.code, v.stderr).toBe(0);
     expect(v.out.map((x: any) => x.n)).toEqual([2, 1]);
     expect(v.out[0].token.name).toBe("cli");
+    for (const [args, text] of [[["--version", "1"], "from the CLI"], [["--version=1"], "from the CLI"], [[], "second"]] as const) {
+      const clone = await cli("clone", out.slug, ...args);
+      expect(clone, args.join()).toMatchObject({ code: 0, out: { cloned_from: out.slug } });
+      expect((await api(token)("GET", `/api/shares/${clone.out.slug}/versions/1`)).json.html).toBe(page(text));
+    }
     const text = (...args: string[]) => runCli(dir, env(), args, { json: false });
     expect((await text("--output", "text", "versions", out.slug)).stdout).toMatch(/^VERSION\s+KIND\s+SIZE\s+CREATED\s+TOKEN\nv2\s+page\s+\d+ B\s+\d{4}-\d\d-\d\d \d\d:\d\d\s+cli\nv1/);
     expect((await text("--output", "text", "tokens", "list")).stdout).toMatch(/^ID\s+NAME\s+STATE\s+LAST USED\n/);
     expect((await text("list", "-n", "1")).stdout).toMatch(/^\S{12}\t\d{4}-\d\d-\d\dT[^\t]+\t[^\t]*\t\S+\n$/);
   });
 
-  test("tokens list shows no secret; tokens revoke stops that token on its next request", async () => {
+  test("tokens list shows each token's state and no secret; tokens revoke stops that token on its next request", async () => {
     const victim = await mintToken("cli-victim");
+    await mintToken("cli-ended");
+    await localSql("UPDATE tokens SET expires_at = 1 WHERE name = 'cli-ended'");
+    const states = (await runCli(dir, env(), ["--output", "text", "tokens", "list"], { json: false })).stdout;
+    expect(states).toMatch(/ cli-ended +expired /);
+    expect(states).toMatch(/ cli-victim +live /);
     const list = await cli("tokens", "list");
     expect(list.code, list.stderr).toBe(0);
     expect(list.stdout).not.toMatch(/hg_[A-Za-z0-9]{40}/);

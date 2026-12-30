@@ -66,17 +66,22 @@ describe("publishing a folder", () => {
     const zip = writeZip([{ path: "index.html", data: new TextEncoder().encode("x") }]);
     writeFileSync(join(root, "ready.zip"), zip);
     expect((await loadPublishable(join(root, "ready.zip"))).content).toEqual({ kind: "site", zip });
-    writeFileSync(join(root, "page.html"), "<p>hi</p>");
-    expect((await loadPublishable(join(root, "page.html"))).content).toEqual({ kind: "page", html: "<p>hi</p>" });
+    writeFileSync(join(root, "page.html"), "\ufeff<p>olá</p>");
+    expect((await loadPublishable(join(root, "page.html"))).content).toEqual({ kind: "page", html: "\ufeff<p>olá</p>" });
+    // Read as UTF-8 it would be published with another letter in place of the accented one.
+    writeFileSync(join(root, "latin1.html"), Buffer.from("<p>olá</p>", "latin1"));
+    expect((await refusal(join(root, "latin1.html"))).code).toBe("file_unreadable");
   });
 });
 
 describe("what cannot work in a Share is said before it is sent", () => {
   test("an address outside it, a file that is not in it, and the browser's storage; nothing else", async () => {
     const dir = folder("warn", {
-      "index.html": `<link rel="stylesheet" href="/css/a.css"><link href=css/a.css><script src='js/app.js?v=2'></script><img src="logo.png"><a href="docs/">d</a><a href="#top">t</a>
+      "index.html": `<base target="_blank"><!-- <img src="old.png"> --><p>localStorage</p><img data-src="late.png" src="caf%C3%A9.png"><img src="../css/a.css">
+        <script>el.innerHTML = '<img src="' + name + '">';</script><link rel="stylesheet" href="/css/a.css"><link href=css/a.css><script src='js/app.js?v=2'></script><a href="docs/">d</a><a href="#top">t</a>
         <a href="https://example.com/x">w</a><a href="//cdn.example.com/x">c</a><a href="mailto:a@example.com">m</a><img src="data:image/png;base64,AA"><a href="{{ next }}">n</a><a href="my%20notes.html">s</a>`,
       "my notes.html": "x",
+      "cafe\u0301.png": "x",
       "docs/index.html": `<a href="/docs/">here</a><a href="../index.html">up</a>`,
       "css/a.css": `p { background: url(../none.png) } i { background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'/>") }`,
       "js/app.js": `const order = localStorage.getItem("order"); a.href = "/anywhere";`,
@@ -84,8 +89,8 @@ describe("what cannot work in a Share is said before it is sent", () => {
     expect((await loadPublishable(dir)).warnings).toEqual([
       "css/a.css refers to ../none.png, which is not in the Share.",
       "docs/index.html refers to /docs/, which is outside the Share. Use index.html.",
+      "index.html refers to ../css/a.css, which is outside the Share. Use css/a.css.",
       "index.html refers to /css/a.css, which is outside the Share. Use css/a.css.",
-      "index.html refers to logo.png, which is not in the Share.",
       "js/app.js uses localStorage. A Share has no storage or cookies: the script stops there unless it catches the error.",
     ]);
   });
@@ -98,11 +103,18 @@ describe("what cannot work in a Share is said before it is sent", () => {
     ]);
   });
 
-  test("five of them, and how many more; none for a page that sets its own base", async () => {
+  test("five of them, and how many more", async () => {
     const links = Array.from({ length: 8 }, (_, n) => `<img src="/${n}.png">`).join("");
     const { warnings } = await loadPublishable(folder("many", { "index.html": links }));
     expect([warnings.length, warnings.at(-1)]).toEqual([6, "And 3 more like these."]);
-    expect((await loadPublishable(folder("base", { "index.html": `<base href="https://example.com/">${links}` }))).warnings).toEqual([]);
+  });
+
+  test("from the base that the page sets", async () => {
+    const said = async (name: string, base: string) =>
+      (await loadPublishable(folder(name, { "index.html": `${base}<img src="a.png"><img src="b.png">`, "docs/a.png": "x" }))).warnings;
+    expect(await said("base-away", '<base href="https://example.com/">')).toEqual([]);
+    expect(await said("base-in", "<base href='docs/'>")).toEqual(["index.html refers to b.png, which is not in the Share."]);
+    expect(await said("base-top", '<base target="_self" href="/">')).toEqual(["index.html sets its base to /, which is outside the Share: none of its relative addresses work."]);
   });
 });
 

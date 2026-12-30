@@ -26,11 +26,11 @@
     }
   },
   "pages": {
-    "GET /": 11100,
+    "GET /": 11400,
     "GET / (Viewer)": 2300,
-    "GET /metrics": 10800,
-    "GET /tokens": 10400,
-    "GET /shares/<slug>/settings": 10100,
+    "GET /metrics": 11100,
+    "GET /tokens": 10700,
+    "GET /shares/<slug>/settings": 10000,
     "GET /s/<slug>": 3650,
     "GET /p/<slug>": 3100,
     "GET /p/<missing>": 2000

@@ -10,13 +10,16 @@ import { MAX_TAGS, TAG_KEY, tagLabel, tagOf } from "./tags";
 import { ICO_X } from "./ui/chips";
 import type { TagFacet } from "./ui/types";
 
+type Dir = "asc" | "desc";
+
 const EN = new Intl.NumberFormat("en").format;
 const PT = new Intl.NumberFormat("pt-BR").format;
 
 const en = {
   num: EN,
   apply: "Apply", group: "Group by", noGroup: "No grouping", columns: "Columns", hide: "Hide columns", reset: "Reset", clear: "Clear filters",
-  failed: "The board could not be updated.", retry: "Retry", loading: "Updating…", rows: "Rows", previous: "Previous", next: "Next",
+  failed: "The board could not be updated.", retry: "Retry", loading: "Updating…", rows: "Rows", page: "Page", previous: "Previous", next: "Next",
+  sort: "Sort by", directions: { asc: "ascending", desc: "descending" } satisfies Record<Dir, string>,
   resize: "Resize % column",
   showing: (from: number, to: number, of: number) => `Showing ${EN(from)}–${EN(to)} of ${EN(of)}`,
   shares: (n: number) => `${EN(n)} ${n === 1 ? "share" : "shares"}`,
@@ -51,7 +54,8 @@ type Words = typeof en;
 const pt: Words = {
   num: PT,
   apply: "Aplicar", group: "Agrupar por", noGroup: "Sem agrupamento", columns: "Colunas", hide: "Ocultar colunas", reset: "Limpar", clear: "Limpar filtros",
-  failed: "Não deu para atualizar o quadro.", retry: "Tentar de novo", loading: "Atualizando…", rows: "Linhas", previous: "Anterior", next: "Próxima",
+  failed: "Não deu para atualizar o quadro.", retry: "Tentar de novo", loading: "Atualizando…", rows: "Linhas", page: "Página", previous: "Anterior", next: "Próxima",
+  sort: "Ordenar por", directions: { asc: "crescente", desc: "decrescente" },
   resize: "Redimensionar coluna %",
   showing: (from, to, of) => `Mostrando ${PT(from)}–${PT(to)} de ${PT(of)}`,
   shares: (n) => `${PT(n)} ${n === 1 ? "share" : "shares"}`,
@@ -82,8 +86,6 @@ const pt: Words = {
   },
 };
 const WORDS: Record<Language, Words> = { en, "pt-BR": pt };
-
-type Dir = "asc" | "desc";
 
 /** What a board is asked. */
 export interface Ask<S extends string = string, F extends string = string> {
@@ -245,17 +247,21 @@ export function asked<T, S extends string, F extends string>(b: Board<T, S, F>, 
   const one = (name: string) => p.get(name) ?? "";
   const sorts = b.cols.filter((c): c is Sorted<T, S> => c.sort !== undefined);
   const [id, dir] = one("sort").split(".");
-  const held = sorts.find((c) => c.id === id), pressed = sorts.find((c) => c.id === one("by"));
+  const held = sorts.find((c) => c.id === id);
   let [sortBy, sortDir]: [S, Dir] = held && (dir === "asc" || dir === "desc") ? [held.id, dir] : [b.order, "desc"];
-  if (pressed) {
+  const tags = new Set<string>();
+  // More than one button may have been pressed before an answer came, so each is taken in its turn.
+  for (const [name, value] of p) {
+    if (name === "tag" && TAG_KEY.test(tagOf(value)[0])) tags.add(value);
+    else if (name === "untag") tags.delete(value);
+    const pressed = name === "by" && sorts.find((c) => c.id === value);
     // A heading goes from its own first direction to the other one, and then back to the board's order.
-    [sortBy, sortDir] = pressed.id !== sortBy ? [pressed.id, pressed.sort] : pressed.sort === sortDir ? [sortBy, OTHER[sortDir]] : [b.order, "desc"];
+    if (pressed) [sortBy, sortDir] = pressed.id !== sortBy ? [pressed.id, pressed.sort] : pressed.sort === sortDir ? [sortBy, OTHER[sortDir]] : [b.order, "desc"];
   }
-  const tags = [...new Set(p.getAll("tag"))].filter((tag) => TAG_KEY.test(tagOf(tag)[0]) && tag !== one("untag"));
   return {
     q: one("q").trim().slice(0, MAX_SEARCH),
     filter: Object.hasOwn(b.filter.of, one(b.filter.name)) ? one(b.filter.name) as F : "",
-    tags: tags.slice(0, MAX_TAGS), over: tags.length > MAX_TAGS,
+    tags: [...tags].slice(0, MAX_TAGS), over: tags.size > MAX_TAGS,
     sortBy, sortDir,
     page: POSITIVE.test(one("page")) ? Number(one("page")) : 1,
     pageSize: SIZES.find((n) => String(n) === one("size")) ?? SIZE,
@@ -299,17 +305,25 @@ const chips = (t: Words, a: Ask) => html`<span id="tags" data-part>${a.tags.map(
   return html`<span class="hg-chip"><input type="hidden" name="tag" value="${tag}"><span class="hg-chip-text">${name}</span><button class="hg-chip-remove" name="untag" value="${tag}" aria-label="${t.dropTag(name)}">${ICO_X}</button></span>`;
 })}</span>`;
 
+/** What the headings do, for the cards that a narrow board has instead of them. It also says how the rows are ordered now. */
+function order<T, S extends string, F extends string>(b: Board<T, S, F>, a: Ask): Safe {
+  const all = b.cols.flatMap((c) => (["asc", "desc"] as const).filter(() => c.sort).map((dir) => ({ ...a, sortBy: c.id, sortDir: dir, text: `${c.head}, ${b.t.directions[dir]}` })));
+  const [first, ...more] = all.map((each): [string, string] => [sortOf(b, each), each.text]).sort(([x], [y]) => Number(x !== "") - Number(y !== ""));
+  return select("sort", b.t.sort, sortOf(b, a), first![1], more);
+}
+
 function toolbar<T, S extends string, F extends string>(b: Board<T, S, F>, a: Ask, inUse: TagFacet[] | undefined): Safe {
   const { t } = b;
   return html`<form id="board" class="hg-toolbar" action="${b.path}" role="search" autocomplete="off">
 <div class="hg-search-group">${SEARCH}<input type="search" name="q" value="${a.q}" maxlength="${MAX_SEARCH}" aria-label="${b.words.search}" placeholder="${b.words.hint}" autocapitalize="none" spellcheck="false" enterkeyhint="search"><button class="hg-apply">${t.apply}</button></div>
 ${select(b.filter.name, b.filter.label, a.filter, b.filter.all, Object.entries(b.filter.of))}
 ${select("group", t.group, a.group, t.noGroup, b.groups.map((g) => [g.id, g.label]))}
+${order(b, a)}
 <button type="button" class="hg-columns-btn" popovertarget="columns">${COLUMNS}${t.columns}</button>
 <div popover id="columns" class="hg-popup hg-columns-popup" role="group" aria-label="${t.hide}"><p class="hg-popup-title">${t.hide}</p>${b.cols.map((c) => !c.fixed
     && html`<label class="hg-check-row"><input type="checkbox" name="hide" value="${c.id}"${a.hide.includes(c.id) && html` checked`}>${c.head}</label>`)}</div>
 <a class="hg-reset" href="${b.path}">${t.reset}</a>
-${inUse && html`<div class="hg-tag-filter-chips"${inUse.length === 0 && html` hidden`}>${chips(t, a)}${select("tag", t.pickTag, "", t.pickTag, inUse.map((f) => [`${f.key}=${f.value}`, `${tagLabel(f.key, f.value)} (${t.num(f.count)})`]))}</div>`}
+${inUse && html`<div class="hg-tag-filter-chips"${inUse.length + a.tags.length === 0 && html` hidden`}>${chips(t, a)}${select("tag", t.pickTag, "", t.pickTag, inUse.map((f) => [`${f.key}=${f.value}`, `${tagLabel(f.key, f.value)} (${t.num(f.count)})`]))}</div>`}
 </form>`;
 }
 
@@ -319,7 +333,7 @@ function pager(t: Words, page: number, pages: number): Safe {
   return html`<ul class="hg-pagination-list">${places(page, pages).map((n) => html`<li class="hg-page-slot">${n === null
     ? html`<span class="hg-page-ellipsis" aria-hidden="true">…</span>`
     : html`<button class="hg-page-btn hg-page-num" form="board" name="page" value="${n}"${n === page && html` aria-current="page"`}>${t.num(n)}</button>`}</li>`)}
-<li class="hg-page-of" aria-hidden="true">${t.num(page)} / ${t.num(pages)}</li>
+<li class="hg-page-of"><span class="lbl">${t.page} </span>${t.num(page)} / ${t.num(pages)}</li>
 ${step("previous", page - 1, t.previous, html`${PREVIOUS}<span class="hg-page-step-text">${t.previous}</span>`)}${step("next", page + 1, t.next, html`<span class="hg-page-step-text">${t.next}</span>${NEXT}`)}</ul>`;
 }
 
@@ -331,19 +345,19 @@ function table<T, S extends string, F extends string>(b: Board<T, S, F>, a: Ask,
   const head = (c: Column<T, S>) => html`<th scope="col" class="hg-th hg-col-${c.id}"${c.id === a.sortBy && html` aria-sort="${a.sortDir === "asc" ? "ascending" : "descending"}"`}>${c.sort ? html`<button class="hg-sort-btn" form="board" name="by" value="${c.id}">${c.head}</button>` : c.head}</th>`;
   const line = (row: T) => html`<tr class="hg-data-row${b.dim?.(row) && " is-revoked"}">${cols.map((c) => html`<td class="hg-col-${c.id}"${!c.plain && html` data-l="${c.head}"`}>${c.cell(row, a)}</td>`)}</tr>`;
   const bodies = group
-    ? [...Map.groupBy(rows, group.of)].map(([label, list]) => html`<tbody><tr class="hg-group-row"><th scope="rowgroup" colspan="${cols.length}"><button type="button" class="hg-group-toggle" value="${label}" aria-expanded="true"><span>${label}</span><span class="hg-group-count">${b.noun(list.length)}</span></button></th></tr>${list.map(line)}</tbody>`)
+    ? [...Map.groupBy(rows, group.of)].map(([label, list]) => html`<tbody><tr class="hg-group-row"><th scope="rowgroup" colspan="${cols.length}"><span class="hg-group-toggle"><span>${label}</span><span class="hg-group-count">${b.noun(list.length)}</span></span></th></tr>${list.map(line)}</tbody>`)
     : html`<tbody>${rows.map(line)}</tbody>`;
   return html`<div class="board hg-table-wrap" data-q="${query}"><table class="hg-table"><caption class="lbl">${b.words.caption}</caption><thead><tr>${cols.map(head)}</tr></thead>${bodies}</table></div>`;
 }
 
 /**
  * A whole board, or only the parts that an answer changes. `found` is how many rows match in all, and `inUse` the tags
- * there are to filter by, on a board whose rows have tags. The order is the one thing asked that no control shows.
+ * there are to filter by, on a board whose rows have tags.
  */
 export function board<T, S extends string, F extends string>(b: Board<T, S, F>, a: Ask<S, F>, rows: T[], found: number, inUse: TagFacet[] | undefined, whole: boolean): Safe {
   const { t } = b, from = (a.page - 1) * a.pageSize;
   const status = html`<p id="status" role="status" data-part>${rows.length ? t.showing(from + 1, from + rows.length, found) : b.noun(0)}${a.over && html` · <span class="hg-query-error">${t.tagLimit}</span>`}</p>`;
-  const pages = html`<nav id="pager" aria-label="${b.words.pages}" data-part><input type="hidden" form="board" name="sort" value="${sortOf(b, a)}">${pager(t, a.page, pageCount(a, found))}</nav>`;
+  const pages = html`<nav id="pager" aria-label="${b.words.pages}" data-part>${pager(t, a.page, pageCount(a, found))}</nav>`;
   const list = html`<div id="rows" data-part>${table(b, a, rows)}</div>`;
   if (!whole) return html`${inUse && chips(t, a)}${status}${pages}${list}`;
   return html`<div class="hg-board-shell" data-resize="${t.resize}">

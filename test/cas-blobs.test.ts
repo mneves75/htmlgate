@@ -190,7 +190,8 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect(await inst.store.createShare({ ...aPage("Fence0000001", { kind: "site_cas", files: index.files, size: secret.byteLength, body: undefined, by }), title: "Bypass" })).toBe("gone");
 
     // Uploading the exact bytes proves possession: then the check and the mount both see the blob.
-    expect((await pub(`/api/shares/blobs/${secretSha}`, "PUT", secret, OCTET)).status).toBe(200);
+    // It is answered as any first upload is: that the Author has the file already is not for this token to know.
+    for (const status of [201, 200]) expect((await pub(`/api/shares/blobs/${secretSha}`, "PUT", secret, OCTET)).status).toBe(status);
     expect((await pub("/api/shares/blobs/check", "POST", { hashes: [secretSha] })).json.missing).toEqual([]);
     const mounted = await pub("/api/shares", "POST", stolen);
     expect(mounted.status).toBe(201);

@@ -3,7 +3,7 @@
 import * as fc from "fast-check";
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { Page } from "playwright-core";
-import { address, asked, BOARDS } from "../src/board";
+import { address, asked, board, BOARDS } from "../src/board";
 import { RELEASE_DATE, VERSION } from "../src/version";
 import { accessJwt, api, asPerson, base, mintToken, page as html, signedIn } from "./helpers";
 import { AUTHOR, VIEWER } from "./instance";
@@ -36,6 +36,18 @@ describe("what a board is asked", () => {
     expect(press("views_recent")).toEqual(["sort=views_recent.desc", "sort=views_recent.asc", ""]);
     expect(press("updated_at")).toEqual(["sort=updated_at.asc", "", "sort=updated_at.asc"]);
     expect(press("changed_by_name")).toEqual(["", "", ""]);
+  });
+
+  test("buttons pressed before an answer came are taken one by one, in their order", () => {
+    const b = BOARDS.en.home;
+    const own = (query: string) => address(b, asked(b, new URLSearchParams(query)));
+    expect([own("by=title&by=views_recent"), own("by=title&by=title"), own("sort=title.asc&by=title&by=title")]).toEqual(["sort=views_recent.desc", "sort=title.desc", ""]);
+    expect([own("tag=a&tag=b&tag=c&untag=a&untag=c"), own("tag=a&untag=a&tag=a")]).toEqual(["tag=b", "tag=a"]);
+  });
+
+  test("a tag that nothing has any more can still be taken out of what is asked", () => {
+    const shown = (query: string) => /<div class="hg-tag-filter-chips"( hidden)?>/.exec(board(BOARDS.en.metrics, asked(BOARDS.en.metrics, new URLSearchParams(query)), [], 0, [], true).s)![1];
+    expect([shown(""), shown("tag=team%3Ddesign")]).toEqual([" hidden", undefined]);
   });
 });
 
@@ -166,6 +178,16 @@ describe("a board in a browser", () => {
     await rows(2);
     // The pressed button has nowhere to go from here, so its neighbour takes the focus.
     expect(await focus()).toBe("previous");
+    // A phone has no headings to press and no room for the page numbers.
+    await page.setViewportSize({ width: 320, height: 640 });
+    expect(await page.locator("#pager").ariaSnapshot()).toContain("Page 2 / 2");
+    await page.getByLabel("Sort by").selectOption("title.asc");
+    await rows(10);
+    expect([query(), await page.locator(".hg-share-title").first().textContent()]).toEqual(["?q=board+item&size=10&sort=title.asc", "Board item 01"]);
+    await page.getByLabel("Sort by").selectOption("");
+    await button("Next").click();
+    await rows(2);
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.reload();
     await rows(2);
     await page.locator("#previous").press("Enter");
@@ -189,8 +211,17 @@ describe("a board in a browser", () => {
     expect([query(), await focus()]).toEqual(["?q=board+item&group=tag&sort=title.asc", "Share"]);
     await rows(8);
     expect(await width("title")).toBe(before - 40);
+    const version = await width("latest_version");
+    await page.getByLabel("Resize Version column").press("ArrowRight");
+    // The cards of a narrow window are as wide as it is, whatever the columns were set to.
+    await page.setViewportSize({ width: 320, height: 640 });
+    expect(await page.evaluate("document.querySelector('.hg-table').offsetWidth <= document.querySelector('.hg-table-wrap').clientWidth")).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.getByLabel("Resize Share column").press("Home");
-    expect(await width("title")).toBe(before);
+    expect([await width("title"), await width("latest_version")], "only the one it is pressed on").toEqual([before, version + 20]);
+    await page.getByLabel("Resize Version column").press("Home");
+    expect([await width("title"), await width("latest_version"), await count(".is-sized")]).toEqual([before, version, 0]);
+    expect(await page.getByLabel("Resize Version column").getAttribute("aria-valuenow")).toBe(String(version));
     await button("Columns").click();
     await page.getByRole("checkbox", { name: "Updated" }).check();
     await shows("th.hg-col-updated_at", 0);
@@ -199,6 +230,44 @@ describe("a board in a browser", () => {
     await button("Show 2 more tags").click();
     expect(await focus()).toBe("d: 4");
     await accessible();
+  });
+
+  test("what is asked while an answer is on its way adds to it, whatever the page still shows", async () => {
+    const ways = async (path: string, act: () => Promise<void>) => {
+      await page.goto(base + path);
+      let release = () => {};
+      const held = new Promise<void>((done) => { release = done; });
+      await page.route(/\?/, async (route) => { await held; await route.continue().catch(() => {}); });
+      await act();
+      release();
+      await idle();
+      await page.unrouteAll({ behavior: "wait" });
+      return query();
+    };
+    expect(await ways("/metrics?q=board+item", async () => {
+      await button("Share").click();
+      await button("30 days").click();
+    })).toBe("?q=board+item&sort=views_recent.desc");
+    expect(await ways("/?tag=team%3Dfinance&tag=env", async () => {
+      await button("Remove tag filter team: finance").click();
+      await button("Remove tag filter env").click();
+    })).toBe("");
+    // Another look keeps the page that is coming, and the first one when the rows that are coming are others.
+    expect(await ways("/?q=board+item&size=10", async () => {
+      await button("Next").click();
+      await page.getByLabel("Group by").selectOption("tag");
+    })).toBe("?q=board+item&group=tag&size=10&page=2");
+    expect(await ways("/?q=board+item&size=10&page=2", async () => {
+      await page.getByLabel("Access").selectOption("gated");
+      await page.getByLabel("Group by").selectOption("tag");
+    })).toBe("?q=board+item&access=gated&group=tag&size=10");
+    // Next twice is two pages on; the Worker answers one past the end with the last.
+    const third = page.waitForRequest(/page=3/);
+    expect(await ways("/?q=board+item&size=10", async () => {
+      await button("Next").click();
+      await button("Next").click();
+    })).toBe("?q=board+item&size=10&page=2");
+    await third;
   });
 
   test("a newer question cancels the one before it", async () => {
@@ -263,6 +332,8 @@ describe("a board in a browser", () => {
     await plain.getByRole("button", { name: "Apply" }).click();
     expect(await plain.locator(".hg-share-title").allTextContents()).toEqual(["Board item 02"]);
     await plain.goto(`${base}/?q=board+item&group=tag&size=10`);
+    expect(await plain.locator(".hg-group-row").count()).toBeGreaterThan(1);
+    expect(await plain.locator(".hg-group-row").getByRole("button").count()).toBe(0);
     await plain.getByRole("button", { name: "Next" }).click();
     expect(await plain.locator(".hg-data-row").count()).toBe(2);
     await plain.getByRole("button", { name: "Share", exact: true }).click();

@@ -2,10 +2,10 @@
 // rewrites the two lists, so the page does not move when the script starts.
 import { html } from "../html";
 import type { ShareVisibility } from "../share-visibility";
-import { emailChips, tagChips, tagOptions } from "./chips";
-import { decodeTagToken, parseEmailInputDraft, parseTagInputDraft } from "./email-tag";
+import { emailChips, tagChips } from "./chips";
+import { parseEmailInputDraft, parseTagInputDraft } from "./email-tag";
 import { SETTINGS_EN, SETTINGS_PT } from "./settings-i18n";
-import type { SettingsAnswer, TagFacet } from "./types";
+import type { SettingsAnswer } from "./types";
 
 declare const __UI_LANG__: "en" | "pt-BR";
 const t = __UI_LANG__ === "pt-BR" ? SETTINGS_PT : SETTINGS_EN;
@@ -26,25 +26,39 @@ type Tags = Record<string, string>;
 const tagsKey = (tags: Tags) => JSON.stringify(Object.entries(tags).sort());
 
 // What the page was sent with: the same values the form posts where no script runs.
-let emails = $<HTMLTextAreaElement>("emails").value.split("\n").filter(Boolean);
-let tags = JSON.parse($<HTMLTextAreaElement>("tags").value) as Tags;
-const suggested: TagFacet[] = [...offer.options].map((o) => ({ ...decodeTagToken(o.value)!, count: 0 }));
-let base: SettingsAnswer = { visibility: visibility(), emails, tags, revision: form.querySelector<HTMLInputElement>("[name=revision]")!.value };
+let emails = $<HTMLTextAreaElement>("emails").defaultValue.split("\n").filter(Boolean);
+let tags = JSON.parse($<HTMLTextAreaElement>("tags").defaultValue) as Tags;
+/** The tags on offer. No key holds a colon, so the first one ends it. */
+const offers = [...offer.options].map((option) => {
+  const [key = ""] = option.value.split(":", 1);
+  return { option, key, value: option.value.slice(key.length + 1) };
+});
+/**
+ * What is stored. A choice made before this script ran is a change like any other, so the page's own mark says which mode
+ * that is. A page that gives back a refused form does not say what is stored: then every field is a change.
+ */
+let base: Partial<SettingsAnswer> = {
+  revision: form.querySelector<HTMLInputElement>("[name=revision]")!.value,
+  ...(!("typed" in form.dataset) && { visibility: radios.find((r) => r.defaultChecked)!.value as ShareVisibility, emails, tags }),
+};
 let busy = false;
 let saved = false;
-/** What a refused save found in place of the settings it was made to. */
-let latest: SettingsAnswer | undefined;
 for (const n of form.querySelectorAll(".hg-nojs")) n.remove();
 
-const dirty = () =>
-  visibility() !== base.visibility || emails.join() !== base.emails.join() || tagsKey(tags) !== tagsKey(base.tags) ||
-  E.input.value.trim() !== "" || T.input.value.trim() !== "";
+/** The fields that differ from what is stored: what a save sends. */
+const changes = () => ({
+  visibility: visibility() === base.visibility ? undefined : visibility(),
+  emails: emails.join() === base.emails?.join() ? undefined : emails,
+  tags: base.tags && tagsKey(tags) === tagsKey(base.tags) ? undefined : tags,
+});
+const some = (sent: object) => Object.values(sent).some(Boolean);
+const dirty = () => some(changes()) || E.input.value.trim() !== "" || T.input.value.trim() !== "";
 const fail = (f: typeof E, message: string | null) => {
   f.err.textContent = message ?? "";
   f.input.setAttribute("aria-invalid", String(message !== null));
 };
-const say = (error: string | null) => {
-  banner.innerHTML = error === null ? "" : html`<div class="notice err" role="alert"><p><strong>${error}</strong></p>${latest && html`<button type="button" class="hg-btn-secondary" data-reload>${t.reloadLatest}</button>`}</div>`.s;
+const say = (error: string | null, conflict = false) => {
+  banner.innerHTML = error === null ? "" : html`<div class="notice err" role="alert"><p><strong>${error}</strong></p>${conflict && html`<button type="button" class="hg-btn-secondary" data-reload>${t.reloadLatest}</button>`}</div>`.s;
 };
 const sync = () => {
   for (const c of form.elements) (c as HTMLInputElement).disabled = busy;
@@ -58,7 +72,7 @@ const sync = () => {
 const draw = () => {
   E.list.innerHTML = emailChips(t, emails).s;
   T.list.innerHTML = tagChips(t, tags).s;
-  offer.innerHTML = tagOptions(suggested, tags).s;
+  for (const o of offers) o.option.disabled = tags[o.key] === o.value;
   E.count.textContent = t.emailCount(emails.length);
   T.count.textContent = t.tagCount(Object.keys(tags).length);
   sync();
@@ -68,12 +82,6 @@ const edited = () => {
   saved = false;
   say(null);
   draw();
-};
-const take = (now: SettingsAnswer) => {
-  ({ emails, tags } = now);
-  base = now;
-  for (const r of radios) r.checked = r.value === now.visibility;
-  latest = undefined;
 };
 
 /** Adds what is typed. False when it was refused: the reason is under the field and the text stays to be fixed. */
@@ -86,7 +94,9 @@ const addEmails = (raw = E.input.value): boolean => {
   return res.error === null;
 };
 const addTags = (): boolean => {
-  const res = parseTagInputDraft(T.input.value, tags, t);
+  // One on offer is taken whole: its value may hold the comma that separates typed ones.
+  const whole = offers.find((o) => o.option.value === T.input.value);
+  const res = parseTagInputDraft(whole ? JSON.stringify({ [whole.key]: whole.value }) : T.input.value, tags, t);
   fail(T, res.ok ? null : res.error);
   if (res.ok) {
     tags = res.next;
@@ -112,13 +122,8 @@ form.addEventListener("click", (e) => {
   else if (b === T.add) addTags();
   else if (b === E.clear) drop(E, () => { emails = []; });
   else if (b === T.clear) drop(T, () => { tags = {}; });
-  else if ("reload" in b.dataset && latest) {
-    take(latest);
-    E.input.value = T.input.value = "";
-    fail(E, null);
-    fail(T, null);
-    edited();
-  } else if (key === undefined) return;
+  else if ("reload" in b.dataset) return location.assign(location.pathname);
+  else if (key === undefined) return;
   else if (E.list.contains(b)) drop(E, () => { emails = emails.filter((x) => x !== key); });
   else drop(T, () => { tags = withoutTag(key); });
   // The pressed button went with its list: the one now in its place takes the focus, or Add when none is left.
@@ -131,6 +136,7 @@ form.addEventListener("input", (e) => {
   const f = e.target === E.input ? E : e.target === T.input ? T : null;
   if (!f) return;
   if (f.err.textContent) fail(f, null);
+  saved = false;
   sync();
 });
 E.input.addEventListener("keydown", (e) => {
@@ -162,27 +168,27 @@ form.addEventListener("submit", async (e) => {
   if (busy) return;
   say(null);
   if ((E.input.value.trim() && !addEmails()) || (T.input.value.trim() && !addTags())) return;
-  const mode = visibility() !== base.visibility, list = emails.join() !== base.emails.join(), marks = tagsKey(tags) !== tagsKey(base.tags);
-  saved = !mode && !list && !marks;
+  const sent = changes();
+  saved = !some(sent);
   if (saved) return sync();
   busy = true;
   sync();
   const res = await fetch(location.pathname, {
     method: "PATCH", headers: { "content-type": "application/json" }, redirect: "manual", signal: AbortSignal.timeout(15_000),
     // A change of who may read names the settings it was made to; what is undefined is not sent.
-    body: JSON.stringify({ visibility: mode ? visibility() : undefined, emails: list ? emails : undefined, tags: marks ? tags : undefined, expectedRevision: mode || list ? base.revision : undefined }),
+    body: JSON.stringify({ ...sent, expectedRevision: sent.visibility || sent.emails ? base.revision : undefined }),
   }).catch(() => null);
   // Signed out: the private values leave the page with everything else on it.
   if (res?.type === "opaqueredirect" || res?.status === 401) return location.assign(location.pathname);
   const answer = await res?.json().catch(() => null) as SettingsAnswer & { error?: { code: string } } | null | undefined;
   busy = false;
   if (res?.ok && answer) {
-    take(answer);
+    ({ emails, tags } = base = answer);
+    for (const r of radios) r.checked = r.value === answer.visibility;
     saved = true;
     return draw();
   }
-  if (res?.status === 409 && answer) latest = answer;
-  say(answer?.error?.code === "stale_sign_in" ? t.staleError : res?.status === 409 ? t.conflictError : t.saveError);
+  say(answer?.error?.code === "stale_sign_in" ? t.staleError : res?.status === 409 ? t.conflictError : t.saveError, res?.status === 409);
   sync();
 });
 

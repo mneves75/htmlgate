@@ -3,7 +3,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { constants, createBrotliCompress } from "node:zlib";
+import { constants, createBrotliCompress, createGzip } from "node:zlib";
 import worker from "../src/index";
 import type { Env } from "../src/config";
 import { close, listen } from "./access";
@@ -29,10 +29,11 @@ async function answer(res: Response, out: ServerResponse): Promise<void> {
   for (const [name, value] of res.headers) if (name !== "set-cookie") out.setHeader(name, value);
   if (res.headers.getSetCookie().length) out.setHeader("set-cookie", res.headers.getSetCookie());
   if (!res.body) return void out.end();
-  // As workerd does: an answer that says `br` is compressed on its way out, at this quality.
-  if (res.headers.get("content-encoding") === "br") {
-    const brotli = createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
-    return pipeline(Readable.fromWeb(res.body as never), brotli, out).catch(() => {});
+  // As workerd does: an answer that names an encoding is compressed on its way out, Brotli at this quality.
+  const coding = res.headers.get("content-encoding");
+  if (coding) {
+    const zip = coding === "br" ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }) : createGzip();
+    return pipeline(Readable.fromWeb(res.body as never), zip, out).catch(() => {});
   }
   const reader = res.body.getReader();
   out.once("close", () => void reader.cancel().catch(() => {}));

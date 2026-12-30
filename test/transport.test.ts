@@ -98,7 +98,7 @@ describe("loopback stays http, for wrangler dev", () => {
 });
 
 describe("compression", () => {
-  test("text goes as Brotli to who takes it, unchanged; pictures and other clients get what they got", async () => {
+  test("text goes as Brotli, or as gzip, to who takes it, and is the same text; pictures go as they are", async () => {
     const enc = new TextEncoder();
     const files = ["index.html", "a.css", "data.json", "feed.xml", "dot.svg", "photo.png"].map((path) => ({ path, data: enc.encode(`<${path}> `.repeat(40)) }));
     const zip = await fetch(`${base}/api/shares?title=Files`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/zip" }, body: writeZip(files) });
@@ -113,11 +113,12 @@ describe("compression", () => {
     };
     for (const path of ["/", "/api/onboard", "/robots.txt", "/no/such/page", Object.keys(UI_ASSETS)[0]!, `/p/${slug}`, `/p/${slug}/raw`,
       ...["", "a.css", "data.json", "feed.xml", "dot.svg"].map((file) => `/p/${site}/1/${file}`)]) {
-      const plain = await get(path, "gzip, deflate");
+      const plain = await get(path, "identity");
       expect(plain, path).toEqual({ encoding: null, bytes: expect.stringMatching(/./) });
       expect(await get(path, "gzip, deflate, br, zstd"), path).toEqual({ ...plain, encoding: "br" });
+      expect(await get(path, "gzip"), path).toEqual({ ...plain, encoding: "gzip" });
     }
-    for (const path of [`/p/${site}/1/photo.png`, `/p/${slug}/card.jpg`]) expect((await get(path, "br")).encoding, path).toBeNull();
+    for (const path of [`/p/${site}/1/photo.png`, `/p/${slug}/card.jpg`]) expect((await get(path, "br, gzip")).encoding, path).toBeNull();
     expect((await get("/robots.txt", "br", "HEAD")).encoding).toBeNull();
   });
 });

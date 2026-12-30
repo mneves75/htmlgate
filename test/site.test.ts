@@ -498,7 +498,6 @@ describe("page counts", () => {
   test("text goes as Brotli to who takes it, and a film as it is", async () => {
     const encoding = async (path: string, accepts: string) => (await run(navigation(path, { "accept-encoding": accepts }))).res.headers.get("content-encoding");
     expect(await Promise.all(["/", "/style.css", "/missing", "/media/htmlgate-15s.jpg"].map((path) => encoding(path, "gzip, br, zstd")))).toEqual(["br", "br", "br", null]);
-    expect(await encoding("/", "gzip")).not.toBe("br");
   });
 
   test("a missing page counts once, as 404, without the address asked for", async () => {

@@ -17,14 +17,12 @@ export const SEALED = "default-src 'none'; frame-ancestors 'none'";
 
 const TEXT = /^text\/|[/+](?:json|xml)\b/;
 
-/**
- * Text goes as Brotli: the runtime compresses what says so. Left alone, the edge picks Zstandard for the same browser, which
- * is 14% more bytes on our own pages.
- */
+/** Text goes compressed: the runtime does it for the header alone, and no-transform keeps the edge from doing it. */
 export function compressed(req: Request, res: Response): Response {
-  // The edge replaces the browser's header, and keeps what it said here.
-  const accepts = req.cf?.clientAcceptEncoding ?? req.headers.get("accept-encoding");
-  if (res.body && req.method !== "HEAD" && /\bbr\b/.test(String(accepts)) && TEXT.test(res.headers.get("content-type") ?? "")) res.headers.set("content-encoding", "br");
+  // The edge replaces the client's header, and keeps what it said here.
+  const accepts = String(req.cf?.clientAcceptEncoding ?? req.headers.get("accept-encoding"));
+  const coding = ["br", "gzip"].find((name) => accepts.includes(name));
+  if (coding && res.body && req.method !== "HEAD" && TEXT.test(res.headers.get("content-type") ?? "")) res.headers.set("content-encoding", coding);
   return res;
 }
 

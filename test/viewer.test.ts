@@ -304,14 +304,6 @@ describe("the redesigned pages", () => {
     expect((await as(AUTHOR, `/s/${d.slug}?v=1`)).body).toContain(`href="/p/${d.slug}?v=1">Public link</a>`);
   });
 
-  test("the Author's home shows the htmlgate CLI's sign-in line for this Instance; a Viewer's does not", async () => {
-    const a = await as(AUTHOR, "/");
-    expect(a.body).toContain(`htmlgate login ${base}`);
-    expect(a.body).not.toContain("htmlbin");
-    const v = await as(VIEWER, "/");
-    expect(v.body).not.toContain("htmlgate login");
-  });
-
   test("every page with a header starts with a skip link to its main content", async () => {
     const d = await newShare();
     for (const r of [await as(AUTHOR, "/"), await as(VIEWER, "/"), await as(AUTHOR, "/tokens")]) {

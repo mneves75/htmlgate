@@ -79,8 +79,14 @@ function show(answer: Document): void {
 const folded = new Set<string>(), opened = new Set<string>();
 const widths = new Map<string, number>();
 
-/** New rows are folded, opened and sized as the ones before them were. */
+/** New rows are folded, opened and sized as the ones before them were. Only this script can use the handles, so it makes them. */
 function dress(): void {
+  for (const th of rows.querySelectorAll(".hg-th:not(:has(.hg-resizer))")) {
+    th.append(Object.assign(document.createElement("span"), {
+      className: "hg-resizer", role: "separator", tabIndex: 0, ariaOrientation: "vertical", ariaLabel: shell.dataset.resize!.replace("%", th.textContent),
+      ariaValueMin: "64", ariaValueMax: "640", ariaValueNow: "64",
+    }));
+  }
   for (const b of rows.querySelectorAll<HTMLButtonElement>(".hg-group-toggle")) b.ariaExpanded = String(!folded.has(b.value));
   for (const tags of rows.querySelectorAll(".hg-row-tags-inline")) tags.classList.toggle("is-open", opened.has(rowOf(tags)));
   size();
@@ -107,6 +113,7 @@ function resize(th: HTMLElement, width: number): void {
   size();
 }
 
+dress();
 form.addEventListener("submit", (e) => {
   e.preventDefault();
   ask(e.submitter as HTMLButtonElement | null);

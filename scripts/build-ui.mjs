@@ -8,14 +8,16 @@ import { build } from "esbuild";
 
 const UI = resolve(import.meta.dirname, "../src/ui");
 const OUT = resolve(UI, "generated-assets.ts");
+// The browser keeps a file, so the pages that one person opens all day load one, and the pages that a person opens once do not.
 const FILES = {
-  board: ["base", "chrome", "state", "button", "form", "board"],
+  home: ["base", "chrome", "state", "button", "form", "board", "home"],
+  tokens: ["base", "chrome", "state", "button", "form", "board", "tokens"],
   settings: ["base", "chrome", "state", "button", "form", "settings"],
+  author: ["base", "state", "button", "viewer", "erase"],
 };
 const INLINE = {
   reader: ["base", "chrome"],
   viewer: ["base", "state", "viewer"],
-  author: ["base", "state", "button", "viewer", "erase"],
   lost: ["base", "button", "lost"],
 };
 

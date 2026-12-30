@@ -334,6 +334,8 @@ function aboutErase(t: typeof en, note: HomeNote): Safe {
 /** `script` is false on a page that answers a form: one that asks or explains something runs none. */
 export function homePage(v: Visitor, { total, publicTotal, board }: Listed & { publicTotal: number }, note?: HomeNote, script = false): Page {
   const t = STRINGS[v.lang];
+  // Who has ten Shares knows how one is published and what its state means.
+  const learning = total < 10;
   const command = (label: string, text: string) => html`<pre tabindex="0" role="region" aria-label="${label}"><code>${text}</code></pre>`;
   const steps = html`<ol class="steps">
 <li>${t.step1}</li>
@@ -351,15 +353,15 @@ ${total > 0 ? board : html`<section class="board" aria-labelledby="publish"><div
 ${steps}
 </div></section>`}
 <div class="notes${total === 0 && " two"}">
-${total > 0 && html`<section class="panel quiet" aria-labelledby="publish">
+${learning && total > 0 && html`<section class="panel quiet" aria-labelledby="publish">
 <h2 id="publish">${t.publishTitle}</h2>
 ${steps}
 </section>`}
-<section class="panel" aria-labelledby="sharing">
+${learning && html`<section class="panel" aria-labelledby="sharing">
 <h2 id="sharing">${t.whoTitle}</h2>
 <dl class="legend">${(["private", "restricted", "gated", "public"] as const).map((m) => html`<div><dt>${badge(v.lang, m)}</dt><dd>${t.means[m]}</dd></div>`)}</dl>
 <p class="hint">${t.requestsListed} <a href="/api/onboard">/api/onboard</a>.</p>
-</section>
+</section>`}
 <section class="panel" aria-labelledby="erase">
 <h2 id="erase">${t.eraseTitle}</h2>
 <p>${t.eraseLead}</p>
@@ -369,13 +371,13 @@ ${steps}
 <span id="erase-hint" class="hint">${t.eraseHint}</span>
 </form>
 </section>
-</div>`, { style: STYLES.board, script: script && total > 0 && SCRIPTS.board });
+</div>`, { style: STYLES.home, script: script && total > 0 && SCRIPTS.board });
 }
 
 export function metricsPage(v: Visitor, { total, board }: Listed): Page {
   const t = STRINGS[v.lang];
   return page(v, "/metrics", `${t.metrics} · htmlgate`, html`${heading(t.metrics, t.metricsLead)}
-${total > 0 ? board : html`<section class="panel quiet"><h2>${t.empty}</h2><p>${t.metricsEmptyLead}</p></section>`}`, { style: STYLES.board, script: total > 0 && SCRIPTS.board });
+${total > 0 ? board : html`<section class="panel quiet"><h2>${t.empty}</h2><p>${t.metricsEmptyLead}</p></section>`}`, { style: STYLES.home, script: total > 0 && SCRIPTS.board });
 }
 
 /** `script` is false on a page that shows a new token or refuses something: no script is ever near a token in plain text. */
@@ -412,7 +414,7 @@ ${field("allow_public_write", t.publicWriteLabel, select("allow_public_write", [
 <section class="list" aria-labelledby="yours">
 <h2 id="yours">${t.yours}</h2>
 ${total > 0 ? board : html`<p class="empty">${t.noTokens}</p>`}
-</section>`, { style: STYLES.board, script: script && total > 0 && SCRIPTS.board });
+</section>`, { style: STYLES.tokens, script: script && total > 0 && SCRIPTS.board });
 }
 
 export function shareSettingsPage(v: Visitor, slug: string, now: { title: string; settings: ShareSettings; revision: string; suggestedTags?: TagFacet[] }, note?: SettingsNote): Page {
@@ -473,7 +475,7 @@ export interface View {
   n: number;
   versions: number[];
   origin: string;
-  /** Where the frame loads it, when that is not its own raw address, and the other host that address is on. */
+  /** Where the frame loads it, and the other host that address is on, if it is. */
   frame: string;
   frames?: string;
   /** The Author reads it, and may erase it from here. */
@@ -538,6 +540,6 @@ ${erase && html`<details class="confirm">
 </header>
 ${n !== latest && html`<p class="older" role="status">${t.older(n, latest)} <a href="/${prefix}/${slug}">${t.showLatest}</a></p>
 `}<iframe class="share" sandbox="${SHARE_SANDBOX}" src="${frame}" referrerpolicy="no-referrer" id="share" title="${title}"></iframe>`, {
-    style: erase ? INLINE.author : INLINE.viewer, end: "share", frames, meta: prefix === "p" && share.public === 1 && card(t, share, origin),
+    style: erase ? STYLES.author : INLINE.viewer, end: "share", frames, meta: prefix === "p" && share.public === 1 && card(t, share, origin),
   });
 }

@@ -123,6 +123,8 @@
 .board { --focus: var(--signal); background: var(--board); color: var(--board-ink); border: 1px solid var(--board-edge); border-radius: 6px; }
 /* A board of one row is as tall as the board that says nothing matched: searching it moves nothing below. */
 .hg-table-wrap, .hg-empty-board { min-block-size: 12rem; }
+.board .empty { padding: 1.4rem 1.35rem 1.6rem; display: grid; gap: .55rem; justify-items: start; }
+.board .empty > p { color: var(--board-dim); max-width: 60ch; }
 .hg-table-wrap.is-sized { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-color: var(--board-rule) transparent; scrollbar-width: thin; }
 .hg-table { inline-size: 100%; table-layout: fixed; border-spacing: 0; }
 
@@ -153,7 +155,7 @@
 }
 .hg-sort-btn::after { inset-block: calc(50% + 1.5px) auto; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 [aria-sort=ascending] > .hg-sort-btn::before, [aria-sort=descending] > .hg-sort-btn::after { opacity: 1; }
-.hg-resizer { position: absolute; inset-block: .35rem; inset-inline-end: 0; inline-size: 10px; justify-content: center; cursor: col-resize; touch-action: none; }
+.hg-resizer { position: absolute; inset-block: .35rem; inset-inline-end: 0; inline-size: 10px; display: flex; justify-content: center; cursor: col-resize; touch-action: none; }
 .hg-resizer::after { content: ""; inline-size: 2px; border-radius: 1px; background: var(--board-rule); }
 .hg-resizer:is(:active, :focus-visible)::after { background: var(--signal); }
 .hg-resizer:focus-visible { outline-offset: -2px; }
@@ -181,7 +183,6 @@ tbody:has([aria-expanded=false]) > .hg-data-row { display: none; }
 .hg-share-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .75rem; max-width: 100%; }
 .hg-share-sub .flap { font-size: .75rem; color: var(--board-dim); }
 .hg-settings-link { display: inline-flex; align-items: center; min-height: 1.5rem; font-size: .8125rem; font-weight: 600; color: var(--signal); }
-.hg-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .75rem; }
 @media (hover: hover) and (pointer: fine) { .hg-share-title:hover { text-decoration: underline; } }
 td > time { display: inline-grid; gap: .1rem; justify-items: start; white-space: nowrap; }
 td > time .flap, .hg-col-latest_version .flap { font-size: .875rem; }
@@ -205,12 +206,11 @@ td > time .flap, .hg-col-latest_version .flap { font-size: .875rem; }
 /* What only the script can do is offered only where it runs. There, the form is sent as it changes: its button is not
    shown, but it keeps its box, without which Safari would press the next one. The fourth tag and those after it wait
    for the row's "+N". */
-.hg-row-more, .hg-resizer, .hg-group-toggle::before { display: none; }
+.hg-row-more, .hg-group-toggle::before { display: none; }
 .hg-group-toggle { pointer-events: none; }
 @media (scripting: enabled) {
   .live .hg-apply { position: absolute; visibility: hidden; }
   .live .hg-row-more, .live .hg-group-toggle::before { display: block; }
-  .live .hg-resizer { display: flex; }
   .live .hg-group-toggle { pointer-events: auto; }
   .live :is(.hg-row-tags-inline:not(.is-open) > :nth-child(n+4):not(.hg-row-more), .is-open > .hg-row-more) { display: none; }
 }
@@ -229,64 +229,6 @@ td > time .flap, .hg-col-latest_version .flap { font-size: .875rem; }
   .hg-data-row td[data-l]::before { content: attr(data-l); display: block; margin-bottom: .15rem; font-size: .6875rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--board-dim); }
 }
 
-/* The home: its heading, what it explains, and the board of an Instance with no Share yet. */
-.heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem 1.5rem; }
-/* auto-fill, not auto-fit: the columns then depend on the width alone. With auto-fit a panel that is still arriving
-   on a slow connection is one column fewer, and the panels already painted jump when it lands. */
-.notes { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); }
-@media (min-width: 48rem) { .notes.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-main.page:has(.hg-data-row:nth-child(n+10)) .notes { content-visibility: auto; contain-intrinsic-block-size: auto 20rem; }
-.steps { margin: 0; padding-left: 1.25rem; display: grid; gap: .8rem; }
-.steps li { padding-left: .2rem; min-width: 0; }
-.steps li::marker { font-weight: 750; }
-pre { --focus: var(--signal); margin: .45rem 0 0; padding: .65rem .9rem; background: var(--board); color: var(--board-ink); border-radius: var(--radius); overflow-x: auto; overscroll-behavior-x: contain; line-height: 1.6; font-size: .8125rem; }
-.legend { display: grid; gap: .9rem; margin: 0; }
-.legend div { display: grid; gap: .35rem; justify-items: start; }
-.legend dd { margin: 0; color: var(--muted); font-size: .9375rem; }
-.board .empty { padding: 1.4rem 1.35rem 1.6rem; display: grid; gap: .55rem; justify-items: start; }
-.board .empty > p { color: var(--board-dim); max-width: 60ch; }
-.board .steps { margin-top: .5rem; justify-self: stretch; }
-.board pre, .board :not(pre) > code, .pass :not(pre) > code { background: var(--cell); }
-/* The home asks which Share a pasted link names before erasing it: the danger button, and a quiet way back. */
-.notice .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .75rem; }
-
-/* The tokens: the new one, shown once, the form that makes one, and whether each still works. */
-.pass { --focus: var(--signal); background: var(--board); color: var(--board-ink); border: 1px solid var(--board-edge); border-radius: 6px; padding: 1.2rem 1.35rem; display: grid; gap: .65rem; border-top: 6px solid var(--signal); }
-.pass .hint { color: var(--board-dim); }
-.pass h2 { unicode-bidi: isolate; }
-#new-token { display: block; padding: .8rem 1rem; background: var(--cell); border: 1px dashed var(--signal); border-radius: var(--radius); font-size: 1rem; word-break: break-all; user-select: all; -webkit-user-select: all; cursor: text; }
-/* It fades in for everyone and rises only where motion is welcome. */
-.reveal { transition: opacity .2s cubic-bezier(.23, 1, .32, 1), translate .2s cubic-bezier(.23, 1, .32, 1); }
-@starting-style { .reveal { opacity: 0; } }
-@media (prefers-reduced-motion: no-preference) { @starting-style { .reveal { translate: 0 6px; } } }
-.list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
-.is-revoked .hg-token-name { color: var(--board-dim); text-decoration: line-through; }
-.hg-token-scope { max-width: 100%; padding: .1rem .4rem; border: 1px solid var(--board-rule); border-radius: 3px; background: var(--cell); color: var(--board-dim); font-family: var(--mono); font-size: .75rem; overflow-wrap: anywhere; }
-.on { display: inline-flex; align-items: center; gap: .4rem; font-weight: 650; }
-.on::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
-.on + time, .off { font-size: .875rem; color: var(--board-dim); }
-.hg-btn-danger-ghost { min-height: 2rem; padding: .25rem .65rem; border: 1px solid color-mix(in oklab, var(--board-danger) 55%, var(--board-rule)); background: none; color: var(--board-danger); font-size: .8125rem; }
-@media (hover: hover) and (pointer: fine) { .hg-btn-danger-ghost:hover { background: color-mix(in oklab, var(--board-danger) 16%, transparent); } }
-@media (pointer: coarse) { .hg-btn-danger-ghost { min-height: 2.75rem; } }
-/* Revoking asks first, in the middle of the screen and over everything else. */
-.hg-revoke-popover { inline-size: min(20rem, calc(100vw - 2rem)); padding: .85rem .95rem; }
-.hg-revoke-popover::backdrop { background: oklch(0% 0 0 / .4); transition: opacity .14s cubic-bezier(.23, 1, .32, 1); }
-@starting-style { .hg-revoke-popover::backdrop { opacity: 0; } }
-.hg-revoke-popover form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: .55rem; }
-.hg-revoke-popover [popovertarget] { background: none; color: var(--ink); box-shadow: inset 0 0 0 1px var(--field); }
-@media (hover: hover) and (pointer: fine) { .hg-revoke-popover [popovertarget]:hover { background: var(--sunken); } }
-.hg-revoke-popover strong { unicode-bidi: isolate; overflow-wrap: anywhere; }
-p.empty { color: var(--muted); }
-details.token-scope { margin-top: .75rem; border: 1px solid var(--rule); border-radius: var(--radius); padding: .35rem .85rem; }
-details.token-scope summary::after { content: ""; flex: none; inline-size: .45rem; block-size: .45rem; margin-inline-start: auto; border: solid; border-width: 0 1.5px 1.5px 0; rotate: 45deg; translate: -.2rem -.15rem; }
-details.token-scope[open] summary::after { rotate: 225deg; translate: -.2rem .15rem; }
-details.token-scope summary { display: flex; align-items: center; min-height: 2.25rem; cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--muted); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-.scope-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .7rem .9rem; margin-top: .7rem; }
-.scope-field { display: grid; gap: .25rem; min-width: 0; }
-.scope-check { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.25rem; margin-top: .7rem; font-size: .9rem; cursor: pointer; }
-.scope-check input { width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--signal); flex: none; }
-@media (pointer: coarse) { details.token-scope summary, .scope-check { min-height: 2.75rem; } }
-
 @media (prefers-reduced-motion: no-preference) {
   .hg-resizer::after { transition: background-color .14s cubic-bezier(.23, 1, .32, 1); }
   /* Only the border and the press move: a theme change must switch the text and its background in the same frame. */
@@ -294,7 +236,7 @@ details.token-scope summary { display: flex; align-items: center; min-height: 2.
   .hg-columns-btn, .hg-page-btn, .hg-row-tag { transition: border-color .14s cubic-bezier(.23, 1, .32, 1), transform .12s cubic-bezier(.23, 1, .32, 1); }
 }
 @media (forced-colors: active) {
-  .board, .hg-popup, .hg-chip, .hg-page-btn, .pass, #new-token { border: 1px solid CanvasText; }
+  .board, .hg-popup, .hg-chip, .hg-page-btn { border: 1px solid CanvasText; }
   .flap { background: none; clip-path: none; margin-right: 0; }
   .hg-sort-btn::before, .hg-sort-btn::after { background: ButtonText; }
 }

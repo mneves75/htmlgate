@@ -17,7 +17,7 @@ const en = {
   num: EN,
   apply: "Apply", group: "Group by", noGroup: "No grouping", columns: "Columns", hide: "Hide columns", reset: "Reset", clear: "Clear filters",
   failed: "The board could not be updated.", retry: "Retry", loading: "Updating…", rows: "Rows", previous: "Previous", next: "Next",
-  resize: (column: string) => `Resize ${column} column`,
+  resize: "Resize % column",
   showing: (from: number, to: number, of: number) => `Showing ${EN(from)}–${EN(to)} of ${EN(of)}`,
   shares: (n: number) => `${EN(n)} ${n === 1 ? "share" : "shares"}`,
   tokens: (n: number) => `${EN(n)} ${n === 1 ? "token" : "tokens"}`,
@@ -26,7 +26,7 @@ const en = {
   tags: "Tags", pickTag: "Filter by tag…", dropTag: (tag: string) => `Remove tag filter ${tag}`, moreTags: (n: number) => `Show ${n} more ${n === 1 ? "tag" : "tags"}`,
   tagLimit: `At most ${MAX_TAGS} tag filters at once.`, byTag: "Group by primary tag", untagged: "Untagged",
   colState: "Status", colShare: "Share", colVersion: "Version", colRecent: "30 days", colTotal: "All time", colUpdated: "Updated", colBy: "By", colActions: "Actions",
-  settings: "Settings", open: "Open",
+  settings: "Settings",
   noShare: ["No matching shares", "No shares match your current search or filters."],
   home: {
     search: "Filter shares", hint: "Search title, slug, tag, or publisher…", caption: "Your Shares", pages: "Shares pagination",
@@ -52,7 +52,7 @@ const pt: Words = {
   num: PT,
   apply: "Aplicar", group: "Agrupar por", noGroup: "Sem agrupamento", columns: "Colunas", hide: "Ocultar colunas", reset: "Limpar", clear: "Limpar filtros",
   failed: "Não deu para atualizar o quadro.", retry: "Tentar de novo", loading: "Atualizando…", rows: "Linhas", previous: "Anterior", next: "Próxima",
-  resize: (column) => `Redimensionar coluna ${column}`,
+  resize: "Redimensionar coluna %",
   showing: (from, to, of) => `Mostrando ${PT(from)}–${PT(to)} de ${PT(of)}`,
   shares: (n) => `${PT(n)} ${n === 1 ? "share" : "shares"}`,
   tokens: (n) => `${PT(n)} ${n === 1 ? "token" : "tokens"}`,
@@ -61,7 +61,7 @@ const pt: Words = {
   tags: "Tags", pickTag: "Filtrar por tag…", dropTag: (tag) => `Remover filtro da tag ${tag}`, moreTags: (n) => `Mostrar mais ${n} ${n === 1 ? "tag" : "tags"}`,
   tagLimit: `No máximo ${MAX_TAGS} filtros de tag por vez.`, byTag: "Agrupar por tag principal", untagged: "Sem tag",
   colState: "Situação", colShare: "Share", colVersion: "Versão", colRecent: "30 dias", colTotal: "Total", colUpdated: "Atualizado", colBy: "Por", colActions: "Ações",
-  settings: "Configurações", open: "Abrir",
+  settings: "Configurações",
   noShare: ["Nenhum Share encontrado", "Nenhum Share corresponde à busca ou aos filtros ativos."],
   home: {
     search: "Filtrar shares", hint: "Buscar título, slug, tag ou publicador…", caption: "Seus Shares", pages: "Paginação dos Shares",
@@ -157,17 +157,16 @@ type Shares = Board<UiShare, ShareOrder, ShareVisibility>;
 function shares(lang: Language) {
   const t = WORDS[lang];
   const views = (n: number) => html`<span class="hg-views-num${n === 0 && " hg-zero"}">${t.num(n)}</span>`;
-  const settings = (s: UiShare) => html`<a class="hg-settings-link" href="/shares/${s.slug}/settings" aria-label="${t.settings} · ${s.title}">${t.settings}</a>`;
   const cols = {
+    title: {
+      id: "title", head: t.colShare, sort: "asc", fixed: true, plain: true,
+      cell: (s, ask) => html`<div class="hg-cell-share"><a class="hg-share-title" href="/s/${s.slug}">${s.title}</a><div class="hg-share-sub"><span class="flap">${s.slug}</span><a class="hg-settings-link" href="/shares/${s.slug}/settings" aria-label="${t.settings} · ${s.title}">${t.settings}</a></div>${tagsOf(t, s, ask)}</div>`,
+    },
     visibility: { id: "visibility", head: t.colState, sort: "asc", plain: true, cell: (s) => badge(lang, s.visibility) },
     recent: { id: "views_recent", head: t.colRecent, sort: "desc", cell: (s) => views(s.views_recent) },
     total: { id: "views_total", head: t.colTotal, sort: "desc", cell: (s) => views(s.views_total) },
     updated: { id: "updated_at", head: t.colUpdated, sort: "desc", cell: (s) => time(s.updated_at) },
   } satisfies Record<string, Column<UiShare, ShareOrder>>;
-  const title = (link: (s: UiShare) => Part): Column<UiShare, ShareOrder> => ({
-    id: "title", head: t.colShare, sort: "asc", fixed: true, plain: true,
-    cell: (s, ask) => html`<div class="hg-cell-share"><a class="hg-share-title" href="/s/${s.slug}">${s.title}</a><div class="hg-share-sub"><span class="flap">${s.slug}</span>${link(s)}</div>${tagsOf(t, s, ask)}</div>`,
-  });
   const base = {
     t, order: "updated_at", none: t.noShare, noun: t.shares, filter: { name: "access", label: t.access, all: t.allAccess, of: t.visibility },
   } satisfies Partial<Shares>;
@@ -175,16 +174,16 @@ function shares(lang: Language) {
     { id: "access", label: t.byAccess, of: (s) => t.visibility[s.visibility], col: "visibility" },
     { id: "tag", label: t.byTag, of: (s) => Object.entries(s.tags).map(([key, value]) => tagLabel(key, value))[0] ?? t.untagged },
   ];
-  return { t, base, cols, title, groups, settings };
+  return { t, base, cols, groups };
 }
 
 function home(lang: Language): Shares {
-  const { t, base, cols, title, groups, settings } = shares(lang);
+  const { t, base, cols, groups } = shares(lang);
   return {
     ...base, path: "/", words: t.home,
     groups: [...groups, { id: "publisher", label: t.home.byPublisher, of: (s) => s.changed_by_name ?? t.home.noPublisher, col: "changed_by_name" }],
     cols: [
-      cols.visibility, title(settings),
+      cols.visibility, cols.title,
       { id: "latest_version", head: t.colVersion, sort: "desc", cell: (s) => html`<span class="flap">v${s.latest_version}</span>` },
       cols.recent, cols.updated,
       { id: "changed_by_name", head: t.colBy, cell: ({ changed_by_name: by }) => by !== null && html`<span class="hg-by-cell"${titled(by, 24)}>${by}</span>` },
@@ -193,14 +192,11 @@ function home(lang: Language): Shares {
 }
 
 function metrics(lang: Language): Shares {
-  const { t, base, cols, title, groups, settings } = shares(lang);
+  const { t, base, cols, groups } = shares(lang);
   return {
     ...base, path: "/metrics", words: t.metrics,
     groups: [...groups, { id: "activity", label: t.metrics.byActivity, of: (s) => (s.views_recent > 0 ? t.metrics.viewed : t.metrics.quiet) }],
-    cols: [
-      title(() => ""), cols.visibility, cols.recent, cols.total, cols.updated,
-      { id: "actions", head: t.colActions, fixed: true, plain: true, cell: (s) => html`<div class="hg-row-actions"><a class="hg-settings-link" href="/s/${s.slug}">${t.open}</a>${settings(s)}</div>` },
-    ],
+    cols: [cols.title, cols.visibility, cols.recent, cols.total, cols.updated],
   };
 }
 
@@ -332,7 +328,7 @@ function table<T, S extends string, F extends string>(b: Board<T, S, F>, a: Ask,
   if (rows.length === 0) return html`<section class="board hg-empty-board" data-q="${query}"><div class="empty"><h2>${b.none[0]}</h2><p>${b.none[1]}</p><a class="button" href="${b.path}">${t.clear}</a></div></section>`;
   const group = b.groups.find((g) => g.id === a.group);
   const cols = b.cols.filter((c) => !a.hide.includes(c.id) && c.id !== group?.col);
-  const head = (c: Column<T, S>) => html`<th scope="col" class="hg-th hg-col-${c.id}"${c.id === a.sortBy && html` aria-sort="${a.sortDir === "asc" ? "ascending" : "descending"}"`}>${c.sort ? html`<button class="hg-sort-btn" form="board" name="by" value="${c.id}">${c.head}</button>` : c.head}<span class="hg-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-label="${t.resize(c.head)}" aria-valuemin="64" aria-valuemax="640" aria-valuenow="64"></span></th>`;
+  const head = (c: Column<T, S>) => html`<th scope="col" class="hg-th hg-col-${c.id}"${c.id === a.sortBy && html` aria-sort="${a.sortDir === "asc" ? "ascending" : "descending"}"`}>${c.sort ? html`<button class="hg-sort-btn" form="board" name="by" value="${c.id}">${c.head}</button>` : c.head}</th>`;
   const line = (row: T) => html`<tr class="hg-data-row${b.dim?.(row) && " is-revoked"}">${cols.map((c) => html`<td class="hg-col-${c.id}"${!c.plain && html` data-l="${c.head}"`}>${c.cell(row, a)}</td>`)}</tr>`;
   const bodies = group
     ? [...Map.groupBy(rows, group.of)].map(([label, list]) => html`<tbody><tr class="hg-group-row"><th scope="rowgroup" colspan="${cols.length}"><button type="button" class="hg-group-toggle" value="${label}" aria-expanded="true"><span>${label}</span><span class="hg-group-count">${b.noun(list.length)}</span></button></th></tr>${list.map(line)}</tbody>`)
@@ -350,7 +346,7 @@ export function board<T, S extends string, F extends string>(b: Board<T, S, F>, 
   const pages = html`<nav id="pager" aria-label="${b.words.pages}" data-part><input type="hidden" form="board" name="sort" value="${sortOf(b, a)}">${pager(t, a.page, pageCount(a, found))}</nav>`;
   const list = html`<div id="rows" data-part>${table(b, a, rows)}</div>`;
   if (!whole) return html`${inUse && chips(t, a)}${status}${pages}${list}`;
-  return html`<div class="hg-board-shell">
+  return html`<div class="hg-board-shell" data-resize="${t.resize}">
 ${toolbar(b, a, inUse)}
 <div class="hg-board-status">${status}<span class="hg-fetching" aria-hidden="true">${t.loading}</span><p id="failed" class="hg-query-error" role="alert" hidden>${t.failed} <button type="button">${t.retry}</button></p></div>
 <div class="hg-pager"><label class="hg-pager-size">${t.rows}<select name="size" form="board">${SIZES.map((n) => option(n === SIZE ? "" : String(n), n === a.pageSize, n))}</select></label>${pages}</div>

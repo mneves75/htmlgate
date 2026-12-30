@@ -1,0 +1,38 @@
+/* The tokens: the new one, shown once, the form that makes one, and whether each still works. */
+.pass { --focus: var(--signal); background: var(--board); color: var(--board-ink); border: 1px solid var(--board-edge); border-radius: 6px; padding: 1.2rem 1.35rem; display: grid; gap: .65rem; border-top: 6px solid var(--signal); }
+.pass .hint { color: var(--board-dim); }
+.pass code { background: var(--cell); }
+.pass h2 { unicode-bidi: isolate; }
+#new-token { display: block; padding: .8rem 1rem; border: 1px dashed var(--signal); border-radius: var(--radius); font-size: 1rem; word-break: break-all; user-select: all; -webkit-user-select: all; cursor: text; }
+/* It fades in for everyone and rises only where motion is welcome. */
+.reveal { transition: opacity .2s cubic-bezier(.23, 1, .32, 1), translate .2s cubic-bezier(.23, 1, .32, 1); }
+@starting-style { .reveal { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) { @starting-style { .reveal { translate: 0 6px; } } }
+.list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+.is-revoked .hg-token-name { color: var(--board-dim); text-decoration: line-through; }
+.hg-token-scope { max-width: 100%; padding: .1rem .4rem; border: 1px solid var(--board-rule); border-radius: 3px; background: var(--cell); color: var(--board-dim); font-family: var(--mono); font-size: .75rem; overflow-wrap: anywhere; }
+.on { display: inline-flex; align-items: center; gap: .4rem; font-weight: 650; }
+.on::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+.on + time, .off { font-size: .875rem; color: var(--board-dim); }
+.hg-btn-danger-ghost { min-height: 2rem; padding: .25rem .65rem; border: 1px solid color-mix(in oklab, var(--board-danger) 55%, var(--board-rule)); background: none; color: var(--board-danger); font-size: .8125rem; }
+@media (hover: hover) and (pointer: fine) { .hg-btn-danger-ghost:hover { background: color-mix(in oklab, var(--board-danger) 16%, transparent); } }
+@media (pointer: coarse) { .hg-btn-danger-ghost { min-height: 2.75rem; } }
+/* Revoking asks first, in the middle of the screen and over everything else. */
+.hg-revoke-popover { inline-size: min(20rem, calc(100vw - 2rem)); padding: .85rem .95rem; }
+.hg-revoke-popover::backdrop { background: oklch(0% 0 0 / .4); transition: opacity .14s cubic-bezier(.23, 1, .32, 1); }
+@starting-style { .hg-revoke-popover::backdrop { opacity: 0; } }
+.hg-revoke-popover form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: .55rem; }
+.hg-revoke-popover [popovertarget] { background: none; color: var(--ink); box-shadow: inset 0 0 0 1px var(--field); }
+@media (hover: hover) and (pointer: fine) { .hg-revoke-popover [popovertarget]:hover { background: var(--sunken); } }
+.hg-revoke-popover strong { unicode-bidi: isolate; overflow-wrap: anywhere; }
+p.empty { color: var(--muted); }
+details.token-scope { margin-top: .75rem; border: 1px solid var(--rule); border-radius: var(--radius); padding: .35rem .85rem; }
+details.token-scope summary::after { content: ""; flex: none; inline-size: .45rem; block-size: .45rem; margin-inline-start: auto; border: solid; border-width: 0 1.5px 1.5px 0; rotate: 45deg; translate: -.2rem -.15rem; }
+details.token-scope[open] summary::after { rotate: 225deg; translate: -.2rem .15rem; }
+details.token-scope summary { display: flex; align-items: center; min-height: 2.25rem; cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--muted); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.scope-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .7rem .9rem; margin-top: .7rem; }
+.scope-field { display: grid; gap: .25rem; min-width: 0; }
+.scope-check { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.25rem; margin-top: .7rem; font-size: .9rem; cursor: pointer; }
+.scope-check input { width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--signal); flex: none; }
+@media (pointer: coarse) { details.token-scope summary, .scope-check { min-height: 2.75rem; } }
+@media (forced-colors: active) { .pass, #new-token { border: 1px solid CanvasText; } }

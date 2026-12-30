@@ -179,6 +179,7 @@ describe("a board in a browser", () => {
     await shows(".hg-group-row", 3);
     await page.locator(".hg-group-toggle", { hasText: "team: design" }).click();
     await rows(8);
+    expect(await count(".hg-resizer"), "one handle a heading").toBe(await count(".hg-th"));
     const before = await width("title");
     await page.getByLabel("Resize Share column").focus();
     for (const key of ["ArrowLeft", "ArrowLeft"]) await page.keyboard.press(key);

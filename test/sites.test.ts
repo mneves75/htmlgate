@@ -235,13 +235,6 @@ describe("a Gated site", () => {
     expect(await framed("")).toBe("second");
   });
 
-  test("a ticket names no one: the email and the slug are sealed", async () => {
-    const t = await ticketFor(slug, 1);
-    const text = Buffer.from(t, "base64url").toString("latin1");
-    expect(text).not.toContain("author@");
-    expect(text).not.toContain(slug);
-  });
-
   test("a ticket fails for someone off the Allowlist, another Version, a tampered seal, or another Instance's key", async () => {
     expect((await fetch(`${base}/f/${await ticketFor(slug, 1)}/`)).status).toBe(200);
     expect((await fetch(`${base}/f/${await ticketFor(slug, 1, "stranger@example.com")}/`)).status).toBe(404);
@@ -316,7 +309,7 @@ describe("a Gated site", () => {
   });
 });
 
-test("the seal: a fresh nonce each time, and no other string, key or audience opens it", async () => {
+test("the seal names no one, has a fresh nonce each time, and no other string, key or audience opens it", async () => {
   const key = (await importTicketKey(TICKET_KEY))!;
   const ticket = { slug: "abcDEF123456", n: 3, email: VIEWER, exp: Date.now() - 1000 };
   const sealed = await sealTicket(key, AUD, ticket);
@@ -329,7 +322,9 @@ test("the seal: a fresh nonce each time, and no other string, key or audience op
   for (const other of others) expect(await openTicket(key, AUD, other), other.slice(0, 40)).toBeNull();
   expect(await openTicket(key, "another-audience", sealed)).toBeNull();
   expect(await openTicket((await importTicketKey("B".repeat(42) + "A"))!, AUD, sealed)).toBeNull();
-  expect(Buffer.from(sealed, "base64url").toString("latin1")).not.toContain(VIEWER);
+  const text = Buffer.from(sealed, "base64url").toString("latin1");
+  expect(text).not.toContain(VIEWER);
+  expect(text).not.toContain(ticket.slug);
 });
 
 test("a ticket sealed for the longest non-ASCII recipient still opens its files", async () => {

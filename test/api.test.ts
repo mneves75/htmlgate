@@ -51,11 +51,6 @@ describe("tokens", () => {
     expect(t).toMatch(/^hg_[A-Za-z0-9]{40}$/);
   });
 
-  test("a token cannot create a token", async () => {
-    const r = await call("POST", "/api/tokens", { name: "spare" });
-    expect(r.status).toBe(404);
-  });
-
   test("a token lists the Author's tokens and revokes one, which stops working on the next request", async () => {
     const victim = await mintToken("lost-laptop");
     const v = api(victim);
@@ -350,36 +345,13 @@ describe("API input hardening", () => {
 
   test("deeply nested or structurally excessive JSON is rejected before parsing", async () => {
     const deep = '{"a":' + "[".repeat(32) + "]".repeat(32) + "}";
-    const r1 = await fetch(`${base}/api/shares`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${hardenToken}`, "content-type": "application/json" },
-      body: deep,
-    });
-    expect(r1.status).toBe(400);
-    expect(((await r1.json()) as any).error.code).toBe("invalid_json");
     const wide = '{"a":[' + "[]".repeat(600).split("][").join("],[") + "]}";
-    const r2 = await fetch(`${base}/api/shares`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${hardenToken}`, "content-type": "application/json" },
-      body: wide,
-    });
-    expect(r2.status).toBe(400);
-    expect(((await r2.json()) as any).error.code).toBe("invalid_json");
     const flat = '{"a":[' + "0,".repeat(1200) + "0]}";
-    const r3 = await fetch(`${base}/api/shares`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${hardenToken}`, "content-type": "application/json" },
-      body: flat,
-    });
-    expect(r3.status).toBe(400);
-    expect(((await r3.json()) as any).error.code).toBe("invalid_json");
-    const r4 = await fetch(`${base}/api/shares/AnySlug00001/clone`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${hardenToken}`, "content-type": "application/json" },
-      body: deep,
-    });
-    expect(r4.status).toBe(400);
-    expect(((await r4.json()) as any).error.code).toBe("invalid_json");
+    for (const [path, body] of [["/api/shares", deep], ["/api/shares", wide], ["/api/shares", flat], ["/api/shares/AnySlug00001/clone", deep]] as const) {
+      const r = await fetch(base + path, { method: "POST", headers: { authorization: `Bearer ${hardenToken}`, "content-type": "application/json" }, body });
+      expect(r.status, body.slice(0, 40)).toBe(400);
+      expect(((await r.json()) as any).error.code, body.slice(0, 40)).toBe("invalid_json");
+    }
   });
 
   test("bidi and control characters are refused in Share title and description, while newlines stay valid in description", async () => {

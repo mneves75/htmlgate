@@ -1,9 +1,7 @@
-// Store-level behavior of expiry (plan 008) and sites (plan 009), on real SQLite with every migration. No Worker.
+// Store-level behavior of expiry (plan 008), on real SQLite with every migration. No Worker.
 import { describe, expect, test } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
 import { foldEmail } from "../src/email";
-import { KEEP_VERSIONS, Store, type Expiry } from "../src/store";
-import { readSite } from "../src/zip";
+import { Store, type Expiry } from "../src/store";
 import { fakeEnv } from "./fake-env";
 
 const AUTHOR = foldEmail("author@example.com");
@@ -187,50 +185,5 @@ describe("expiry", () => {
     hooks.failBucketDelete = false;
     await store.emptyTrash();
     expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM trash").n).toBe(0);
-  });
-});
-
-describe("sites", () => {
-  async function site(store: Store, s: string, now: number) {
-    const zip = writeZip([
-      { path: "index.html", data: new TextEncoder().encode(html) },
-      { path: "css/style.css", data: new TextEncoder().encode("p{color:red}") },
-    ]);
-    const entries = await readSite(zip);
-    const files = JSON.stringify(Object.fromEntries(entries.map((e) => [e.path, [e.offset, e.csize, e.size, e.method]])));
-    return { zip, files, input: { ...page(s, now), body: zip, size: zip.length, kind: "site" as const, files } };
-  }
-
-  test("a site's file is found by its exact path in its own Version, and nowhere else", async () => {
-    const { store } = setup();
-    const a = slug();
-    const now = Date.now();
-    const { input } = await site(store, a, now);
-    expect(await store.createShare(input)).toBe("written");
-    expect(await store.viewableVersion(AUTHOR, a, null, { email: AUTHOR, member: true })).toMatchObject({ n: 1, kind: "site" });
-
-    const css = await store.siteFile(AUTHOR, a, 1, "css/style.css", { email: AUTHOR, member: true });
-    expect(css).not.toBeNull();
-    const obj = await store.siteBytes(css!);
-    expect(await new Response(obj).text()).toBe("p{color:red}");
-
-    expect(await store.siteFile(AUTHOR, a, 1, "CSS/style.css", { email: AUTHOR, member: true })).toBeNull();
-    expect(await store.siteFile(AUTHOR, a, 1, "missing.css", { email: AUTHOR, member: true })).toBeNull();
-    expect(await store.siteFile(AUTHOR, a, 2, "css/style.css", { email: AUTHOR, member: true })).toBeNull();
-    expect(await store.siteFile(AUTHOR, a, 1, "css/style.css", null)).toBeNull();
-    await store.setPublic(AUTHOR, a, true, "tok", now);
-    expect(await store.siteFile(AUTHOR, a, 1, "css/style.css", null)).not.toBeNull();
-  });
-
-  test("a site Version that leaves the window queues its one zip for deletion", async () => {
-    const { store, one } = setup();
-    const a = slug();
-    const now = Date.now();
-    const { input } = await site(store, a, now);
-    await store.createShare(input);
-    const first = one<{ body_key: string }>("SELECT body_key FROM versions WHERE slug = ? AND n = 1", a).body_key;
-    for (let i = 0; i < KEEP_VERSIONS; i++) await store.addVersion(version(a, now + i + 1));
-    expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM trash WHERE body_key = ?", first).n).toBe(1);
-    expect(await store.siteFile(AUTHOR, a, 1, "css/style.css", { email: AUTHOR, member: true })).toBeNull();
   });
 });

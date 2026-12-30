@@ -86,7 +86,7 @@ describe("a path", () => {
     if (process.getuid?.() !== 0) expect(await read(join(dir, "secret.html"))).toBe("file_unreadable");
   });
 
-  test.runIf(process.platform === "darwin")("under /tmp, itself a link on a Mac, is a real one", async () => {
+  test("under /tmp, itself a link on a Mac, is a real one", async () => {
     const dir = writeFiles(tempDir("tmp", "/tmp"), { "page.html": "<p>x" });
     symlinkSync(join(dir, "page.html"), join(dir, "alias.html"));
     expect([await read(join(dir, "page.html")), await read(join(dir, "alias.html"))]).toEqual(["<p>x", "unsafe_path"]);

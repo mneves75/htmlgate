@@ -1,452 +1,96 @@
-/* Interactive Share Settings stylesheet. */
-[hidden] { display: none !important; }
+/* The Share's settings form. The Worker writes all of it and the script only rewrites the two lists, so every size
+   here holds before and after the script starts. */
+.ui-ico { display: block; flex: none; width: .9rem; height: .9rem; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+#htmlgate-settings-root, .hg-settings-form > *, .hg-field > * { min-width: 0; max-width: 100%; }
+.hg-settings-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+/* What needs the script is not offered where none runs, and the plain fields are not shown where one does. */
+@media (scripting: none) { .hg-js { display: none !important; } }
+@media (scripting: enabled) { .hg-nojs { display: none; } }
 
-.ui-ico {
-  width: 1rem;
-  height: 1rem;
-  flex: none;
-  display: block;
-}
+.hg-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+.hg-field-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.hg-field-label { font-weight: 700; font-size: .9375rem; }
+.hg-field-meta { display: inline-flex; align-items: center; gap: .65rem; }
+/* "9 / 100" and "100 / 100" take the same room, so Clear all does not move as the list grows. */
+.hg-counter { min-inline-size: 9ch; text-align: end; font-family: var(--mono); font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The hints and the error lie one over the other and the tallest sets the height: choosing a mode or failing a
+   check changes what is read there and nothing under it. */
+.hg-hints, .hg-field-desc { display: grid; }
+.hg-hints > *, .hg-field-desc > span { grid-area: 1 / 1; }
+.hg-field-desc, .hg-field-error { margin: 0; font-size: .875rem; }
+.hg-field-desc { color: var(--muted); }
+.hg-field-desc > span { visibility: hidden; }
+.hg-settings-form:has([value=private]:checked) [data-m=private],
+.hg-settings-form:has([value=restricted]:checked) [data-m=restricted],
+.hg-settings-form:has([value=gated]:checked) [data-m=gated],
+.hg-settings-form:has([value=public]:checked) [data-m=public] { visibility: visible; }
+.hg-hints:has(.hg-field-error:not(:empty)) :is(.hg-field-desc, .hg-field-desc > span) { visibility: hidden; }
+.hg-field-error { font-weight: 600; color: var(--danger); overflow-wrap: anywhere; }
 
-.ui-ico-sm {
-  width: 0.9rem;
-  height: 0.9rem;
-}
+.hg-mode-grid { margin-block-start: .5rem; display: grid; gap: .65rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr)); }
+.settings label.hg-mode-card { display: grid; gap: .45rem; align-content: start; padding: .9rem 1rem; border: 1.5px solid var(--rule); border-radius: 6px; background: var(--ground); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.settings label.hg-mode-card:has(:checked) { border-color: var(--ink); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--ink); }
+.settings label.is-public:has(:checked) { border-color: var(--public); box-shadow: inset 0 0 0 1px var(--public); }
+.hg-mode-top { display: flex; align-items: center; gap: .55rem; }
+.hg-radio { height: 1rem; margin: 0; accent-color: var(--ink); cursor: pointer; }
+.hg-mode-desc { font-size: .8125rem; font-weight: 400; line-height: 1.45; color: var(--muted); }
 
-#htmlgate-settings-root {
-  min-width: 0;
-  max-width: 100%;
-  min-block-size: 56rem;
-}
+.hg-section-block { padding-top: 1.15rem; border-top: 1px solid var(--rule); }
+/* The recipients are always in their frame, which lights up while Restricted is chosen: the frame never changes
+   size, so choosing a mode moves nothing. */
+.hg-recipients { padding: 1rem 1.05rem; border: 1px solid var(--rule); border-radius: 6px; }
+.hg-settings-form:has([value=restricted]:checked) .hg-recipients { border-color: var(--field); background: var(--sunken); }
+.hg-recipients + .hg-section-block { padding-top: 0; border-top: 0; }
 
-@media (min-width: 44rem) {
-  #htmlgate-settings-root {
-    min-block-size: max(46.75rem, calc(100dvh - 12rem));
-  }
-}
+.hg-input-row { display: flex; flex-wrap: wrap; gap: .55rem; align-items: stretch; }
+.hg-input-group { display: flex; align-items: center; gap: .35rem; flex: 1 1 min(100%, 16rem); min-width: 0; min-height: 2.5rem; padding: .3rem .6rem; border: 1px solid var(--field); border-radius: var(--radius); background: var(--ground); color: var(--muted); }
+.hg-input-group:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.hg-input-group input { flex: 1 1 4rem; width: auto; min-width: 3rem; min-height: 1.85rem; border: 0; padding: .15rem .2rem; background: transparent; color: var(--ink); font: inherit; font-size: max(1rem, .9375rem); outline: none; }
+.hg-input-group input::placeholder { color: var(--muted); opacity: 1; }
+.hg-btn-secondary { font: inherit; font-size: .875rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 2.5rem; padding: .4rem .75rem; border: 1px solid var(--field); border-radius: var(--radius); background: var(--ground); color: var(--ink); cursor: pointer; white-space: nowrap; }
+.hg-text-btn { font: inherit; font-size: .8125rem; font-weight: 600; min-height: 1.75rem; padding: .15rem .45rem; border: 0; border-radius: 3px; background: transparent; color: var(--muted); cursor: pointer; }
+.hg-btn-secondary, .hg-text-btn, .hg-chip-remove { touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.hg-btn-secondary:disabled, .hg-text-btn:disabled { opacity: .5; cursor: default; }
 
-.hg-settings-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1.5rem;
-  min-width: 0;
-  max-width: 100%;
-}
-.hg-settings-form > *,
-.hg-field > * {
-  min-width: 0;
-  max-width: 100%;
-}
+/* The list and the line that says it is empty are the same height: the first value added moves nothing. */
+.hg-chip-list, .hg-empty-inline { min-block-size: 2rem; margin: 0; }
+.hg-chip-list { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+.hg-empty-inline { align-content: center; font-size: .8125rem; color: var(--muted); }
+.hg-chip { display: inline-flex; align-items: center; gap: .3rem; min-width: 0; max-width: 100%; padding-block: .15rem; padding-inline: .2rem .55rem; border: 1px solid var(--field); border-radius: 4px; background: var(--sunken); font-family: var(--mono); font-size: .8125rem; font-weight: 500; }
+.hg-chip-email { background: var(--ground); }
+.hg-tag-sep { color: var(--muted); margin: 0 .1rem; }
+/* This page is where a recipient or a tag is read in full: a long one wraps, it is never cut. */
+.hg-chip-text { min-width: 0; overflow-wrap: anywhere; }
+/* Before the value it removes, so it stays in place whatever the value's length. */
+.hg-chip-remove { order: -1; display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; min-height: 1.5rem; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); cursor: pointer; }
 
-.hg-notice-ok {
-  font-weight: 650;
-  color: var(--ink);
-}
-
-.hg-text-btn:disabled {
-  opacity: .5;
-  cursor: default;
-}
-
-.hg-save-btn {
-  min-inline-size: 10rem;
-}
-
-.hg-field-error,
-.hg-empty-inline,
-.hg-chip-list {
-  min-block-size: 2rem;
-  align-content: center;
-}
-
-.hg-settings-actions [role="status"] {
-  min-block-size: 1.5rem;
-}
+.hg-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding-top: .5rem; }
+.hg-save-btn { min-inline-size: 10rem; }
+/* "Unsaved changes" and "Settings saved." are one size on one line that is always there. */
+.hg-settings-actions [role=status] { min-block-size: 1.5rem; font-size: .8125rem; font-weight: 600; color: var(--muted); }
+.hg-settings-actions .hg-notice-ok { color: var(--ink); }
+.hg-banner { flex-basis: 100%; }
+.hg-banner:empty { display: none; }
 
 @media (max-width: 32rem) {
-  .hg-settings-actions [role="status"] { flex-basis: 100%; }
-  .hg-field-error, .hg-empty-inline, .hg-chip-list { min-block-size: 3rem; }
+  .hg-settings-actions [role=status] { flex-basis: 100%; }
 }
-
-.hg-field {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.hg-field-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.hg-field-label {
-  font-weight: 700;
-  font-size: 0.9375rem;
-  color: var(--ink);
-}
-
-.hg-field-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.65rem;
-}
-
-.hg-counter {
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.hg-text-btn, .hg-btn-secondary, .hg-chip-remove {
-  touch-action: manipulation;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
-}
-.hg-mode-card {
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
-.hg-text-btn {
-  font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  min-height: 1.75rem;
-  padding: 0.15rem 0.45rem;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
 @media (hover: hover) and (pointer: fine) {
-  .hg-text-btn:hover {
-    background: var(--sunken);
-    color: var(--ink);
-  }
+  .settings label.hg-mode-card:hover { border-color: var(--field); background: var(--sunken); }
+  .hg-btn-secondary:hover { background: var(--sunken); }
+  .hg-text-btn:hover { background: var(--sunken); color: var(--ink); }
+  .hg-chip-remove:hover { background: var(--rule); color: var(--ink); }
 }
-
-.hg-field-desc {
-  margin: 0;
-  font-size: 0.875rem;
-  color: var(--muted);
-}
-
-.hg-field-error {
-  overflow-wrap: anywhere;
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--danger);
-}
-
-.hg-mode-grid {
-  margin-block-start: 0.5rem;
-  display: grid;
-  gap: 0.65rem;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
-}
-
-.settings label.hg-mode-card,
-.hg-mode-card {
-  display: grid;
-  gap: 0.45rem;
-  align-items: start;
-  align-content: start;
-  padding: 0.9rem 1rem;
-  border: 1.5px solid var(--rule);
-  border-radius: 6px;
-  background: var(--ground);
-  cursor: pointer;
-}
-
 @media (prefers-reduced-motion: no-preference) {
-  .hg-mode-card {
-    transition: border-color 0.14s cubic-bezier(0.23, 1, 0.32, 1);
-  }
-
-  .hg-btn-secondary,
-  .hg-text-btn {
-    /* Theme changes must switch the text and its background in the same frame. */
-    transition: border-color 0.14s cubic-bezier(0.23, 1, 0.32, 1), transform 0.12s cubic-bezier(0.23, 1, 0.32, 1);
-  }
-
-  .hg-btn-secondary:active:not(:disabled),
-  .hg-text-btn:active:not(:disabled) {
-    transform: scale(0.98);
-  }
+  /* Only the border and the press move: a theme change must switch the text and its background in the same frame. */
+  .hg-mode-card { transition: border-color .14s cubic-bezier(.23, 1, .32, 1); }
+  .hg-btn-secondary, .hg-text-btn { transition: border-color .14s cubic-bezier(.23, 1, .32, 1), transform .12s cubic-bezier(.23, 1, .32, 1); }
+  .hg-btn-secondary:active:not(:disabled), .hg-text-btn:active:not(:disabled) { transform: scale(.98); }
 }
-
-@media (hover: hover) and (pointer: fine) {
-  .hg-mode-card:hover {
-    border-color: var(--field);
-    background: var(--sunken);
-  }
-}
-
-.hg-mode-card:has(:checked) {
-  border-color: var(--ink);
-  background: var(--sunken);
-  box-shadow: inset 0 0 0 1px var(--ink);
-}
-
-.hg-mode-card.is-public:has(:checked) {
-  border-color: var(--public);
-  box-shadow: inset 0 0 0 1px var(--public);
-}
-
-.hg-mode-top {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-}
-
-.hg-radio {
-  height: 1rem;
-  margin: 0;
-  accent-color: var(--ink);
-  cursor: pointer;
-}
-
-.hg-mode-desc {
-  font-size: 0.8125rem;
-  font-weight: 400;
-  line-height: 1.45;
-  color: var(--muted);
-}
-
-.hg-section-block {
-  min-width: 0;
-  max-width: 100%;
-  padding-top: 1.15rem;
-  border-top: 1px solid var(--rule);
-}
-
-.hg-section-block.is-emphasized {
-  padding: 1rem 1.05rem;
-  border: 1px solid var(--field);
-  border-radius: 6px;
-  background: var(--sunken);
-}
-
-.hg-email-row,
-.hg-tag-composer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.55rem;
-  align-items: stretch;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.hg-input-group,
-.hg-tags-box {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-  flex: 1 1 min(100%, 16rem);
-  min-width: 0;
-  max-width: 100%;
-  min-height: 2.5rem;
-  padding: 0.3rem 0.6rem;
-  border: 1px solid var(--field);
-  border-radius: var(--radius);
-  background: var(--ground);
-  color: var(--ink);
-}
-
-.hg-tag-composer > .hg-tags-box {
-  flex: 1 1 18rem;
-  min-width: 0;
-}
-
-.hg-input-group:focus-within,
-.hg-tags-box:focus-within {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.hg-input-group input,
-.hg-tags-box input.hg-tags-inline-input {
-  flex: 1 1 4rem;
-  width: auto;
-  min-width: 3rem;
-  min-height: 1.85rem;
-  border: 0;
-  padding: 0.15rem 0.2rem;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: max(1rem, 0.9375rem);
-  outline: none;
-  box-shadow: none;
-}
-
-.hg-input-group input::placeholder,
-.hg-tags-inline-input::placeholder {
-  color: var(--muted);
-  opacity: 1;
-}
-
-.hg-input-lead {
-  display: inline-flex;
-  align-items: center;
-  color: var(--muted);
-  flex: none;
-}
-
-.hg-btn-secondary {
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  min-height: 2.5rem;
-  padding: 0.4rem 0.75rem;
-  border: 1px solid var(--field);
-  border-radius: var(--radius);
-  background: var(--ground);
-  color: var(--ink);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .hg-btn-secondary:hover {
-    background: var(--sunken);
-  }
-}
-
-.hg-btn-secondary:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.hg-chip-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.hg-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  min-width: 0;
-  max-width: 100%;
-  padding-block: 0.15rem;
-  padding-inline: 0.2rem 0.55rem;
-  border: 1px solid var(--field);
-  border-radius: 4px;
-  background: var(--sunken);
-  color: var(--ink);
-  font-size: 0.8125rem;
-  font-weight: 600;
-}
-
-.hg-chip-email {
-  font-family: var(--mono);
-  font-weight: 500;
-  background: var(--ground);
-}
-
-.hg-chip-tag {
-  font-family: var(--mono);
-}
-
-.hg-tag-k {
-  font-weight: 700;
-}
-
-.hg-tag-sep {
-  color: var(--muted);
-  margin: 0 0.1rem;
-}
-
-.hg-tag-v {
-  font-weight: 450;
-}
-
-/* This page is where a recipient or a tag is read in full: a long one wraps, it is never cut. */
-.hg-chip-text {
-  min-width: 0;
-  flex: 0 1 auto;
-  overflow-wrap: anywhere;
-}
-
-.hg-chip-remove {
-  /* Keep the action anchored when a saved value changes width. */
-  order: -1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.5rem;
-  min-height: 1.5rem;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .hg-chip-remove:hover {
-    background: var(--rule);
-    color: var(--ink);
-  }
-}
-
-.hg-empty-inline {
-  margin: 0;
-  font-size: 0.8125rem;
-  color: var(--muted);
-}
-
-.hg-settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-  padding-top: 0.5rem;
-}
-
-.hg-dirty-indicator {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--muted);
-}
-
 @media (pointer: coarse) {
-  .hg-btn-secondary,
-  .hg-text-btn {
-    min-height: 2.75rem;
-  }
-
-  .hg-chip-remove {
-    min-width: 2.75rem;
-    min-height: 2.75rem;
-  }
+  .hg-btn-secondary, .hg-text-btn { min-height: 2.75rem; }
+  .hg-chip-remove { min-width: 2.75rem; min-height: 2.75rem; }
 }
-
 @media (forced-colors: active) {
-  .hg-btn-secondary,
-  .hg-chip,
-  .hg-mode-card {
-    border: 1px solid CanvasText;
-  }
+  .hg-btn-secondary, .hg-chip, .hg-mode-card, .hg-recipients { border: 1px solid CanvasText; }
 }

@@ -326,7 +326,8 @@ const BOARDS = {
 /** A board whose script is coming: the toolbar and the pager already have their height, and the rows are the ones
  *  the script would write. With no script, the rows alone. */
 function shell(id: "shares" | "metrics" | "tokens", rows: Safe, live: false | { lang: Language; shown: number; total: number; tagged?: boolean }): string {
-  if (!live) return rows.s;
+  // With no script the board is still measured by its own width: that is what turns the rows into cards on a phone.
+  if (!live) return `<div class="hg-board-shell">${rows.s}</div>`;
   return `<div id="htmlgate-${id}-root"><div class="hg-board-shell">
 <div class="hg-toolbar${live.tagged ? " has-tags" : ""}"></div>
 <div class="hg-board-status" role="status"><span>${BOARDS[live.lang].home.showing(1, live.shown, live.total)}</span></div>

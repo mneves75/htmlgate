@@ -4,12 +4,14 @@ import { appendFileSync } from "node:fs";
 
 const record = (line) => appendFileSync(process.env.WAITS_LOG, `${line}\n`);
 
-// A network deadline still fires, after a thirtieth of the time asked.
-const timeout = AbortSignal.timeout.bind(AbortSignal);
-AbortSignal.timeout = (ms) => {
-  record(`deadline ${ms}`);
-  return timeout(Math.ceil(ms / 30));
-};
+// WAITS=deadline: a network deadline still fires, after a thirtieth of the time asked.
+if (process.env.WAITS === "deadline") {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  AbortSignal.timeout = (ms) => {
+    record(`deadline ${ms}`);
+    return timeout(Math.ceil(ms / 30));
+  };
+}
 
 // WAITS=clock: short sleeps return at once and move a clock that stands still otherwise, so a program that polls until
 // a deadline gives up after exactly the waiting it asked for.

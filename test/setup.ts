@@ -5,7 +5,8 @@ import type { TestProject } from "vitest/node";
 import { startCerts } from "./access";
 
 export default async function setup(project: TestProject) {
-  execFileSync("node_modules/.bin/tsc", ["-p", "packages/cli"], { stdio: "pipe" });
+  // `pnpm typecheck` owns unused locals; a mutant that leaves one behind must still build.
+  execFileSync("node_modules/.bin/tsc", ["-p", "packages/cli", "--noUnusedLocals", "false"], { stdio: "pipe" });
   const certs = await startCerts();
   project.provide("teamUrl", certs.teamUrl);
   project.provide("privateJwk", JSON.stringify(certs.priv));

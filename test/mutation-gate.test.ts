@@ -1,185 +1,234 @@
-// Execute the actual mutator with disposable process/filesystem controls: runner failures
-// must never certify a security violation, and every path must restore the planted source.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { runInNewContext } from "node:vm";
-import ts from "typescript-classic";
-import { expect, test } from "vitest";
+// The mutation gate must never certify a violation it did not see fail: the real scripts/mutate.mjs over a fixture
+// repository with a stand-in Vitest, and the real reporter and classifier over the installed one.
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-const root = process.cwd();
-const loadScript = (file: string, require: (name: string) => unknown, process: unknown, console: unknown) => {
-  const module = { exports: {} };
-  const code = ts.transpileModule(readFileSync(join(root, file), "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2024 },
-  }).outputText;
-  runInNewContext(code, { module, exports: module.exports, require, process, console, Buffer, setImmediate });
-  return module.exports;
-};
+const ROOT = process.cwd();
+const SANDBOX = "shares lose the sandbox header";
+const CLI_MUTATION = "the CLI prints tokens";
+let fixture: string;
 
-async function mutationRun(outcome: string, opts: boolean | { check?: boolean; argv?: string[] } = false) {
-  const check = typeof opts === "boolean" ? opts : (opts.check ?? false);
-  const argvArgs = typeof opts === "boolean" || !opts.argv ? ["--only", "shares lose the sandbox header", ...(check ? ["--check"] : [])] : opts.argv;
-  const files = new Map<string, string>();
-  const lines: string[] = [];
-  let exit = -1;
-  let builds = 0;
-  let sequence = 0;
-  const stopped = {};
-  let finished!: () => void;
-  const done = new Promise<void>((r) => { finished = r; });
-  // A real exit stops the script where it stands. The stand-in throws to do the same while the script loads; once
-  // the run is under way its exit is the script's last statement, and a throw there would only be an unhandled rejection.
-  let loading = true;
-  const handlers = new Map<string, () => void>();
-  const fs = {
-    existsSync: () => false,
-    readdirSync: () => [],
-    readFileSync: (file: string) => files.get(file) ?? readFileSync(join(root, file), "utf8"),
-    writeFileSync: (file: string, value: string) => files.set(file, value),
-    mkdtempSync: () => `/tmp/mutation-control-${++sequence}`,
-    rmSync: (dir: string) => { for (const key of files.keys()) if (key.startsWith(dir + "/")) files.delete(key); },
-  };
-  const require = (name: string): unknown => {
-    if (name === "node:fs") return fs;
-    if (name === "node:os") return { tmpdir: () => "/tmp" };
-    if (name === "node:path") return { join };
-    if (name === "./mutation-reporter.mjs") return loadScript("scripts/mutation-reporter.mjs", require, {}, {});
-    if (name === "node:child_process") return {
-      execFileSync: (file: string, _args: string[], options: { env?: Record<string, string> }) => {
-        if (!file.endsWith("tsc")) throw new Error("unexpected synchronous command");
-        builds++; return Buffer.from("");
-      },
-      spawnSync: (_file: string, args: string[], options: { env?: Record<string, string> }) => {
-        const path = options.env?.HTMLGATE_MUTATION_REPORT;
-        const errors = ["assertion", "teardown", "late-close"].includes(outcome) ? [{ name: "AssertionError", message: "expected sandbox" }]
-          : outcome === "timeout" ? [{ name: "Error", message: "Test timed out in 30000ms" }] : [];
-        if (outcome === "interrupt") handlers.get("SIGINT")?.();
-        if (path && outcome !== "missing" && outcome !== "signal" && outcome !== "interrupt") fs.writeFileSync(path, outcome === "malformed" ? "bad JSON" : JSON.stringify({
-          reason: outcome === "green" ? "passed" : "failed", errors: outcome === "unhandled" ? [{ name: "Error", message: "unhandled" }] : [],
-          modules: [{ name: args[1] ?? "test/viewer.test.ts", state: outcome === "green" ? "passed" : "failed", errors: [], suites: [], tests: [
-            { name: "the Share sandbox", state: outcome === "green" ? "passed" : "failed", errors },
-          ] }],
-        }));
-        const teardown = options.env?.HTMLGATE_MUTATION_TEARDOWN;
-        if (teardown && outcome !== "teardown") fs.writeFileSync(teardown, "complete");
-        return { status: outcome === "green" ? 0 : outcome === "signal" || outcome === "interrupt" ? null : 1, signal: outcome === "signal" ? "SIGKILL" : outcome === "interrupt" ? "SIGINT" : null, stderr: outcome === "late-close" ? "error during close" : "" };
-      },
-    };
-    throw new Error(`Unexpected import: ${name}`);
-  };
-  try { loadScript("scripts/mutate.mjs", require, {
-    argv: ["node", "scripts/mutate.mjs", ...argvArgs], env: {},
-    exit: (code: number) => { exit = code; finished(); if (loading) throw stopped; },
-    on: (signal: string, handler: () => void) => void handlers.set(signal, handler),
-    set exitCode(code: number) { exit = code; },
-  }, { log: (line: string) => lines.push(line), error: (line: string) => lines.push(line) });
-  } catch (error) { if (error !== stopped) throw error; } finally { loading = false; }
-  // The run ends in a later turn; its exit throws inside the script's own promise, which the script reports.
-  await done;
-  return { exit, lines: lines.join("\n"), builds, files, handlers };
-}
+/** `sh` stands in for `vitest run <file>`: it writes the report and teardown marker FAKE_OUTCOME calls for. */
+const FAKE_VITEST = String.raw`#!/bin/sh
+printf '%s %s %s\n' "$2" "$(cmp -s src/index.ts "$FIXTURE/src/index.ts" && echo pristine || echo planted)" "$(pwd -P)" >> "$FAKE_LOG"
+[ -n "$FAKE_SECONDS" ] && sleep "$FAKE_SECONDS"
+state=failed; status=1; unhandled='[]'; errors='[{"name":"AssertionError","message":"expected sandbox"}]'
+case "$FAKE_OUTCOME" in
+  green) state=passed; status=0; errors='[]' ;;
+  timeout) errors='[{"name":"Error","message":"Test timed out in 30000ms"}]' ;;
+  unhandled) unhandled='[{"name":"Error","message":"unhandled"}]' ;;
+  signal) kill -KILL $$ ;;
+esac
+case "$FAKE_OUTCOME" in
+  missing) ;;
+  malformed) printf 'bad JSON' > "$HTMLGATE_MUTATION_REPORT" ;;
+  *) printf '{"reason":"%s","errors":%s,"modules":[{"name":"%s","state":"%s","errors":[],"suites":[],"tests":[{"name":"the Share sandbox","state":"%s","errors":%s}]}]}' \
+       "$state" "$unhandled" "$2" "$state" "$state" "$errors" > "$HTMLGATE_MUTATION_REPORT" ;;
+esac
+[ "$FAKE_OUTCOME" = teardown ] || printf complete > "$HTMLGATE_MUTATION_TEARDOWN"
+[ "$FAKE_OUTCOME" = late-close ] && echo "error during close" >&2
+exit $status
+`;
+const FAKE_TSC = `#!/bin/sh
+printf 'tsc %s\\n' "$*" >> "$FAKE_LOG"
+exit \${FAKE_TSC:-0}
+`;
 
-test.each(["timeout", "missing", "malformed", "unhandled", "signal", "teardown", "late-close"])("a %s runner failure is BROKEN, never caught", async (failure) => {
-  const r = await mutationRun(failure);
-  expect(r.exit).toBe(1);
-  expect(r.lines).toContain("BROKEN");
-  expect(r.lines).not.toContain("CAUGHT");
-  expect(r.files.get("src/index.ts")).toBe(readFileSync(join(root, "src/index.ts"), "utf8"));
-  expect(r.builds).toBe(1);
-});
-
-test("a real assertion is caught with its test name, while green is missed", async () => {
-  const caught = await mutationRun("assertion");
-  expect(caught.exit).toBe(0);
-  expect(caught.lines).toContain("CAUGHT");
-  expect(caught.lines).toContain("the Share sandbox");
-  const missed = await mutationRun("green");
-  expect(missed.exit).toBe(1);
-  expect(missed.lines).toContain("MISSED");
-});
-
-test("anchor preflight never plants source or starts a runner", async () => {
-  const r = await mutationRun("assertion", true);
-  expect(r.exit).toBe(0);
-  expect(r.lines).toContain("Verified 1 unique mutation anchors");
-  expect(r.files.size).toBe(0);
-  expect(r.builds).toBe(0);
-});
-
-test("an interrupt restores the planted source, rebuilds the CLI and exits 130", async () => {
-  const r = await mutationRun("interrupt");
-  expect([...r.handlers.keys()].sort()).toEqual(["SIGINT", "SIGTERM"]);
-  expect(r.files.get("src/index.ts")).toBe(readFileSync(join(root, "src/index.ts"), "utf8"));
-  expect(r.builds).toBe(1);
-  expect(r.lines).toContain("Interrupted");
-  expect(r.lines).not.toContain("CAUGHT");
-  expect(r.exit).toBe(130);
-});
-
-test.each([4, 6])("%i shards partition all mutations disjointly and cover 100%% of MUTATIONS", async (total) => {
-  const full = await mutationRun("assertion", { argv: [] });
-  expect(full.exit).toBe(0);
-  const expectedNames = [...full.lines.matchAll(/^CAUGHT\s+(.+?) \(test\/[^)]+\):/gm)].map((m) => m[1]!);
-  expect(expectedNames.length).toBeGreaterThan(200);
-  expect(new Set(expectedNames).size).toBe(expectedNames.length);
-
-  const seen: string[] = [];
-  for (let i = 1; i <= total; i++) {
-    const r = await mutationRun("assertion", { argv: ["--shard", `${i}/${total}`] });
-    expect(r.exit, `shard ${i}/${total}`).toBe(0);
-    expect(r.lines).toContain(`Shard ${i}/${total}:`);
-    const names = [...r.lines.matchAll(/^CAUGHT\s+(.+?) \(test\/[^)]+\):/gm)].map((m) => m[1]!);
-    expect(names.length).toBeGreaterThan(0);
-    seen.push(...names);
+beforeAll(() => {
+  fixture = mkdtempSync(join(tmpdir(), "htmlgate-gate-"));
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe", maxBuffer: 32 * 1024 * 1024 });
+  for (const file of git(ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0").filter(Boolean)) {
+    if (!existsSync(join(ROOT, file))) continue;
+    mkdirSync(join(fixture, dirname(file)), { recursive: true });
+    copyFileSync(join(ROOT, file), join(fixture, file));
   }
-  expect(seen.length).toBe(expectedNames.length);
-  expect(new Set(seen)).toEqual(new Set(expectedNames));
+  git(fixture, "init", "-q");
+  mkdirSync(join(fixture, "node_modules/.bin"), { recursive: true });
+  for (const [name, script] of [["vitest", FAKE_VITEST], ["tsc", FAKE_TSC]] as const) {
+    writeFileSync(join(fixture, "node_modules/.bin", name), script);
+    chmodSync(join(fixture, "node_modules/.bin", name), 0o755);
+  }
+});
+afterAll(() => rmSync(fixture, { recursive: true, force: true }));
+
+/** Starts the gate in the fixture; `log` lists what the stand-ins were run with. */
+function start(args: string[], env: Record<string, string> = {}) {
+  const logFile = join(mkdtempSync(join(tmpdir(), "htmlgate-gate-log-")), "runs");
+  const child = spawn(process.execPath, ["scripts/mutate.mjs", ...args], {
+    cwd: fixture, env: { ...process.env, ...env, FAKE_LOG: logFile, FIXTURE: fixture }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { out += d; });
+  const log = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean) : []);
+  const done = new Promise<{ exit: number | null; out: string; log: string[] }>((resolve) => {
+    child.on("close", (exit) => {
+      resolve({ exit, out, log: log() });
+      rmSync(dirname(logFile), { recursive: true, force: true });
+    });
+  });
+  return { child, log, done };
+}
+const gate = (args: string[], env?: Record<string, string>) => start(args, env).done;
+const names = (out: string) => [...out.matchAll(/^CAUGHT\s+(.+?) \(test\/[^)]+\):/gm)].map((m) => m[1]!);
+const pristine = () => readFileSync(join(fixture, "src/index.ts"), "utf8") === readFileSync(join(ROOT, "src/index.ts"), "utf8");
+const left = () => existsSync(join(fixture, ".scratch/mutate"));
+
+describe("the gate", () => {
+  test("an assertion is CAUGHT with its test name; the violation is planted in a copy, which is removed", async () => {
+    const r = await gate(["--only", SANDBOX]);
+    expect(r.exit, r.out).toBe(0);
+    expect(names(r.out)).toEqual([SANDBOX]);
+    expect(r.out).toContain("the Share sandbox");
+    expect(r.log).toHaveLength(1);
+    expect(r.log[0]).toMatch(/^test\/viewer\.test\.ts planted .*\/\.scratch\/mutate\/\d+-1$/);
+    expect(pristine()).toBe(true);
+    expect(left()).toBe(false);
+  });
+
+  test("a green run is MISSED and fails the gate", async () => {
+    const r = await gate(["--only", SANDBOX], { FAKE_OUTCOME: "green" });
+    expect(r.exit).toBe(1);
+    expect(r.out).toContain(`MISSED  ${SANDBOX}`);
+  });
+
+  test.each(["timeout", "missing", "malformed", "unhandled", "signal", "teardown", "late-close"])("a %s runner failure is BROKEN, never caught", async (outcome) => {
+    const r = await gate(["--only", SANDBOX], { FAKE_OUTCOME: outcome });
+    expect(r.exit).toBe(1);
+    expect(r.out).toContain(`BROKEN  ${SANDBOX}`);
+    expect(r.out).not.toContain("CAUGHT");
+  });
+
+  test("a BROKEN mutation is reported and the others still run", async () => {
+    const r = await gate(["--only", "a mutation accepts"], { FAKE_OUTCOME: "timeout" });
+    expect(r.exit).toBe(1);
+    expect(r.log.length).toBeGreaterThan(1);
+    expect(r.out).toContain(`${r.log.length} of ${r.log.length} not caught`);
+  });
+
+  test("a mutated CLI has only to type-check, unused locals aside, or it is BROKEN", async () => {
+    const ok = await gate(["--only", CLI_MUTATION]);
+    expect(ok.exit, ok.out).toBe(0);
+    expect(ok.log[0]).toBe("tsc -p packages/cli --noEmit --noUnusedLocals false");
+    const bad = await gate(["--only", CLI_MUTATION], { FAKE_TSC: "2" });
+    expect(bad.exit).toBe(1);
+    expect(bad.out).toMatch(/BROKEN .*does not type-check/);
+    expect(bad.log).toHaveLength(1);
+  });
+
+  test.each(["SIGINT", "SIGTERM"] as const)("%s stops the running test, plants nothing more, removes the copies and exits 130", async (signal) => {
+    const run = start(["--only", "a mutation accepts", "--jobs", "1"], { FAKE_SECONDS: "30" });
+    const deadline = Date.now() + 30_000;
+    while (run.log().length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    run.child.kill(signal);
+    const r = await run.done;
+    expect(r.exit, r.out).toBe(130);
+    expect(r.log).toHaveLength(1);
+    expect(r.out).toContain("Interrupted");
+    expect(r.out).not.toContain("CAUGHT");
+    expect(pristine()).toBe(true);
+    expect(left()).toBe(false);
+  });
+
+  test("--check verifies anchors without copying or running anything", async () => {
+    const r = await gate(["--only", SANDBOX, "--check"]);
+    expect(r.exit).toBe(0);
+    expect(r.out).toContain("Verified 1 unique mutation anchors without changing source.");
+    expect(r.log).toEqual([]);
+    expect(left()).toBe(false);
+  });
+
+  test("shards partition the selected mutations: disjoint, none empty, none lost", async () => {
+    const full = await gate(["--only", "setup", "--jobs", "2"]);
+    expect(full.exit, full.out).toBe(0);
+    expect(names(full.out).length).toBeGreaterThan(8);
+    const seen: string[] = [];
+    for (let i = 1; i <= 4; i++) {
+      const r = await gate(["--only", "setup", "--shard", `${i}/4`, "--jobs", "2"]);
+      expect(r.exit, `shard ${i}/4: ${r.out}`).toBe(0);
+      expect(r.out).toContain(`Shard ${i}/4:`);
+      expect(names(r.out).length).toBeGreaterThan(0);
+      seen.push(...names(r.out));
+    }
+    expect(seen.sort()).toEqual(names(full.out).sort());
+  }, 240_000);
+
+  test.each([
+    [["--shard"]], [["--shard", "0/6"]], [["--shard", "7/6"]], [["--shard", "-1/6"]], [["--shard", "1/0"]], [["--shard", "1.5/6"]],
+    [["--shard", "abc/6"]], [["--shard", "1/6/2"]], [["--shard=1/6", "--shard=2/6"]], [["--jobs", "0"]],
+  ])("an invalid %j fails closed with exit 1", async (argv) => {
+    const r = await gate(argv);
+    expect(r.exit).toBe(1);
+    expect(r.out).toContain(argv[0]!.split("=")[0]!);
+    expect(r.log).toEqual([]);
+  });
+
+  test.each([
+    [["--shard=999/999", "--check"]], [["--shard=999/999"]], [["--only", "a token can mint tokens", "--shard=2/2", "--check"]], [["--shard=4294967296/4294967296", "--check"]],
+  ])("the empty shard %j fails closed with exit 1", async (argv) => {
+    const r = await gate(argv);
+    expect(r.exit).toBe(1);
+    expect(r.out).toContain("matched 0 mutations");
+    expect(r.log).toEqual([]);
+  });
+
+  test("a shard count beyond the number of mutations gives shard 1 one anchor", async () => {
+    const r = await gate(["--shard=1/4294967296", "--check"]);
+    expect(r.exit).toBe(0);
+    expect(r.out).toContain("Verified 1 unique mutation anchors without changing source.");
+  });
 });
 
-test("shard preflight checks only that shard's anchors without planting or building", async () => {
-  const r = await mutationRun("assertion", { argv: ["--shard=1/6", "--check"] });
-  expect(r.exit).toBe(0);
-  expect(r.lines).toContain("Shard 1/6:");
-  expect(r.lines).toContain("unique mutation anchors without changing source.");
-  expect(r.files.size).toBe(0);
-  expect(r.builds).toBe(0);
-});
-
-test.each([
-  [["--shard"]],
-  [["--shard", "0/6"]],
-  [["--shard", "7/6"]],
-  [["--shard", "-1/6"]],
-  [["--shard", "1/0"]],
-  [["--shard", "1.5/6"]],
-  [["--shard", "abc/6"]],
-  [["--shard", "1/6/2"]],
-  [["--shard=1/6", "--shard=2/6"]],
-])("invalid --shard %j fails closed with exit 1", async (argv) => {
-  const r = await mutationRun("assertion", { argv });
-  expect(r.exit).toBe(1);
-  expect(r.lines).toContain("--shard");
-  expect(r.files.size).toBe(0);
-  expect(r.builds).toBe(0);
-});
-
-test.each([
-  [["--shard=999/999", "--check"]],
-  [["--shard=999/999"]],
-  [["--only", "a token can mint tokens", "--shard=2/2", "--check"]],
-  [["--shard=4294967296/4294967296", "--check"]],
-])("empty mutation shard %j fails closed with exit 1", async (argv) => {
-  const r = await mutationRun("assertion", { argv });
-  expect(r.exit).toBe(1);
-  expect(r.lines).toContain("matched 0 mutations");
-  expect(r.files.size).toBe(0);
-  expect(r.builds).toBe(0);
-});
-
-test("large shard denominator beyond MUTATIONS length assigns 1 anchor to shard 1 without RangeError", async () => {
-  const r = await mutationRun("assertion", { argv: ["--shard=1/4294967296", "--check"] });
-  expect(r.exit).toBe(0);
-  expect(r.lines).toContain("Verified 1 unique mutation anchors without changing source.");
-  expect(r.files.size).toBe(0);
-  expect(r.builds).toBe(0);
+// The installed Vitest, not mocked reporter objects: assertion, hook and runtime outcomes differ. The last column is
+// what a BROKEN result must keep of the failing test, so the gate's log names the cause.
+test.concurrent.each([
+  ["assertion", "test('control', () => expect(1).toBe(2))", "CAUGHT", null],
+  ["green", "test('control', () => expect(1).toBe(1))", "MISSED", null],
+  ["skipped", "test.skip('control', () => expect(1).toBe(2))", "BROKEN", null],
+  ["mixed-skipped", "test.skip('missing control', () => expect(1).toBe(2)); test('assertion control', () => expect(1).toBe(2))", "BROKEN", null],
+  ["pending", "test.todo('missing control'); test('assertion control', () => expect(1).toBe(2))", "BROKEN", null],
+  ["timeout", "test('control', () => new Promise(() => {}), 20)", "BROKEN", /Test timed out in 20ms/],
+  ["runtime", "test('control', () => { const d = undefined as unknown as { slug: number }; expect(d.slug).toBe(1) })", "BROKEN", /TypeError/],
+  ["hook", "beforeAll(() => { throw new Error('hook failed') }); test('control', () => expect(1).toBe(1))", "BROKEN", null],
+  ["unhandled", "test('control', () => { Promise.reject(new Error('unhandled')); expect(1).toBe(1) })", "BROKEN", null],
+  ["close-signal", "test('control', () => expect(1).toBe(2))", "BROKEN", null],
+  ["close-interrupt", "test('control', () => expect(1).toBe(2))", "BROKEN", null],
+  ["close-error", "test('control', () => expect(1).toBe(2))", "BROKEN", null],
+] as const)("the real reporter classifies %s", async (name, body, expected, keeps) => {
+  mkdirSync(join(ROOT, ".scratch"), { recursive: true });
+  const dir = mkdtempSync(join(ROOT, ".scratch/reporter-control-"));
+  const file = relative(ROOT, join(dir, `${name}.test.ts`));
+  const reportFile = join(dir, "result.json");
+  const config = join(dir, "vitest.config.mjs");
+  try {
+    writeFileSync(join(ROOT, file), `import { beforeAll, expect, test } from 'vitest';\n${body};\n`);
+    const setup = join(dir, "setup.mjs");
+    const closing = name.startsWith("close-");
+    const signal = name === "close-interrupt" ? "SIGINT" : "SIGTERM";
+    if (closing) writeFileSync(setup, name === "close-error"
+      ? "export default () => () => { throw new Error('late close failure') };"
+      : `export default () => () => { process.kill(process.pid, '${signal}') };`);
+    writeFileSync(config, `export default { test: { include: [${JSON.stringify(file)}], reporters: ['./scripts/mutation-reporter.mjs'], teardownTimeout: 1000, ${closing ? `globalSetup: [${JSON.stringify(setup)}]` : ""} } };\n`);
+    const result = await new Promise<{ status: number | null; signal: string | null; stderr: string }>((resolve) => {
+      execFile(process.execPath, [join(ROOT, "node_modules/vitest/vitest.mjs"), "run", "--config", config], {
+        env: { ...process.env, HTMLGATE_MUTATION_REPORT: reportFile },
+      }, (error, _stdout, stderr) => {
+        resolve({ status: error ? (typeof error.code === "number" ? error.code : null) : 0, signal: error && typeof error.signal === "string" ? error.signal : null, stderr });
+      });
+    });
+    const module: unknown = await import(pathToFileURL(join(ROOT, "scripts/mutation-reporter.mjs")).href);
+    if (typeof module !== "object" || module === null || !("classifyMutation" in module) || typeof module.classifyMutation !== "function") throw new Error("missing classifier");
+    const report: unknown = JSON.parse(readFileSync(reportFile, "utf8"));
+    const verdict: unknown = module.classifyMutation(report, result.status, result.signal, file, result.stderr);
+    expect(verdict).toMatchObject({ state: expected });
+    if (keeps) {
+      // The reason stays as it was: logs are searched for it.
+      expect(verdict).toMatchObject({ reason: "test timeout or runtime failure, not an assertion", failed: [{ name: "control" }] });
+      expect(JSON.stringify(verdict)).toMatch(keeps);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

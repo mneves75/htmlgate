@@ -488,3 +488,61 @@ test.concurrent.each(WIDTHS)("at %i px nothing moves on load or after a step unl
   expect(found).toEqual([]);
   // Four widths at once on a slow link take 25 s each on an idle machine and over a minute on a loaded one.
 }, 240_000);
+
+// A page whose bytes arrive in two flights. Chrome paints the first flight on its own: a row that is right-aligned or
+// centred and only half there is drawn, then drawn again further left when the rest arrives. So each page is cut
+// inside such a row and the rest is held back for 300 ms: nothing may be painted before the cut and moved after it.
+const NAV = (h: string) => h.lastIndexOf("<a ", h.indexOf("</nav>"));
+test("a page that arrives in two pieces paints nothing that moves when the second piece arrives", async () => {
+  let cutAt = NAV;
+  let cuts = 0;
+  const proxy = (upstream: string) => createServer((req, res) => void (async () => {
+    const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !["host", "connection", "accept-encoding"].includes(k))) as Record<string, string>;
+    const r = await fetch(upstream + req.url, { headers, redirect: "manual" });
+    const body = Buffer.from(await r.arrayBuffer());
+    const type = r.headers.get("content-type") ?? "";
+    const csp = r.headers.get("content-security-policy");
+    res.writeHead(r.status, { "content-type": type, ...(csp ? { "content-security-policy": csp } : {}) });
+    const html = type.startsWith("text/html") ? body.toString("utf8") : "";
+    const at = html ? cutAt(html) : -1;
+    if (at <= 0) return void res.end(body);
+    cuts++;
+    res.write(html.slice(0, at));
+    setTimeout(() => res.end(html.slice(at)), 300);
+  })());
+  const [app, site] = [proxy(base), proxy(landing.base)];
+  const [appBase, siteBase] = await Promise.all([listen(app), listen(site)]);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
+  const slug = big.slugs[6]!;
+  const pages: [name: string, url: string, cut: (h: string) => number][] = [
+    ["home, header", `${appBase}/`, NAV],
+    ["home, the arrow of New token", `${appBase}/`, (h) => h.indexOf("<svg", h.indexOf('class="actions-row"'))],
+    ["home, the board's headings", `${appBase}/`, (h) => h.lastIndexOf("<th ", h.indexOf("</thead>"))],
+    ["tokens, header", `${appBase}/tokens`, NAV],
+    ["metrics, header", `${appBase}/metrics`, NAV],
+    ["settings, header", `${appBase}/shares/${slug}/settings`, NAV],
+    ["viewer, bar", `${appBase}/s/${slug}`, (h) => h.indexOf('<span class="ver"')],
+    ["landing pt-BR, header", `${siteBase}/`, NAV],
+    ["landing en, header", `${siteBase}/en/`, NAV],
+    ["privacy pt-BR, header", `${siteBase}/privacidade/`, NAV],
+    ["privacy en, header", `${siteBase}/en/privacy/`, NAV],
+  ];
+  const found: string[] = [];
+  try {
+    for (const [name, url, cut] of pages) {
+      [cutAt, cuts] = [cut, 0];
+      const page = await ctx.newPage();
+      // The page as its bytes make it: an Author page's script is another matter, measured above.
+      await page.route(/\/assets\/app\.[0-9a-f]+\.js$/, (route) => route.abort());
+      await page.addInitScript(PROBE);
+      await page.goto(url, { waitUntil: "load" });
+      const shifts = await page.evaluate(() => __ls.take(true));
+      if (cuts !== 1) found.push(`${name}: the page was cut ${cuts} times, not once`);
+      found.push(...shifts.map((s) => `${name}: shift ${s.value.toFixed(4)} ${s.nodes.join("; ")}`));
+      await page.close();
+    }
+  } finally {
+    await Promise.all([ctx.close(), close(app), close(site)]);
+  }
+  expect(found).toEqual([]);
+}, 60_000);

@@ -753,6 +753,10 @@ async function layout(lang: Language, title: string, body: string, opts: { css?:
   const uiAssets = opts.app ? UI_ROUTE_ASSETS[opts.app] : undefined;
   const uiCssPath = uiAssets?.css;
   const uiJsPath = uiAssets?.js[lang];
+  // A page can arrive in two flights, and the browser paints the first on its own: a header or heading row whose
+  // right-hand end is still on the way is drawn, then drawn again further left. The first paint waits for the last
+  // element instead; the whole page is one flight in practice, so the wait costs nothing.
+  const viewer = opts.bodyClass === "viewer";
   const html = `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -761,11 +765,11 @@ async function layout(lang: Language, title: string, body: string, opts: { css?:
 <meta name="color-scheme" content="light dark">${opts.sandbox ? "" : `\n<meta name="theme-color" content="${TOP_COLOR}">`}
 <meta name="robots" content="noindex, nofollow">
 <title>${escapeHtml(title)}</title>${opts.card ? "\n" + cardMeta(opts.card) : ""}
-<style>${css}</style>${opts.app ? `\n<link rel="stylesheet" href="${uiCssPath}">` : ""}
+<style>${css}</style>${opts.app ? `\n<link rel="stylesheet" href="${uiCssPath}">` : ""}${opts.sandbox ? "" : `\n<link rel="expect" href="#${viewer ? "share" : "end"}" blocking="render">`}
 </head>
 <body${opts.bodyClass ? ` class="${opts.bodyClass}"` : ""}>
-${body}${opts.bodyClass === "viewer" || opts.sandbox ? "" : `
-<footer class="foot">${VER_HTML}</footer>`}${opts.app ? `\n<script type="module" src="${uiJsPath}"></script>` : ""}
+${body}${viewer || opts.sandbox ? "" : `
+<footer class="foot" id="end">${VER_HTML}</footer>`}${opts.app ? `\n<script type="module" src="${uiJsPath}"></script>` : ""}
 </body>
 </html>`;
   const csp = [

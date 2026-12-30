@@ -398,6 +398,11 @@ const MUTATIONS = [
   ["past: a server's newline starts another line of CLI output", "packages/cli/src/bin.ts", "const cell = (s: string) => s.replace(/[\\t\\n]/g, \" \");", "const cell = (s: string) => s;", "test/past-bugs.test.ts"],
   ["past: an attenuation may outlive the link before it", "src/capability.ts", "  if (parent.expiresAt !== null && expiresAt! > parent.expiresAt) return null;\n", "", "test/past-bugs.test.ts"],
   ["past: a stale lock is removed without a second look", "packages/cli/src/config.ts", "if ((await isAbandoned(lock)) && (await removeAbandoned(lock, claim))) continue;", "if (await isAbandoned(lock)) {\n        await unlink(lock).catch(() => {});\n        continue;\n      }", "test/cli-lock.test.ts"],
+  ["a lost If-Match race exits as a usage error", "packages/cli/src/errors.ts", "precondition_failed: 9,", "precondition_failed: 7,", "test/named-keys-and-etag.test.ts"],
+  ["a path in a diff can forge a line", "packages/cli/src/bin.ts", "`+ ${cell(e.path)} (${e.size} B)`", "`+ ${e.path} (${e.size} B)`", "test/cli-safety.test.ts"],
+  ["setup ignores a setting it does not know", "scripts/setup.mjs", "if (unknown.length) throw", "if (false) throw", "test/operator.test.ts"],
+  ["the storage cap reaches the Worker in gigabytes", "scripts/setup.mjs", "Math.round(inst.storageLimitGB * 1e9)", "inst.storageLimitGB", "test/operator.test.ts"],
+  ["setup reads one page of a cf list as all of it", "scripts/setup.mjs", "if (args.includes(\"list\") && ", "if (false && ", "test/setup-ownership.test.ts"],
 ];
 
 const USAGE = "Usage: node scripts/mutate.mjs [--check] [--only <text>] [--shard <index>/<total>] [--jobs <n>]";

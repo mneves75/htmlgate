@@ -235,7 +235,7 @@ describe("the gate", () => {
 test.concurrent.each([
   ["assertion", "test('control', () => expect(1).toBe(2))", "CAUGHT", null],
   ["green", "test('control', () => expect(1).toBe(1))", "MISSED", null],
-  ["stopped", "test('control', () => expect(1).toBe(2)); describe('later', () => test('not reached', () => { throw new TypeError() }))", "CAUGHT", null],
+  ["stopped", "test.concurrent('control', async () => expect(1).toBe(2)); test.concurrent('in flight', () => new Promise(() => {})); describe('later', () => test('not reached', () => { throw new TypeError() }))", "CAUGHT", null],
   ["skipped", "test.skip('control', () => expect(1).toBe(2))", "BROKEN", null],
   ["mixed-skipped", "test.skip('missing control', () => expect(1).toBe(2)); test('assertion control', () => expect(1).toBe(2))", "BROKEN", null],
   ["pending", "test.todo('missing control'); test('assertion control', () => expect(1).toBe(2))", "BROKEN", null],
@@ -260,7 +260,7 @@ test.concurrent.each([
     if (closing) writeFileSync(setup, name === "close-error"
       ? "export default () => () => { throw new Error('late close failure') };"
       : `export default () => () => { process.kill(process.pid, '${signal}') };`);
-    writeFileSync(config, `export default { test: { include: [${JSON.stringify(file)}], reporters: ['./scripts/mutation-reporter.mjs'], bail: 1, teardownTimeout: 1000, ${closing ? `globalSetup: [${JSON.stringify(setup)}]` : ""} } };\n`);
+    writeFileSync(config, `export default { test: { include: [${JSON.stringify(file)}], reporters: ['./scripts/mutation-reporter.mjs'], teardownTimeout: 1000, ${closing ? `globalSetup: [${JSON.stringify(setup)}]` : ""} } };\n`);
     const result = await new Promise<{ status: number | null; signal: string | null; stderr: string }>((resolve) => {
       execFile(process.execPath, [join(ROOT, "node_modules/vitest/vitest.mjs"), "run", "--config", config], {
         env: { ...process.env, HTMLGATE_MUTATION_REPORT: reportFile },

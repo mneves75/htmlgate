@@ -120,6 +120,8 @@ const MUTATIONS = [
   ["the CLI reads an answer of any size", "packages/cli/src/api.ts", "if (size > MAX_RESPONSE_BYTES) break;", "", "test/cli-safety.test.ts"],
   ["a title's newline forges a row", "packages/cli/src/bin.ts", 'const cell = (s: string) => s.replace(/[\\t\\n]/g, " ");', "const cell = (s: string) => s;", "test/cli-safety.test.ts"],
   ["a server's error message forges a hint line", "packages/cli/src/bin.ts", "`error: ${cell(e.message)}", "`error: ${e.message}", "test/cli-safety.test.ts"],
+  ["the CLI does not say that nobody ran the scripts", "packages/cli/src/bin.ts", "...(scripted ? {", "...(!scripted ? {", "test/cli.test.ts"],
+  ["a script in a page is not seen", "packages/cli/src/files.ts", 'scripted ||= tag !== "";', "", "test/cli-site.test.ts"],
   ["publish follows a link on the way to the file (macOS)", "packages/cli/src/files.ts", "open(real, flags | O_NOFOLLOW_ANY)", "open(real, flags)", "test/cli-safety.test.ts", "darwin"],
   ["publish follows a link on the way to the file (Linux)", "packages/cli/src/files.ts", "if (resolved !== path) {", "if (false) {", "test/cli-safety.test.ts", "linux"],
   ["a token name may carry control characters", "src/index.ts", "if (!name || name.length > 64 || /(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}]/u.test(name)) return \"bad-name\";", "if (!name || name.length > 64) return \"bad-name\";", "test/viewer.test.ts"],
@@ -243,7 +245,7 @@ const MUTATIONS = [
   ["smoke accepts Access text outside the team hostname","scripts/smoke.mjs","/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.cloudflareaccess\\.com$/.test(to.hostname)","true","test/smoke.test.ts"],
   ["smoke accepts credentials or a port in an Access redirect","scripts/smoke.mjs","&& !to.username && !to.password && !to.port","","test/smoke.test.ts"],
   ["smoke leaves fetch and body reads unbounded", "scripts/lib.ts", ", signal: init.signal ?? AbortSignal.timeout(ms) }", " }", "test/smoke.test.ts"],
-  ["the mutation reporter certifies mixed skipped controls","scripts/mutation-reporter.mjs",'cut && "pending"].includes(t.state)', '"pending", "skipped"].includes(t.state)',"test/mutation-gate.test.ts"],
+  ["the mutation reporter certifies mixed skipped controls","scripts/mutation-reporter.mjs",'!ended(t, "pending")', '!ended(t, "pending", "skipped")',"test/mutation-gate.test.ts"],
   ["setup creates a database before R2 safety discovery","scripts/setup.mjs","  step(\"finding or creating the R2 bucket\");","  if (freshDb) sh(WRANGLER, [\"d1\", \"create\", dbName]);\n  step(\"finding or creating the R2 bucket\");","test/setup-ownership.test.ts"],
   ["setup ignores malformed competing Access destinations","scripts/setup.mjs","if (!validDestinations) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","if (false) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","test/setup-ownership.test.ts"],
   ["setup reads only the first R2 bucket page","scripts/setup.mjs","if (!buckets.length) return all;","return all.concat(buckets);","test/setup-ownership.test.ts"],
@@ -452,29 +454,24 @@ const jobs = Number(flags.jobs ?? Math.min(availableParallelism(), 8));
 if (!Number.isSafeInteger(jobs) || jobs < 1) fail("Invalid --jobs: expected a positive integer.");
 
 // Seconds one mutation of a test file takes on CI, for balancing shards and starting the long ones first. Unlisted
-// files take about 3.
+// files take about 2.
 const TEST_FILE_SECONDS = {
-  "test/site.test.ts": 76,
-  "test/workerd.test.ts": 54,
-  "test/browser.test.ts": 39,
-  "test/cli-safety.test.ts": 30,
-  "test/boards.test.ts": 14,
-  "test/settings-page.test.ts": 10,
-  "test/mutation-gate.test.ts": 28,
-  "test/setup-ownership.test.ts": 27,
-  "test/cli.test.ts": 21,
-  "test/cli-config.test.ts": 11,
-  "test/language.test.ts": 10,
-  "test/smoke.test.ts": 9,
-  "test/home.test.ts": 9,
+  "test/workerd.test.ts": 44,
+  "test/cli-safety.test.ts": 34,
+  "test/cli.test.ts": 26,
+  "test/browser.test.ts": 25,
+  "test/setup-ownership.test.ts": 18,
+  "test/mutation-gate.test.ts": 17,
+  "test/site.test.ts": 16,
+  "test/boards.test.ts": 13,
+  "test/settings-page.test.ts": 11,
+  "test/home.test.ts": 7,
   "test/storage.test.ts": 7,
-  "test/past-bugs.test.ts": 6,
-  "test/operator.test.ts": 6,
-  "test/limits.test.ts": 5,
-  "test/api.test.ts": 4,
+  "test/past-bugs.test.ts": 5,
+  "test/limits.test.ts": 4,
 };
 
-const cost = (m) => TEST_FILE_SECONDS[m[4]] ?? 3;
+const cost = (m) => TEST_FILE_SECONDS[m[4]] ?? 2;
 const longestFirst = (list) => list.map((m, idx) => ({ m, idx, cost: cost(m) })).sort((a, b) => b.cost - a.cost || a.idx - b.idx);
 
 function shardMutations(matched, total, index) {
@@ -612,7 +609,7 @@ async function runMutation(copy, [, file, from, to, testFile]) {
       const types = await execute("node_modules/.bin/tsc", ["-p", "packages/cli", "--noUnusedLocals", "false"], copy, process.env);
       if (types.status !== 0) return broken(`the mutated CLI does not type-check: ${(types.stdout + types.stderr).trim().slice(0, 1000)}`);
     }
-    const run = await execute("node_modules/.bin/vitest", ["run", testFile, "--bail", "1", "--reporter", "./scripts/mutation-reporter.mjs"], copy,
+    const run = await execute("node_modules/.bin/vitest", ["run", testFile, "--reporter", "./scripts/mutation-reporter.mjs"], copy,
       { ...process.env, HTMLGATE_MUTATION_REPORT: reportFile, HTMLGATE_MUTATION_TEARDOWN: teardownFile });
     let report;
     try { report = JSON.parse(readFileSync(reportFile, "utf8")); } catch {}

@@ -7,11 +7,23 @@ const errors = (values = []) => values.map((e) => ({
 }));
 
 export default class MutationReporter {
-  onInit() {
+  /** Each failure as it was first told: the stop that follows can overwrite it. */
+  failures = new Map();
+
+  onInit(vitest) {
+    this.vitest = vitest;
     // Vitest 5 preserves exit code 1 if interrupted after a failed assertion.
     // The parent must distinguish interrupted teardown from a completed run.
     process.once("SIGINT", () => { process.exitCode = 130; });
     process.once("SIGTERM", () => { process.exitCode = 143; });
+  }
+
+  /** One failure settles what a mutated run is asked, so the run ends there. */
+  onTestCaseResult(test) {
+    const result = test.result();
+    if (result.state !== "failed") return;
+    this.failures.set(test.id, result);
+    void this.vitest.cancelCurrentRun("test-failure");
   }
 
   onTestRunEnd(modules, unhandledErrors, reason) {
@@ -21,8 +33,10 @@ export default class MutationReporter {
         name: m.relativeModuleId, state: m.state(), errors: errors(m.errors()),
         suites: [...m.children.allSuites()].map((s) => ({ name: s.fullName, state: s.state(), errors: errors(s.errors()) })),
         tests: [...m.children.allTests()].map((t) => {
-          const result = t.result();
-          return { name: t.fullName, state: result.state, errors: errors(result.errors) };
+          const result = this.failures.get(t.id) ?? t.result();
+          // The run's end left it unfinished: one skipped on purpose has a mode that says so.
+          const state = result.state === "skipped" && t.options.mode === "run" ? "pending" : result.state;
+          return { name: t.fullName, state, errors: errors(result.errors) };
         }),
       })),
     };
@@ -38,17 +52,18 @@ export function classifyMutation(report, status, signal, testFile, stderr = "") 
   if (signal || (status !== 0 && status !== 1)) return broken(`runner exit ${status}, signal ${signal ?? "none"}`);
   if (stderr.trim()) return broken(`runner stderr must be diagnosed: ${stderr.trim().slice(0, 1000)}`);
   if (!object(report) || !["passed", "failed", "interrupted"].includes(report.reason) || !validErrors(report.errors) || report.errors.length || !Array.isArray(report.modules) || report.modules.length !== 1) return broken("missing or invalid report, or an unhandled error");
-  const m = report.modules[0];
-  // The run ends at its first failure (`--bail 1`), which leaves the tests after it pending. One that a signal ended has another status.
+  // The first failure ended the run, with tests unfinished. A run that a signal ended has another status.
   const cut = report.reason === "interrupted";
-  if (!object(m) || m.name !== testFile || !["passed", "failed"].includes(m.state) || !validErrors(m.errors) || m.errors.length || !Array.isArray(m.suites) || !Array.isArray(m.tests) || !m.tests.length) return broken("missing test control or module/startup failure");
-  const suite = m.suites.find((s) => !object(s) || !["passed", "failed", ...(cut ? ["pending", "skipped"] : [])].includes(s.state) || !validErrors(s.errors) || s.errors.length);
+  const ended = (x, ...unfinished) => object(x) && ["passed", "failed", ...(cut ? unfinished : [])].includes(x.state) && validErrors(x.errors);
+  const m = report.modules[0];
+  if (!ended(m, "pending", "skipped") || m.name !== testFile || m.errors.length || !Array.isArray(m.suites) || !Array.isArray(m.tests) || !m.tests.length) return broken("missing test control or module/startup failure");
+  const suite = m.suites.find((s) => !ended(s, "pending", "skipped") || s.errors.length);
   if (suite) return broken(`suite/hook failure or an invalid control: ${suite.errors?.[0]?.message ?? "no error recorded"}`);
-  if (m.tests.some((t) => !object(t) || typeof t.name !== "string" || !["passed", "failed", cut && "pending"].includes(t.state) || !validErrors(t.errors))) return broken("invalid, skipped or pending test control");
+  if (m.tests.some((t) => !ended(t, "pending") || typeof t.name !== "string")) return broken("invalid, skipped or pending test control");
   const failed = m.tests.filter((t) => t.state === "failed");
   if (failed.some((t) => !t.errors.length || t.errors.some((e) => e.name !== "AssertionError"))) return broken("test timeout or runtime failure, not an assertion", failed);
   if (m.tests.some((t) => t.state === "passed" && t.errors.length)) return broken("test required a retry");
   if (!failed.length && status === 0 && report.reason === "passed" && m.state === "passed") return { state: "MISSED", reason: "tests remained green", failed };
-  if (failed.length && status === 1 && report.reason !== "passed" && m.state === "failed") return { state: "CAUGHT", reason: "assertion failures", failed };
+  if (failed.length && status === 1 && (cut || (report.reason === "failed" && m.state === "failed"))) return { state: "CAUGHT", reason: "assertion failures", failed };
   return broken("runner exit and test report disagree");
 }

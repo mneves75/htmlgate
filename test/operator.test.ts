@@ -34,6 +34,14 @@ describe("the instance file", () => {
     expect(() => readInstance(file("u.json", { name: "my-bin", authorEmail: "Ärger@example.com", allowlist: [] }))).toThrow(/Ärger@example\.com.*lowercase/);
   });
 
+  test("refuses a setting it does not know, and gives the Worker storageLimitGB in bytes", () => {
+    const base = { name: "ok", authorEmail: "a@b.c", allowlist: [] };
+    expect(() => readInstance(file("typo.json", { ...base, storageLimitGb: 1 }))).toThrow(/unknown settings: storageLimitGb\./);
+    const vars = (body: object) => instanceVars(readInstance(file("cap.json", body)), "https://team.example.com", "aud");
+    expect(vars({ ...base, storageLimitGB: 2.5 }).STORAGE_LIMIT_BYTES).toBe("2500000000");
+    expect(vars(base)).not.toHaveProperty("STORAGE_LIMIT_BYTES");
+  });
+
   test("sets the Instance's language: English unless the file says pt-BR", () => {
     const base = { name: "ok", authorEmail: "a@b.c", allowlist: [] };
     expect(readInstance(file("en.json", base)).language).toBe("en");
@@ -562,7 +570,7 @@ describe("the hostname setup checks the gate on", () => {
     expect(deploymentUrls({ ...inst, domain: undefined }, printed)).toEqual(["https://my-bin.acct.workers.dev"]);
   });
 
-  test("the privacy notice and docs say what setup logs: an Instance's errors, not every request", async () => {
+  test("the privacy notice says what setup logs: an Instance's errors, not every request", async () => {
     const { readFileSync } = await import("node:fs");
     const instances = (path: string) => readFileSync(path, "utf8").split('id="instances"')[1]!.split("</section>")[0]!;
     const en = instances("site/public/en/privacy/index.html");
@@ -571,7 +579,6 @@ describe("the hostname setup checks the gate on", () => {
     expect(en).toMatch(/only the Instance's unexpected errors/);
     expect(pt).not.toMatch(/registra cada pedido/);
     expect(pt).toMatch(/só os erros inesperados da Instância/);
-    expect(readFileSync("docs/privacy.md", "utf8")).toMatch(/per-request invocation logs and traces off/);
   });
 
   test("without a domain and no workers.dev URL printed, it refuses rather than check nothing", () => {

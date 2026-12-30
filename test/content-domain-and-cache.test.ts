@@ -348,7 +348,7 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
       const fallbackRaw = await worker.fetch(new Request(`https://content.example.com/c/${validTicket}/raw`), env, failFetchCtx);
       expect(fallbackRaw.status).toBe(200);
       expect(await fallbackRaw.text()).toContain("Ticket Body");
-      expect(errFallbackSpy).toHaveBeenCalledWith("cache read", expect.any(Error));
+      expect(errFallbackSpy).toHaveBeenCalledWith("cache read", expect.any(Error), expect.anything());
     } finally {
       errFallbackSpy.mockRestore();
     }

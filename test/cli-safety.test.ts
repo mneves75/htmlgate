@@ -203,6 +203,15 @@ describe("text output is safe for a terminal", () => {
     expect(r.stdout.trimEnd().split("\n")).toHaveLength(2);
     expect(r.stdout).not.toMatch(/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/);
   });
+
+  test("a path in a Version diff cannot forge another line of `diff`", async () => {
+    const entry = { path: "a\n+ forged.html (1 B)\tx", size: 1 };
+    const s = await serve((_req, res) => jsonRes(res, 200, { added: [entry], removed: [entry], modified: [{ ...entry, old_size: 2 }], unchangedCount: 0 }));
+    const r = await htmlgate(dir, { HOME: dir, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN }, ["diff", "example-slug", "1", "2", "--output", "text"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout.trimEnd().split("\n")).toHaveLength(4);
+    expect(r.stdout).not.toContain("\t");
+  });
 });
 
 describe("a server's error message stays on its own line", () => {

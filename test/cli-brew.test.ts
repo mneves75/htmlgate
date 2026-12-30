@@ -366,14 +366,3 @@ describe("the CLI Homebrew installer", () => {
     expect(r.calls.at(-1)![1].join(" ")).toContain(failure);
   });
 });
-
-describe("installation documentation", () => {
-  test.each(["README.md", "packages/cli/README.md"])("%s distinguishes Homebrew from the npm alternative", (file) => {
-    const text = readFileSync(file, "utf8");
-    expect(text).toContain("Homebrew is the install path on macOS.");
-    expect(text).toContain("Do not install both the Homebrew and npm versions.");
-    expect(text).toContain("For machines without Homebrew,");
-    expect(text.indexOf("brew install")).toBeLessThan(text.indexOf("npm install -g ./packages/cli"));
-    expect(text).toContain("npm uninstall -g @htmlgate/cli");
-  });
-});

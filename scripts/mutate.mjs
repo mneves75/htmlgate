@@ -441,10 +441,30 @@ const shard = parseShard(flags.shard);
 const jobs = Number(flags.jobs ?? Math.min(availableParallelism(), 8));
 if (!Number.isSafeInteger(jobs) || jobs < 1) fail("Invalid --jobs: expected a positive integer.");
 
-// Rough seconds of a test file's run, for balancing shards and starting the long ones first. Others are short.
-const TEST_FILE_SECONDS = {};
+// Seconds one mutation of a test file takes on CI, for balancing shards and starting the long ones first. Unlisted
+// files take about 3.
+const TEST_FILE_SECONDS = {
+  "test/site.test.ts": 76,
+  "test/workerd.test.ts": 54,
+  "test/browser.test.ts": 39,
+  "test/cli-safety.test.ts": 30,
+  "test/ui-app.test.ts": 28,
+  "test/mutation-gate.test.ts": 28,
+  "test/setup-ownership.test.ts": 27,
+  "test/cli.test.ts": 21,
+  "test/cli-config.test.ts": 11,
+  "test/language.test.ts": 10,
+  "test/reviewer-release-tools.test.ts": 9,
+  "test/home.test.ts": 9,
+  "test/storage.test.ts": 7,
+  "test/cli-brew.test.ts": 7,
+  "test/past-bugs.test.ts": 6,
+  "test/operator.test.ts": 6,
+  "test/limits.test.ts": 5,
+  "test/api.test.ts": 4,
+};
 
-const cost = (m) => (TEST_FILE_SECONDS[m[4]] ?? 1.5) + 2 + (m[1].startsWith("packages/cli/") ? 1 : 0);
+const cost = (m) => TEST_FILE_SECONDS[m[4]] ?? 3;
 const longestFirst = (list) => list.map((m, idx) => ({ m, idx, cost: cost(m) })).sort((a, b) => b.cost - a.cost || a.idx - b.idx);
 
 function shardMutations(matched, total, index) {

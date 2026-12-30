@@ -5,22 +5,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { execFile } from "node:child_process";
-import { api, base, CLI as BUILT_CLI, FAST_WAITS, mintToken, page, type CliResult } from "./helpers";
-
-// REVIEWER_CLI points the same tests at a mutated build of the CLI.
-const CLI = process.env.REVIEWER_CLI ?? BUILT_CLI;
-function htmlgate(cwd: string, env: Record<string, string>, args: string[], input?: string): Promise<CliResult> {
-  return new Promise((resolve) => {
-    const child = execFile(process.execPath, [CLI, "--output", "json", ...args], { cwd, env: { PATH: process.env.PATH!, NO_COLOR: "1", ...env } }, (err, stdout, stderr) => {
-      let out: any;
-      try { out = stdout.trim() ? JSON.parse(stdout) : undefined; } catch {}
-      const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
-      resolve({ code, out, stdout, stderr });
-    });
-    child.stdin!.end(input ?? "");
-  });
-}
+import { api, base, FAST_WAITS, htmlgate, mintToken, page } from "./helpers";
 
 const TOKEN = "hg_" + "A".repeat(40);
 const OTHER = "hg_" + "B".repeat(40);

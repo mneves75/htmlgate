@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { request } from "node:http";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -92,23 +91,4 @@ export const page = (html: string) => `<!doctype html><title>t</title><p>${html}
 /** NODE_OPTIONS that make a child's deadlines and sleeps short and recorded (see the file). */
 export const FAST_WAITS = `--import=${pathToFileURL(join(process.cwd(), "test/fast-waits.mjs")).href}`;
 
-/** The htmlgate CLI, built from packages/cli by the global setup. */
-export const CLI = join(process.cwd(), "packages/cli/dist/bin.js");
-
-export interface CliResult { code: number; out: any; stdout: string; stderr: string }
-
-/** Runs the CLI with `--output json` in `cwd`, with only the environment given (HOME isolates the global config). */
-export async function htmlgate(cwd: string, env: Record<string, string>, args: string[], input?: string): Promise<CliResult> {
-  return new Promise((resolve) => {
-    const child = execFile(process.execPath, [CLI, "--output", "json", ...args], { cwd, env: { PATH: process.env.PATH!, NO_COLOR: "1", ...env } },
-      (err, stdout, stderr) => {
-        let out: any = undefined;
-        try { out = stdout.trim() ? JSON.parse(stdout) : undefined; } catch {}
-        const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
-        resolve({ code, out, stdout, stderr });
-      });
-    // A CLI run that exits before reading stdin closes the pipe; its result still comes from the callback above.
-    child.stdin!.on("error", (e: NodeJS.ErrnoException) => { if (e.code !== "EPIPE") throw e; });
-    child.stdin!.end(input ?? "");
-  });
-}
+export { CLI, htmlgate, runCli, type CliResult } from "./run-cli";

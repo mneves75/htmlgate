@@ -170,8 +170,6 @@ main.page:has(.hg-data-row:nth-child(n+10)) .notes { content-visibility: auto; c
 
 @media (prefers-reduced-motion: no-preference) {
   .hg-resizer::after { transition: background-color .14s cubic-bezier(.23, 1, .32, 1); }
-  .hg-popup { transition: opacity .14s cubic-bezier(.23, 1, .32, 1), transform .14s cubic-bezier(.23, 1, .32, 1); }
-  @starting-style { .hg-popup { opacity: 0; transform: scale(.97); } }
   .hg-select-trigger, .hg-btn-ghost, .hg-page-btn, .hg-combo-trigger, .hg-row-tag {
     transition: border-color .14s cubic-bezier(.23, 1, .32, 1), transform .12s cubic-bezier(.23, 1, .32, 1);
   }

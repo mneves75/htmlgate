@@ -174,7 +174,8 @@ describe("pages", () => {
     expect(body).not.toMatch(/\sstyle=|<style\b/i);
     for (const m of body.matchAll(/<(?:link|img|source)\b[^>]*\s(?:src|href)="([^"]+)"/g)) {
       if (/rel="(?:canonical|alternate)"/.test(m[0])) continue;
-      expect(m[1], m[0]).toMatch(/^\/(?!\/)/);
+      // A fragment names an element of this page: nothing is fetched for it.
+      expect(m[1], m[0]).toMatch(/^(\/(?!\/)|#)/);
     }
   });
 
@@ -214,7 +215,7 @@ describe("pages", () => {
     expect(r.body).not.toMatch(/<script/i);
     expect(r.headers["content-security-policy"]).toBe(CSP);
     // The landing in the same language links to it from its footer.
-    expect((await hit(p.home)).body).toMatch(new RegExp(`<footer>[\\s\\S]*href="${p.path.replace(/\//g, "\\/")}"[\\s\\S]*</footer>`));
+    expect((await hit(p.home)).body).toMatch(new RegExp(`<footer id="end">[\\s\\S]*href="${p.path.replace(/\//g, "\\/")}"[\\s\\S]*</footer>`));
   });
 
   test("both privacy notices carry the same sections in the same order, and the sitemap lists them", async () => {

@@ -152,7 +152,7 @@ describe("every page, rendered from src/pages.ts in every state and both languag
         else expect(scripts, at).toEqual([]);
         for (const tag of body.matchAll(/<[a-z][^>]*>/gi)) expect(tag[0].replace(/"[^"]*"/g, '""'), at).not.toMatch(/\son[a-z]+\s*=|\sstyle\s*=/i);
         expect(p.body, at).not.toMatch(/<(img|object|embed|base)\b/i);
-        for (const link of p.body.matchAll(/<link\b[^>]*>/gi)) expect(APP.includes(name) && /href="\/assets\/app\.[0-9a-f]{12}\.css"/.test(link[0]), at).toBe(true);
+        for (const link of p.body.matchAll(/<link\b[^>]*>/gi)) expect(/^<link rel="expect" href="#(end|share)" blocking="render">$/.test(link[0]) || (APP.includes(name) && /href="\/assets\/app\.[0-9a-f]{12}\.css"/.test(link[0])), at).toBe(true);
         for (const m of body.matchAll(/\s(?:href|src|action)="([^"]*)"/g)) expect(m[1], at).toMatch(/^(\/(?!\/)|#)/);
         const css = [...p.body.matchAll(/<style>([\s\S]*?)<\/style>/g)];
         expect(css, at).toHaveLength(1);

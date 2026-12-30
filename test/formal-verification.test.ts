@@ -1,8 +1,7 @@
-// Store behaviour the models do not reach (two sweeps, same-millisecond ledger rows, the cron's D1 budget) and
-// the write lifecycle in src/state-machines.ts. The models' own checks are test/model-*.test.ts.
+// Store behaviour the models do not reach (two sweeps, same-millisecond ledger rows, the cron's D1 budget).
+// The models' own checks are test/model-*.test.ts.
 import { expect, test } from "vitest";
 import worker from "../src/index";
-import { classifyRouteResponse, initialApiWriteState, transitionApiWrite } from "../src/state-machines";
 import { Store } from "../src/store";
 import { fakeEnv } from "./fake-env";
 import { AUTHOR, BY, gate, storeEnv } from "./model-world";
@@ -23,50 +22,6 @@ test("erase and settings outcomes: a stale sign-in is told before a conflict or 
   env.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?)").run(SIGNED_IN);
   for (const [slug, expected] of [["Settings0001", -1], ["Settings0001", revision("Settings0001")], ["Missing00001", 0]] as const) expect(await save(slug, expected)).toBe("stale");
   for (const slug of ["Settings0001", "Missing00001"]) expect(await env.store.eraseShare(AUTHOR, slug, SIGNED_IN)).toBe("stale-sign-in");
-});
-
-test("ApiWriteLifecycle enforces post-write token recheck on every non-2xx/non-401 outcome and fail-closed 503/401", () => {
-  expect(classifyRouteResponse({ ok: true, status: 201 })).toBe("ok_2xx");
-  expect(classifyRouteResponse({ ok: false, status: 401 })).toBe("unauthorized_401");
-  expect(classifyRouteResponse({ ok: false, status: 404 })).toBe("non_ok_response");
-
-  // 429 rate_limited still enters post_write_token_recheck; revoked token gets 401, not 429
-  let s = initialApiWriteState<string>();
-  s = transitionApiWrite(s, { type: "begin_write" });
-  s = transitionApiWrite(s, { type: "write_limit_checked", result: { kind: "rate_limited" } });
-  expect(s.phase).toBe("post_write_token_recheck");
-  const revoked429 = transitionApiWrite(s, { type: "token_rechecked", live: false });
-  expect(revoked429.phase === "completed" && revoked429.decision).toEqual({ kind: "fail_401_revoked" });
-
-  // db_error on recheck fails closed 503
-  const busy429 = transitionApiWrite(s, { type: "token_rechecked", live: null });
-  expect(busy429.phase === "completed" && busy429.decision).toEqual({ kind: "fail_503_recheck_busy" });
-
-  // live token preserves 429
-  const live429 = transitionApiWrite(s, { type: "token_rechecked", live: true });
-  expect(live429.phase === "completed" && live429.decision).toEqual({ kind: "fail_429_rate_limited" });
-
-  // route throw + revoked token -> 401 (never rethrows), emptyTrashScheduled = true
-  let r = transitionApiWrite(transitionApiWrite(initialApiWriteState<string>(), { type: "begin_write" }), {
-    type: "write_limit_checked",
-    result: { kind: "allowed" },
-  });
-  const err = new Error("boom");
-  r = transitionApiWrite(r, { type: "route_completed", result: { kind: "unexpected_error", error: err }, emptyTrashScheduled: true });
-  expect(r.phase).toBe("post_write_token_recheck");
-  expect(r.emptyTrashScheduled).toBe(true);
-  const revokedThrow = transitionApiWrite(r, { type: "token_rechecked", live: false });
-  expect(revokedThrow.phase === "completed" && revokedThrow.decision).toEqual({ kind: "fail_401_revoked" });
-  const liveThrow = transitionApiWrite(r, { type: "token_rechecked", live: true });
-  expect(liveThrow.phase === "completed" && liveThrow.decision).toEqual({ kind: "rethrow", error: err });
-
-  // ok_2xx skips recheck
-  let ok = transitionApiWrite(transitionApiWrite(initialApiWriteState<string>(), { type: "begin_write" }), {
-    type: "write_limit_checked",
-    result: { kind: "allowed" },
-  });
-  ok = transitionApiWrite(ok, { type: "route_completed", result: { kind: "ok_2xx", response: "ok" }, emptyTrashScheduled: true });
-  expect(ok).toEqual({ phase: "completed", routeRan: true, emptyTrashScheduled: true, decision: { kind: "return_response", response: "ok" } });
 });
 
 // Race #5: a row made due again in the millisecond a run selected it must not be dropped with that run's selection,

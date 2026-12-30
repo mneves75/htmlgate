@@ -2,7 +2,7 @@ import { describe, expect, inject, test, vi } from "vitest";
 import worker, { BodyCache } from "../src/index";
 import { readConfig, type Env } from "../src/config";
 import { importTicketKey, sealTicket } from "../src/ticket";
-import { writeStoreZip } from "../src/zip";
+import { writeZip } from "../packages/cli/src/zip";
 import { fakeEnv, windowLimit } from "./fake-env";
 import { AUTHOR, AUD, VIEWER } from "./instance";
 import { accessJwt } from "./helpers";
@@ -164,7 +164,7 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     expect(createPage.status).toBe(201);
     const pageMeta = (await createPage.json()) as { slug: string };
 
-    const siteZip = writeStoreZip([{ path: "index.html", data: new TextEncoder().encode("<p>Site P3</p>") }]);
+    const siteZip = writeZip([{ path: "index.html", data: new TextEncoder().encode("<p>Site P3</p>") }]);
     const createSite = await worker.fetch(
       new Request("https://app.example.com/api/shares?title=Site%20P3", {
         method: "POST",
@@ -357,4 +357,25 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     const expiredRaw = await worker.fetch(new Request(`https://content.example.com/c/${expiredTicket}/raw`), env, ctx);
     expect(expiredRaw.status).toBe(404);
   });
+});
+
+test("BodyCache purges every changed tag once, 100 to a call, and a failed call does not stop the rest", async () => {
+  const slugs = Array.from({ length: 201 }, (_, i) => String(i).padStart(12, "0"));
+  const calls: string[][] = [];
+  const purge = async ({ tags }: { tags: string[] }) => {
+    calls.push(tags);
+    if (calls.length === 1) return { success: false, errors: ["refused once"] };
+    if (calls.length === 2) throw new Error("thrown once");
+    return { success: true };
+  };
+  const cache = new BodyCache({ cache: { purge } } as unknown as ExecutionContext, {} as Env);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const result = await cache.purgeShare([...slugs, ...slugs, "not a slug"]);
+    expect(result).toEqual({ ok: false, errors: [expect.stringContaining("refused once"), "thrown once"] });
+  } finally {
+    log.mockRestore();
+  }
+  expect(calls.map((tags) => tags.length)).toEqual([100, 100, 1]);
+  expect(calls.flat()).toEqual(slugs.map((slug) => `share-${slug}`));
 });

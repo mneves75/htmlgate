@@ -104,12 +104,12 @@ describe("28-point security audit: failing-first regressions & hardening", () =>
         sortDir: "desc",
       })).resolves.toMatchObject({ total: 1 });
 
-      await expect(store.listShares(AUTHOR, {
+      await expect(store.useTokenWithShares("d1", AUTHOR, {
         tags: [],
         sort: "updated_at",
         page: badPage,
         pageSize: 50,
-      })).resolves.toMatchObject({ total: 3 });
+      }, now)).resolves.toMatchObject({ total: 3 });
     }
 
     const clampedSize = await store.uiSharesPage(AUTHOR, {

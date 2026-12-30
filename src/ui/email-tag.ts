@@ -1,3 +1,4 @@
+import { foldEmail } from "../email";
 import type { SettingsDict } from "./settings-i18n";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -6,10 +7,6 @@ const MAX_EMAILS = 100;
 const TAG_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const MAX_TAGS = 10;
 const MAX_TAG_VALUE = 256;
-
-function normalizeEmail(raw: string): string {
-  return raw.replace(/^[ \t]+|[ \t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase());
-}
 
 function validEmail(email: string): boolean {
   return email.length > 0 && email.length <= 254 && EMAIL_RE.test(email) && !CONTROL_RE.test(email);
@@ -20,7 +17,7 @@ export function parseEmailInputDraft(
   current: string[],
   dict: SettingsDict,
 ): { next: string[]; remainingDraft: string; error: string | null } {
-  const parts = raw.split(/[\s,;]+/).map(normalizeEmail).filter(Boolean);
+  const parts = raw.split(/[\s,;]+/).map(foldEmail).filter(Boolean);
   if (parts.length === 0) return { next: current, remainingDraft: "", error: null };
 
   const next = [...current];

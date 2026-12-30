@@ -1,6 +1,6 @@
 // The mutation gate must never certify a violation it did not see fail: the real scripts/mutate.mjs over a fixture
 // repository with a stand-in Vitest, and the real reporter and classifier over the installed one.
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -15,7 +15,7 @@ let fixture: string;
 /** `sh` stands in for `vitest run <file>`: it writes the report and teardown marker FAKE_OUTCOME calls for. */
 const FAKE_VITEST = String.raw`#!/bin/sh
 echo $$ >> "$FAKE_LOG.pids"
-printf '%s %s %s\n' "$2" "$(cmp -s src/index.ts "$FIXTURE/src/index.ts" && echo pristine || echo planted)" "$(pwd -P)" >> "$FAKE_LOG"
+printf '%s %s %s\n' "$2" "$(diff -rq src "$FIXTURE/src" >/dev/null && echo pristine || echo planted)" "$(pwd -P)" >> "$FAKE_LOG"
 [ -n "$FAKE_SECONDS" ] && sleep "$FAKE_SECONDS"
 state=failed; status=1; unhandled='[]'; errors='[{"name":"AssertionError","message":"expected sandbox"}]'
 case "$FAKE_OUTCOME" in
@@ -77,7 +77,7 @@ function start(args: string[], env: Record<string, string> = {}) {
 }
 const gate = (args: string[], env?: Record<string, string>) => start(args, env).done;
 const names = (out: string) => [...out.matchAll(/^CAUGHT\s+(.+?) \(test\/[^)]+\):/gm)].map((m) => m[1]!);
-const pristine = () => readFileSync(join(fixture, "src/index.ts"), "utf8") === readFileSync(join(ROOT, "src/index.ts"), "utf8");
+const pristine = () => spawnSync("diff", ["-rq", join(fixture, "src"), join(ROOT, "src")]).status === 0;
 const left = () => existsSync(join(fixture, ".scratch/mutate"));
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 async function running(run: ReturnType<typeof start>) {

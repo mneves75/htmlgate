@@ -198,8 +198,9 @@ export interface UiTokensQuery {
 
 type SettingsAuthority = { kind: "token"; id: string } | { kind: "author"; issuedAt: number };
 type SettingsRow = ShareScope & { recipient_emails: string; tags: string };
-type SettingsRevRow = SettingsRow & { changed_at: number };
-type SettingsMetaRow = SettingsRevRow & { title: string };
+type SettingsNowRow = SettingsRow & { title: string; changed_at: number };
+/** A Share's settings as they are now, with what the page that edits them shows beside them. */
+export interface SettingsNow { title: string; settings: ShareSettings; revision: string; suggestedTags?: TagFacet[] }
 /** A person who signed in, and whether they are on the Allowlist. Where a reader is null anyone may be asking, so only a Public Share answers. */
 export interface ShareReader { email: Email; member: boolean }
 
@@ -217,6 +218,9 @@ function settingsFromRow(row: SettingsRow): ShareSettings {
     tags: JSON.parse(row.tags) as Record<string, string>,
   };
 }
+
+const SETTINGS_NOW = `title, changed_at, ${SETTINGS_COLUMNS}`;
+const settingsNow = (row: SettingsNowRow): SettingsNow => ({ title: row.title, settings: settingsFromRow(row), revision: String(row.changed_at) });
 
 // Evaluate recipient access in the same D1 statement that selects the content pointer.
 const READER = `AND (
@@ -431,7 +435,7 @@ export class Store {
 
   async expire(now: number, expired?: Set<string>): Promise<number> {
     const due = "SELECT slug FROM shares WHERE expires_at <= ? AND slug IN (SELECT slug FROM versions) ORDER BY expires_at, slug LIMIT ?";
-    const [found, ...results] = await this.db.batch([
+    const results = await this.db.batch([
       this.db.prepare(due).bind(now, CLEANUP_BATCH),
       this.db.prepare(`UPDATE blobs SET ref_count = ref_count - (
           SELECT COUNT(*) FROM version_blobs vb JOIN shares d2 ON d2.slug = vb.slug
@@ -461,8 +465,9 @@ export class Store {
       this.db.prepare(`DELETE FROM versions WHERE slug IN (${due})`).bind(now, CLEANUP_BATCH),
       this.db.prepare("UPDATE shares SET deleted_at = COALESCE(deleted_at, expires_at), expires_at = NULL, title = '', description = NULL, tags = '{}', recipient_emails = '[]', read_scope = NULL WHERE slug IN (SELECT slug FROM shares WHERE expires_at <= ? AND slug NOT IN (SELECT slug FROM versions) ORDER BY expires_at, slug LIMIT ?)").bind(now, CLEANUP_BATCH),
     ]);
-    for (const { slug } of rows<{ slug: string }>(found)) expired?.add(slug);
-    return Math.max(results[6]!.meta.changes, results[9]!.meta.changes);
+    const found = rows<{ slug: string }>(results[0]);
+    for (const { slug } of found) expired?.add(slug);
+    return Math.max(found.length, results.at(-1)!.meta.changes);
   }
 
   async useToken(digestOrLookup: string | TokenLookup, now: number): Promise<TokenRow | null> {
@@ -893,13 +898,14 @@ export class Store {
       .bind(author);
   }
 
-  async getSettingsWithMeta(author: string, slug: string): Promise<{ title: string; settings: ShareSettings; suggestedTags: TagFacet[]; revision: string } | null> {
-    const results = await this.db.batch([
-      this.db.prepare(`SELECT title, changed_at, ${SETTINGS_COLUMNS} FROM shares WHERE author = ? AND slug = ? AND ${live()}`).bind(author, slug),
-      this.tagFacetsStatement(author),
-    ]);
-    const row = rows<SettingsMetaRow>(results[0])[0];
-    return row ? { title: row.title, settings: settingsFromRow(row), suggestedTags: rows<TagFacet>(results[1]), revision: String(row.changed_at) } : null;
+  private settingsStatement(author: string, slug: string) {
+    return this.db.prepare(`SELECT ${SETTINGS_NOW} FROM shares WHERE author = ? AND slug = ? AND ${live()}`).bind(author, slug);
+  }
+
+  async getSettingsWithMeta(author: string, slug: string): Promise<SettingsNow | null> {
+    const [share, tags] = await this.db.batch([this.settingsStatement(author, slug), this.tagFacetsStatement(author)]);
+    const row = rows<SettingsNowRow>(share)[0];
+    return row ? { ...settingsNow(row), suggestedTags: rows<TagFacet>(tags) } : null;
   }
 
   private updateSettingsStatement(
@@ -945,12 +951,12 @@ export class Store {
         recipient_emails = CASE WHEN COALESCE(?1, public) THEN '[]' ELSE COALESCE(?, recipient_emails) END,
         tags = COALESCE(?, shares.tags),
         changed_by = ?, changed_at = MAX(?, changed_at + 1), updated_at = CASE WHEN ? THEN ? ELSE updated_at END
-      WHERE slug = ? AND author = ? AND ${tokScope.sql}${expClause} AND ${PUBLIC_WRITE_GUARD} AND ${live()} AND ${fence}${revClause} RETURNING ${SETTINGS_COLUMNS}, changed_at`)
+      WHERE slug = ? AND author = ? AND ${tokScope.sql}${expClause} AND ${PUBLIC_WRITE_GUARD} AND ${live()} AND ${fence}${revClause} RETURNING ${SETTINGS_NOW}`)
       .bind(...args);
   }
 
   async updateSettings(author: string, slug: string, settings: Partial<ShareSettings>, authority: { kind: "token"; id: string; token?: Pick<EffectiveToken, "id" | "role" | "shareSlug" | "allowPublicWrite" | "expiresAt" | "ownerTokenOnly"> }, now: number): Promise<ShareSettings | null> {
-    const result = await this.updateSettingsStatement(author, slug, settings, authority, now, undefined, authority.token).first<SettingsRevRow>();
+    const result = await this.updateSettingsStatement(author, slug, settings, authority, now, undefined, authority.token).first<SettingsRow>();
     return result ? settingsFromRow(result) : null;
   }
 
@@ -961,20 +967,20 @@ export class Store {
     issuedAt: number,
     now: number,
     expectedRevision?: number,
-  ): Promise<{ status: "saved" | "conflict"; settings: ShareSettings; revision: string } | { status: "stale" | "missing" }> {
+  ): Promise<{ status: "saved" | "conflict" } & SettingsNow | { status: "stale" | "missing" }> {
     if (undated(issuedAt)) return { status: "stale" };
     // Access edits always require an expected revision; fail closed with an impossible revision if omitted.
     const checkedRevision = expectedRevision ?? (settings.visibility !== undefined || settings.emails !== undefined ? -1 : undefined);
     const [saved, revoked, current] = await this.db.batch([
       this.updateSettingsStatement(author, slug, settings, { kind: "author", issuedAt }, now, checkedRevision),
       this.db.prepare("SELECT 1 AS r FROM revocations WHERE at >= ?").bind(issuedAt),
-      this.db.prepare(`SELECT ${SETTINGS_COLUMNS}, changed_at FROM shares WHERE slug = ? AND author = ? AND ${live()}`).bind(slug, author),
+      this.settingsStatement(author, slug),
     ]);
-    const updated = rows<SettingsRevRow>(saved)[0];
+    const updated = rows<SettingsNowRow>(saved)[0];
     // A stale sign-in is told before a conflict or a missing Share, so a revoked session cannot probe a Share's state.
     if (!updated && rows(revoked).length) return { status: "stale" };
-    const row = updated ?? rows<SettingsRevRow>(current)[0];
-    return row ? { status: updated ? "saved" : "conflict", settings: settingsFromRow(row), revision: String(row.changed_at) } : { status: "missing" };
+    const row = updated ?? rows<SettingsNowRow>(current)[0];
+    return row ? { status: updated ? "saved" : "conflict", ...settingsNow(row) } : { status: "missing" };
   }
 
   async deleteShare(author: string, slug: string, tokenId: string, now: number, effExpiresAt: number | null = null): Promise<boolean> {

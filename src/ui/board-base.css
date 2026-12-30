@@ -36,7 +36,7 @@
 :is(.hg-search-group, .hg-tag-filter-chips):focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 :is(.hg-search-group, .hg-tag-filter-chips) input {
   flex: 1 0 6rem; min-width: 0; block-size: 100%; border: 0; padding: 0; background: none; color: inherit;
-  font: inherit; font-size: max(1rem, .9375rem); outline: none;
+  font: inherit; font-size: max(1rem, .9375rem); outline: none; text-overflow: ellipsis;
 }
 .hg-search-group input::-webkit-search-cancel-button { display: none; }
 .hg-input-lead { flex: none; color: var(--muted); }
@@ -59,6 +59,8 @@
 .hg-select-trigger > span:not(.hg-trigger-prefix) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .hg-columns-btn > span:not(.hg-trigger-prefix) { flex: none; }
 .hg-trigger-prefix { color: var(--muted); font-weight: 500; }
+/* Half a phone's width holds the choice or its name, not both: the name stays in the control's label. */
+@container (max-width: 35.99rem) { .hg-trigger-prefix { display: none; } }
 .hg-btn-ghost { border-color: var(--rule); color: var(--muted); }
 .hg-btn-ghost:disabled { opacity: .45; cursor: not-allowed; }
 .hg-combo-trigger { inline-size: var(--ctl); padding: 0; flex: none; }
@@ -119,7 +121,7 @@
 .ui-sort-ico { stroke-width: 1.8; }
 .ui-sort-ico path { opacity: .35; }
 [aria-sort="ascending"] .sort-up, [aria-sort="descending"] .sort-down { opacity: 1; }
-.hg-table-wrap.is-sized { overflow-x: auto; scrollbar-color: var(--board-rule) transparent; scrollbar-width: thin; }
+.hg-table-wrap.is-sized { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-color: var(--board-rule) transparent; scrollbar-width: thin; }
 .hg-resizer {
   position: absolute; inset-block: .35rem; inset-inline-end: 0; inline-size: 10px;
   display: flex; justify-content: center; cursor: col-resize; touch-action: none;

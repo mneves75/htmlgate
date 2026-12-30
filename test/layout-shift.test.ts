@@ -438,6 +438,7 @@ async function author(width: number, height: number): Promise<void> {
       const p = s.page, revoke = p.locator(".hg-btn-danger-ghost").first();
       await s.step("find the token", () => p.locator("input[type=search]").fill(`revoke-${width}`), { query: true, within: ".hg-table-wrap", quiet: 220 });
       await s.step("revoke: open", () => revoke.click());
+      await s.shot("revoke asked");
       await s.step("revoke: close", () => p.keyboard.press("Escape"));
       await s.go("tokens, revoked", async () => { await revoke.click(); await p.locator(":popover-open button.danger").click(); });
       await until(p, "document.querySelector('[data-ui-mounted]')");

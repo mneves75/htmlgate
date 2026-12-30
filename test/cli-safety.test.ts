@@ -169,7 +169,7 @@ describe("the credential store", () => {
     const r = await runCli(d, { HOME: d }, ["login", s.url, "--token-stdin"], { input: `${TOKEN}\n`, umask0: true });
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout + r.stderr).not.toContain(TOKEN);
-    expect(s.hits.map((h) => [h.url, h.headers.authorization])).toEqual([["/api/shares?pageSize=1&sortBy=updated_at", `Bearer ${TOKEN}`]]);
+    expect(s.hits.map((h) => [h.url, h.headers.authorization])).toEqual([["/api/shares?sortBy=updated_at&pageSize=1", `Bearer ${TOKEN}`]]);
     expect(statSync(store(d)).mode & 0o777).toBe(0o600);
     expect(statSync(join(d, ".config/htmlgate")).mode & 0o777).toBe(0o700);
     expect(readdirSync(join(d, ".config/htmlgate"))).toEqual(["credentials"]);

@@ -368,7 +368,9 @@ const BASE_CSS = `
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 @media (prefers-contrast: more) { :root { --rule: var(--field); --muted: var(--ink); --board-dim: var(--board-ink); --board-rule: var(--board-dim); } }
-@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
+/* One page hands over to the next without a flash of the empty one, in less time than the browser's own quarter
+   second: these pages are opened many times a day. */
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } ::view-transition-group(root) { animation-duration: .15s; } }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: 4.5rem; }
 body { margin: 0; min-height: 100dvh; background: var(--ground); color: var(--ink); font: 400 1rem/1.55 var(--sans); accent-color: var(--signal); caret-color: currentColor; }
@@ -505,6 +507,10 @@ td > time .flap, .hg-col-latest_version .flap { font-size: .875rem; }
 }
 /* What a board asks or offers over the page. */
 .hg-popup { padding: .35rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--ground); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 8%, transparent), 0 10px 24px -8px oklch(0% 0 0 / .24), 0 2px 6px -2px oklch(0% 0 0 / .12); }
+/* A popup fades in for everyone and grows from its control only where motion is welcome. It leaves at once. */
+.hg-popup { transition: opacity .14s cubic-bezier(.23, 1, .32, 1), transform .14s cubic-bezier(.23, 1, .32, 1); }
+@starting-style { .hg-popup { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) { @starting-style { .hg-popup { transform: scale(.97); } } }
 .hg-popup-title { margin: 0; padding: .35rem .5rem .1rem; font-size: .9375rem; font-weight: 700; }
 .hg-popup-desc { margin: 0; padding: 0 .5rem .45rem; font-size: .8125rem; color: var(--muted); }
 @media (forced-colors: active) {
@@ -584,10 +590,10 @@ const TOKENS_CSS = `
 .pass :not(pre) > code { background: var(--cell); }
 .pass.reveal h2 { unicode-bidi: isolate; }
 #new-token { display: block; padding: .8rem 1rem; background: var(--cell); border: 1px dashed var(--signal); border-radius: var(--radius); font-size: 1rem; word-break: break-all; user-select: all; -webkit-user-select: all; cursor: text; }
-@media (prefers-reduced-motion: no-preference) {
-  .reveal { transition: opacity .2s cubic-bezier(.23, 1, .32, 1), translate .2s cubic-bezier(.23, 1, .32, 1); }
-  @starting-style { .reveal { opacity: 0; translate: 0 6px; } }
-}
+/* It fades in for everyone and rises only where motion is welcome. */
+.reveal { transition: opacity .2s cubic-bezier(.23, 1, .32, 1), translate .2s cubic-bezier(.23, 1, .32, 1); }
+@starting-style { .reveal { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) { @starting-style { .reveal { translate: 0 6px; } } }
 .list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
 /* A token on the board: its name, what it may do, and whether it still works. */
 .is-revoked .hg-token-name { color: var(--board-dim); text-decoration: line-through; }
@@ -600,7 +606,8 @@ const TOKENS_CSS = `
 @media (pointer: coarse) { .hg-btn-danger-ghost { min-height: 2.75rem; } }
 /* Revoking asks first, in the middle of the screen and over everything else. */
 .hg-revoke-popover { inline-size: min(20rem, calc(100vw - 2rem)); padding: .85rem .95rem; }
-.hg-revoke-popover::backdrop { background: oklch(0% 0 0 / .4); }
+.hg-revoke-popover::backdrop { background: oklch(0% 0 0 / .4); transition: opacity .14s cubic-bezier(.23, 1, .32, 1); }
+@starting-style { .hg-revoke-popover::backdrop { opacity: 0; } }
 .hg-revoke-popover form { display: flex; justify-content: flex-end; margin-top: .55rem; }
 .hg-revoke-popover strong { unicode-bidi: isolate; overflow-wrap: anywhere; }
 p.empty { color: var(--muted); }
@@ -635,7 +642,7 @@ details.versions ul { position: absolute; z-index: 2; right: 0; top: calc(100% +
 details.versions a { display: block; padding: .35rem .6rem; border-radius: 3px; color: var(--board-ink); text-decoration: none; font-family: var(--mono); font-size: .8125rem; }
 @media (hover: hover) and (pointer: fine) { details.versions a:hover { background: var(--cell); } }
 details.versions a[aria-current] { background: var(--signal); color: var(--signal-ink); font-weight: 700; }
-@media (prefers-reduced-motion: no-preference) { details.versions summary::after { transition: rotate .16s cubic-bezier(.23, 1, .32, 1); } }
+@media (prefers-reduced-motion: no-preference) { details.versions summary::after { transition: rotate .16s cubic-bezier(.23, 1, .32, 1), translate .16s cubic-bezier(.23, 1, .32, 1); } }
 .bar .open { display: inline-flex; align-items: center; min-height: 1.75rem; color: var(--board-ink); font-weight: 600; }
 @media (pointer: coarse) { details.versions summary, .bar .open, .bar details.confirm summary { min-height: 2.75rem; } details.versions a { display: flex; align-items: center; min-height: 2.75rem; } }
 .bar .ver { margin: 0; color: var(--board-dim); font-family: var(--mono); font-size: .75rem; }

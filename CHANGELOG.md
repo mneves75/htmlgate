@@ -25,9 +25,10 @@ The same features with less than half the code. There is no migration.
 ### Changed
 
 - **A Share opens sooner.** The Worker reads the body from R2 while D1 decides who may see it. The optional cache of bodies is gone: it made the first open slower.
-- **Home, Metrics and Tokens are complete pages.** What they show is in the address, so it can be reloaded, linked and printed, and it works without script. A first visit is lighter; a later one is heavier, because the page no longer waits for a script to fill it.
+- **Home, Metrics and Tokens are complete pages.** What they show is in the address, so it can be reloaded, linked and printed, and it works without script. A first visit sends 42 to 49% fewer bytes. A later visit or a search can send up to 0.8 kB more, because the Worker now writes the rows.
 - Nothing moves while a page loads or is used.
 - The Worker compresses its answers with Brotli, or gzip. A browser that kept a Public page gets it again only when it changed.
+- The CLI sends pages and text files in gzip: a page without fonts or pictures in it goes up in about a quarter of the bytes. Older Instances get them as before.
 - The CLI runs from its source, with nothing to build. Homebrew installs it from the release's tag, on Linux too.
 - `htmlgate.com` counts visits with its own script, with no cookie and no visitor id. Its films are half the size where the browser plays AV1.
 - Some error messages have other words. Their status and `code` are the same.

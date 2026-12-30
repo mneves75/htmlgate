@@ -1,7 +1,7 @@
 import { claims, parseCapability, verifyCapability, type Capability, type TokenScope } from "./capability";
 import type { Config, Incoming } from "./config";
 import { foldEmail } from "./email";
-import { fail, HttpError, json, noContent, ok, readCapped, readCappedBytes, readStreamBytes, readStreamText, SEALED } from "./http";
+import { fail, HttpError, json, noContent, ok, readCapped, readCappedBytes, readStreamBytes, SEALED, type ErrorCode } from "./http";
 import { EMAIL, fromBase64url, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids";
 import { shareVisibility } from "./share-visibility";
 import { KEEP_VERSIONS, Store, type Content, type EffectiveToken, type Expiry, type Published, type ShareRow, type TokenLookup, type TokenRow, type VersionRow } from "./store";
@@ -238,6 +238,7 @@ function onboard(url: URL, cfg: Config): Response {
         + "Backlog or failures can delay physical deletion. There is no guaranteed deletion deadline.",
     },
     requests: ROUTES.flatMap(({ says }) => says.split("\n")),
+    gzip: "A raw text/html page and a blob may come with Content-Encoding: gzip. Limits and digests are of what was compressed.",
     errors: '{"error": {"code": string, "message": string}}',
   });
 }
@@ -364,19 +365,23 @@ function parseJsonBody(raw: string, fieldsOnly: boolean, maxStruct: number): Rec
   return rec;
 }
 
-async function readGzipCasManifest(req: Request): Promise<Record<string, unknown>> {
-  const encoded = await readCappedBytes(req, MAX_GZIP_CAS_BYTES);
-  let raw: string | null = null;
-  if (encoded !== null) {
-    try {
-      const stream = inflateUpload(encoded, "gzip");
-      raw = await readStreamText(stream, MAX_GZIP_CAS_BYTES);
-    } catch {
-      throw new HttpError(400, "invalid_json", "The CAS manifest is not valid gzip.");
-    }
+/** What the client compressed, as it was before. The cap holds on both sides of that. */
+async function readGzip(req: Request, max: number, damaged: ErrorCode = "invalid_arg"): Promise<Uint8Array | null> {
+  const sent = await readCappedBytes(req, max);
+  try {
+    return sent && await readStreamBytes(inflateUpload(sent, "gzip"), max);
+  } catch {
+    throw new HttpError(400, damaged, "The body is not valid gzip.");
   }
+}
+
+/** The bytes of a page or a file, which may come in gzip. */
+const readUpload = (req: Request, max: number) => (req.headers.get("content-encoding") === "gzip" ? readGzip(req, max) : readCappedBytes(req, max));
+
+async function readGzipCasManifest(req: Request): Promise<Record<string, unknown>> {
+  const raw = await readGzip(req, MAX_GZIP_CAS_BYTES, "invalid_json");
   if (raw === null) throw new HttpError(413, "body_too_large", "A gzip CAS manifest is at most 4 MiB before and after decoding.");
-  const body = parseJsonBody(raw, false, MAX_CAS_MANIFEST_STRUCT);
+  const body = parseJsonBody(new TextDecoder().decode(raw), false, MAX_CAS_MANIFEST_STRUCT);
   if (body.kind !== "site_cas") throw new HttpError(400, "invalid_arg", "A gzip CAS manifest requires kind 'site_cas'.");
   return body;
 }
@@ -441,7 +446,7 @@ async function readHtmlPublish(req: Request, url: URL, policy: ExpiryPolicy): Pr
     ? parseHtmlMetaHeader(req.headers.get("x-htmlgate-meta")!)
     : queryFields(url);
   const f = parseFields(metaObj, ["title", "description", "metadata", "expires_at", "provenance"], policy);
-  const rawBytes = await readCappedBytes(req, MAX_HTML_BYTES);
+  const rawBytes = await readUpload(req, MAX_HTML_BYTES);
   if (rawBytes === null) throw new HttpError(413, "html_too_large", `A Share is at most ${MAX_HTML_BYTES} bytes.`);
   try {
     new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(rawBytes);
@@ -805,7 +810,7 @@ async function putBlob({ req, store, cfg, token, at: [sha256 = ""] }: Call): Pro
   if (!SHA256.test(sha256)) {
     throw new HttpError(400, "invalid_arg", "Blob digest must be 64 lowercase hex characters.");
   }
-  const bytes = await readCappedBytes(req, SITE_LIMITS.fileBytes);
+  const bytes = await readUpload(req, SITE_LIMITS.fileBytes);
   if (bytes === null) {
     throw new HttpError(413, "site_too_large", `A site's file is at most ${SITE_LIMITS.fileBytes} bytes.`);
   }

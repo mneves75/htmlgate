@@ -1,5 +1,7 @@
+import { gzipSync } from "node:zlib";
 import { describe, expect, test } from "vitest";
 import { MAX_HTML_BYTES } from "../src/api";
+import { sha256Hex } from "../src/ids";
 import { inProcess } from "./instance";
 
 
@@ -40,5 +42,25 @@ describe("publishing with a page as the request's body", () => {
     expect((await raw({ title: "Bad UTF8" }, new Uint8Array([0xff, 0xfe, 0x00]))).status).toBe(400);
     // 5. Rejects raw text/html > MAX_HTML_BYTES (2 MiB)
     expect((await raw({ title: "Too Big" }, new Uint8Array(MAX_HTML_BYTES + 1).fill(0x61))).status).toBe(413);
+  });
+
+  test("a page or a file may come in gzip: what is kept is what was compressed, within the same limits", async () => {
+    const inst = await inProcess();
+    const gzip = { "content-encoding": "gzip" };
+    const post = (body: Uint8Array) => inst.api("POST", "/api/shares", body, { "content-type": "text/html", "x-htmlgate-meta": b64Meta({ title: "t" }), ...gzip });
+    const html = "<p>caf\u00e9 ".repeat(500);
+    const made = await post(gzipSync(html));
+    expect(made.status).toBe(201);
+    expect((await inst.api("GET", `/api/shares/${made.json.slug}/versions/1`)).json).toMatchObject({ html, size: Buffer.byteLength(html) });
+    const file = await inst.api("PUT", `/api/shares/blobs/${await sha256Hex(html)}`, gzipSync(html), { "content-type": "application/octet-stream", ...gzip });
+    expect([file.status, file.json.size]).toEqual([201, Buffer.byteLength(html)]);
+
+    expect((await post(gzipSync("a".repeat(MAX_HTML_BYTES)))).status).toBe(201);
+    for (const [body, status, code] of [
+      [gzipSync("a".repeat(MAX_HTML_BYTES + 1)), 413, "html_too_large"], [gzipSync(html).subarray(0, -9), 400, "invalid_arg"], [Buffer.from(html), 400, "invalid_arg"],
+    ] as const) {
+      const refused = await post(body);
+      expect([refused.status, refused.json?.error?.code]).toEqual([status, code]);
+    }
   });
 });

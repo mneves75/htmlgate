@@ -1,6 +1,7 @@
 // The CLI's side of a publish, without an Instance: what it reads from a page, a folder or a .zip and by which paths, what
 // it warns about, how it reads `--expires`, and what it sends for a folder.
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -207,6 +208,29 @@ describe("sending a folder", () => {
   test.each([{ missing: [] }, { missing_indexes: [2] }, { missing_indexes: [-1] }, { missing_indexes: ["0"] }])("sends nothing after an answer to the check that makes no sense: %j", async (check) => {
     const { requests, sent } = await send(check);
     expect([requests.length, (sent as CliError).code]).toEqual([2, "bad_response"]);
+  });
+
+  test.each([false, true])("text goes in gzip and a picture as it is; an Instance that cannot read gzip is asked once, then sent everything without (older: %s)", async (older) => {
+    const text = "<p>text</p>".repeat(50), photo = randomBytes(2000);
+    const dir = folder(`gzip-${older}`, { "index.html": text });
+    writeFileSync(join(dir, "photo.png"), photo);
+    const kept: [string, string][] = [];
+    const { url, hits } = await standIn(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = Buffer.concat(chunks), coding = req.headers["content-encoding"];
+      if (req.url!.endsWith("/check")) return answerJson(res, 200, { missing_indexes: [0, 1] });
+      if (older && coding) return answerJson(res, 400, { error: { code: "sha256_mismatch", message: "not these bytes" } });
+      if (req.headers["content-type"] !== "application/gzip") kept.push([coding ?? "as it is", (coding ? gunzipSync(body) : body).toString("base64")]);
+      answerJson(res, 201, { slug: "Folder000001", title: "t", url: "/s/Folder000001", public: false, updated_at: 1 });
+    });
+    const api = new InstanceApi(url, TOKEN);
+    for (const path of [dir, join(dir, "index.html")]) {
+      await expect(api.publish((await loadPublishable(path)).content, { title: "t" })).resolves.toMatchObject({ slug: "Folder000001" });
+    }
+    const page = [older ? "as it is" : "gzip", Buffer.from(text).toString("base64")];
+    expect(kept.toSorted()).toEqual([page, page, ["as it is", photo.toString("base64")]].toSorted());
+    expect(hits.length).toBe(older ? 6 : 5);
   });
 });
 

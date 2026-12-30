@@ -170,8 +170,16 @@ function retryAfterMs(res: Response): number {
   return Math.min(120, /^[0-9]+$/.test(seconds) ? Number(seconds) : 60) * 1000;
 }
 
+/** A body in gzip, when that saves a tenth of it or more: a picture or a font does not get smaller. */
+function smaller(body: string | Uint8Array): Uint8Array | null {
+  const packed = gzipSync(body);
+  return packed.length < 0.9 * Buffer.byteLength(body) ? packed : null;
+}
+
 interface Sending {
   headers?: Record<string, string>;
+  /** The same body in fewer bytes, for an Instance that reads gzip. */
+  packed?: Uint8Array | null;
   /** Waits and sends again when the Instance says to slow down. */
   patient?: boolean;
   /** Keeps the Instance's own words out of the error: they can name the people a Share is for. */
@@ -181,6 +189,8 @@ interface Sending {
 export class InstanceApi {
   private readonly origin: string;
   private readonly token: string;
+  /** An Instance older than 0.10.0 refuses a page or a file in gzip, and stores nothing of it. */
+  private readsGzip = true;
 
   constructor(origin: string, token: string) {
     this.origin = origin;
@@ -270,12 +280,16 @@ export class InstanceApi {
   private async send(method: "POST" | "PUT", path: string, content: Content, fields: Fields, ifMatch?: string): Promise<{ share: Share; created: boolean }> {
     const headers: Record<string, string> = ifMatch === undefined ? {} : { "if-match": ifMatch };
     let body: unknown;
+    let packed: Uint8Array | null = null;
     if (content.kind === "page") {
       // The page goes as it is, with its fields in a header; in JSON only when they do not fit there.
       const meta = Buffer.from(JSON.stringify(fields));
       const fits = meta.length <= MAX_META_HEADER_BYTES;
       body = fits ? content.html : { html: content.html, ...fields };
-      if (fits) Object.assign(headers, { "content-type": "text/html; charset=utf-8", "x-htmlgate-meta": meta.toString("base64url") });
+      if (fits) {
+        Object.assign(headers, { "content-type": "text/html; charset=utf-8", "x-htmlgate-meta": meta.toString("base64url") });
+        packed = smaller(content.html);
+      }
     } else if (content.kind === "site_cas") {
       await this.upload(content.files);
       body = gzipSync(JSON.stringify({ kind: "site_cas", files: content.files.map((f) => [f.path, f.sha256, f.size]), ...fields }));
@@ -286,7 +300,7 @@ export class InstanceApi {
       body = content.zip;
       headers["content-type"] = "application/zip";
     }
-    const answer = await this.call(method, path, body, { headers, patient: content.kind === "site_cas" });
+    const answer = await this.call(method, path, body, { headers, packed, patient: content.kind === "site_cas" });
     return { share: asShare(answer.body, this.origin), created: answer.status === 201 };
   }
 
@@ -301,21 +315,23 @@ export class InstanceApi {
     await Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, async () => {
       for (const i of queue) {
         const file = distinct[i]!;
-        await this.call("PUT", `/api/shares/blobs/${file.sha256}`, await readUnchanged(file), { headers: { "content-type": "application/octet-stream" }, patient: true });
+        const bytes = await readUnchanged(file);
+        await this.call("PUT", `/api/shares/blobs/${file.sha256}`, bytes, { headers: { "content-type": "application/octet-stream" }, packed: smaller(bytes), patient: true });
       }
     }));
   }
 
-  private async call(method: Method, path: string, body?: unknown, { headers = {}, patient = false, quiet = false }: Sending = {}): Promise<{ status: number; body: unknown }> {
+  private async call(method: Method, path: string, body?: unknown, { headers = {}, packed = null, patient = false, quiet = false }: Sending = {}): Promise<{ status: number; body: unknown }> {
     const url = new URL(path, this.origin);
     const raw = typeof body === "string" || body instanceof Uint8Array;
     for (let attempt = 0; ; attempt++) {
+      const gzip = this.readsGzip ? packed : null;
       const bearer = sealCapabilityPop(this.token, method, url.pathname);
       let res: Response;
       try {
         res = await fetch(url, {
           method,
-          ...(body !== undefined ? { body: raw ? body : JSON.stringify(body) } : {}),
+          ...(body !== undefined ? { body: gzip ?? (raw ? body : JSON.stringify(body)) } : {}),
           redirect: "manual",
           signal: AbortSignal.timeout(TIMEOUT_MS),
           headers: {
@@ -323,14 +339,16 @@ export class InstanceApi {
             authorization: `Bearer ${bearer}`,
             ...(body !== undefined && !raw ? { "content-type": "application/json" } : {}),
             ...headers,
+            ...(gzip ? { "content-encoding": "gzip" } : {}),
           },
         });
       } catch (e) {
         throw new CliError("network_error", `Could not reach ${this.origin}.`, { cause: e });
       }
-      if (res.status !== 429 || !patient || attempt === RATE_LIMIT_RETRIES) return this.answer(res, quiet);
+      if (gzip && res.status === 400) this.readsGzip = false;
+      else if (res.status !== 429 || !patient || attempt === RATE_LIMIT_RETRIES) return this.answer(res, quiet);
       await res.body?.cancel().catch(() => {});
-      await new Promise((r) => setTimeout(r, retryAfterMs(res)));
+      if (res.status === 429) await new Promise((r) => setTimeout(r, retryAfterMs(res)));
     }
   }
 

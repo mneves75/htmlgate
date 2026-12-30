@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { writeZip } from "../packages/cli/src/zip.ts";
+import { numberOr, send } from "./lib.ts";
+
 const base = (process.argv[2] ?? "").replace(/\/+$/, "");
 const token = process.env.HTMLGATE_TOKEN;
 if (!/^https:\/\/[a-z0-9.-]+$/.test(base) || !token) {
@@ -8,6 +10,7 @@ if (!/^https:\/\/[a-z0-9.-]+$/.test(base) || !token) {
 }
 
 const SANDBOX = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'";
+const CRAWLER = { headers: { "user-agent": "Twitterbot/1.0" } };
 const results = [];
 const created = [];
 
@@ -24,24 +27,18 @@ function must(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
-function parseNonNegative(raw, fallback) {
-  if (raw === undefined || raw.trim() === "") return fallback;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
-}
-const GAP_MS = parseNonNegative(process.env.HTMLGATE_LIVE_GAP_MS, 600);
+const GAP_MS = numberOr(process.env.HTMLGATE_LIVE_GAP_MS, 600, 0);
 let wait = 0;
 async function paced(url, init) {
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   wait = GAP_MS;
-  return fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
+  return send(url, init);
 }
 
-const get = (path, init = {}) => paced(base + path, { ...init, redirect: "manual" });
+const get = (path, init) => paced(base + path, init);
 async function api(method, path, body) {
   const res = await paced(base + path, {
     method,
-    redirect: "manual",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "user-agent": "htmlgate-smoke" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -86,7 +83,7 @@ try {
   await check("plain http serves nothing: a page goes to https, the API is refused or goes to https", async () => {
     const insecure = base.replace(/^https:/, "http:");
     for (const p of ["/p/AAAAAAAAAAAA", "/api/shares"]) {
-      const r = await paced(insecure + p, { redirect: "manual" });
+      const r = await paced(insecure + p);
       const to = r.headers.get("location");
       const upgraded = r.status === 301 && to === base + p;
       must(upgraded || (p === "/api/shares" && r.status === 403), `${p} over http answered ${r.status}${to ? ` to ${to}` : ""}`);
@@ -110,7 +107,7 @@ try {
   });
 
   await check("robots.txt answers a crawler and lets it read a Public Share", async () => {
-    const r = await paced(base + "/robots.txt", { redirect: "manual", headers: { "user-agent": "Twitterbot/1.0" } });
+    const r = await get("/robots.txt", CRAWLER);
     must(r.status === 200, `answered ${r.status}`);
     const body = await r.text();
     must(/^Allow: \/p\/$/m.test(body), `no Allow: /p/ in: ${body.slice(0, 120)}`);
@@ -118,10 +115,10 @@ try {
   });
 
   await check("a card image answers a crawler only while the Share is public", async () => {
-    must((await paced(base + `/p/${gated.slug}/card.jpg`, { redirect: "manual", headers: { "user-agent": "Twitterbot/1.0" } })).status === 404, "a gated Share served its image");
+    must((await get(`/p/${gated.slug}/card.jpg`, CRAWLER)).status === 404, "a gated Share served its image");
     must((await api("POST", `/api/shares/${gated.slug}/visibility`, { public: true })).status === 200, "visibility on failed");
     try {
-      const r = await paced(base + `/p/${gated.slug}/card.jpg`, { redirect: "manual", headers: { "user-agent": "Twitterbot/1.0" } });
+      const r = await get(`/p/${gated.slug}/card.jpg`, CRAWLER);
       must(r.status === 200, `a public Share answered ${r.status}`);
       must((r.headers.get("content-type") ?? "") === "image/jpeg", `content-type ${r.headers.get("content-type")}`);
       must((await r.arrayBuffer()).byteLength > 1024, "the body is not the poster");
@@ -167,7 +164,7 @@ try {
       { path: "css/s.css", data: enc.encode("p{color:rgb(1,2,3)}") },
     ]);
     const res = await paced(`${base}/api/shares?title=smoke%20site&metadata.smoke=1&expires_at=${soon()}`, {
-      method: "POST", redirect: "manual", body: zip,
+      method: "POST", body: zip,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/zip", "user-agent": "htmlgate-smoke" },
     });
     const d = await res.json();
@@ -182,7 +179,7 @@ try {
     must(css.headers.get("cache-control") === "no-store", "not no-store");
     const raw = await get(`/p/${d.slug}/raw`);
     must(raw.status === 303 && raw.headers.get("location") === `/p/${d.slug}/1/`, `raw answered ${raw.status} to ${raw.headers.get("location")}`);
-    const back = await paced(`${base}/api/shares/${d.slug}/versions/1/zip`, { redirect: "manual", headers: { authorization: `Bearer ${token}` } });
+    const back = await get(`/api/shares/${d.slug}/versions/1/zip`, { headers: { authorization: `Bearer ${token}` } });
     must(back.status === 200 && Buffer.from(await back.arrayBuffer()).equals(Buffer.from(zip)), `zip download answered ${back.status}`);
   });
 

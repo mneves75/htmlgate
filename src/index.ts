@@ -6,13 +6,14 @@ import { handleApi, parseSettings } from "./api";
 import { MAX_CACHE_PURGE_TAGS, purgeShareCache } from "./cache";
 import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs, type TokenRole } from "./capability";
 import { readConfig, type Config, type Env, type Language } from "./config";
+import { foldEmail } from "./email";
 import { bytes, contentTypeFor, copyResponse, fail, HttpError, notModified, readCapped, readStreamText, redirect, stream, text } from "./http";
 import { serveShareSettings } from "./share-settings";
 import { POSITIVE, SLUG, newToken, randomHex, sha256Hex } from "./ids";
 import ogPoster from "../site/public/media/htmlgate-15s.jpg";
 import { SHARE_SANDBOX, HOME_SHARES, homePage, metricsPage, notFoundPage, tokensPage, viewerPage, type HomeNote, type PageResult, type Visitor } from "./pages";
-import { CLEANUP_BATCH, Store, type ShareReader } from "./store";
-import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "./ticket";
+import { CLEANUP_BATCH, dayFrom, Store, type ShareReader } from "./store";
+import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS, type Ticket } from "./ticket";
 import { handleUiApi } from "./ui-api";
 import { UI_ASSETS } from "./ui/generated-assets";
 import { decideUiAssetResponse } from "./state-machines";
@@ -35,7 +36,6 @@ const SETTINGS = /^\/shares\/([A-Za-z0-9]{12})\/settings$/;
 type ShareMode = "viewer" | "raw" | "pdf";
 const shareMode = (suffix: string | undefined): ShareMode => (suffix === "/pdf" ? "pdf" : suffix === "/raw" ? "raw" : "viewer");
 const METRICS_SHARES = 500;
-const dayFrom = (ms: number, offsetDays: number) => new Date(ms + offsetDays * 86_400_000).toISOString().slice(0, 10);
 const PUBLIC_FILE = /^\/p\/([A-Za-z0-9]{12})\/([1-9][0-9]{0,8})\/(.*)$/;
 const TICKET_FILE = /^\/f\/([A-Za-z0-9_-]{40,1536})\/(.*)$/;
 const TICKET_RAW = /^\/c\/([A-Za-z0-9_-]{40,1536})\/raw$/;
@@ -70,7 +70,7 @@ export class BodyCache extends WorkerEntrypoint<Env> {
       }
     }
     if (errors.length > 0) {
-      console.error("cache purge", errors);
+      console.error("cache purge", errors, "Cached bodies stay until they expire; D1 still decides who reads them.");
       return { ok: false, errors };
     }
     return { ok: true };
@@ -155,7 +155,7 @@ export default {
       try {
         await step();
       } catch (e) {
-        console.error("scheduled", name, e);
+        console.error("scheduled", name, e, "The other cleanup steps still run, and the next hour tries again.");
         failures.push(e);
       }
     }
@@ -515,7 +515,7 @@ async function handlePeople(req: Request, env: Env, ctx: ExecutionContext, cfg: 
     if (erased === "stale-sign-in") return again(403, { error: "stale-sign-in" });
     if (erased !== "erased") return again(404, { error: "no-share" });
     purgeShareCache(ctx, slug, cfg.bodyCacheEnabled === true);
-    ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error("erase cleanup", e)));
+    ctx.waitUntil(store.eraseBodies(slug, target.keys).catch((e) => console.error("erase cleanup", e, "The hourly cleanup deletes these bodies instead.")));
     return redirect(`/?erased=${slug}`);
   }
   return (await handleNonEraseRoute(req, ctx, cfg, url, path, visitor, isAuthor, store, signedIn.issuedAt, lost)) ?? lost();
@@ -561,7 +561,7 @@ const PRINT_HEADERS = {
   "referrer-policy": "no-referrer",
 };
 
-// A site's files (plan 009). The document loading them runs in an opaque origin, so every load is cross-origin; the URL
+// A site's files. The document loading them runs in an opaque origin, so every load is cross-origin; the URL
 // itself is the permission (a ticket, or a Public Share's), so letting any origin read the answer grants nothing more.
 // The sandbox is on every file, so an HTML or SVG file opened on its own is sandboxed too.
 const SITE_HEADERS = {
@@ -688,7 +688,7 @@ async function readCachedBody(
       if (cachedRes.status === 200 && cachedRes.body) return cachedRes.body;
       if (cachedRes.status === 404) return null;
     } catch (e) {
-      console.error("cache read", e);
+      console.error("cache read", e, "The body comes from R2 instead.");
     }
   }
   return spec.entry
@@ -792,11 +792,9 @@ async function serveShare(env: Env, cfg: Config, url: URL, prefix: "s" | "p", sl
   }
   if (mode === "pdf") {
     const body = await store.body(version.body_key);
-    if (body === null) console.error("missing body", version.body_key);
     return body === null ? null : text(200, withPrintHelper(body), "text/html; charset=utf-8", PRINT_HEADERS);
   }
   const body = await readCachedBody(CTX_BY_URL.get(url), cfg, store, slug, { key: version.body_key, contentType: "text/html; charset=utf-8" });
-  if (body === null) console.error("missing body", version.body_key);
   return body === null ? null : stream(body, "text/html; charset=utf-8", frameHeaders(RAW_HEADERS, cfg));
 }
 
@@ -810,7 +808,7 @@ function counted(req: Request, env: Env, ctx: ExecutionContext, slug: string, ra
   ctx.waitUntil((async () => {
     if (!(await limit.limit({ key })).success) return;
     await store.countView(slug, dayFrom(Date.now(), 0));
-  })().catch((e) => console.error("view count", e)));
+  })().catch((e) => console.error("view count", e, "This view is not counted.")));
   return res;
 }
 
@@ -855,25 +853,23 @@ async function serveSiteFile(env: Env, cfg: Config, slug: string, n: number, res
   return body === null ? null : stream(body, ct, frameHeaders(SITE_HEADERS, cfg));
 }
 
-async function resolveTicket(
-  cfg: Config,
-  sealed: string,
-): Promise<{ ok: false; error: Response } | { ok: true; instanceTicket: Awaited<ReturnType<typeof openTicket>>; t: Awaited<ReturnType<typeof openTicket>> }> {
+/** What a sealed ticket opens and for whom, or null. One sealed at the Instance's own sign-in ends with its reader's place on the Allowlist. */
+async function openShareTicket(cfg: Config, sealed: string): Promise<{ t: Ticket; reader: ShareReader } | null> {
   const key = await importTicketKey(cfg.ticketKey);
-  if (!key) return { ok: false, error: fail(503, "server_misconfigured", "This Instance's ticket key is malformed. The Operator must run setup.") };
-  const instanceTicket = await openTicket(key, cfg.aud, sealed);
+  if (!key) return null;
+  const own = await openTicket(key, cfg.aud, sealed);
   const guestAudience = guestTicketAudience(cfg);
-  const t = instanceTicket ?? (guestAudience ? await openTicket(key, guestAudience, sealed) : null);
-  return { ok: true, instanceTicket, t };
+  const t = own ?? (guestAudience ? await openTicket(key, guestAudience, sealed) : null);
+  if (!t) return null;
+  const email = foldEmail(t.email);
+  const member = cfg.allowlist.has(email);
+  return own && !member ? null : { t, reader: { email, member } };
 }
 
 async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: string, rest: string, ctx?: ExecutionContext): Promise<Response> {
-  const opened = await resolveTicket(cfg, sealed);
-  if (!opened.ok) return opened.error;
-  const { instanceTicket, t } = opened;
-  if (instanceTicket && !cfg.allowlist.has(instanceTicket.email)) return notFound(cfg.language);
-  if (!t) return notFound(cfg.language);
-  const reader = { email: t.email, member: cfg.allowlist.has(t.email) };
+  const opened = await openShareTicket(cfg, sealed);
+  if (!opened) return notFound(cfg.language);
+  const { t, reader } = opened;
   if (ctx) CTX_BY_READER.set(reader, ctx);
   const now = Date.now();
   if (t.exp <= now) {
@@ -890,12 +886,9 @@ async function serveTicketFile(req: Request, env: Env, cfg: Config, sealed: stri
 }
 
 async function serveTicketRaw(env: Env, cfg: Config, sealed: string, ctx?: ExecutionContext): Promise<Response> {
-  const opened = await resolveTicket(cfg, sealed);
-  if (!opened.ok) return opened.error;
-  const { instanceTicket, t } = opened;
-  if (!t || (instanceTicket && !cfg.allowlist.has(instanceTicket.email))) return notFound(cfg.language);
-  if (t.exp <= Date.now()) return notFound(cfg.language);
-  const reader = { email: t.email, member: cfg.allowlist.has(t.email) };
+  const opened = await openShareTicket(cfg, sealed);
+  if (!opened || opened.t.exp <= Date.now()) return notFound(cfg.language);
+  const { t, reader } = opened;
   const store = new Store(env.DB, env.BODIES);
   const version = await store.viewableVersion(cfg.author, t.slug, false, t.n, reader);
   if (!version || version.kind !== "page") return notFound(cfg.language);

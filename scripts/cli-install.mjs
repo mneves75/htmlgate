@@ -118,7 +118,7 @@ export function installCli({ root = ROOT, run = spawnSync, read = readFileSync, 
     try {
       command("git", ["-C", repository, "rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`]);
     } catch (e) {
-      throw new Error(`Release tag ${tag} is unavailable in tap ${TAP}: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`Release tag ${tag} is unavailable in tap ${TAP}: ${e.message}`, { cause: e });
     }
 
     const formulaPath = join(repository, "Formula/htmlgate.rb");
@@ -135,7 +135,7 @@ export function installCli({ root = ROOT, run = spawnSync, read = readFileSync, 
       command("git", ["-C", repository, "diff", "--exit-code", `refs/tags/${tag}^{commit}`, "--",
         "Formula/htmlgate.rb", `Formula/sources/${verified.archive}`, ...CLI_INPUTS.map((name) => `packages/cli/${name}`)]);
     } catch (e) {
-      throw new Error(`Release tag ${tag} differs from the selected formula/archive/source candidate: ${e.message}`);
+      throw new Error(`Release tag ${tag} differs from the selected formula/archive/source candidate: ${e.message}`, { cause: e });
     }
 
     step(`checking installed formula ${FORMULA}`);

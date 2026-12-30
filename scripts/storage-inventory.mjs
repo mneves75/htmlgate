@@ -50,16 +50,19 @@ function parseArgs(argv) {
   return flags;
 }
 
-function queryD1Keys(inst, flags) {
-  const sql = "SELECT body_key AS k FROM versions WHERE kind != 'site_cas' UNION SELECT r2_key AS k FROM blobs UNION SELECT body_key AS k FROM trash WHERE body_key NOT LIKE 'cas/%'";
+const KEYS = "SELECT body_key AS k FROM versions WHERE kind != 'site_cas' UNION SELECT r2_key AS k FROM blobs UNION SELECT body_key AS k FROM trash WHERE body_key NOT LIKE 'cas/%'";
+const STATUS = readFileSync(join(ROOT, "scripts/storage-status.sql"), "utf8");
+
+/** Not `--file`: remotely that runs as an import, which can interrupt the Instance and returns no rows. */
+function query(inst, flags, sql) {
   const args = ["d1", "execute", flags.local ? "htmlgate-dev" : `${inst.name}-db`, "--json", "--command", sql];
   if (flags.local) args.push("--local", "--persist-to", flags.persistTo, "-c", join(ROOT, "wrangler.jsonc"));
   else args.push("--remote", "-c", generatedConfig(inst));
   const out = execFileSync(WRANGLER, args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1" } });
-  const parsed = JSON.parse(out);
-  const rows = parsed?.[0]?.results ?? [];
-  return rows.map((r) => String(r.k));
+  return JSON.parse(out)?.[0]?.results ?? [];
 }
+
+const since = (at) => (at === null ? "none" : `the oldest since ${new Date(at).toISOString()}`);
 
 function listLocalR2Objects(persistTo) {
   const r2Dir = join(persistTo, "v3/r2");
@@ -126,13 +129,15 @@ function main() {
     return;
   }
   const inst = flags.local ? { name: "htmlgate-dev" } : readInstance(flags.config);
-  const d1Keys = queryD1Keys(inst, flags);
+  const [status] = query(inst, flags, STATUS);
   const r2Objects = flags.local ? listLocalR2Objects(flags.persistTo) : listRemoteR2Objects(inst);
-  const report = reconcileInventory(d1Keys, r2Objects);
+  const report = { status, ...reconcileInventory(query(inst, flags, KEYS).map((row) => String(row.k)), r2Objects) };
   if (flags.json) {
     console.log(JSON.stringify(report, null, 2));
     return;
   }
+  console.log(`Counted toward the storage cap: ${status.tracked_bytes} B.`);
+  console.log(`Waiting for the hourly cleanup: ${status.due_expired_share_count} expired Shares (${since(status.oldest_due_expired_share_at_ms)}), ${status.due_trash_count} bodies (${since(status.oldest_due_trash_at_ms)}).`);
   console.log(`Inventory (${flags.local ? "local" : inst.name}): D1=${report.d1Count} keys, R2=${report.r2Count} objects (${report.totalR2Bytes} B).`);
   console.log(`Orphan R2 objects (not tracked in D1, read-only): ${report.orphanObjects.length} (${report.orphanBytes} B)`);
   for (const o of report.orphanObjects) console.log(`  orphan  ${o.size}\t${o.key}`);

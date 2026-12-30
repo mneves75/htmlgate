@@ -1,5 +1,5 @@
 // The edge harness pins each arm of an A/B to its own Worker Version on every request, warm ones included, and
-// refuses a comparison whose two arms would run the same Version (reviewer finding 4, docs/perf/REVIEW.md).
+// refuses a comparison whose two arms would run the same Version.
 import { describe, expect, test } from "vitest";
 // @ts-expect-error: a plain .mjs script without types
 import { args, armOptions, parseBase } from "../scripts/perf/edge.mjs";

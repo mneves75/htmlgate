@@ -3,7 +3,12 @@
     "deny": [
       "Bash(git add -f*)",
       "Bash(git add --force*)",
-      "Bash(git rm*packages/cli/LICENSE*)"
+      "Bash(git rm*packages/cli/LICENSE*)",
+      "Bash(wrangler deploy*)",
+      "Bash(npx wrangler deploy*)",
+      "Bash(pnpm wrangler deploy*)",
+      "Bash(pnpm exec wrangler deploy*)",
+      "Bash(pnpm exec wrangler versions deploy*)"
     ],
     "ask": [
       "Bash(pnpm run site:deploy --live*)",

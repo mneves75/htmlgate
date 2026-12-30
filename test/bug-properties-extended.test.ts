@@ -230,7 +230,7 @@ describe("extended property tests for historical htmlgate bug classes", () => {
         // Depth 9..16 with trailing invalid syntax (proves checkJsonShape triggers before JSON.parse!)
         const depth = rng.int(9, 16);
         let open = "{";
-        for (let d = 1; d < depth; d++) open += rng.next() < 0.5 ? `"k":` + "{" : `"k":[`;
+        for (let d = 1; d < depth; d++) open += rng.next() < 0.5 ? '"k":{' : '"k":[';
         rawBody = open + "INVALID_JSON_AFTER_DEEP_OPEN";
       } else if (trial % 3 === 1) {
         // Valid JSON exceeding MAX_JSON_DEPTH = 8

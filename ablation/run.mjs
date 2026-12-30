@@ -169,7 +169,7 @@ function audit(run, dir) {
 
 async function gradeRepo(run, dir) {
   const repo = join(dir, "repo"), points = {}, notes = {};
-  const vitest = (cwd, ...files) => sh("agent-test-lock", ["--timeout", "2400", "--", process.execPath, join(cwd, "node_modules/vitest/vitest.mjs"), "run", ...files, "--reporter=json"], { cwd, minutes: 50, env: { ...process.env, VITEST_MAX_WORKERS: "8" } });
+  const vitest = (cwd, ...files) => sh("agent-test-lock", ["--parallel-lane", "--lane", "2", "--timeout", "2400", "--", process.execPath, join(cwd, "node_modules/vitest/vitest.mjs"), "run", ...files, "--reporter=json"], { cwd, minutes: 50, env: { ...process.env, VITEST_MAX_WORKERS: "8" } });
   const report = (r) => { try { return JSON.parse(r.stdout.slice(r.stdout.indexOf("{\"num"))); } catch { return null; } };
   const check = async (name, command, args) => {
     const r = await sh(command, args, { cwd: repo, minutes: 10 });

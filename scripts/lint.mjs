@@ -6,7 +6,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { GLOBAL, help, OPTIONS } from "../packages/cli/src/commands.ts";
-import { verifyArchive } from "./cli-archive.mjs";
 import { current, outdated } from "./sync-version.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -70,6 +69,9 @@ const cloudflare = () => new Set(["commands", "hand-written-commands"].flatMap((
 /** The commands of a workflow: one string each. */
 const steps = (text) => text.split(/\n|&|;|\(/).map((line) => line.replace(/^[\s-]*(?:run: )?/, "").trim());
 
+/** The flags a script of this repository takes: those its usage lines name. */
+const taken = (source) => new Set([...source.matchAll(/Usage:[^"`]*/g)].flatMap(([usage]) => usage.match(/--[a-z][a-z-]*/g) ?? []));
+
 /** A command, or a flag of one, that a document, the landing or a workflow shows and nobody can run. */
 function* commands(root, files) {
   const { scripts } = JSON.parse(read(root, "package.json"));
@@ -85,7 +87,7 @@ function* commands(root, files) {
       if (verb && !Object.hasOwn(OPTIONS, verb)) yield [file, `shows \`htmlgate ${verb}\`, which is not a command.`];
       const source = script && /^node (\S+)/.exec(scripts[script] ?? "")?.[1];
       for (const flag of flags) {
-        if (source && !read(root, source).includes(`--${flag}`)) yield [file, `shows \`${line}\`, but ${source} has no --${flag}.`];
+        if (source && !taken(read(root, source)).has(`--${flag}`)) yield [file, `shows \`${line}\`, but ${source} has no --${flag}.`];
         if (verb !== undefined && !Object.hasOwn({ ...GLOBAL, ...OPTIONS[verb] }, flag)) yield [file, `shows \`${line}\`, but the command has no --${flag}.`];
       }
     }
@@ -109,7 +111,7 @@ export function* raised(was, now, path = "") {
   for (const [key, value] of Object.entries(was)) {
     const at = path ? `${path} > ${key}` : key;
     if (typeof value === "object" && value !== null) yield* raised(value, now?.[key] ?? {}, at);
-    else if (typeof value === "number" && !(now?.[key] <= value)) yield `${at}: ${value} became ${now?.[key] ?? "nothing"}`;
+    else if (typeof value === "number" && !(typeof now?.[key] === "number" && now[key] <= value)) yield `${at}: ${value} became ${now?.[key] ?? "nothing"}`;
   }
 }
 
@@ -173,17 +175,12 @@ function* designTokens(root) {
 }
 
 function* release(root) {
-  try {
-    const { version, date } = current(root);
-    for (const [file] of outdated(root, version, date)) yield [file, `does not spell version ${version} of ${date}. Run pnpm run version:sync ${version} ${date}.`];
-    verifyArchive(root);
-  } catch (e) {
-    yield ["Formula/htmlgate.rb", `does not match packages/cli (${e.message}) Run pnpm run cli:formula.`];
-  }
+  const { version, date } = current(root);
+  for (const [file] of outdated(root, version, date)) yield [file, `does not spell version ${version} of ${date}. Run pnpm run version:sync ${version} ${date}.`];
 }
 
 export function lintRepo(root = ROOT) {
-  const files = git(root, "ls-files", "--cached", "--others", "--exclude-standard").trim().split("\n");
+  const files = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0").filter(Boolean);
   const budgets = JSON.parse(read(root, "budgets.json"));
   return [
     ...documents(root, files, budgets.documents), ...commands(root, files), ...landing(root, budgets.landing), ...ratchet(root), ...publicData(root, files),

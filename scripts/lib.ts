@@ -1,3 +1,14 @@
+import { parseArgs, type ParseArgsConfig } from "node:util";
+
+/** A script's arguments. The usage line that ends the answer to a wrong one is also where scripts/lint.mjs finds the flags it takes. */
+export function readArgs<const T extends ParseArgsConfig>(usage: string, config: T): ReturnType<typeof parseArgs<T>> {
+  try {
+    return parseArgs(config);
+  } catch (e) {
+    throw new Error(`${(e as Error).message}\n${usage}`, { cause: e });
+  }
+}
+
 /** The one way these scripts make a request: a redirect is never followed, since a token would go along, and none waits forever. */
 export const send = (url: string, init: RequestInit = {}, ms = 10_000): Promise<Response> =>
   // oxlint-disable-next-line no-restricted-globals -- the wrapper itself

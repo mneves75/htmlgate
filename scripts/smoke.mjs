@@ -11,6 +11,8 @@ if (!/^https:\/\/[a-z0-9.-]+$/.test(base) || !token) {
 }
 
 const SANDBOX = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'";
+/** An Instance with a content host names its gate too, since the page that frames a body is on another origin there. */
+const sandboxed = (res) => [SANDBOX, `${SANDBOX} ${base}`].includes(res.headers.get("content-security-policy"));
 const CRAWLER = { headers: { "user-agent": "Twitterbot/1.0" } };
 const results = [];
 const created = [];
@@ -39,12 +41,13 @@ async function paced(url, init) {
   return send(url, init);
 }
 
-/** A page as a browser opens it. Cloudflare may add scripts to that and to nothing else, and fetch() cannot ask for it. */
-async function visit(path) {
+/** A page, or what one frames, as a browser opens it. Cloudflare may add scripts to that and to nothing else, and fetch() cannot ask for it. */
+async function visit(path, dest = "document") {
   await pause();
   const res = await new Promise((resolve, reject) => {
-    https.get(new URL(path, base), { headers: { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "user-agent": "Mozilla/5.0 (htmlgate-smoke)" }, signal: AbortSignal.timeout(10_000) }, resolve).on("error", reject);
+    https.get(new URL(path, base), { headers: { "sec-fetch-dest": dest, "sec-fetch-mode": "navigate", "user-agent": "Mozilla/5.0 (htmlgate-smoke)" }, signal: AbortSignal.timeout(10_000) }, resolve).on("error", reject);
   });
+  must(res.statusCode === 200, `${path} answered a browser ${res.statusCode}`);
   let text = "";
   for await (const chunk of res.setEncoding("utf8")) text += chunk;
   return text;
@@ -148,14 +151,14 @@ try {
     must(v.status === 200, `viewer answered ${v.status}`);
     const raw = await get(`/p/${gated.slug}/raw`);
     must(raw.status === 200, `raw answered ${raw.status}`);
-    must(raw.headers.get("content-security-policy") === SANDBOX, `CSP was ${raw.headers.get("content-security-policy")}`);
+    must(sandboxed(raw), `CSP was ${raw.headers.get("content-security-policy")}`);
     must(raw.headers.get("cache-control") === "private, no-cache, no-transform", `cache-control was ${raw.headers.get("cache-control")}`);
     must(raw.headers.get("x-content-type-options") === "nosniff", "no nosniff");
     must(raw.headers.get("cross-origin-resource-policy") === "same-origin", "no CORP");
     must((await raw.text()) === page("smoke"), "raw body differs");
     const frame = /<iframe[^>]* src="([^"]+)"/.exec(await visit(`/p/${gated.slug}`))?.[1].replaceAll("&amp;", "&");
     must(frame, "the viewer frames nothing");
-    must((await visit(frame)) === page("smoke"), "a browser is sent another page than the one published: a Cloudflare feature changes it on the way");
+    must((await visit(frame, "iframe")) === page("smoke"), "a browser is sent another page than the one published: a Cloudflare feature changes it on the way");
     must((await get(`/P/${gated.slug}`)).status === 404, "upper-case path was served");
     must((await api("POST", `/api/shares/${gated.slug}/visibility`, { public: false })).status === 200, "visibility off failed");
     must((await get(`/p/${gated.slug}`)).status === 404, "still served after gating again");
@@ -190,12 +193,13 @@ try {
     own(d?.slug);
     must((await get(`/p/${d.slug}/1/`)).status === 404, "a Gated site's files were served on /p/");
     must((await api("POST", `/api/shares/${d.slug}/visibility`, { public: true })).status === 200, "visibility on failed");
-    const css = await get(`/p/${d.slug}/1/css/s.css`);
-    must(css.status === 200 && (await css.text()) === "p{color:rgb(1,2,3)}", `stylesheet answered ${css.status}`);
-    must(css.headers.get("content-security-policy") === SANDBOX, `CSP was ${css.headers.get("content-security-policy")}`);
-    must(css.headers.get("referrer-policy") === "no-referrer", "no no-referrer");
     const raw = await get(`/p/${d.slug}/raw`);
-    must(raw.status === 303 && raw.headers.get("location") === `/p/${d.slug}/1/`, `raw answered ${raw.status} to ${raw.headers.get("location")}`);
+    const home = new URL(raw.headers.get("location") ?? "/", base);
+    must(raw.status === 303 && home.pathname === `/p/${d.slug}/1/`, `raw answered ${raw.status} to ${raw.headers.get("location")}`);
+    const css = await paced(new URL("css/s.css", home));
+    must(css.status === 200 && (await css.text()) === "p{color:rgb(1,2,3)}", `stylesheet answered ${css.status}`);
+    must(sandboxed(css), `CSP was ${css.headers.get("content-security-policy")}`);
+    must(css.headers.get("referrer-policy") === "no-referrer", "no no-referrer");
     const back = await get(`/api/shares/${d.slug}/versions/1/zip`, { headers: { authorization: `Bearer ${token}` } });
     must(back.status === 200 && Buffer.from(await back.arrayBuffer()).equals(Buffer.from(zip)), `zip download answered ${back.status}`);
   });

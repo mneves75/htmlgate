@@ -467,7 +467,7 @@ describe("text output is safe for a terminal", () => {
     const evil = { ...share(1), title: "a\u001b]0;pwned\u0007b\u001b[2Jc" };
     const s = await serve((_req, res) => jsonRes(res, 200, { data: [evil], pagination: { page: 1, page_size: 200, total: 1, total_pages: 1 } }));
     const { execFile } = await import("node:child_process");
-    const out: string = await new Promise((r) => execFile(process.execPath, [join(process.cwd(), "packages/cli/dist/bin.js"), "--output", "text", "list"],
+    const out: string = await new Promise((r) => execFile(process.execPath, [join(process.cwd(), "packages/cli/src/bin.ts"), "--output", "text", "list"],
       { cwd: dir, env: { PATH: process.env.PATH!, HOME: dir, HTMLGATE_URL: s.url, HTMLGATE_TOKEN: TOKEN } }, (_e, stdout) => r(stdout)));
     expect(out).toContain("a]0;pwnedb[2Jc");
     expect(out).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);

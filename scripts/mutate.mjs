@@ -220,11 +220,6 @@ const MUTATIONS = [
   ["a site may pass 25 MiB unzipped", "src/zip.ts", "  if (total > SITE_LIMITS.totalBytes) throw tooLarge(", "  if (false) throw tooLarge(", "test/zip.test.ts"],
   ["a zip path may hold a backslash", "src/zip.ts", "  if (path.includes(\"\\\\\")) throw invalid(", "  if (false) throw invalid(", "test/zip.test.ts"],
   ["a site's zip download loses its CSP", "src/api.ts", "    \"content-security-policy\": \"default-src 'none'; frame-ancestors 'none'\",\n    \"content-disposition\"", "    \"content-disposition\"", "test/sites.test.ts"],
-  ["Homebrew accepts a CLI version mismatch", "scripts/cli-install.mjs", "if (actual !== version) throw new Error(`CLI version mismatch:", "if (false) throw new Error(`CLI version mismatch:", "test/cli-brew.test.ts"],
-  ["Homebrew installs without refreshing its tap", "scripts/cli-install.mjs", '    command("git", ["-C", repository, "fetch", "--tags", "--prune", "origin"]);', '', "test/cli-brew.test.ts"],
-  ["Homebrew installs when brew is absent", "scripts/cli-install.mjs", "if (available.error || available.status !== 0) {", "if (false) {", "test/cli-brew.test.ts"],
-  ["Homebrew installs without the release tag in its tap", "scripts/cli-install.mjs", '      command("git", ["-C", repository, "rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`]);', '', "test/cli-brew.test.ts"],
-  ["Homebrew accepts a formula/archive candidate mismatch", "scripts/cli-install.mjs", "if (!archive.equals(expectedArchive) || source !== selectedSource || verified.version !== version) {", "if (false) {", "test/cli-brew.test.ts"],
   ["an Instance without its write limit takes changes", "src/api.ts", "if (!limit) res = fail(", "if (!limit) return answer(); if (!limit) res = fail(", "test/limits.test.ts"],
   ["a request of fields alone may be as large as a page", "src/api.ts", "fieldsOnly ? MAX_FIELDS_BYTES : MAX_REQUEST_BYTES", "MAX_REQUEST_BYTES", "test/limits.test.ts"],
   ["a failed purge stops the trash from being emptied", "src/index.ts", "        failures.push(e);\n", "        throw e;\n", "test/expiry.test.ts"],
@@ -253,12 +248,16 @@ const MUTATIONS = [
   ["setup ignores malformed competing Access destinations","scripts/setup.mjs","if (!validDestinations) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","if (false) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","test/setup-ownership.test.ts"],
   ["setup reads only the first R2 bucket page","scripts/setup.mjs","if (!buckets.length) return all;","return all.concat(buckets);","test/setup-ownership.test.ts"],
   ["setup accepts non-advancing or duplicate R2 bucket names","scripts/setup.mjs","if (bucket.name <= after) throw new Error(\"R2 bucket names are ambiguous or not advancing.\");","if (false) throw new Error(\"R2 bucket names are ambiguous or not advancing.\");","test/setup-ownership.test.ts"],
-  ["Homebrew accepts corrupted source archive bytes","scripts/cli-archive.mjs","if (digest(archive) !== metadata.sha256) throw new Error(","if (false) throw new Error(","test/cli-brew.test.ts"],
-  ["Homebrew accepts stale source archive inputs","scripts/cli-archive.mjs","if (!archive.equals(buildArchive(join(root, \"packages/cli\")))) throw new Error(","if (false) throw new Error(","test/cli-brew.test.ts"],
-  ["Homebrew accepts an old or unlinked rebuild receipt","scripts/cli-install.mjs","if (info?.full_name !== FORMULA || info.linked_keg !== expectedVersion ||\n        !Array.isArray(info.installed) || !info.installed.some((entry) => entry.version === expectedVersion)) {","if (false) {","test/cli-brew.test.ts"],
-  ["Homebrew accepts stale installed artifact bytes","scripts/cli-install.mjs","        throw new Error(`Installed artifact mismatch: ${name}`);","","test/cli-brew.test.ts"],
-  ["Homebrew accepts a release tag with different candidate inputs","scripts/cli-install.mjs","      command(\"git\", [\"-C\", repository, \"diff\", \"--exit-code\", `refs/tags/${tag}^{commit}`, \"--\",\n        \"Formula/htmlgate.rb\", `Formula/sources/${verified.archive}`, ...CLI_INPUTS.map((name) => `packages/cli/${name}`)]);","","test/cli-brew.test.ts"],
-  ["Homebrew accepts duplicate formula metadata","scripts/cli-archive.mjs","if (lines.length !== 1 || declarations !== expected) throw new Error(","if (false) throw new Error(","test/cli-brew.test.ts"],
+  ["smoke opens what a page frames as a page of its own", "scripts/smoke.mjs", "await visit(frame, \"iframe\")", "await visit(frame)", "test/smoke.test.ts"],
+  ["smoke accepts a frame that answers with an error", "scripts/smoke.mjs", "  must(res.statusCode === 200, `${path} answered a browser ${res.statusCode}`);\n", "", "test/smoke.test.ts"],
+  ["the inventory takes a publish under way for a fault", "scripts/storage-inventory.mjs", "!before.has(key) && !after.has(key)", "!before.has(key)", "test/storage-inventory.test.ts"],
+  ["the inventory takes a deletion under way for a missing body", "scripts/storage-inventory.mjs", "before.get(key) && after.get(key) && !stored.has(key)", "after.has(key) && !stored.has(key)", "test/storage-inventory.test.ts"],
+  ["a large Instance's database answer does not fit", "scripts/setup.mjs", ", maxBuffer: 2 ** 28, ...opts }", ", ...opts }", "test/storage-inventory.test.ts"],
+  ["a limited token has all power in a release that does not know limits", "scripts/token.mjs", "(limited ? \"scoped:\" : \"\") + ", "", "test/operator.test.ts"],
+  ["the operator's token takes a Share its role does not use", "scripts/token.mjs", " : slug !== undefined) throw new Error(\"--role", " : false) throw new Error(\"--role", "test/operator.test.ts"],
+  ["a document may show a flag that is only a word in the script", "scripts/lint.mjs", "!taken(read(root, source)).has(`--${flag}`)", "!read(root, source).includes(`--${flag}`)", "test/lint.test.ts"],
+  ["a ceiling may become null", "scripts/lint.mjs", "!(typeof now?.[key] === \"number\" && now[key] <= value)", "!(now?.[key] <= value)", "test/lint.test.ts"],
+  ["a file with an accent in its name is not searched for secrets", "scripts/lint.mjs", "\"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\").split(\"\\0\").filter(Boolean)", "\"ls-files\", \"--cached\", \"--others\", \"--exclude-standard\").trim().split(\"\\n\")", "test/lint.test.ts"],
   ["setup accepts a project inside another Git checkout","scripts/setup.mjs","if (realpathSync(root) !== realpathSync(ROOT)) {","if (false) {","test/setup-ownership.test.ts"],
   ["a Viewer reads the page counts", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/metrics.test.ts"],
   ["raw bytes count as a view", "src/serve.ts", "  if (mode === \"raw\") return", "  if (mode === \"raw\") countView(q, slug);\n  if (mode === \"raw\") return", "test/metrics.test.ts"],
@@ -347,7 +346,7 @@ const MUTATIONS = [
   ["cloned Share skips gated read_scope and stays open to source public flag", "src/store.ts", "${p.tags ?? \"{}\"}, 0, ${p.readScope", "${p.tags ?? \"{}\"}, 1, ${p.readScope", "test/cas-blobs.test.ts"],
   ["addVersion ignores If-Match expectedVersion fence", "src/store.ts", "expected !== undefined && sql`d.latest_version = ${expected}`", "false", "test/store-races.test.ts"],
   ["by-key skips live check on share_keys resolution", "src/store.ts", "WHERE ${byAuthor(author)} AND d.slug = (SELECT slug FROM share_keys", "WHERE d.author = ${author} AND d.slug = (SELECT slug FROM share_keys", "test/named-keys-and-etag.test.ts"],
-  ["X-Htmlgate-Meta smuggling bypasses public field check", "src/api.ts", "const f = parseFields(metaObj, [\"title\", \"description\", \"metadata\", \"expires_at\", \"provenance\"], policy);", "const f = metaObj as Fields;", "test/raw-html-and-inventory.test.ts"],
+  ["X-Htmlgate-Meta smuggling bypasses public field check", "src/api.ts", "const f = parseFields(metaObj, [\"title\", \"description\", \"metadata\", \"expires_at\", \"provenance\"], policy);", "const f = metaObj as Fields;", "test/raw-html.test.ts"],
   ["contentDomain allows management routes", "src/index.ts", "  if (onContentHost) return (await contentHost(q)) ?? page(404, notFoundPage(cfg.language));\n", "", "test/content-domain.test.ts"],
   ["contentDomain frame-ancestors drop primaryDomain", "src/serve.ts", "  cfg.contentDomain ? { ...headers, \"content-security-policy\": `${headers[\"content-security-policy\"]} https://${cfg.primaryDomain}` } : headers;", "  headers;", "test/content-domain.test.ts"],
   ["a framed body waits for D1 before R2 is asked", "src/serve.ts", "const begun = mode === \"raw\" ? early(q, slug) : null;", "const begun = null;", "test/route-costs.test.ts"],
@@ -469,7 +468,6 @@ const TEST_FILE_SECONDS = {
   "test/smoke.test.ts": 9,
   "test/home.test.ts": 9,
   "test/storage.test.ts": 7,
-  "test/cli-brew.test.ts": 7,
   "test/past-bugs.test.ts": 6,
   "test/operator.test.ts": 6,
   "test/limits.test.ts": 5,
@@ -611,7 +609,7 @@ async function runMutation(copy, [, file, from, to, testFile]) {
     }
     if (file.startsWith("packages/cli/")) {
       // The mutant has only to type-check: removing code often leaves an import or a local unused.
-      const types = await execute("node_modules/.bin/tsc", ["-p", "packages/cli", "--noEmit", "--noUnusedLocals", "false"], copy, process.env);
+      const types = await execute("node_modules/.bin/tsc", ["-p", "packages/cli", "--noUnusedLocals", "false"], copy, process.env);
       if (types.status !== 0) return broken(`the mutated CLI does not type-check: ${(types.stdout + types.stderr).trim().slice(0, 1000)}`);
     }
     const run = await execute("node_modules/.bin/vitest", ["run", testFile, "--reporter", "./scripts/mutation-reporter.mjs"], copy,

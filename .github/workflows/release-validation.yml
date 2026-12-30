@@ -43,11 +43,11 @@ jobs:
           rc=0
           for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
           exit "$rc"
-      - name: On main, the version's tag holds this CLI source and formula
+      - name: On main, the tag that the Homebrew formula installs holds this version
         if: github.ref == 'refs/heads/main'
         run: |
           git fetch --depth 1 origin "refs/tags/v$(node -p 'require("./package.json").version')"
-          git diff --exit-code FETCH_HEAD -- Formula packages/cli
+          git diff --exit-code FETCH_HEAD -- Formula packages/cli/package.json
 
   test:
     name: test (${{ matrix.shard }}/4)
@@ -77,6 +77,24 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm test
       - run: pnpm run mutate --only "(macOS)"
+
+  # Installs the CLI on a clean Mac, as the README says. The tap is this repository, so this commit is tap and release in one.
+  homebrew:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          git switch --quiet --force-create main
+          git tag --force "v$(node -p 'require("./package.json").version')"
+          brew tap mneves75/htmlgate "$PWD"
+          brew install mneves75/htmlgate/htmlgate
+          brew test mneves75/htmlgate/htmlgate
+          "$(brew --prefix)/bin/htmlgate" --help
 
   bench:
     name: bench (every page's p95 within 150 ms)
@@ -110,7 +128,7 @@ jobs:
         run: git diff --exit-code
 
   validate:
-    needs: [static, test, macos, bench, mutate]
+    needs: [static, test, macos, homebrew, bench, mutate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

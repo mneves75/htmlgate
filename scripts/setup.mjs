@@ -4,14 +4,12 @@
 // Order (issue #18): domain check, database, migrations, deploy with workers.dev off, Access
 // application, deploy with the custom domain on (or workers.dev, without one). The Worker is never reachable before its gate exists, and it
 // refuses every gated request on its own if the gate is ever removed.
-//
-// Usage: pnpm run setup [--config instance.json] [--rotate-ticket-key]
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { send } from "./lib.ts";
+import { readArgs, send } from "./lib.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
@@ -147,10 +145,24 @@ export const instanceVars = (inst, teamUrl, aud, guestAud) => ({
 
 export function sh(cmd, args, opts = {}) {
   try {
-    return execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1" }, ...opts });
+    return execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1" }, maxBuffer: 2 ** 28, ...opts });
   } catch (e) {
     throw new Error(`${cmd} ${args.slice(0, 4).join(" ")} failed:\n${(e.stderr || e.stdout || e.message).toString().slice(0, 2000)}`, { cause: e });
   }
+}
+
+/**
+ * Runs SQL on the Instance's database, or with --local on the one `wrangler dev` keeps, and answers the last statement's
+ * result. Not `--file`: remotely that runs as an import, which can interrupt the Instance and returns no rows.
+ */
+export function d1(sql, inst, { local, "persist-to": kept }, config = generatedConfig(inst), statements = 1) {
+  if (local && !kept) throw new Error("--local needs --persist-to <directory>.");
+  const target = local ? ["--local", "--persist-to", kept, "-c", join(ROOT, "wrangler.jsonc")] : ["--remote", "-c", config];
+  const results = JSON.parse(sh(WRANGLER, ["d1", "execute", local ? "htmlgate-dev" : `${inst.name}-db`, "--json", "--command", sql, ...target]));
+  if (!Array.isArray(results) || results.length !== statements || results.some((r) => r?.success !== true || !Array.isArray(r.results))) {
+    throw new Error("Wrangler did not confirm the database operation.");
+  }
+  return results.at(-1);
 }
 
 /** cf answers a list with its first page and says nothing about the rest, and asks before it destroys, which no one can answer here. */
@@ -776,22 +788,11 @@ export function putTicketKey(config) {
   if (!out.includes("Success! Uploaded secret TICKET_KEY")) throw new Error("Wrangler did not confirm that it uploaded the ticket key.");
 }
 
-export function parseSetupArgs(argv) {
-  let config = "instance.json";
-  let rotateTicketKey = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--config") {
-      const value = argv[++i];
-      if (!value || value.startsWith("-")) throw new Error("--config requires a path.");
-      config = value;
-    } else if (a === "--rotate-ticket-key") {
-      rotateTicketKey = true;
-    } else {
-      throw new Error(`Unknown argument "${a}". Usage: pnpm run setup [--config instance.json] [--rotate-ticket-key]`);
-    }
-  }
-  return { config, rotateTicketKey };
+export function parseSetupArgs(args) {
+  const { values } = readArgs("Usage: pnpm run setup [--config <path>] [--rotate-ticket-key]", {
+    args, options: { config: { type: "string", default: "instance.json" }, "rotate-ticket-key": { type: "boolean", default: false } },
+  });
+  return { config: values.config, rotateTicketKey: values["rotate-ticket-key"] };
 }
 
 const AUTH_DOMAIN_HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;

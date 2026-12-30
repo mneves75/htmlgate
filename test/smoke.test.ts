@@ -14,7 +14,7 @@ import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 https.get = (url, init, done) => {
-  fetch(url, init).then(async (res) => done(Readable.from([await res.text()])));
+  fetch(url, init).then(async (res) => done(Object.assign(Readable.from([await res.text()]), { statusCode: res.status })));
   return { on() { return this; } };
 };
 syncBuiltinESMExports();
@@ -61,8 +61,10 @@ const GATES = {
   "gate-nested": "https://nested.team.cloudflareaccess.com/login",
   "gate-malformed": "not a URL",
 };
+// An Instance with a content host: bodies are framed by a page on another origin.
+const content = scenario === "content" ? "https://content.example" : "";
 const RAW = {
-  "content-security-policy": "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'", "referrer-policy": "no-referrer",
+  "content-security-policy": "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'" + (content && " https://instance.example"), "referrer-policy": "no-referrer",
   "cache-control": "private, no-cache, no-transform", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
 };
 globalThis.fetch = async (url, init = {}) => {
@@ -105,12 +107,13 @@ globalThis.fetch = async (url, init = {}) => {
   if (area !== "p" || !share?.public) return missing();
   if (rest === "card.jpg") return new Response(new Uint8Array(2048), { headers: { "content-type": "image/jpeg" } });
   if (rest === "raw") {
-    if (share.zip) return new Response(null, { status: 303, headers: { location: "/p/" + first + "/1/" } });
-    const added = scenario === "changed" && init.headers?.["sec-fetch-mode"] === "navigate" ? "<script src=https://analytics.example></script>" : "";
-    return new Response(share.html + added, { headers: RAW });
+    if (share.zip) return new Response(null, { status: 303, headers: { location: content + "/p/" + first + "/1/" } });
+    const framed = init.headers?.["sec-fetch-dest"] === "iframe";
+    const added = scenario === "changed" && framed ? "<script src=https://analytics.example></script>" : "";
+    return new Response(share.html + added, { headers: RAW, status: scenario === "frame" && framed ? 503 : 200 });
   }
   if (rest === "1/css/s.css") return new Response("p{color:rgb(1,2,3)}", { headers: RAW });
-  return new Response('<iframe class="share" src="/p/' + first + '/raw?v=1&amp;o=0"></iframe>');
+  return new Response('<iframe class="share" src="' + content + '/p/' + first + '/raw?v=1&amp;o=0"></iframe>');
 };
 `);
 
@@ -133,8 +136,8 @@ async function smoke(scenario = "pass", paced = false) {
   return { code, out, seen, deleted: seen.filter((r) => r.method === "DELETE").map((r) => r.path) };
 }
 
-test.concurrent("smoke passes on a sound Instance, deletes what it made, and sends its token over https only", async () => {
-  const { code, out, seen, deleted } = await smoke();
+test.concurrent.each(["pass", "content"])("smoke passes on a sound Instance (%s), deletes what it made, and sends its token over https only", async (scenario) => {
+  const { code, out, seen, deleted } = await smoke(scenario);
   expect(code, out).toBe(0);
   expect(out).toContain("PASS  plain http serves nothing");
   expect(deleted).toEqual(OWN);
@@ -147,6 +150,7 @@ test.concurrent.each([
   ["hang-fetch", /^FAIL .*(?:timeout|aborted)/im], ["hang-body", /^FAIL .*(?:timeout|aborted)/im],
   ["cleartext", /^FAIL {2}plain http serves nothing.*\/p\/AAAAAAAAAAAA over http answered 404/m],
   ["changed", /^FAIL {2}making a Share public.*a Cloudflare feature changes it on the way$/m],
+  ["frame", /^FAIL {2}making a Share public.*answered a browser 503$/m],
   ["visibility", /visibility on failed/], ["delete", /^FAIL {2}cleanup.*503/m],
 ] as const)("smoke fails on an Instance with %s, and still deletes what it made", async (scenario, finding) => {
   const { code, out, seen, deleted } = await smoke(scenario);

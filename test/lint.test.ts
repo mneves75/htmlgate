@@ -27,8 +27,8 @@ const replace = (from: string | RegExp, to: string) => (was: string) => {
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "htmlgate-lint-"));
-  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { encoding: "utf8" }).trim().split("\n");
-  for (const file of files.filter((f) => existsSync(f) && !/\.(?:mp4|png)$/.test(f))) cpSync(file, join(root, file), { recursive: true });
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8" }).split("\0");
+  for (const file of files.filter((f) => f && existsSync(f) && !/\.(?:mp4|png)$/.test(f))) cpSync(file, join(root, file), { recursive: true });
   git("init", "-q", "-b", "main");
   git("add", "-A");
   git("commit", "-qm", "main");
@@ -40,8 +40,9 @@ const planted: [file: string, text: string | ((was: string) => string), findings
   ["docs/plan.md", "[a](MISSING.md) [b](../README.md#no-such-heading) [ok](../README.md) `[x](y)`\n\n```md\n[code](NOWHERE.md)\n```\n", [
     /^docs\/plan\.md is not a document this repository keeps/, /^docs\/plan\.md links to MISSING\.md/, /^docs\/plan\.md links to \.\.\/README\.md#no-such-heading/,
   ]],
-  ["SECURITY.md", (was) => was.slice(0, 200) + "\n`pnpm run nope` `pnpm run setup --nope` `htmlgate nope` `htmlgate list --nope` `htmlgate --help`\n", [
-    /^SECURITY\.md shows `pnpm run nope`, which package\.json/, /^SECURITY\.md shows `pnpm run setup --nope`, but scripts\/setup\.mjs has no --nope/,
+  ["SECURITY.md", (was) => was.slice(0, 200) + "\n`pnpm run nope` `pnpm run setup --json` `pnpm run setup --rotate-ticket` `htmlgate nope` `htmlgate list --nope` `htmlgate --help`\n", [
+    /^SECURITY\.md shows `pnpm run nope`, which package\.json/, // The script has both of these words, but takes neither.
+    /^SECURITY\.md shows `pnpm run setup --json`, but scripts\/setup\.mjs has no --json\.$/, /^SECURITY\.md shows `pnpm run setup --rotate-ticket`, but scripts\/setup\.mjs has no --rotate-ticket\.$/,
     /^SECURITY\.md shows `htmlgate nope`, which is not a command/, /^SECURITY\.md shows `htmlgate list --nope`, but the command has no --nope/,
   ]],
   [".github/workflows/release-validation.yml", (was) => was.replace("- run: pnpm run bench", "- run: pnpm run nope"), [/^\.github\/workflows\/release-validation\.yml shows .pnpm run nope., which package\.json/]],
@@ -52,10 +53,12 @@ const planted: [file: string, text: string | ((was: string) => string), findings
   ["budgets.json", (was) => {
     const budgets = JSON.parse(was);
     budgets.landing["site/public/style.css"].raw++;
+    budgets.pages["GET /"] = null;
     budgets.documents["CONTRIBUTING.md"]++;
     return JSON.stringify(budgets);
   }, [
     /^budgets\.json raises a ceiling \(landing > site\/public\/style\.css > raw: 20000 became 20001\)/,
+    /^budgets\.json raises a ceiling \(pages > GET \/: \d+ became nothing\)/,
     /^budgets\.json raises a ceiling \(CONTRIBUTING\.md: \d+ became \d+\)/, /^budgets\.json allows \d+ B of documents, over main's/,
   ]],
   ["docs/perf/budgets.json", (was) => was.replace('"labPageLoadP95Ms": { "limit": 50,', '"labPageLoadP95Ms": {').replace('"GET /metrics": 1, ', ""), [
@@ -66,11 +69,11 @@ const planted: [file: string, text: string | ((was: string) => string), findings
   ["src/leak.txt", [["dev", "company-name.com.br"].join("@"), ["real-team", "cloudflareaccess", "com"].join("."), "0123456789abcdef".repeat(2), `hg_${"a1B2".repeat(10)}`, "you@example.com team.cloudflareaccess.com"].join("\n"), [
     /^src\/leak\.txt:1 holds an email address/, /^src\/leak\.txt:2 holds a Zero Trust team/, /^src\/leak\.txt:3 holds a Cloudflare account ID/, /^src\/leak\.txt:4 holds an htmlgate token/,
   ]],
+  ["src/ø.txt", `hg_${"a1B2".repeat(10)}`, [/^src\/ø\.txt:1 holds an htmlgate token/]],
   [".nvmrc", "24.0.0\n", [/^package\.json engines\.node is .* but \.nvmrc names Node 24/]],
   [".github/workflows/release-validation.yml", replace(/actions\/checkout@[0-9a-f]{40}/, "actions/checkout@v7"), [/^\.github\/workflows\/release-validation\.yml pins actions\/checkout@v7 to a tag/]],
   ["site/public/style.css", replace(/--signal:\s*[^;]+/, "--signal:red"), [/^site\/public\/style\.css --signal is red, but src\/ui\/base\.css has/]],
   ["site/public/404.html", replace(/<span class="version">[^<]+/, '<span class="version">0.0.0'), [/^site\/public\/404\.html does not spell version/]],
-  ["packages/cli/src/errors.ts", (was) => was + "\n", [/^Formula\/htmlgate\.rb does not match packages\/cli .*Run pnpm run cli:formula/]],
 ];
 
 test("the repository linter reports each planted violation, and nothing else", () => {
@@ -135,4 +138,7 @@ test("a new version is written everywhere or nowhere", () => {
   expect(outdated(root, "9.9.9", "2030-01-02")).toEqual([]);
   plant("site/public/404.html", "<!doctype html>");
   expect(() => outdated(root, "10.0.0", "2030-01-02")).toThrow(/site\/public\/404\.html must match/);
+  // The tag is v<version>, and Homebrew reads the version from it.
+  for (const version of ["10.0", "v10.0.0", "10.0.0-beta.1", "10.0.01", "10.0.0\n"]) expect(() => outdated(root, version, "2030-01-02"), version).toThrow(/is not a version/);
+  expect(() => outdated(root, "10.0.0", "02/01/2030")).toThrow(/is not a version/);
 });

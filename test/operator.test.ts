@@ -9,7 +9,7 @@ import { afterAll, describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { accessApp, checkDomain, checkSameAccount, deploymentUrls, gated, generatedConfig, instanceVars, isGateRedirect, listWorkers, parseSetupArgs, r2NotEnabled, readInstance, guestAccessApp, findGuestApp, verifyGuestApp, reconcileManagementAccessApp, robotsApp, verifyAccessApp, workerConfig, wranglerWho } from "../scripts/setup.mjs";
 // @ts-expect-error plain JavaScript module
-import { parseArgs as parseTokenArgs } from "../scripts/token.mjs";
+import { newTokenRow, readTokenArgs } from "../scripts/token.mjs";
 import { AUTHOR, startInstance } from "./instance";
 
 const run = promisify(execFile);
@@ -536,12 +536,10 @@ test("the token command refuses an Instance never set up, even when another one 
 });
 
 describe("strict operator CLI flag and response validation", () => {
-  test("setup parseSetupArgs refuses unknown flags, --flag=value, and missing --config paths", () => {
+  test("setup refuses a flag it does not have, and a --config without its path", () => {
     expect(parseSetupArgs([])).toEqual({ config: "instance.json", rotateTicketKey: false });
     expect(parseSetupArgs(["--config", ".instance/production.json", "--rotate-ticket-key"])).toEqual({ config: ".instance/production.json", rotateTicketKey: true });
-    expect(() => parseSetupArgs(["--config=.instance/production.json"])).toThrow(/Unknown argument/);
-    expect(() => parseSetupArgs(["--config"])).toThrow(/--config requires a path/);
-    expect(() => parseSetupArgs(["--unknown"])).toThrow(/Unknown argument/);
+    for (const wrong of [["--config"], ["--config", "--rotate-ticket-key"], ["--rotate-ticket"], ["now"]]) expect(() => parseSetupArgs(wrong), wrong.join(" ")).toThrow(/\nUsage: pnpm run setup /);
   });
 
   test("setup verifyAccessApp requires aud, Lax+HttpOnly cookies, matching Worker destination, and MFA when requested", () => {
@@ -561,12 +559,26 @@ describe("strict operator CLI flag and response validation", () => {
     expect(() => verifyAccessApp({ ...good, mfa_config: { mfa_disabled: false } }, { ...inst, mfa: true }, "w1")).not.toThrow();
   });
 
-  test("token parseArgs refuses unknown flags, --config=..., missing values, and extra args", () => {
-    expect(parseTokenArgs(["list", "--config", "a.json"])).toEqual({ cmd: "list", arg: undefined, flags: { config: "a.json", local: false, persistTo: undefined } });
-    expect(() => parseTokenArgs(["list", "--config=a.json"])).toThrow(/Unknown flag/);
-    expect(() => parseTokenArgs(["list", "--config"])).toThrow(/--config requires a path/);
-    expect(() => parseTokenArgs(["list", "--bogus"])).toThrow(/Unknown flag/);
-    expect(() => parseTokenArgs(["revoke", "0123456789ab", "extra"])).toThrow(/Unexpected argument/);
+  test("a new token may do what its options say and no more, and what they cannot mean together is refused", () => {
+    const made = (options: string, inst: object = {}) => {
+      const { arg, flags } = readTokenArgs(["create", "laptop", ...options.split(" ").filter(Boolean)]);
+      const { token, row } = newTokenRow({ author: AUTHOR, ...inst }, flags, arg);
+      const { id, author, name, created_at: at, expires_at: ends, digest, public_key: key, ...may } = row;
+      expect([author, name, /^[0-9a-f]{12}$/.test(id)]).toEqual([AUTHOR, "laptop", true]);
+      return { ...may, ttl: ends && ends - at, signs: key !== null, kind: /^(hg_|hgcap1d\.)/.exec(token)![0], limited: digest.startsWith("scoped:") };
+    };
+    const full = { role: "full", share_slug: null, max_expiry_days: null, allow_public_write: 1, ttl: null, signs: false, kind: "hg_", limited: false };
+    expect(made("")).toEqual(full);
+    expect(made("--no-allow-public-write")).toEqual({ ...full, allow_public_write: 0, limited: true });
+    expect(made("--expires 30m")).toEqual({ ...full, ttl: 1_800_000, limited: true });
+    expect(made("--attenuatable")).toEqual({ ...full, signs: true, kind: "hgcap1d." });
+    expect(made("--role publisher")).toEqual({ ...full, role: "publisher", allow_public_write: 0, limited: true });
+    expect(made("--role slug_writer --slug AAAAAAAAAAAA --expires 12H --max-expiry-days 7 --allow-public-write", { maxExpiryDays: 7 }))
+      .toEqual({ ...full, role: "slug_writer", share_slug: "AAAAAAAAAAAA", max_expiry_days: 7, ttl: 43_200_000, limited: true });
+    for (const wrong of [
+      "--role admin", "--slug AAAAAAAAAAAA", "--role slug_writer", "--role slug_writer --slug '", "--role publisher --slug '", "--expires 7", "--expires 0d", "--expires 3651d",
+      "--max-expiry-days 0", "--max-expiry-days 1.5", "--max-expiry-days 31", "--max-expiry-days x", "--allow-public-write --no-allow-public-write", "--roles full", "again",
+    ]) expect(() => made(wrong, { maxExpiryDays: 30 }), wrong).toThrow();
   });
 
   test("contentDomain reconciles /c/* Access overrides while preserving IdPs/policies and probes contentUrl gate", async () => {

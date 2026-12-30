@@ -1,8 +1,8 @@
 import { gzipSync } from "node:zlib";
-import { sealCapabilityPop } from "./capability.js";
-import { CliError, known, type Code } from "./errors.js";
-import { readUnchanged, type Content, type SiteFile } from "./files.js";
-import { userAgent } from "./useragent.js";
+import { sealCapabilityPop } from "./capability.ts";
+import { CliError, known, type Code } from "./errors.ts";
+import { readUnchanged, type Content, type SiteFile } from "./files.ts";
+import { userAgent } from "./useragent.ts";
 
 const TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -179,7 +179,13 @@ interface Sending {
 }
 
 export class InstanceApi {
-  constructor(private readonly origin: string, private readonly token: string) {}
+  private readonly origin: string;
+  private readonly token: string;
+
+  constructor(origin: string, token: string) {
+    this.origin = origin;
+    this.token = token;
+  }
 
   async publish(content: Content, fields: Fields & { title: string }): Promise<Share> {
     return (await this.send("POST", "/api/shares", content, fields)).share;

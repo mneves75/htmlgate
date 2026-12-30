@@ -1,11 +1,8 @@
 #!/usr/bin/env node
-// Writes a version and its release date everywhere they are spelled, then packs the Homebrew formula from the result.
-//
-// Usage: pnpm run version:sync <version> [YYYY-MM-DD]
+// Writes a version and its release date everywhere they are spelled.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pinFormula } from "./cli-formula.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PAGES = ["index.html", "en/index.html", "privacidade/index.html", "en/privacy/index.html", "404.html"].map((page) => `site/public/${page}`);
@@ -14,7 +11,7 @@ const PAGES = ["index.html", "en/index.html", "privacidade/index.html", "en/priv
 const places = (version, date) => [
   ["package.json", /^( {2}"version": ")[^"]+(",)$/gm, version],
   ["packages/cli/package.json", /^( {2}"version": ")[^"]+(",)$/gm, version],
-  ["Formula/htmlgate.rb", /^( {2}version ")[^"]+(")$/gm, version],
+  ["Formula/htmlgate.rb", /^( {2}url .*, tag: "v)[^"]+(")$/gm, version],
   ["src/version.ts", /^(export const VERSION = ")[^"]+(";)$/gm, version],
   ["src/version.ts", /^(export const RELEASE_DATE = ")[^"]+(";)$/gm, date],
   ...PAGES.flatMap((page) => [
@@ -31,6 +28,7 @@ export const current = (root) => ({
 
 /** The files that do not spell this version and date, each with the text it should have. Throws before it returns a partial list. */
 export function outdated(root, version, date) {
+  if (!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`"${version}" of "${date}" is not a version and its release date.`);
   const files = new Map();
   for (const [file, pattern, value] of places(version, date)) {
     const { was, now } = files.get(file) ?? { was: readFileSync(join(root, file), "utf8") };
@@ -44,14 +42,13 @@ export function outdated(root, version, date) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [version = "", date = new Date().toISOString().slice(0, 10)] = process.argv.slice(2);
-  if (/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version) && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+  try {
     for (const [file, text] of outdated(ROOT, version, date)) {
       writeFileSync(join(ROOT, file), text);
       console.log(file);
     }
-    process.exitCode = pinFormula();
-  } else {
-    console.error("Usage: pnpm run version:sync <version> [YYYY-MM-DD]");
-    process.exitCode = 2;
+  } catch (e) {
+    console.error(`${e.message}\nUsage: pnpm run version:sync <version> [YYYY-MM-DD]`);
+    process.exitCode = 1;
   }
 }

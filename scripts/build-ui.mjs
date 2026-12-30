@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Builds what the pages load from src/ui into src/ui/generated-assets.ts: the style sheets and scripts that are files, and
 // the styles that are in the page itself with the hash its policy names. `--check` fails when that file is out of date.
+//
+// Usage: pnpm run build:ui [--check]
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";

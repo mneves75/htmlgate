@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, opendir, readlink, type FileHandle } from "node:fs/promises";
 import { basename, join, parse, posix, resolve, sep } from "node:path";
 import { unescape } from "node:querystring";
-import { CliError } from "./errors.js";
+import { CliError } from "./errors.ts";
 
 export interface SiteFile {
   path: string;

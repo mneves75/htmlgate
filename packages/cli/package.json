@@ -7,15 +7,7 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "htmlgate": "dist/bin.js"
-  },
-  "files": [
-    "dist",
-    "README.md",
-    "LICENSE"
-  ],
-  "scripts": {
-    "prepack": "tsc -p ."
+    "htmlgate": "src/bin.ts"
   },
   "engines": {
     "node": ">=26"

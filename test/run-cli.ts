@@ -2,8 +2,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 
-/** The htmlgate CLI, built from packages/cli by the global setup. REVIEWER_CLI points the tests at another build. */
-export const CLI = process.env.REVIEWER_CLI ?? join(process.cwd(), "packages/cli/dist/bin.js");
+export const CLI = join(process.cwd(), "packages/cli/src/bin.ts");
 
 export interface CliResult {
   code: number;

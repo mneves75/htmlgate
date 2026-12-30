@@ -2,8 +2,8 @@ import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { isValidCapabilityToken } from "./capability.js";
-import { CliError } from "./errors.js";
+import { isValidCapabilityToken } from "./capability.ts";
+import { CliError } from "./errors.ts";
 
 const TOKEN = /^hg_[A-Za-z0-9]{40}$/;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);

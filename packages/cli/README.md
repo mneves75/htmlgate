@@ -4,14 +4,14 @@ Publishes an HTML page, or a whole static site, to your own [htmlgate](https://g
 
 ## Install
 
-Homebrew is the install path on macOS. This repository is its own tap, and the formula builds from a source archive in it:
+With Homebrew, on macOS or Linux. This repository is its own tap, and the formula installs the tagged source from it:
 
 ```sh
 brew tap mneves75/htmlgate https://github.com/mneves75/htmlgate.git
 brew install mneves75/htmlgate/htmlgate
 ```
 
-For machines without Homebrew, install it from a checkout with Node 26: `pnpm run build:cli && npm install -g ./packages/cli`. It needs an Instance of version 0.8.0 or later. Do not install both the Homebrew and npm versions; `npm uninstall -g @htmlgate/cli` removes the second.
+Without Homebrew, install it from a checkout with Node 26: `npm install -g ./packages/cli`. There is nothing to build. It needs an Instance of version 0.8.0 or later. Do not install both the Homebrew and npm versions; `npm uninstall -g @htmlgate/cli` removes the second.
 
 ## Sign in
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
-import { InstanceApi, isVisibility, type ShareSettings, type Share, type Fields } from "./api.js";
-import { attenuateCapability } from "./capability.js";
-import { GLOBAL, help, isCommand, OPTIONS, PUBLIC_SCOPE } from "./commands.js";
-import { checkToken, checkWritable, forget, instanceOrigin, paths, resolve, save, selectInstance, type Paths } from "./config.js";
-import { CliError, exitCodeFor } from "./errors.js";
-import { loadPublishable, parseExpires, parseMetadata } from "./files.js";
-import { readHidden, readStdin } from "./prompt.js";
-import { setAgent, VERSION } from "./useragent.js";
+import { InstanceApi, isVisibility, type ShareSettings, type Share, type Fields } from "./api.ts";
+import { attenuateCapability } from "./capability.ts";
+import { GLOBAL, help, isCommand, OPTIONS, PUBLIC_SCOPE } from "./commands.ts";
+import { checkToken, checkWritable, forget, instanceOrigin, paths, resolve, save, selectInstance, type Paths } from "./config.ts";
+import { CliError, exitCodeFor } from "./errors.ts";
+import { loadPublishable, parseExpires, parseMetadata } from "./files.ts";
+import { readHidden, readStdin } from "./prompt.ts";
+import { setAgent, VERSION } from "./useragent.ts";
 
 for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", (err: NodeJS.ErrnoException) => {

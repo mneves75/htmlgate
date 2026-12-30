@@ -2,8 +2,6 @@
 // runs its main flows. Two instruments: the browser's layout-shift entries (with recent input or not), and the
 // place of every control, heading and row before and after each step, which also sees a move under 3 px and a
 // node that was replaced. A step names what the person asked to move; anything else that moves is a finding.
-// HTMLGATE_SHIFT_OUT=<dir> writes report.json there; HTMLGATE_UI_SHOTS=<dir> adds light and dark screenshots.
-import { mkdirSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
@@ -17,8 +15,6 @@ import { launchTestBrowser } from "./pw";
 
 const WIDTHS = [[320, 640], [375, 812], [768, 1024], [1280, 800]] as const;
 const SLOW = { offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 93_750 };
-const OUT = process.env.HTMLGATE_SHIFT_OUT;
-const SHOTS = process.env.HTMLGATE_UI_SHOTS;
 
 type Box = [x: number, y: number, top: number, w: number, h: number, flags: number];
 interface Shift { step: string; value: number; input: boolean; expected: boolean; nodes: string[] }
@@ -193,23 +189,6 @@ class Session {
     await this.collect();
     await Promise.all([this.page.waitForEvent("framenavigated", (f) => f === this.page.mainFrame()), act()]);
     await this.collect(name);
-    await this.shot(name);
-  }
-  /** With HTMLGATE_UI_SHOTS, the page as it stands, light and dark, at the phone and the desktop width. */
-  async shot(state = "") {
-    const { page: name, width } = this.rec;
-    if (!SHOTS || (width !== 375 && width !== 1280)) return;
-    mkdirSync(SHOTS, { recursive: true });
-    // Chrome cannot capture a page taller than its largest texture: the first 5000 px say enough.
-    const height = Math.min(5000, await this.page.evaluate<number>("document.documentElement.scrollHeight"));
-    for (const colorScheme of ["light", "dark"] as const) {
-      await this.page.emulateMedia({ colorScheme });
-      await this.page.screenshot({ path: join(SHOTS, `${`${name} ${state}`.trim().replace(/[^a-z0-9]+/gi, "-")}-${width}-${colorScheme}.png`), fullPage: true, clip: { x: 0, y: 0, width, height } });
-    }
-    await this.page.emulateMedia({ colorScheme: null });
-    // A full-page capture resizes the viewport: what moved then is the camera's doing.
-    await (this.inert ? this.page.waitForTimeout(100) : this.page.evaluate(FRAMES));
-    await this.page.evaluate(() => __ls.take(false));
   }
   async done() {
     await this.collect();
@@ -319,10 +298,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all([browser?.close(), landing?.stop(), ...fresh.map((i) => i.stop())]);
-  if (OUT) {
-    mkdirSync(OUT, { recursive: true });
-    writeFileSync(join(OUT, "report.json"), JSON.stringify(recs, null, 1));
-  }
 });
 
 /** Chrome's score: the worst burst of shifts without recent input, under 1 s apart and 5 s long. Steps stand in for time. */
@@ -346,12 +321,10 @@ async function open(ctx: BrowserContext, width: number, name: string, url: strin
   await page.goto(url, { waitUntil: app ? "commit" : "load" });
   if (app) {
     await until(page, `document.readyState !== 'loading' && [...document.querySelectorAll('link[rel=stylesheet]')].every((l) => l.sheet) && ${FRAMES}`);
-    await s.shot("before its script");
     await s.step("its script", async () => release());
   } else {
     await s.collect();
   }
-  await s.shot();
   // The skip link is shown over the header: nothing makes room for it, and nothing moves back when the focus leaves.
   if (await page.locator(".skip").count()) for (const step of ["Tab: the skip link", "Tab: past it"]) await s.step(step, () => page.keyboard.press("Tab"));
   return s;
@@ -440,7 +413,6 @@ async function author(width: number, height: number): Promise<void> {
       const p = s.page, revoke = p.locator(".hg-btn-danger-ghost").first();
       await s.step("find the token", () => p.locator("[name=q]").fill(`revoke-${width}`), { query: true, within: "#rows" });
       await s.step("revoke: open", () => revoke.click());
-      await s.shot("revoke asked");
       await s.step("revoke: close", () => p.keyboard.press("Escape"));
       await s.go("tokens, revoked", async () => { await revoke.click(); await p.locator(":popover-open button.danger").click(); });
     }),
@@ -453,7 +425,6 @@ async function author(width: number, height: number): Promise<void> {
       await s.step("email: add", async () => { await email.fill("reader@example.test"); await email.press("Enter"); }, emails);
       await s.step("tag: invalid", async () => { await tag.fill("bad key!"); await tag.press("Enter"); });
       await s.step("tag: one too many", async () => { await tag.fill("extra:1"); await tag.press("Enter"); });
-      await s.shot("errors");
       await s.step("tag: remove", () => p.locator(".hg-chip-tag .hg-chip-remove").last().click(), tags);
       await s.step("tag: add", async () => { await tag.fill("extra:1"); await tag.press("Enter"); }, tags);
       await s.step("save", () => p.locator(".hg-save-btn").click());

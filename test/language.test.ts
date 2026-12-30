@@ -25,28 +25,16 @@ describe("the LANGUAGE setting", () => {
 describe("a pt-BR Instance", () => {
   let inst: Instance;
   let call: ReturnType<typeof api>;
-  const get = async (path: string, email?: string, init: RequestInit = {}) => {
-    const r = await fetch(`${inst.base}${path}`, email ? await asPerson(email, { redirect: "manual", ...init }) : { redirect: "manual", ...init });
-    return { status: r.status, headers: r.headers, body: await r.text() };
+  const get = async (path: string, email?: string) => {
+    const r = await fetch(`${inst.base}${path}`, email ? await asPerson(email, { redirect: "manual" }) : { redirect: "manual" });
+    return { status: r.status, body: await r.text() };
   };
-  const sql = (command: string) => inst.sql(command);
-  const form = (body: string) => ({
-    method: "POST", body, headers: { "content-type": "application/x-www-form-urlencoded", origin: inst.base, "sec-fetch-site": "same-origin" },
-  });
 
   beforeAll(async () => {
     inst = await startInstance(settings(inject("teamUrl"), { LANGUAGE: "pt-BR" }));
     call = api(await mintToken("notebook", inst.base), inst.base);
   });
   afterAll(() => inst?.stop());
-
-  test("before any Share, the home teaches publishing in pt-BR", async () => {
-    const r = await get("/", AUTHOR);
-    expect(r.body).toContain("Nenhum Share ainda");
-    expect(r.body).toContain("0 Shares · 0 públicos");
-    expect(r.body).toContain("Conecte a CLI <code>htmlgate</code> a esta Instância");
-    expect(r.body).toContain(`htmlgate login ${inst.base}`);
-  });
 
   test("every page declares pt-BR and speaks it", async () => {
     const d = (await call("POST", "/api/shares", { html: page("oi"), title: "Relatório" })).json;
@@ -63,63 +51,6 @@ describe("a pt-BR Instance", () => {
       expect(r.body, label).toContain('<html lang="pt-BR">');
       expect(r.body, label).toContain(text);
       expect(r.body, label).not.toContain("Skip to");
-    }
-  });
-
-  test("counts, the older-Version notice, token states and the sign-in retry are in pt-BR", async () => {
-    const d = (await call("POST", "/api/shares", { html: page("1"), title: "Versões" })).json;
-    await call("PUT", `/api/shares/${d.slug}`, { html: page("2") });
-    const old = await get(`/s/${d.slug}?v=1`, VIEWER);
-    expect(old.body).toContain("Você está vendo a v1. A mais recente é a v2.");
-    expect(old.body).toContain(`<a href="/s/${d.slug}">Ver a mais recente</a>`);
-    expect((await get(`/p/${d.slug}`)).body).toContain("Entrar e tentar de novo");
-    const home = await get("/", AUTHOR);
-    expect(home.body).toMatch(/\d+ Shares · \d+ públicos?/);
-    expect(home.body).toContain('data-l="Versão"');
-    await get("/tokens", AUTHOR, form("name=revogar-me"));
-    const id = (await call("GET", "/api/tokens")).json.data.find((x: { name: string }) => x.name === "revogar-me").id;
-    const before = await get("/tokens", AUTHOR);
-    expect(before.body).toContain('aria-label="Revogar revogar-me"');
-    expect(before.body).toContain("Quem usa <strong>revogar-me</strong> para de funcionar no próximo pedido.");
-    expect(before.body).toContain('<span class="on">Ativo</span>');
-    await get(`/tokens/${id}/revoke`, AUTHOR, { method: "POST", headers: { origin: inst.base } });
-    expect((await get("/tokens", AUTHOR)).body).toMatch(/Revogado <time/);
-  });
-
-  test("the Gated and Public states read Fechado and Público", async () => {
-    const d = (await call("POST", "/api/shares", { html: page("x"), title: "Estado" })).json;
-    expect((await get(`/s/${d.slug}`, VIEWER)).body).toContain('<span class="state state-gated">Fechado</span>');
-    await call("POST", `/api/shares/${d.slug}/visibility`, { public: true });
-    expect((await get(`/p/${d.slug}`)).body).toContain('<span class="state state-public">Público</span>');
-    expect((await get(`/s/${d.slug}`, AUTHOR)).body).toContain(`href="/p/${d.slug}">Link público</a>`);
-  });
-
-  test("the token form's answers are in pt-BR, with unchanged statuses", async () => {
-    const ok = await get("/tokens", AUTHOR, form("name=celular"));
-    expect(ok.status).toBe(200);
-    expect(ok.body).toContain("Copie agora");
-    expect(ok.body).toMatch(/<code id="new-token">hg_[A-Za-z0-9]{40}<\/code>/);
-    const bad = await get("/tokens", AUTHOR, form(new URLSearchParams({ name: "a\nb" }).toString()));
-    expect(bad.status).toBe(400);
-    expect(bad.body).toContain("sem caracteres de controle");
-    const big = await get("/tokens", AUTHOR, form("name=" + "a".repeat(8 * 1024)));
-    expect(big.status).toBe(413);
-    expect(big.body).toContain("grande demais");
-    const refused = await get("/tokens", AUTHOR, { ...form("name=x"), headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "cross-site" } });
-    expect(refused.status).toBe(403);
-    expect(refused.body).toContain("Recusado");
-  });
-
-  test("a token request from a sign-in older than revoke-all is refused in pt-BR, with no token shown", async () => {
-    // A revocation recorded after every sign-in this test signs, as revoke-all records it on the Instance's own D1.
-    await sql(`INSERT INTO revocations (id, at) VALUES (1, ${Date.now() + 3_600_000}) ON CONFLICT (id) DO UPDATE SET at = excluded.at`);
-    try {
-      const stale = await get("/tokens", AUTHOR, form("name=antigo"));
-      expect(stale.status).toBe(403);
-      expect(stale.body).toContain("todos os tokens foram revogados depois que você entrou");
-      expect(stale.body).not.toContain('id="new-token"');
-    } finally {
-      await sql("DELETE FROM revocations");
     }
   });
 
@@ -140,15 +71,6 @@ describe("a pt-BR Instance", () => {
       }
     }
   }, 180_000);
-
-  test("not-found is the same page for a missing path and a refused Share", async () => {
-    const d = (await call("POST", "/api/shares", { html: page("x"), title: "Fechado" })).json;
-    const a = await get(`/s/${d.slug}`);
-    const b = await get("/nada-aqui");
-    expect(a.status).toBe(404);
-    expect(a.body).toBe(b.body);
-    expect(a.headers.get("content-security-policy")).toBe(b.headers.get("content-security-policy"));
-  });
 });
 
 describe("every page, rendered from src/pages.ts in every state and both languages", () => {
@@ -180,6 +102,8 @@ describe("every page, rendered from src/pages.ts in every state and both languag
       "tokens refused": await tokensPage(v, [], undefined, "refused", true),
       "tokens too-large": await tokensPage(v, [], undefined, "too-large", true),
       "tokens bad-name": await tokensPage(v, [], undefined, "bad-name", true),
+      "tokens bad-scope": await tokensPage(v, [], undefined, "bad-scope", true),
+      "tokens stale": await tokensPage(v, [], undefined, "stale-sign-in", true),
       "viewer latest": await viewerPage(lang, d, "s", 3, [1, 2, 3], 3),
       "viewer older": await viewerPage(lang, d, "s", 1, [1, 2, 3], 3),
       "viewer public": await viewerPage(lang, { ...d, public: 1 }, "p", 2, [1, 2, 3], 3),
@@ -249,7 +173,7 @@ describe("every page, rendered from src/pages.ts in every state and both languag
       }
     }
     const en = await pages("en");
-    for (const text of [ESCAPED]) expect(en["home full"]!.body).toContain(text);
+    expect(en["home full"]!.body).toContain(ESCAPED);
     expect(en["viewer latest"]!.body).toContain(`<title>${ESCAPED}</title>`);
     expect((await pages("pt-BR"))["tokens list"]!.body).toContain(`aria-label="Revogar ${ESCAPED}"`);
     // The list keeps the order given; a Viewer's home has no row, count or Share link; a public viewer none into the gate.

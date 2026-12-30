@@ -140,207 +140,124 @@ describe("BodyCache WorkerEntrypoint, cache purging, and cookie-free contentDoma
     const purges: string[][] = [];
     const gatewayPurges: string[][] = [];
     const { ctx, exportsCalls, settle } = makeCtx(env, { enableBodyCache: true, trackPurges: purges, trackGatewayPurges: gatewayPurges });
-
-    const authorHeaders = async () => ({
-      "cf-access-jwt-assertion": await accessJwt(AUTHOR),
-      cookie: "CF_Authorization=sensitive-session-cookie",
-      authorization: "Bearer top-secret",
+    const app = "https://app.example.com";
+    const content = "https://content.example.com";
+    const hit = (url: string, init: RequestInit = {}, e: Env = env, c: ExecutionContext = ctx) => worker.fetch(new Request(url, init), e, c);
+    const write = (method: string, path: string, body: string | Uint8Array<ArrayBuffer> | object, e: Env = env, type = "application/json") =>
+      hit(app + path, { method, headers: { authorization: `Bearer ${bearer}`, "content-type": type }, body: typeof body === "string" || body instanceof Uint8Array ? body : JSON.stringify(body) }, e);
+    const publish = async (path: string, body: object | Uint8Array<ArrayBuffer>, type?: string) => {
+      const r = await write("POST", path, body, env, type);
+      expect(r.status).toBe(201);
+      return ((await r.json()) as { slug: string }).slug;
+    };
+    const author = async () => ({
+      "cf-access-jwt-assertion": await accessJwt(AUTHOR), cookie: "CF_Authorization=sensitive-session-cookie", authorization: "Bearer top-secret",
     });
 
-    // Publish single-page Share and multi-file site Share
-    const createPage = await worker.fetch(
-      new Request("https://app.example.com/api/shares", {
-        method: "POST",
-        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-        body: JSON.stringify({ title: "Page P3", html: "<!doctype html><h1>Cached Page</h1>" }),
-      }),
-      env,
-      ctx,
-    );
-    expect(createPage.status).toBe(201);
-    const pageMeta = (await createPage.json()) as { slug: string };
+    const page = await publish("/api/shares", { title: "Page P3", html: "<!doctype html><h1>Cached Page</h1>" });
+    const site = await publish("/api/shares?title=Site%20P3", new Uint8Array(writeZip([{ path: "index.html", data: new TextEncoder().encode("<p>Site P3</p>") }])), "application/zip");
 
-    const siteZip = writeZip([{ path: "index.html", data: new TextEncoder().encode("<p>Site P3</p>") }]);
-    const createSite = await worker.fetch(
-      new Request("https://app.example.com/api/shares?title=Site%20P3", {
-        method: "POST",
-        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/zip" },
-        body: new Uint8Array(siteZip),
-      }),
-      env,
-      ctx,
-    );
-    expect(createSite.status).toBe(201);
-    const siteMeta = (await createSite.json()) as { slug: string };
-
-    // Viewer renders frame-src 'self' https://content.example.com and embeds /c/<ticket>/raw and /f/<ticket>/
-    const viewPage = await worker.fetch(new Request(`https://app.example.com/s/${pageMeta.slug}`, { headers: await authorHeaders() }), env, ctx);
+    // The viewer frames /c/<ticket>/raw and /f/<ticket>/ from the content domain.
+    const viewPage = await hit(`${app}/s/${page}`, { headers: await author() });
     expect(viewPage.status).toBe(200);
-    expect(viewPage.headers.get("content-security-policy")).toContain("frame-src 'self' https://content.example.com");
+    expect(viewPage.headers.get("content-security-policy")).toContain(`frame-src 'self' ${content}`);
     const viewPageHtml = await viewPage.text();
-    const rawTicketMatch = /src="https:\/\/content\.example\.com(\/c\/[A-Za-z0-9_-]+\/raw)"/.exec(viewPageHtml);
-    expect(rawTicketMatch).not.toBeNull();
+    const rawPath = /src="https:\/\/content\.example\.com(\/c\/[A-Za-z0-9_-]+\/raw)"/.exec(viewPageHtml)?.[1];
+    expect(rawPath).toBeTruthy();
     expect(viewPageHtml).toContain('sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"');
     expect(viewPageHtml).not.toContain("allow-same-origin");
-
-    const viewSite = await worker.fetch(new Request(`https://app.example.com/s/${siteMeta.slug}`, { headers: await authorHeaders() }), env, ctx);
+    const viewSite = await hit(`${app}/s/${site}`, { headers: await author() });
     expect(viewSite.status).toBe(200);
-    const viewSiteHtml = await viewSite.text();
-    const siteTicketMatch = /src="https:\/\/content\.example\.com(\/f\/[A-Za-z0-9_-]+\/)"/.exec(viewSiteHtml);
-    expect(siteTicketMatch).not.toBeNull();
+    const sitePath = /src="https:\/\/content\.example\.com(\/f\/[A-Za-z0-9_-]+\/)"/.exec(await viewSite.text())?.[1];
+    expect(sitePath).toBeTruthy();
 
-    // Denied/revoked viewer never calls BodyCache
+    // A denied viewer never reaches BodyCache.
     exportsCalls.length = 0;
-    const unauthed = await worker.fetch(new Request(`https://app.example.com/s/${pageMeta.slug}/raw`), env, ctx);
-    expect(unauthed.status).toBe(404);
+    expect((await hit(`${app}/s/${page}/raw`)).status).toBe(404);
     expect(exportsCalls).toHaveLength(0);
 
-    // Fetch via contentDomain: serves /c/<ticket>/raw & /f/<ticket>/ via BodyCache WITHOUT forwarding cookies/auth
-    const rawRes = await worker.fetch(
-      new Request(`https://content.example.com${rawTicketMatch![1]}`, { headers: { cookie: "CF_Authorization=leak", authorization: "Bearer leak" } }),
-      env,
-      ctx,
-    );
+    // The content domain serves through BodyCache without forwarding cookies or authorization.
+    const rawRes = await hit(content + rawPath, { headers: { cookie: "CF_Authorization=leak", authorization: "Bearer leak" } });
     expect(rawRes.status).toBe(200);
     expect(rawRes.headers.get("cache-control")).toBe("no-store");
     expect(rawRes.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(rawRes.headers.get("content-security-policy")).toContain(`frame-ancestors 'self' https://app.example.com`);
+    expect(rawRes.headers.get("content-security-policy")).toContain(`frame-ancestors 'self' ${app}`);
     expect(rawRes.headers.get("content-security-policy")).toContain("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox");
     expect(await rawRes.text()).toContain("Cached Page");
     expect(exportsCalls).toHaveLength(1);
-    expect(exportsCalls[0]!.headers.get("cookie")).toBeNull();
-    expect(exportsCalls[0]!.headers.get("authorization")).toBeNull();
-
-    const siteFileRes = await worker.fetch(new Request(`https://content.example.com${siteTicketMatch![1]}index.html`), env, ctx);
-    expect(siteFileRes.status).toBe(200);
-    expect(siteFileRes.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(siteFileRes.headers.get("content-security-policy")).toContain(`frame-ancestors 'self' https://app.example.com`);
-    expect(await siteFileRes.text()).toContain("Site P3");
+    expect([exportsCalls[0]!.headers.get("cookie"), exportsCalls[0]!.headers.get("authorization")]).toEqual([null, null]);
+    const siteFile = await hit(`${content}${sitePath}index.html`);
+    expect(siteFile.status).toBe(200);
+    expect(siteFile.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(siteFile.headers.get("content-security-policy")).toContain(`frame-ancestors 'self' ${app}`);
+    expect(await siteFile.text()).toContain("Site P3");
     expect(exportsCalls).toHaveLength(2);
 
-    // contentDomain blocks every management/landing/viewer/export path even with Author JWT + Cookie
-    for (const badPath of ["/", `/s/${pageMeta.slug}`, `/s/${pageMeta.slug}/raw`, `/p/${pageMeta.slug}`, `/p/${pageMeta.slug}/pdf`, `/p/${pageMeta.slug}/card.jpg`, "/tokens", "/metrics", "/api/shares", "/ui/api/shares", `/shares/${pageMeta.slug}/settings`]) {
-      const blocked = await worker.fetch(new Request(`https://content.example.com${badPath}`, { headers: await authorHeaders() }), env, ctx);
-      expect(blocked.status, `contentDomain ${badPath}`).toBe(404);
+    // It serves no management, viewer or export path, even with the Author's sign-in.
+    for (const path of ["/", `/s/${page}`, `/s/${page}/raw`, `/p/${page}`, `/p/${page}/pdf`, `/p/${page}/card.jpg`, "/tokens", "/metrics", "/api/shares", "/ui/api/shares", `/shares/${page}/settings`]) {
+      expect((await hit(content + path, { headers: await author() })).status, path).toBe(404);
     }
-    const contentRobots = await worker.fetch(new Request("https://content.example.com/robots.txt"), env, ctx);
-    expect(contentRobots.status).toBe(200);
-    expect(await contentRobots.text()).toBe("User-agent: *\nDisallow: /\n");
+    const robots = await hit(`${content}/robots.txt`);
+    expect([robots.status, await robots.text()]).toEqual([200, "User-agent: *\nDisallow: /\n"]);
 
-    // Public Share on contentDomain serves /p/<slug>/raw and /p/<slug>/<n>/*, and purges cache on visibility change, update, erase, and scheduled expiry
+    // A visibility change purges the Share's tag, and a Public Share then opens on the content domain.
+    const tag = [`share-${page}`];
     purges.length = 0;
-    const pubRes = await worker.fetch(
-      new Request(`https://app.example.com/api/shares/${pageMeta.slug}/visibility`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-        body: JSON.stringify({ public: true }),
-      }),
-      env,
-      ctx,
-    );
-    expect(pubRes.status).toBe(200);
+    expect((await write("POST", `/api/shares/${page}/visibility`, { public: true })).status).toBe(200);
     await settle();
-    expect(purges).toContainEqual([`share-${pageMeta.slug}`]);
-
-    const pubRaw = await worker.fetch(new Request(`https://content.example.com/p/${pageMeta.slug}/raw`), env, ctx);
+    expect(purges).toContainEqual(tag);
+    const pubRaw = await hit(`${content}/p/${page}/raw`);
     expect(pubRaw.status).toBe(200);
     expect(await pubRaw.text()).toContain("Cached Page");
 
-    // Disabled BODY_CACHE_ENABLED never calls ctx.exports.BodyCache fetch or purgeShare
+    // With BODY_CACHE_ENABLED off, BodyCache is neither asked nor purged.
     exportsCalls.length = 0;
     purges.length = 0;
     const offEnv: Env = { ...env, BODY_CACHE_ENABLED: "0" };
-    const directRes = await worker.fetch(new Request(`https://content.example.com/p/${pageMeta.slug}/raw`), offEnv, ctx);
-    expect(directRes.status).toBe(200);
+    expect((await hit(`${content}/p/${page}/raw`, {}, offEnv)).status).toBe(200);
     expect(exportsCalls).toHaveLength(0);
-    const offUpd = await worker.fetch(
-      new Request(`https://app.example.com/api/shares/${pageMeta.slug}`, {
-        method: "PUT",
-        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-        body: JSON.stringify({ html: "<!doctype html><h1>Off Page</h1>" }),
-      }),
-      offEnv,
-      ctx,
-    );
-    expect(offUpd.status).toBe(200);
+    expect((await write("PUT", `/api/shares/${page}`, { html: "<!doctype html><h1>Off Page</h1>" }, offEnv)).status).toBe(200);
     await settle();
     expect(purges).toHaveLength(0);
 
-    // PUT update + /erase trigger cache purge
-    purges.length = 0;
-    const upd = await worker.fetch(
-      new Request(`https://app.example.com/api/shares/${pageMeta.slug}`, {
-        method: "PUT",
-        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-        body: JSON.stringify({ html: "<!doctype html><h1>Updated Page</h1>" }),
-      }),
-      env,
-      ctx,
-    );
-    expect(upd.status).toBe(200);
+    // A new Version, an erase and the scheduled expiry each purge; the gateway's own cache is never purged.
+    expect((await write("PUT", `/api/shares/${page}`, { html: "<!doctype html><h1>Updated Page</h1>" })).status).toBe(200);
     await settle();
-    expect(purges).toContainEqual([`share-${pageMeta.slug}`]);
-
+    expect(purges).toContainEqual(tag);
     purges.length = 0;
-    const eraseRes = await worker.fetch(
-      new Request("https://app.example.com/erase", {
-        method: "POST",
-        headers: {
-          ...(await authorHeaders()),
-          "sec-fetch-site": "same-origin",
-          "content-type": "application/x-www-form-urlencoded",
-        },
-        body: new URLSearchParams({ share: pageMeta.slug, confirm: "1" }).toString(),
-      }),
-      env,
-      ctx,
-    );
-    expect(eraseRes.status).toBe(303);
+    const erased = await hit(`${app}/erase`, {
+      method: "POST",
+      headers: { ...(await author()), "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ share: page, confirm: "1" }).toString(),
+    });
+    expect(erased.status).toBe(303);
     await settle();
-    expect(purges).toContainEqual([`share-${pageMeta.slug}`]);
-
-    // Scheduled expiry also purges cache for expired Shares, and zero gateway cache.purge calls occurred
+    expect(purges).toContainEqual(tag);
     purges.length = 0;
-    sqlite.prepare("UPDATE shares SET expires_at = 100 WHERE slug = ?").run(siteMeta.slug);
+    sqlite.prepare("UPDATE shares SET expires_at = 100 WHERE slug = ?").run(site);
     await worker.scheduled!({} as ScheduledController, env, ctx);
     await settle();
-    expect(purges).toContainEqual([`share-${siteMeta.slug}`]);
+    expect(purges).toContainEqual([`share-${site}`]);
     expect(gatewayPurges).toEqual([]);
 
-    // Real AES-GCM sealed tickets via sealTicket(): live ticket -> 200 control, expired ticket -> 404 fail closed
-    const liveTicketShareRes = await worker.fetch(
-      new Request("https://app.example.com/api/shares", {
-        method: "POST",
-        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-        body: JSON.stringify({ title: "Ticket Share", html: "<!doctype html><h1>Ticket Body</h1>" }),
-      }),
-      env,
-      ctx,
-    );
-    expect(liveTicketShareRes.status).toBe(201);
-    const liveTicketSlug = ((await liveTicketShareRes.json()) as { slug: string }).slug;
-    const tkKey = await importTicketKey(ticketSecret());
-    expect(tkKey).not.toBeNull();
-    const validTicket = await sealTicket(tkKey!, AUD, { slug: liveTicketSlug, n: 1, email: AUTHOR, exp: Date.now() + 60_000 });
-    const validRaw = await worker.fetch(new Request(`https://content.example.com/c/${validTicket}/raw`), env, ctx);
-    expect(validRaw.status).toBe(200);
-    expect(await validRaw.text()).toContain("Ticket Body");
-
-    // Rejecting BodyCache.fetch falls back cleanly to direct R2 without 500
-    const errFallbackSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    // Sealed tickets: a live one opens, an expired one is missing, and a failing BodyCache falls back to R2.
+    const ticketed = await publish("/api/shares", { title: "Ticket Share", html: "<!doctype html><h1>Ticket Body</h1>" });
+    const key = await importTicketKey(ticketSecret());
+    const ticket = (exp: number) => sealTicket(key!, AUD, { slug: ticketed, n: 1, email: AUTHOR, exp });
+    const live = `${content}/c/${await ticket(Date.now() + 60_000)}/raw`;
+    const liveRes = await hit(live);
+    expect(liveRes.status).toBe(200);
+    expect(await liveRes.text()).toContain("Ticket Body");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const failFetchCtx = makeCtx(env, { failCacheFetch: true }).ctx;
-      const fallbackRaw = await worker.fetch(new Request(`https://content.example.com/c/${validTicket}/raw`), env, failFetchCtx);
-      expect(fallbackRaw.status).toBe(200);
-      expect(await fallbackRaw.text()).toContain("Ticket Body");
-      expect(errFallbackSpy).toHaveBeenCalledWith("cache read", expect.any(Error), expect.anything());
+      const fallback = await hit(live, {}, env, makeCtx(env, { failCacheFetch: true }).ctx);
+      expect(fallback.status).toBe(200);
+      expect(await fallback.text()).toContain("Ticket Body");
+      expect(log).toHaveBeenCalledWith("cache read", expect.any(Error), expect.anything());
     } finally {
-      errFallbackSpy.mockRestore();
+      log.mockRestore();
     }
-
-    const expiredTicket = await sealTicket(tkKey!, AUD, { slug: liveTicketSlug, n: 1, email: AUTHOR, exp: Date.now() - 1000 });
-    const expiredRaw = await worker.fetch(new Request(`https://content.example.com/c/${expiredTicket}/raw`), env, ctx);
-    expect(expiredRaw.status).toBe(404);
+    expect((await hit(`${content}/c/${await ticket(Date.now() - 1000)}/raw`)).status).toBe(404);
   });
 });
 

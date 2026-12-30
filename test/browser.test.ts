@@ -3,6 +3,7 @@
 // by the signed header the browser sends on every request.
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import type { Page } from "playwright-core";
 import { writeZip } from "./fixtures/zip";
 import { abSession, sharedBrowser, waitForExpr } from "./pw";
 import { AUTHOR, VIEWER } from "./instance";
@@ -17,15 +18,17 @@ let evilUrl: string;
  *  as a person would before clicking: a click during a view transition lands on its overlay. */
 const settle = (session = ab) => session("wait", "--fn", "document.getAnimations().length === 0");
 
-/** Creates a token by filling in the token page, as the Author would, in the given browser session. */
-async function createTokenIn(session: ReturnType<typeof abSession>, name: string): Promise<string> {
-  await session("open", `${base}/tokens`);
-  await session("find", "label", "Name", "fill", name);
-  await session("find", "role", "button", "click", "--name", "Create token");
-  await session("wait", "--text", "Copy it now");
-  await settle(session);
-  return session("get", "text", "#new-token");
+/** Creates a token by filling in the token page, as the Author would. */
+async function createToken(page: Page, name: string): Promise<string> {
+  await page.goto(`${base}/tokens`);
+  await waitForExpr(page, "document.getAnimations().length === 0");
+  await page.getByLabel("Name").fill(name);
+  await page.getByRole("button", { name: "Create token" }).click();
+  await page.locator("#new-token").waitFor();
+  await waitForExpr(page, "document.getAnimations().length === 0");
+  return (await page.locator("#new-token").textContent())!.trim();
 }
+const signedIn = async () => (await sharedBrowser()).newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
 
 beforeAll(async () => {
   await ab("open", "about:blank");
@@ -116,11 +119,6 @@ describe("accessibility of every page, in light and dark", () => {
     expect(layout.numberVisible, "the number is rendered, not hidden").toBe(true);
     expect(layout.total, "the all-time cell holds the number itself").toMatch(/^\d+$/);
     expect(layout.totalVisible, "the all-time count is rendered too").toBe(true);
-    for (const [label, path] of [["home", "/"], ["tokens", "/tokens"], ["metrics", "/metrics"], ["viewer", `/s/${d.slug}`]]) {
-      await audit("open", `${base}${path}`);
-      await settle(audit);
-      expect(await violations(), label).toEqual([]);
-    }
     // The Author's Erase question, open over the Share.
     await audit("open", `${base}/s/${d.slug}`);
     await settle(audit);
@@ -132,12 +130,12 @@ describe("accessibility of every page, in light and dark", () => {
     await audit("open", `data:text/html;base64,${Buffer.from(notFound).toString("base64")}`);
     await settle(audit);
     expect(await violations(), "not found").toEqual([]);
-    // At phone width: the Author's board, the tokens list and the viewer, which all change layout there.
+    // At phone width, where the boards and the viewer change layout. Their axe runs are in test/ui-app.test.ts.
     await audit("set", "viewport", "390", "844");
     for (const [label, path] of [["home", "/"], ["tokens", "/tokens"], ["metrics", "/metrics"], ["viewer", `/s/${d.slug}?v=1`]]) {
       await audit("open", `${base}${path}`);
       await settle(audit);
-      expect(await violations(), `${label} at 390 px`).toEqual([]);
+      if (label === "viewer") expect(await violations(), `${label} at 390 px`).toEqual([]);
       expect(await audit("eval", "document.documentElement.scrollWidth <= window.innerWidth"), `${label} scrolls sideways`).toBe("true");
       if (path === "/metrics") {
         await audit("wait", ".hg-data-row .hg-col-views_total .hg-views-num");
@@ -173,9 +171,10 @@ describe("the pages work by keyboard and touch", () => {
   const keys = abSession();
 
   test("the stylesheet applies under the CSP, the first Tab reaches the skip link, and every control is at least 24 px", async () => {
+    const ctx = await signedIn();
+    const call = api(await createToken(await ctx.newPage(), "keyboard").finally(() => ctx.close()));
     await keys("open", "about:blank");
     await keys("set", "headers", JSON.stringify({ "cf-access-jwt-assertion": await accessJwt(AUTHOR) }));
-    const call = api(await createTokenIn(keys, "keyboard"));
     const { json: d } = await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>Hi</h1>", title: "Keyboard" });
     // A one-letter title makes the shortest link the board can draw: it must still be a 24 px target.
     await call("POST", "/api/shares", { html: "<!doctype html><title>t</title><h1>K</h1>", title: "K" });
@@ -218,14 +217,10 @@ describe("the viewer passes the reader's colour scheme to the Share", () => {
   // A frame's prefers-color-scheme follows the colour-scheme of its iframe element, not the system: a frame
   // styled `color-scheme: light` reported light to every Share under a dark system (Chromium, 2026-12-10).
   test("a framed Share sees the reader's dark or light preference", async () => {
-    const ctx = await (await sharedBrowser()).newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
+    const ctx = await signedIn();
     try {
       const page = await ctx.newPage();
-      await page.goto(`${base}/tokens`);
-      await page.getByLabel("Name").fill("scheme");
-      await page.getByRole("button", { name: "Create token" }).click();
-      await page.locator("#new-token").waitFor();
-      const call = api((await page.locator("#new-token").textContent())!.trim());
+      const call = api(await createToken(page, "scheme"));
       const html = `<!doctype html><title>t</title><meta name="color-scheme" content="light dark"><p id="s"></p>
 <script>document.getElementById("s").textContent = "scheme-" + (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>`;
       const { json: d } = await call("POST", "/api/shares", { html, title: "Scheme" });
@@ -242,21 +237,11 @@ describe("the viewer passes the reader's colour scheme to the Share", () => {
 });
 
 describe("the token page in a real browser", () => {
-  let pwPage: import("playwright-core").Page;
-
-  async function pwCreateToken(name: string): Promise<string> {
-    await pwPage.goto(`${base}/tokens`);
-    await waitForExpr(pwPage, "document.getAnimations().length === 0");
-    await pwPage.getByLabel("Name").fill(name);
-    await pwPage.getByRole("button", { name: "Create token" }).click();
-    await pwPage.locator("#new-token").waitFor();
-    await waitForExpr(pwPage, "document.getAnimations().length === 0");
-    return (await pwPage.locator("#new-token").textContent())!.trim();
-  }
+  let pwPage: Page;
+  const pwCreateToken = (name: string) => createToken(pwPage, name);
 
   beforeAll(async () => {
-    const ctx = await (await sharedBrowser()).newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
-    pwPage = await ctx.newPage();
+    pwPage = await (await signedIn()).newPage();
   });
 
   test("the Author creates a token by submitting the form, and it works on the API", async () => {
@@ -358,15 +343,11 @@ fetch("data.json").then((r) => r.json()).then((j) => { document.body.dataset.fet
     };
     const zip = writeZip(Object.entries(files).map(([path, text]) => ({ path, data: new TextEncoder().encode(text) })));
     const browser = await sharedBrowser();
-    const authCtx = await browser.newContext({ extraHTTPHeaders: { "cf-access-jwt-assertion": await accessJwt(AUTHOR) } });
+    const authCtx = await signedIn();
     const anonCtx = await browser.newContext();
     try {
       const authPage = await authCtx.newPage();
-      await authPage.goto(`${base}/tokens`);
-      await authPage.getByLabel("Name").fill("site");
-      await authPage.getByRole("button", { name: "Create token" }).click();
-      await authPage.locator("#new-token").waitFor();
-      const token = (await authPage.locator("#new-token").textContent())!.trim();
+      const token = await createToken(authPage, "site");
       const res = await fetch(`${base}/api/shares?title=Site`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/zip" }, body: zip });
       const slug = ((await res.json()) as any).slug as string;
 

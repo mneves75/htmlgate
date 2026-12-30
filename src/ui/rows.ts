@@ -69,9 +69,12 @@ const day = (ms: number) => {
   return html`<time datetime="${iso}">${iso.slice(0, 10)}</time>`;
 };
 
-/** Revoking asks first, in a popover the browser opens and closes by itself: it works before any script has run. */
+/**
+ * Revoking asks first, in a popover the browser opens and closes by itself: it works before any script has run.
+ * Focus lands on the way back, so Enter held down on Revoke cannot also confirm it.
+ */
 const revoke = (t: TokensDict, k: UiToken) =>
-  html`<button type="button" class="hg-btn-danger-ghost" popovertarget="rv-${k.id}" aria-label="${t.revokeNamed(k.name)}">${t.revoke}</button><div popover id="rv-${k.id}" class="hg-popup hg-revoke-popover" role="dialog" aria-label="${t.revokeTitle}"><h2 class="hg-popup-title">${t.revokeTitle}</h2><p class="hg-popup-desc">${t.revokeAsk(k.name)}</p><form method="post" action="/tokens/${k.id}/revoke"><button class="danger" type="submit" autofocus>${t.revokeConfirm}</button></form></div>`;
+  html`<button type="button" class="hg-btn-danger-ghost" popovertarget="rv-${k.id}" aria-label="${t.revokeNamed(k.name)}">${t.revoke}</button><div popover id="rv-${k.id}" class="hg-popup hg-revoke-popover" role="dialog" aria-label="${t.revokeTitle}"><h2 class="hg-popup-title">${t.revokeTitle}</h2><p class="hg-popup-desc">${t.revokeAsk(k.name)}</p><form method="post" action="/tokens/${k.id}/revoke"><button type="button" popovertarget="rv-${k.id}" popovertargetaction="hide" autofocus>${t.revokeKeep}</button><button class="danger" type="submit">${t.revokeConfirm}</button></form></div>`;
 
 export const tokensBoard = (t: TokensDict, now: number): Rows<UiToken> => ({
   caption: t.boardCaption,

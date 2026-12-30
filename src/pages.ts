@@ -502,6 +502,8 @@ td > time .flap, .hg-col-latest_version .flap { font-size: .875rem; }
   .hg-data-row:first-child { border-top: 0; }
   .hg-data-row td { padding: 0; border: 0; }
   .hg-data-row td:is(.hg-col-title, .hg-col-name, .hg-col-actions, .hg-col-changed_by_name) { grid-column: 1 / -1; }
+  /* A card opens with its name, whichever column the table puts first. */
+  .hg-data-row td:is(.hg-col-title, .hg-col-name) { order: -1; }
   .hg-data-row td:empty { display: none; }
   .hg-data-row td:not(.hg-col-visibility, .hg-col-title, .hg-col-name, .hg-col-status, .hg-col-actions)::before { content: attr(data-l); display: block; margin-bottom: .15rem; font-size: .6875rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--board-dim); }
 }
@@ -608,7 +610,9 @@ const TOKENS_CSS = `
 .hg-revoke-popover { inline-size: min(20rem, calc(100vw - 2rem)); padding: .85rem .95rem; }
 .hg-revoke-popover::backdrop { background: oklch(0% 0 0 / .4); transition: opacity .14s cubic-bezier(.23, 1, .32, 1); }
 @starting-style { .hg-revoke-popover::backdrop { opacity: 0; } }
-.hg-revoke-popover form { display: flex; justify-content: flex-end; margin-top: .55rem; }
+.hg-revoke-popover form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: .55rem; }
+.hg-revoke-popover [popovertarget] { background: none; color: var(--ink); box-shadow: inset 0 0 0 1px var(--field); }
+@media (hover: hover) and (pointer: fine) { .hg-revoke-popover [popovertarget]:hover { background: var(--sunken); } }
 .hg-revoke-popover strong { unicode-bidi: isolate; overflow-wrap: anywhere; }
 p.empty { color: var(--muted); }
 details.token-scope { margin-top: .75rem; border: 1px solid var(--rule); border-radius: var(--radius); padding: .35rem .85rem; }

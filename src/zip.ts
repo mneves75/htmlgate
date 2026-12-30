@@ -57,15 +57,6 @@ export function listIndex(stored: string): { path: string; size: number }[] {
   }));
 }
 
-export function listCasManifest(stored: string): { path: string; r2Key: string; size: number; contentType: string }[] {
-  return Object.entries(JSON.parse(stored) as Record<string, CasStoredEntry>).map(([path, [r2Key, size, contentType]]) => ({
-    path,
-    r2Key,
-    size,
-    contentType,
-  }));
-}
-
 export class SiteError extends Error {
   constructor(public code: "site_invalid" | "site_too_large", message: string) {
     super(message);
@@ -574,33 +565,6 @@ function writeEocd(view: DataView, at: number, count: number, cdSize: number, cd
   view.setUint16(at + 10, count, true);
   view.setUint32(at + 12, cdSize, true);
   view.setUint32(at + 16, cdOffset, true);
-}
-
-/** Single-pass deterministic stored (method 0) ZIP assembly from in-memory entries. */
-export function writeStoreZip(files: { path: string; data: Uint8Array }[]): Uint8Array {
-  const names = files.map((f) => enc.encode(f.path));
-  let cdOffset = 0;
-  let cdSize = 0;
-  for (let i = 0; i < files.length; i++) {
-    cdOffset += 30 + names[i]!.length + files[i]!.data.byteLength;
-    cdSize += 46 + names[i]!.length;
-  }
-  const out = new Uint8Array(cdOffset + cdSize + 22);
-  const view = new DataView(out.buffer);
-  let localAt = 0;
-  let centralAt = cdOffset;
-  for (let i = 0; i < files.length; i++) {
-    const body = files[i]!.data;
-    const name = names[i]!;
-    const crc = (crc32(0xffffffff, body) ^ 0xffffffff) >>> 0;
-    const offset = localAt;
-    localAt = writeLocalHeader(view, out, localAt, name, crc, body.byteLength);
-    out.set(body, localAt);
-    localAt += body.byteLength;
-    centralAt = writeCentralHeader(view, out, centralAt, name, crc, body.byteLength, offset);
-  }
-  writeEocd(view, cdOffset + cdSize, files.length, cdSize, cdOffset);
-  return out;
 }
 
 export interface StreamZipEntry {

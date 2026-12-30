@@ -393,7 +393,7 @@ oracleProperty({
     }
     // Check idempotence by repeating the last settings update.
     await store.updateSettingsAtomic(author, slug, lastPayload, startNow, now + 500, rev);
-    const afterRepeat = await store.getSettings(author, slug);
+    const afterRepeat = (await store.getSettingsWithMeta(author, slug))?.settings ?? null;
     observe("snapshots", snapshots);
     observe("idempotentSettings", afterRepeat);
   },

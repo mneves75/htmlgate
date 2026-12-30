@@ -120,7 +120,7 @@ test.each(["create", "update", "late upload"])("an expired %s cannot claim its b
       expect(await store.expire(Date.now())).toBeGreaterThanOrEqual(1);
       const legacy = sqlite.prepare("SELECT deleted_at, expires_at, title, description, tags FROM shares WHERE slug = 'Legacy000001'").get() as { deleted_at: number | null; expires_at: number | null; title: string; description: string | null; tags: string };
       expect(legacy).toEqual({ deleted_at: past, expires_at: null, title: "", description: null, tags: "{}" });
-      expect((await store.recentShares("author@example.com", 10)).shares.map((s) => s.slug)).not.toContain("Legacy000001");
+      expect((await store.recentSharesWithViews("author@example.com", 10, "2026-01-01")).shares.map((s) => s.slug)).not.toContain("Legacy000001");
     }
   } finally {
     releaseCleanup();

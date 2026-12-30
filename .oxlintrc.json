@@ -4,6 +4,7 @@
   "rules": {
     "typescript/no-explicit-any": "error",
     "typescript/ban-ts-comment": "error",
+    "eslint/no-template-curly-in-string": "error",
     "eslint/no-control-regex": "off",
     "eslint/no-shadow": "off",
     "eslint/no-underscore-dangle": "off",
@@ -42,6 +43,7 @@
       }
     },
     { "files": ["src/http.ts", "packages/cli/src/api.ts"], "rules": { "eslint/no-restricted-globals": "off" } },
+    { "files": ["scripts/mutate.mjs"], "rules": { "eslint/no-template-curly-in-string": "off" } },
     {
       "files": ["src/ui/**"],
       "rules": {

@@ -167,6 +167,7 @@ describe("what needs no token", () => {
   test("/api/onboard names this Instance and holds no Share data", async () => {
     const r = await api(null)("GET", "/api/onboard");
     expect([r.status, r.json]).toEqual([200, expect.objectContaining({ api_url: base, token_format: "hg_ followed by 40 letters and digits" })]);
+    expect(r.json.expiry.rule).toContain("1 minute to 3650 days ahead, or null for never");
   });
 
   test("robots.txt lets a crawler read a Public Share and nothing else", async () => {

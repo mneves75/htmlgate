@@ -215,7 +215,7 @@ function onboard(url: URL, cfg: Config): Response {
   const maxDays = cfg.maxExpiryDays;
   const expiryRule = maxDays !== undefined
     ? `A Share expires default_days after its latest publish, unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to ${maxDays} days ahead (never is refused on this Instance). A set date stays until changed, except PUT or PATCH to /api/shares/:slug without expires_at shortens any existing expiry beyond ${maxDays} days (or never) to the ceiling. `
-    : "A Share expires default_days after its latest publish (never when 0), unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to ${MAX_EXPIRY_DAYS} days ahead, or null for never. A set date stays until changed. ";
+    : `A Share expires default_days after its latest publish (never when 0), unless a Publisher sets expires_at: milliseconds since the epoch, 1 minute to ${MAX_EXPIRY_DAYS} days ahead, or null for never. A set date stays until changed. `;
   return json(200, {
     name: "htmlgate",
     api_url: url.origin,
@@ -363,9 +363,9 @@ function parseJsonBody(raw: string, fieldsOnly: boolean, maxStruct: number): Rec
   return rec;
 }
 
-/** What the client compressed, as it was before. The cap holds on both sides of that. */
+/** What the client compressed, as it was before. The cap is on that; gzip may add a little to what it cannot shrink. */
 async function readGzip(req: Request, max: number, damaged: ErrorCode = "invalid_arg"): Promise<Uint8Array | null> {
-  const sent = await readCappedBytes(req, max);
+  const sent = await readCappedBytes(req, max + (max >> 10));
   try {
     return sent && await readStreamBytes(inflateUpload(sent, "gzip"), max);
   } catch {
@@ -374,11 +374,11 @@ async function readGzip(req: Request, max: number, damaged: ErrorCode = "invalid
 }
 
 /** The bytes of a page or a file, which may come in gzip. */
-const readUpload = (req: Request, max: number) => (req.headers.get("content-encoding") === "gzip" ? readGzip(req, max) : readCappedBytes(req, max));
+const readUpload = (req: Request, max: number) => (req.headers.get("content-encoding")?.toLowerCase() === "gzip" ? readGzip(req, max) : readCappedBytes(req, max));
 
 async function readGzipCasManifest(req: Request): Promise<Record<string, unknown>> {
   const raw = await readGzip(req, MAX_GZIP_CAS_BYTES, "invalid_json");
-  if (raw === null) throw new HttpError(413, "body_too_large", "A gzip CAS manifest is at most 4 MiB before and after decoding.");
+  if (raw === null) throw new HttpError(413, "body_too_large", "A gzip CAS manifest is at most 4 MiB before it is compressed.");
   const body = parseJsonBody(new TextDecoder().decode(raw), false, MAX_CAS_MANIFEST_STRUCT);
   if (body.kind !== "site_cas") throw new HttpError(400, "invalid_arg", "A gzip CAS manifest requires kind 'site_cas'.");
   return body;

@@ -138,12 +138,13 @@ export async function inProcess(vars: Partial<Env> = {}, options: Parameters<typ
   };
   const HOST = "https://gate.example.com";
 
-  /** One request, at the Instance's own host unless the path names another. `as` signs it in as that person. */
-  async function call(path: string, init: RequestInit & { as?: string } = {}): Promise<Response> {
-    const { as, ...rest } = init;
+  /** One request, at the Instance's own host unless the path names another. `as` signs it in as that person; `cf` is what Cloudflare's edge adds. */
+  async function call(path: string, init: RequestInit & { as?: string; cf?: object } = {}): Promise<Response> {
+    const { as, cf, ...rest } = init;
     const headers = new Headers(rest.headers);
     if (as) headers.set("cf-access-jwt-assertion", await accessJwt(as));
-    const res = await worker.fetch(new Request(new URL(path, HOST), { ...rest, headers, redirect: "manual" }), { ...env }, ctx);
+    const req = Object.assign(new Request(new URL(path, HOST), { ...rest, headers, redirect: "manual" }), { cf });
+    const res = await worker.fetch(req, { ...env }, ctx);
     await settled();
     return res;
   }

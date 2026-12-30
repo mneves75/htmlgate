@@ -250,7 +250,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
       expect((await full("/api/shares/blobs/check", "POST", body, compact)).status).toBe(400);
     }
 
-    // A compressed manifest is bounded both before and after inflating.
+    // A compressed manifest is bounded both before and after inflating; gzip itself may add a thousandth.
     const gzip = { ...compact, "content-type": "application/gzip" };
     const manifest = JSON.stringify({ kind: "site_cas", files: [["index.html", secretSha, secret.byteLength]] });
     const limit = 4 * 1024 * 1024;
@@ -261,7 +261,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect((await full(compactPath, "PUT", gzipSync(manifest.padEnd(limit + 1)), gzip)).status).toBe(413);
     let cancelled = false;
     const oversized = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(new Uint8Array(limit + 1)); },
+      start(controller) { controller.enqueue(new Uint8Array(limit + limit / 1024 + 1)); },
       cancel() { cancelled = true; },
     });
     expect((await full(compactPath, "PUT", oversized, gzip)).status).toBe(413);

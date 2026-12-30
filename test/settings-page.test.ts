@@ -203,7 +203,9 @@ describe("the page in a browser", () => {
     await says("Settings changed in another tab or session.");
     // The other session is not done: what loads is what holds when it is asked for.
     expect((await patch(path, { visibility: "gated", expectedRevision: await revisionOf(path) })).status).toBe(200);
-    await page.getByRole("link", { name: "Load latest" }).click();
+    const latest = page.getByRole("link", { name: "Load latest" });
+    expect(await latest.count()).toBe(1);
+    await latest.click();
     await says("No recipient emails added yet.");
     expect(await page.getByRole("radio", { name: /^Gated/ }).isChecked()).toBe(true);
     expect(await page.locator("#settings").innerText()).not.toMatch(/another tab|carol@/);
@@ -272,7 +274,7 @@ describe("the page in a browser", () => {
     await recipients.fill("bob@example.test");
     for (const _ of [1, 2]) {
       await save();
-      expect(await said()).toContain("Settings changed in another tab or session.");
+      expect(await said()).toMatch(/^Settings changed in another tab or session\..*\s+Load latest$/);
       expect(await recipients.inputValue()).toBe("bob@example.test");
     }
     expect(await settings(slug)).toMatchObject({ emails: [], tags: { team: "design" } });

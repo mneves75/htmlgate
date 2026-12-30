@@ -19,8 +19,8 @@ const TEXT = /^text\/|[/+](?:json|xml)\b/;
 
 /** Text goes compressed: the runtime does it for the header alone, and no-transform keeps the edge from doing it. */
 export function compressed(req: Request, res: Response): Response {
-  // The edge replaces the client's header, and keeps what it said here.
-  const accepts = String(req.cf?.clientAcceptEncoding ?? req.headers.get("accept-encoding"));
+  // The edge replaces the client's header, and keeps what it said here. A weight of 0 refuses a coding.
+  const accepts = String(req.cf?.clientAcceptEncoding ?? req.headers.get("accept-encoding")).split(",").filter((one) => !/;\s*q=0(?:\.0*)?\s*$/.test(one)).join();
   const coding = ["br", "gzip"].find((name) => accepts.includes(name));
   if (coding && res.body && req.method !== "HEAD" && TEXT.test(res.headers.get("content-type") ?? "")) res.headers.set("content-encoding", coding);
   return res;

@@ -47,7 +47,7 @@ describe("publishing with a page as the request's body", () => {
   test("a page or a file may come in gzip: what is kept is what was compressed, within the same limits", async () => {
     const inst = await inProcess();
     const gzip = { "content-encoding": "gzip" };
-    const post = (body: Uint8Array) => inst.api("POST", "/api/shares", body, { "content-type": "text/html", "x-htmlgate-meta": b64Meta({ title: "t" }), ...gzip });
+    const post = (body: Uint8Array, encoding = gzip) => inst.api("POST", "/api/shares", body, { "content-type": "text/html", "x-htmlgate-meta": b64Meta({ title: "t" }), ...encoding });
     const html = "<p>caf\u00e9 ".repeat(500);
     const made = await post(gzipSync(html));
     expect(made.status).toBe(201);
@@ -55,7 +55,9 @@ describe("publishing with a page as the request's body", () => {
     const file = await inst.api("PUT", `/api/shares/blobs/${await sha256Hex(html)}`, gzipSync(html), { "content-type": "application/octet-stream", ...gzip });
     expect([file.status, file.json.size]).toEqual([201, Buffer.byteLength(html)]);
 
-    expect((await post(gzipSync("a".repeat(MAX_HTML_BYTES)))).status).toBe(201);
+    // At the limit, also where gzip saves nothing and adds its own bytes. The name of a coding has no case.
+    const most = "a".repeat(MAX_HTML_BYTES);
+    expect(await Promise.all([post(gzipSync(most)), post(gzipSync(most, { level: 0 })), post(gzipSync(html), { "content-encoding": "GZip" })])).toEqual(Array(3).fill(expect.objectContaining({ status: 201 })));
     for (const [body, status, code] of [
       [gzipSync("a".repeat(MAX_HTML_BYTES + 1)), 413, "html_too_large"], [gzipSync(html).subarray(0, -9), 400, "invalid_arg"], [Buffer.from(html), 400, "invalid_arg"],
     ] as const) {

@@ -266,13 +266,20 @@ const visibility = fc.constantFrom<ShareVisibility>("private", "restricted", "ga
 
 // f044238, 2982c6d
 test("accepted emails are trimmed, folded in ASCII only and unique; controls, empty edits and deep JSON are refused", async () => {
-  const email = fc.constantFrom("Alice@Example.COM", "  alice@example.com\t", "Bob+Tag@Example.org", "AlKice@Example.com");
+  // A Kelvin sign is not a K, and a dotted capital I is not an i: each is another mailbox than the one it looks like.
+  const spelled: Record<string, string> = {
+    "Alice@Example.COM": "alice@example.com", "  alice@example.com\t": "alice@example.com", "Bob+Tag@Example.org": "bob+tag@example.org",
+    "Kim@Example.com": "kim@example.com", "\u212Aim@Example.com": "\u212Aim@example.com", "k\u0130m@example.com": "k\u0130m@example.com",
+  };
   await fc.assert(
-    fc.property(visibility, fc.array(email, { maxLength: 4 }), async (v, emails) => {
-      const folded = emails.map((e) => e.replace(/^[ \t]+|[ \t]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase()));
-      expect(parseSettings({ visibility: v, emails })).toEqual({ visibility: v, emails: [...new Set(folded)] });
+    fc.property(visibility, fc.array(fc.constantFrom(...Object.keys(spelled)), { maxLength: 4 }), async (v, emails) => {
+      expect(parseSettings({ visibility: v, emails })).toEqual({ visibility: v, emails: [...new Set(emails.map((e) => spelled[e]))] });
     }),
   );
+  // Blanks inside an address were tried as the end of it from each of them: 60,000 took more than a second.
+  const began = performance.now();
+  expect(() => parseSettings({ emails: [`a${" ".repeat(60_000)}b`] })).toThrow();
+  expect(performance.now() - began).toBeLessThan(250);
   for (const code of [0x85, 0x9b, 0x202a, 0x202e, 0x2066, 0x2069]) expect(() => parseSettings({ emails: [`a@example.com${String.fromCharCode(code)}`] })).toThrow();
   expect(() => parseSettings({ visibility: undefined })).toThrow();
   const nested = '{"a":'.repeat(20) + "1" + "}".repeat(20);
@@ -382,16 +389,15 @@ test("what the CLI prints holds no control characters, and a server's text canno
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const dir = mkdtempSync(join(tmpdir(), "htmlgate-past-"));
   const env = { HOME: dir, HTMLGATE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, HTMLGATE_TOKEN: TOKEN };
-  const list = async () => (await htmlgate(dir, env, ["list", "--output", "text"])).stdout.trimEnd();
   try {
-    const columns = (await list()).split("\t").length;
     const text = fc.string({ unit: fc.constantFrom("a", " ", "\n", "\t", "\u001b", "\u0007", "\u009b", "\u202e", "\u2066", "\u00e9"), minLength: 1, maxLength: 12 });
     await fc.assert(
       fc.property(text, async (sent) => {
-        title = sent;
-        const printed = await list();
-        expect([printed.split("\n").length, printed.split("\t").length]).toEqual([1, columns]);
-        expect(printed.replaceAll("\t", "")).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
+        title = `<${sent}>`;
+        const { code, stdout } = await htmlgate(dir, env, ["list", "--output", "text"]);
+        const row = stdout.replace(/\n$/, "").split("\t");
+        expect([code, row.length, row[0], row[2]]).toEqual([0, 4, "Share0000001", expect.stringMatching(/^<.*>$/)]);
+        expect(row.join("")).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
       }),
       { numRuns: RUNS / 6, examples: [["a\n\tb\u001b\u202e"]] },
     );

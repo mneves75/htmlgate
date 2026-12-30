@@ -17,11 +17,14 @@ const NAMED = `SELECT k, MAX(needed) AS needed FROM (
 
 /**
  * Compares what D1 named before and after the listing with what R2 listed. One read of D1 is not enough: a publish or a
- * cleanup that ran in between would look like a fault.
+ * cleanup that ran in between would look like a fault. Nor is one listing: a body that came and went between the two
+ * reads is in that listing alone, so the objects that nothing names are looked for again.
  */
-export function reconcileInventory(before, objects, after) {
+export function reconcileInventory(before, objects, after, listAgain) {
   const stored = new Set(objects.map((o) => o.key));
-  const orphanObjects = objects.filter(({ key }) => !before.has(key) && !after.has(key)).sort((a, b) => a.key.localeCompare(b.key));
+  const unnamed = objects.filter(({ key }) => !before.has(key) && !after.has(key)).sort((a, b) => a.key.localeCompare(b.key));
+  const still = new Set((unnamed.length ? listAgain() : []).map((o) => o.key));
+  const orphanObjects = unnamed.filter(({ key }) => still.has(key));
   const bytes = (list) => list.reduce((sum, { size }) => sum + size, 0);
   return {
     d1Count: after.size,
@@ -74,8 +77,8 @@ function main() {
   const named = () => new Map(ask(NAMED).map(({ k, needed }) => [k, needed === 1]));
   const [status] = ask(STATUS);
   const before = named();
-  const objects = listRemoteR2Objects(inst);
-  const report = { status, ...reconcileInventory(before, objects, named()) };
+  const list = () => listRemoteR2Objects(inst);
+  const report = { status, ...reconcileInventory(before, list(), named(), list) };
   if (values.json) {
     console.log(JSON.stringify(report, null, 2));
     return;

@@ -17,11 +17,12 @@ function page(keys: string[], truncated: boolean, cursor?: string) {
 }
 
 test("names the objects nobody owns and the bodies that are gone, and not what was published or cleaned up meanwhile", () => {
-  const before = new Map([["kept", true], ["lost", true], ["due", false], ["cleaned", false], ["dropped", true]]);
-  const after = new Map([["kept", true], ["lost", true], ["due", false], ["published", true]]);
-  const listed = [{ key: "stray-b", size: 4 }, { key: "kept", size: 1 }, { key: "cleaned", size: 2 }, { key: "stray-a", size: 8 }, { key: "published", size: 16 }];
-  expect(reconcileInventory(before, listed, after)).toEqual({
-    d1Count: 4, r2Count: 5, totalR2Bytes: 31,
+  // Not listed, and no fault: a body to delete, one that a Share stopped using in between, one that a Share began to use.
+  const before = new Map([["kept", true], ["lost", true], ["due", false], ["freed", true], ["taken", false], ["cleaned", false], ["dropped", true]]);
+  const after = new Map([["kept", true], ["lost", true], ["due", false], ["freed", false], ["taken", true], ["published", true]]);
+  const listed = [{ key: "stray-b", size: 4 }, { key: "kept", size: 1 }, { key: "cleaned", size: 2 }, { key: "stray-a", size: 8 }, { key: "published", size: 16 }, { key: "came-and-went", size: 32 }];
+  expect(reconcileInventory(before, listed, after, () => listed.slice(0, -1))).toEqual({
+    d1Count: 6, r2Count: 6, totalR2Bytes: 63,
     orphanObjects: [{ key: "stray-a", size: 8 }, { key: "stray-b", size: 4 }], orphanBytes: 12,
     danglingKeys: ["lost"],
   });

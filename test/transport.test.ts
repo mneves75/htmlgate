@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { beforeAll, describe, expect, test } from "vitest";
 import { UI_ASSETS } from "../src/ui/generated-assets";
 import { writeZip } from "./fixtures/zip";
-import { AUTHOR } from "./instance";
+import { AUTHOR, inProcess } from "./instance";
 import { api, asPerson, base, mintToken, page } from "./helpers";
 
 const HSTS = "max-age=31536000";
@@ -120,6 +120,14 @@ describe("compression", () => {
     }
     for (const path of [`/p/${site}/1/photo.png`, `/p/${slug}/card.jpg`]) expect((await get(path, "br, gzip")).encoding, path).toBeNull();
     expect((await get("/robots.txt", "br", "HEAD")).encoding).toBeNull();
+  });
+
+  test("what the client itself takes counts, not the header the edge puts in its place, and a weight of 0 refuses a coding", async () => {
+    const { call } = await inProcess();
+    const took = async (clientAcceptEncoding: string) =>
+      (await call("/robots.txt", { headers: { "accept-encoding": "gzip, br" }, cf: { clientAcceptEncoding } })).headers.get("content-encoding");
+    const clients = { "gzip, deflate, br, zstd": "br", gzip: "gzip", "br;q=0, gzip": "gzip", "gzip;q=0.5, br; q=0.00": "gzip", "br;q=0.1, gzip;q=0": "br", identity: null, "": null };
+    expect(Object.fromEntries(await Promise.all(Object.keys(clients).map(async (client) => [client, await took(client)])))).toEqual(clients);
   });
 });
 

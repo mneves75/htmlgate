@@ -2,7 +2,7 @@
 
 An Instance runs in the Operator's own Cloudflare account, so the Operator owes a privacy notice to the people involved: the Author, everyone on the Allowlist or on a Share's recipient list, and anyone who opens a Public Share. This page says what htmlgate stores, so that notice can be accurate. It is not legal advice.
 
-htmlgate sends nothing to anyone but Cloudflare. It has no third-party analytics, no tracking scripts and no cookies of its own.
+htmlgate sends nothing to anyone but Cloudflare. It has no third-party analytics, no tracking scripts and no cookies of its own, and every answer tells Cloudflare not to add its analytics script to the page.
 
 ## In the database (D1)
 

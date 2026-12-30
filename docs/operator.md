@@ -52,7 +52,7 @@ From then on you change that policy yourself whenever the Allowlist changes, bef
 | Update | Read the [CHANGELOG](../CHANGELOG.md), `git pull`, `pnpm install`, `pnpm run setup`, and update the CLI. If there is a migration, the Instance can answer with errors for about a minute |
 | Check what is stored | `pnpm run storage:inventory` |
 
-Going back to a release before 0.6.0 is not supported: it would ignore the limits on tokens and leave folder sites unreadable.
+Going back to a release before 0.6.0 is not supported: tokens with limits stop working and folder sites cannot be read. Before 0.4.0 it is unsafe: everyone on the Allowlist could open Private and Restricted Shares.
 
 ## Costs and abuse
 

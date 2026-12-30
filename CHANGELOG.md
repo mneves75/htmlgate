@@ -2,36 +2,53 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.9.1] - 2026-12-29
+## [0.10.0] - 2026-12-30
 
-### Added
+The same features with less than half the code. There is no migration.
 
-- Optional `rateLimitNamespaceBase` in `instance.json` (`1000`–`999999998`, default `1001`), assigning `WRITE_LIMIT` to `<base>` and `VIEW_LIMIT` to `<base + 1>` so co-hosted Workers in the same Cloudflare account can avoid sharing rate-limit namespaces.
+### Before you update
 
-## [0.9.0] - 2026-12-27
+- Take `bodyCache` out of your settings file. Setup refuses it now.
+- The CLI needs an Instance of version 0.8.0 or later, so update the Instance first.
+- `htmlgate publish --zip` is gone: give it the `.zip` itself. `tokens attenuate --token` takes only `-`, for stdin, because other programs can read arguments.
+- `--expires 2027-01-15` now includes that day, where you are. It ended at 00:00 UTC, as the day began.
+- A publish that fails its `--if-match` exits 9, not 1.
 
-### Added
+### Security and privacy
 
-- Four executable `tla-ts` TypeScript state-machine models (`ShareSettingsClient`, `BoardRequest`, `BodyCacheLifecycle`, `CasUploadNegotiation`) and three matching TLA+ models (`18` `everystate` specifications, `76` negative-control bug replays).
-- Opt-in Bun 1.5 AOT CLI compilation target (`pnpm run build:cli:aot`, `bun build --compile --aot`) producing a standalone binary while keeping the Node/Homebrew package as the default distribution.
-- Vitest `inproc` (54 files, up to 8 workers, `test/inproc-setup.ts`) and `worker` (36 files, up to 4 workers, `test/global-setup.ts`) project split, plus a shared persistent `playwright-core` test launcher (`test/pw.ts`) with CSP-safe `waitForExpr`.
+- **Cloudflare added its analytics script to Shares.** On a zone with Web Analytics turned on, every Share that people opened, gated ones too, loaded that script and ran it. Every answer now tells Cloudflare to leave the page as it is. On an older version, turn off automatic Web Analytics for the zone.
+- A `full` token that may not change Public Shares could gate one, change it and make it public again. It can still gate or delete one, but not open it.
+- A token form that was refused came back asking for a token that can do everything. It keeps what was chosen.
+- Two CLI commands that found an abandoned credential lock could both take it, which undid a logout or lost a login.
+- The CLI's warnings hide a token that stands in an address of the page.
 
 ### Changed
 
-- Replaced `@ui-sdk/*`, `react`, `react-dom`, and `preact` with a zero-framework vanilla TypeScript Author UI (`shares`, `metrics`, `tokens`, `settings`), split per route and per locale with flat zero-spread locale exports, split CSS, and SSR DOM hydration (`#htmlgate-boot`). Author 8-navigation received bytes dropped from `402,865 B` to `201,539 B` (`-50.0%` / `-49.97%`) even under `workerd 4.177` gzip; total 32-navigation cold core transfer dropped from `669,461 B` to `469,461 B` (est. `~376 KB` with production `br-11`; misses the `<= 334,270 B` target across all 32 navs).
-- Split legal/error landing CSS into `site/public/legal.css` and trimmed `site/public/style.css` (`19,960 B` -> `18,740 B`).
-- Switched Worker CAS ZIP downloads (`zipOf`) to streaming `streamStoreZip` (`peakArrayBufDelta` `19.55` -> `0.59 MiB`, `peakRssDelta` `26.59` -> `8.50 MiB`, `peakTotal` `93.72` -> `64.44 MiB`) and CLI directory scanning (`scanFolderFiles`) to streaming SHA-256 with a pooled 64 KiB buffer (`peakArrayBufDelta` `27.40` -> `0.01 MiB`, `peakRssDelta` `25.22` -> `2.94 MiB`, `peakTotal` `120.48` -> `69.00 MiB`) plus lazy `readVerifiedCasBlob` re-read with TOCTOU size + SHA-256 verification (`file_changed`, exit code `7`). Legacy CAS fallback reuses sequential `zipCasRefs` with `SITE_LIMITS.zipBytes` enforcement.
-- Reduced maximum `cccc` cognitive complexity from `134` (`19` functions over `30`, sum `3,630` baseline / `3,794` post-UI) to `30` (`0` functions over `30`, sum `3,042`) and trimmed handwritten source LOC from `14,703` to `13,796`.
-- Upgraded toolchain and dependencies: `pnpm@12.31.0`, `typescript@7.1.2` (with synced Homebrew formula SHA-256s), `wrangler@4.177.0`, `cf@1.4.0`, `everystate@0.4.14`, `@cloudflare/workers-types@5.20261223.1`, `@tanstack/oracles@0.0.11`, `agent-browser@0.45.1`, `playwright-core@1.66.1`, `fast-check@4.11.1`, and `tla@0.0.23`.
-- Parallelized independent fast gates (`audit`, `build:ui --check && lint`, `verify:model`, `mutate --check`, `typecheck`, `test:oracles`) inside `.github/workflows/release-validation.yml`. Full 90-file test suite wall time dropped from `202.26s` to `83.74s`–`103.40s`.
+- **A Share opens sooner.** The Worker reads the body from R2 while D1 decides who may see it. The optional cache of bodies is gone: it made the first open slower.
+- **Home, Metrics and Tokens are complete pages.** What they show is in the address, so it can be reloaded, linked and printed, and it works without script. A first visit is lighter; a later one is heavier, because the page no longer waits for a script to fill it.
+- Nothing moves while a page loads or is used.
+- The Worker compresses its answers with Brotli, or gzip. A browser that kept a Public page gets it again only when it changed.
+- The CLI runs from its source, with nothing to build. Homebrew installs it from the release's tag, on Linux too.
+- `htmlgate.com` counts visits with its own script, with no cookie and no visitor id. Its films are half the size where the browser plays AV1.
+- Some error messages have other words. Their status and `code` are the same.
+
+### Added
+
+- `publish` and `update` warn about what a Share cannot do: addresses that point outside it, files that are missing, cookies and `localStorage`. Their JSON says in `unchecked` when a page has scripts, because nobody ran them.
+- Boards can be sorted on a phone, and a revoke can be called off.
 
 ### Fixed
 
-- `ShareSettings` now clears private recipients and tags when save or reload hits `401`/`session_expired` without retrying, and distinguishes `stale_sign_in` on reload.
-- Fixed `createRequestController` in `src/ui/dom.ts` so cache-hit navigations increment `seq`, preventing a canceled in-flight response from overwriting a cached selection.
-- Fixed `tla-ts` and `BoardRequest.tla` invariants to bind directly to raw input outcomes rather than post-decision state or `BugVariant`, and added AST conformance checks for Worker `BodyCache` and CLI `CAS` verification.
-- Fixed `vitest.config.ts`, `test/inproc-setup.ts`, and `test/global-setup.ts` to share `test/vitest-args.ts` (avoiding `--exclude <file>` being counted as a requested test file).
-- Pinned `tla@0.0.23` execution in `formal/verify.ts` to `-workers 1` to avoid an upstream multi-worker transfer error.
-- Fixed mobile horizontal overflow on `/shares/:slug/settings` and `[hidden]` display specificity on toolbar tags, achieving `0` unexpected layout shifts, `0` load and post-interaction overflow, and `0` errors across all 64 cold navigations on the frozen benchmark fixture and 42 responsive polish checks (5 sequential `aiforui.dev/polish` checks: `/break-ui`, `/fix-layout-shift`, `/mobile-native`, `/review-animations`, `/emil-design-eng`).
+- Settings: a form refused for one field lost the others, a long paste of recipients lost those over 100, and a suggested tag with a comma in it was saved as two.
+- Boards: a search for an accented capital found nothing, a long name or tag broke a row on a phone, and the first Tab moved the page so that the next click missed.
+- CLI: `clone --version` cloned nothing, a page that is not UTF-8 was published broken, and an ended token was listed as active.
+- API: a token derived from one that is limited to a Share could write that Share and not read it, and a token with limits could learn that the Author already had a file.
+- Operator: `smoke` failed on an Instance with a `contentDomain`, and `storage:inventory` took an upload in progress for an orphan.
+
+### Removed
+
+- The agent skill. In a blind test, all 6 agents that had it published a page whose chart did not draw, and all 3 without it noticed.
+- `pnpm run build:cli`, `build:cli:aot`, `cli:formula`, `cli:install` and `test:oracles`, `storage:inventory --local`, the source archive in `Formula/`, `init.sh`, and the plans, audits and research notes.
+- The routes under `/ui/api/`, which served only the Instance's own pages.
 
 Older releases: [CHANGELOG at 0.9.1](https://github.com/mneves75/htmlgate/blob/v0.9.1/CHANGELOG.md).

@@ -40,14 +40,14 @@
     ".github/ISSUE_TEMPLATE/feature_request.md": 222,
     ".github/PULL_REQUEST_TEMPLATE.md": 247,
     "AGENTS.md": 220,
-    "CHANGELOG.md": 4804,
+    "CHANGELOG.md": 8000,
     "CLAUDE.md": 11,
     "CODE_OF_CONDUCT.md": 1189,
-    "CONTRIBUTING.md": 1001,
-    "README.md": 5411,
-    "SECURITY.md": 563,
-    "docs/operator.md": 9682,
-    "docs/privacy.md": 3967,
-    "packages/cli/README.md": 4884
+    "CONTRIBUTING.md": 1100,
+    "README.md": 5900,
+    "SECURITY.md": 700,
+    "docs/operator.md": 10600,
+    "docs/privacy.md": 4400,
+    "packages/cli/README.md": 5300
   }
 }

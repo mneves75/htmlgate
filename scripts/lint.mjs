@@ -45,7 +45,7 @@ function* documents(root, files, limits) {
     const text = read(root, file);
     const size = Buffer.byteLength(text);
     if (!Object.hasOwn(limits, file)) yield [file, "is not a document this repository keeps. Put the rule in code, a type, a test or a lint; a fact people need goes in a document listed in budgets.json."];
-    else if (size > limits[file]) yield [file, `is ${size} B, over its ${limits[file]} B ceiling. Cut text; the ceiling only goes down.`];
+    else if (size > limits[file]) yield [file, `is ${size} B, over its ${limits[file]} B ceiling. ${file === "CHANGELOG.md" ? "Drop its oldest release, and let the last line link to the newest tag that has it." : "Cut text; the ceiling only goes down."}`];
     for (const [, target] of text.replace(/^(```|~~~)[\s\S]*?^\1|`[^`\n]*`/gm, "").matchAll(/\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)/g)) {
       if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
       const [path, anchor] = target.split("#");

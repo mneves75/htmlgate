@@ -255,6 +255,7 @@ export function workerConfig(inst, db, { open, vars, accountId }) {
       { name: "VIEW_LIMIT", namespace_id: String(rateLimitBase + 1), simple: { limit: 1, period: 60 } },
     ],
     triggers: { crons: inst.staging ? [] : CRONS },
+    // No `limits.cpu_ms`, as the owner decided on 2026-10-12: nobody has measured the largest valid zip or cleanup, and a limit would cut it off.
     rules: [{ type: "Data", globs: ["**/media/*.jpg"], fallthrough: true }],
     observability: { enabled: true, logs: { enabled: true, invocation_logs: false }, traces: { enabled: false } },
     vars: { ...vars, HTMLGATE_INSTANCE: inst.name },

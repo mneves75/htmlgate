@@ -3,7 +3,7 @@
 import { request } from "node:http";
 import { beforeAll, describe, expect, test } from "vitest";
 import { writeZip } from "../packages/cli/src/zip";
-import { importTicketKey, sealTicket, TICKET_TTL_MS } from "../src/ticket";
+import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "../src/ticket";
 import { AUD, AUTHOR, TICKET_KEY, VIEWER } from "./instance";
 import { accessJwt, api, asPerson, base, mintToken, page } from "./helpers";
 
@@ -287,4 +287,20 @@ describe("a Gated site", () => {
     expect(protoRes.headers.get("content-type")).toBe("application/octet-stream");
     expect(await protoRes.text()).toBe("hello");
   });
+});
+
+test("the seal: a fresh nonce each time, and no other string, key or audience opens it", async () => {
+  const key = (await importTicketKey(TICKET_KEY))!;
+  const ticket = { slug: "abcDEF123456", n: 3, email: VIEWER, exp: Date.now() - 1000 };
+  const sealed = await sealTicket(key, AUD, ticket);
+  expect(await sealTicket(key, AUD, ticket)).not.toBe(sealed);
+  // Expiry is the caller's to compare.
+  expect(await openTicket(key, AUD, sealed)).toEqual(ticket);
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const others = [sealed.slice(0, -1), sealed + "A", sealed + "=", "", "A".repeat(2000),
+    ...[...sealed].map((c, i) => sealed.slice(0, i) + alphabet[(alphabet.indexOf(c) + 1) % 64] + sealed.slice(i + 1))];
+  for (const other of others) expect(await openTicket(key, AUD, other), other.slice(0, 40)).toBeNull();
+  expect(await openTicket(key, "another-audience", sealed)).toBeNull();
+  expect(await openTicket((await importTicketKey("B".repeat(42) + "A"))!, AUD, sealed)).toBeNull();
+  expect(Buffer.from(sealed, "base64url").toString("latin1")).not.toContain(VIEWER);
 });

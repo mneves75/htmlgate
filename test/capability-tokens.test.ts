@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, test } from "vitest";
-import { attenuateCapability, parseCapabilityHeader, sealCapabilityPop } from "../src/capability";
+import { attenuateCapability, sealCapabilityPop } from "../packages/cli/src/capability";
 import { AUTHOR } from "./instance";
 import { asPerson, base, CLI, page } from "./helpers";
 
@@ -102,6 +102,8 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
     const hop1 = JSON.parse(hop1Res.stdout) as { token: string; kind: string };
     expect(hop1.kind).toBe("delegatable");
     expect(hop1.token).toMatch(/^hgcap1d\./);
+    const inArgs = await runCli(["tokens", "attenuate", "--token", rootCap, "--role", "publisher"], env, rootCap);
+    expect([inArgs.code, inArgs.stdout], "a token in the arguments, which other programs can read").toEqual([7, ""]);
 
     const hop2Res = await runCli(["token", "attenuate", "--token", "-", "--role", "slug_writer", "--slug", s1, "--expires", "1h", "--bearer"], env, hop1.token);
     expect(hop2Res.code, hop2Res.stderr).toBe(0);
@@ -125,13 +127,10 @@ describe("offline-attenuatable Ed25519 capability tokens on real workerd + CLI",
     expect(badCli.stdout + badCli.stderr).toContain("hgcap1…");
 
     // 5. Security invariants against forged/truncated/widened chains on real workerd:
-    const parsed = parseCapabilityHeader(hop2.token, Date.now());
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) throw new Error("unreachable");
-
     // 5a. Truncation attack: drop hop2 link from hop2 sealed token while keeping terminal seal -> leaf key mismatch -> 401
-    const truncChain = Buffer.from(JSON.stringify([parsed.value.chain[0]]), "utf8").toString("base64url");
-    const truncated = `hgcap1b.${rootId}.${truncChain}.${hop2.token.split(".")[3]}`;
+    const [, , chain, seal] = hop2.token.split(".");
+    const links = JSON.parse(Buffer.from(chain!, "base64url").toString("utf8")) as unknown[];
+    const truncated = `hgcap1b.${rootId}.${Buffer.from(JSON.stringify(links.slice(0, 1))).toString("base64url")}.${seal}`;
     expect((await fetch(`${base}/api/shares/${s1}`, { headers: { authorization: `Bearer ${truncated}` } })).status).toBe(401);
 
     // 5b. Chain widening attempt: try deriving wider role / longer expiry / allowPublicWrite from hop1 -> 401

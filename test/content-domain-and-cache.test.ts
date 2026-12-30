@@ -2,7 +2,7 @@ import { describe, expect, inject, test, vi } from "vitest";
 import worker, { BodyCache } from "../src/index";
 import { readConfig, type Env } from "../src/config";
 import { importTicketKey, sealTicket } from "../src/ticket";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { fakeEnv, windowLimit } from "./fake-env";
 import { AUTHOR, AUD, VIEWER } from "./instance";
 import { accessJwt } from "./helpers";

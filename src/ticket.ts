@@ -1,4 +1,4 @@
-import { EMAIL, SLUG } from "./ids";
+import { EMAIL, fromBase64url, SLUG, toBase64url } from "./ids";
 
 export const TICKET_TTL_MS = 60 * 60 * 1000;
 
@@ -9,38 +9,25 @@ export interface Ticket {
   exp: number;
 }
 
-const TICKET_KEY_FORMAT = /^[A-Za-z0-9_-]{43}$/;
-const SEALED = /^[A-Za-z0-9_-]{40,1536}$/;
+const MAX_SEALED = 1536;
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
-let cachedAud: string | undefined;
-let cachedAad: Uint8Array | undefined;
-const aad = (aud: string) => {
-  if (aud === cachedAud && cachedAad) return cachedAad;
-  cachedAud = aud;
-  cachedAad = ENC.encode(`htmlgate ticket 1 ${aud}`);
-  return cachedAad;
-};
-let cachedKeyRaw: string | undefined;
-let cachedKey: Promise<CryptoKey> | undefined;
+const aad = (aud: string) => ENC.encode(`htmlgate ticket 1 ${aud}`);
+let imported: { raw: string; key: Promise<CryptoKey> } | undefined;
 
-export function isTicketKey(raw: string): boolean {
-  return TICKET_KEY_FORMAT.test(raw) && fromCanonicalBase64url(raw)?.length === 32;
-}
+const keyBytes = (raw: string) => {
+  const bytes = fromBase64url(raw);
+  return bytes?.length === 32 ? bytes : null;
+};
+export const isTicketKey = (raw: string): boolean => keyBytes(raw) !== null;
 
 export async function importTicketKey(raw: string): Promise<CryptoKey | null> {
-  if (raw === cachedKeyRaw && cachedKey) return cachedKey;
-  if (!isTicketKey(raw)) return null;
-  const key = crypto.subtle.importKey("raw", fromCanonicalBase64url(raw)!, "AES-GCM", false, ["encrypt", "decrypt"]);
-  cachedKeyRaw = raw;
-  cachedKey = key;
-  key.catch(() => {
-    if (cachedKey === key) {
-      cachedKeyRaw = undefined;
-      cachedKey = undefined;
-    }
-  });
-  return key;
+  if (imported?.raw !== raw) {
+    const bytes = keyBytes(raw);
+    if (!bytes) return null;
+    imported = { raw, key: crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]) };
+  }
+  return imported.key;
 }
 
 export async function sealTicket(key: CryptoKey, aud: string, t: Ticket): Promise<string> {
@@ -54,8 +41,7 @@ export async function sealTicket(key: CryptoKey, aud: string, t: Ticket): Promis
 }
 
 export async function openTicket(key: CryptoKey, aud: string, sealed: string): Promise<Ticket | null> {
-  if (!SEALED.test(sealed)) return null;
-  const bytes = fromCanonicalBase64url(sealed);
+  const bytes = sealed.length > MAX_SEALED ? null : fromBase64url(sealed);
   if (!bytes || bytes.length < 12 + 16) return null;
   let v: unknown;
   try {
@@ -69,21 +55,4 @@ export async function openTicket(key: CryptoKey, aud: string, sealed: string): P
   if (typeof slug !== "string" || !SLUG.test(slug) || typeof email !== "string" || !EMAIL.test(email)) return null;
   if (!Number.isSafeInteger(n) || (n as number) < 1 || !Number.isSafeInteger(exp) || (exp as number) <= 0) return null;
   return { slug, n: n as number, email, exp: exp as number };
-}
-
-function toBase64url(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function fromCanonicalBase64url(s: string): Uint8Array | null {
-  if (s.length % 4 === 1) return null;
-  let bin: string;
-  try {
-    bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
-  } catch {
-    return null;
-  }
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return toBase64url(bytes) === s ? bytes : null;
 }

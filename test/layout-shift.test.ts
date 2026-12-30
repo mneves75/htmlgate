@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import siteWorker from "../site/src/worker";
 import { accessJwt, api, base, mintToken } from "./helpers";
 import { close, listen, settings, startInstance, AUTHOR, type Instance } from "./instance";

@@ -2,7 +2,7 @@
 // latest & older Versions, en & pt-BR, preserving zero-script viewer CSP, opaque sandbox isolation,
 // and credential-free top-level printable URLs (no bearer ticket in printed PDF footers).
 import { afterAll, describe, expect, test } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { AUTHOR, PAGE, startInstance, stopAccess, VIEWER } from "./reviewer-beta10-harness";
 
 afterAll(stopAccess);

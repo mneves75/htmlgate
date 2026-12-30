@@ -3,7 +3,7 @@
 // by the signed header the browser sends on every request.
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { abSession, sharedBrowser, waitForExpr } from "./pw";
 import { AUTHOR, VIEWER } from "./instance";
 import { axeViolations } from "./a11y";

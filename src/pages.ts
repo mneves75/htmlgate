@@ -683,7 +683,7 @@ function hashOf(css: string): string | Promise<string> {
   if (!pending) {
     pending = crypto.subtle.digest("SHA-256", ENC.encode(css))
       .then((d) => {
-        const h = btoa(String.fromCharCode(...new Uint8Array(d)));
+        const h = new Uint8Array(d).toBase64();
         resolvedHashes.set(css, h);
         return h;
       });

@@ -398,7 +398,7 @@ describe("API input hardening", () => {
   });
 
   test("duplicate expires_at query parameter on zip publish is refused", async () => {
-    const { writeZip } = await import("../packages/cli/src/zip");
+    const { writeZip } = await import("./fixtures/zip");
     const zip = writeZip([{ path: "index.html", data: new TextEncoder().encode("<p>ok</p>") }]);
     const r = await fetch(`${base}/api/shares?title=dup&expires_at=never&expires_at=never`, {
       method: "POST",

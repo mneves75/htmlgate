@@ -1,5 +1,5 @@
 import worker from "../../src/index";
-import { writeZip } from "../../packages/cli/src/zip";
+import { writeZip } from "../../test/fixtures/zip";
 import { AUTHOR, PAGE, startInstance, VIEWER } from "../../test/reviewer-beta10-harness";
 
 const LATENCY_MS = 20;

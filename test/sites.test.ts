@@ -2,7 +2,7 @@
 // way a ticket must fail. Runs against the real Worker under wrangler dev; the requests for files carry no Access token.
 import { request } from "node:http";
 import { beforeAll, describe, expect, test, vi } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { importTicketKey, openTicket, sealTicket, TICKET_TTL_MS } from "../src/ticket";
 import { AUD, AUTHOR, TICKET_KEY, VIEWER } from "./instance";
 import { accessJwt, api, asPerson, base, instance, localSql, mintToken, page } from "./helpers";

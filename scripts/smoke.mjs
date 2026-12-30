@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { writeZip } from "../packages/cli/src/zip.ts";
+import { writeZip } from "../test/fixtures/zip.ts";
 import { numberOr, send } from "./lib.ts";
 
 const base = (process.argv[2] ?? "").replace(/\/+$/, "");

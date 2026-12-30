@@ -9,9 +9,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { parseSettings } from "../src/api";
-import { attenuateCapability, mintCapabilityRoot, parseCapabilityHeader, verifyCapabilityChain, type TokenRole, type TokenScope } from "../src/capability";
+import { attenuateCapability } from "../packages/cli/src/capability";
+import { mintCapabilityRoot, parseCapability, verifyCapability, type TokenRole, type TokenScope } from "../src/capability";
 import { readConfig, type Env } from "../src/config";
 import { contentTypeFor, readCapped, readCappedBytes, readStreamText } from "../src/http";
 import { sha256Hex } from "../src/ids";
@@ -121,8 +122,10 @@ test("no chain of attenuations gains power over, or outlives, the link before it
       let token = minted.token;
       let parent = root;
       for (const c of caveats) {
-        const parsed = parseCapabilityHeader(await attenuateCapability(token, { ...c, bearer: true }), NOW);
-        const child = parsed.ok && (await verifyCapabilityChain(parsed.value, minted.publicKey, root, "GET", "/", NOW));
+        // The CLI refuses some links itself; the Worker has to refuse the rest.
+        const sealed = await attenuateCapability(token, { ...c, bearer: true }).catch(() => "");
+        const parsed = parseCapability(sealed, NOW);
+        const child = parsed && (await verifyCapability(parsed, minted.publicKey, root, "GET", "/", NOW));
         if (!child) return;
         expect(rank[child.role]).toBeLessThanOrEqual(rank[parent.role]);
         if (parent.shareSlug !== null) expect(child.shareSlug).toBe(parent.shareSlug);

@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { afterAll, describe, expect, test } from "vitest";
-import { attenuateCapability, mintCapabilityRoot, sealCapabilityPop } from "../src/capability";
+import { attenuateCapability, sealCapabilityPop } from "../packages/cli/src/capability";
+import { mintCapabilityRoot } from "../src/capability";
 import { sha256Hex, sha256HexBytes } from "../src/ids";
 import { readSite } from "../src/zip";
 import { AUTHOR, startInstance, stopAccess } from "./reviewer-beta10-harness";
@@ -75,7 +75,7 @@ async function createTokenInWorkerd(name = "cas-live") {
 }
 
 describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () => {
-  test("real workerd + CLI delta directory publish, diff, ZIP download, --zip opt-out, and zero-copy gated clone", async () => {
+  test("real workerd + CLI delta directory publish, diff, ZIP download, and zero-copy gated clone", async () => {
     const token = await createTokenInWorkerd();
     const dir = mkdtempSync(join(tmpdir(), "htmlgate-cas-site-"));
     const home = mkdtempSync(join(tmpdir(), "htmlgate-cas-home-"));
@@ -142,12 +142,6 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect(cloned.slug).not.toBe(out1.slug);
     expect(cloned.visibility).toBe("gated");
     expect((await fetch(`${base}/p/${cloned.slug}`, { redirect: "manual" })).status).toBe(404);
-
-    // 4. --zip opt-out publishes legacy 'site' ZIP cleanly
-    const optZip = await runCli(["publish", dir, "--zip", "--title", "Legacy Zip Opt-out"], env);
-    expect(optZip.code, optZip.stderr).toBe(0);
-    const zOut = JSON.parse(optZip.stdout) as { slug: string; kind: string };
-    expect(zOut.kind).toBe("site");
   });
 
   test("CAS ref-counting, SHA-256 verification, anti-oracle scoping, quota enforcement, erase & expiry cleanup", async () => {
@@ -191,7 +185,7 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect((await inst.api("PUT", `/api/shares/blobs/${await sha256HexBytes(huge)}`, huge, OCTET)).status).toBe(507);
   });
 
-  test("blob_grants isolate restricted mounts, delegated expiry gates putBlob, 1000-hash check + CLI batching/429 retry + MIME diff work", async () => {
+  test("blob_grants isolate restricted mounts, delegated expiry gates putBlob, 1000-hash check + MIME diff work", async () => {
     const inst = await startInstance();
     const full = as(inst, inst.token);
     const secret = text("<!doctype html><h1>Full Token Private CAS</h1>");
@@ -289,83 +283,6 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect((await full(compactPath, "PUT", oversized, gzip)).status).toBe(413);
     expect(cancelled).toBe(true);
     expect((await inst.api("GET", compactPath)).json.latest_version).toBe(3);
-
-    // The CLI checks a whole site in one request, falls back for an Instance that takes less, and retries a 429.
-    const checkCalls: number[] = [];
-    let packedChecks = 0;
-    const commitFiles: unknown[] = [];
-    let blobPutCalls = 0;
-    let commitCalls = 0;
-    let rejectLargeChecks = false;
-    let malformedPackedReply = false;
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (c) => chunks.push(c));
-      req.on("end", () => {
-        const reply = (status: number, body: unknown, headers: Record<string, string> = {}) => {
-          res.writeHead(status, { "content-type": "application/json", ...headers });
-          res.end(JSON.stringify(body));
-        };
-        const refuse = (status: number, code: string, headers?: Record<string, string>) => reply(status, { error: { code, message: code } }, headers);
-        const sent = () => JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        const pathname = new URL(req.url!, "http://127.0.0.1").pathname;
-        if (req.method === "POST" && pathname === "/api/shares/blobs/check") {
-          const parsed = sent() as { hashes?: string[]; hashes_b64?: string };
-          if (parsed.hashes_b64 !== undefined) {
-            packedChecks++;
-            // As an Instance that knows only the older form answers.
-            return malformedPackedReply ? reply(200, { missing_indexes: [0, 0] }) : reply(400, { error: { code: "invalid_arg", message: "hashes must be an array of 1 to 1000 SHA-256 digests." } });
-          }
-          const hashes = parsed.hashes!;
-          checkCalls.push(hashes.length);
-          return rejectLargeChecks && hashes.length > 250 ? refuse(413, "body_too_large") : reply(200, { missing: hashes.slice(0, 1) });
-        }
-        if (req.method === "PUT" && pathname.startsWith("/api/shares/blobs/")) {
-          return ++blobPutCalls === 1 ? refuse(429, "rate_limited", { "retry-after": "0" }) : reply(201, { sha256: pathname.split("/").pop(), size: 1, status: "created" });
-        }
-        if (req.method === "POST" && pathname === "/api/shares") {
-          commitFiles.push(sent().files[0]);
-          if (++commitCalls === 1) return refuse(429, "rate_limited", { "retry-after": "0" });
-          return reply(201, {
-            slug: "Batch1234567", title: "Batched", description: null, url: `http://${req.headers.host}/s/Batch1234567`, public: false,
-            visibility: "gated", latest_version: 1, metadata: {}, created_at: 1000, updated_at: 1000, expires_at: null,
-          });
-        }
-        res.writeHead(404).end();
-      });
-    });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    const batchDir = mkdtempSync(join(tmpdir(), "htmlgate-cas-batch-"));
-    tempDirs.push(batchDir);
-    try {
-      const { InstanceApi } = (await import(join(process.cwd(), "packages/cli/dist/api.js"))) as {
-        InstanceApi: new (origin: string, token: string) => { publish(content: unknown, fields: { title: string }): Promise<{ slug: string }> };
-      };
-      const api = new InstanceApi(`http://127.0.0.1:${(server.address() as { port: number }).port}`, root.token);
-      const casFiles = await Promise.all(Array.from({ length: 1000 }, async (_, idx) => {
-        const data = text(`file-${idx}`);
-        const rel = `f-${idx}.txt`;
-        const fullPath = join(batchDir, rel);
-        writeFileSync(fullPath, data);
-        return { path: rel, fullPath, shownPath: rel, sha256: await sha256HexBytes(data), size: data.byteLength };
-      }));
-      const publish = (files: typeof casFiles, title: string) => api.publish({ kind: "site_cas", files }, { title });
-      expect((await publish(casFiles, "Batched")).slug).toBe("Batch1234567");
-      // One missing blob and one commit, each sent again after its 429.
-      expect([packedChecks, checkCalls, blobPutCalls, commitCalls]).toEqual([1, [1000], 2, 2]);
-      expect(commitFiles[1]).toEqual({ path: casFiles[0]!.path, sha256: casFiles[0]!.sha256, size: casFiles[0]!.size });
-
-      rejectLargeChecks = true;
-      await publish(casFiles, "Legacy capped check");
-      expect([packedChecks, checkCalls.slice(1), blobPutCalls, commitCalls]).toEqual([2, [1000, 250, 250, 250, 250], 6, 3]);
-      await publish(casFiles.slice(0, 4), "Small site");
-      expect([packedChecks, checkCalls.at(-1)]).toEqual([2, 4]);
-      malformedPackedReply = true;
-      await expect(publish(casFiles, "Malformed check")).rejects.toMatchObject({ code: "bad_response" });
-      expect([packedChecks, checkCalls.at(-1), commitCalls]).toEqual([3, 4, 4]);
-    } finally {
-      await new Promise<void>((r) => server.close(() => r()));
-    }
 
     // A clone keeps the exact bytes of a page that starts with a UTF-8 BOM.
     const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...text("<!doctype html><h1>BOM</h1>")]);

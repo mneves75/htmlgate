@@ -7,7 +7,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { exitCodeFor } from "../packages/cli/src/errors";
-import { readVerifiedCasBlob, scanFolderFiles } from "../packages/cli/src/files";
+import { readUnchanged, scanFolder } from "../packages/cli/src/files";
 import { CLI, FAST_WAITS, htmlgate, runCli } from "./helpers";
 
 const TOKEN = "hg_" + "T".repeat(40);
@@ -598,11 +598,10 @@ describe("publish reads only the file it was given", () => {
   test("a file that changes between the folder scan and its upload is file_changed (exit 7)", async () => {
     const d = fresh("toctou");
     writeFileSync(join(d, "index.html"), "<!doctype html><p>v1</p>");
-    const scanned = await scanFolderFiles(d, d);
-    expect(scanned).toHaveLength(1);
+    const { files: [scanned] } = await scanFolder(d, d);
     // Same byte length, different content: proves the digest check runs, not just the size.
     writeFileSync(join(d, "index.html"), "<!doctype html><p>v2</p>");
-    await expect(readVerifiedCasBlob(scanned[0]!)).rejects.toMatchObject({ code: "file_changed" });
+    await expect(readUnchanged(scanned!)).rejects.toMatchObject({ code: "file_changed" });
     expect(exitCodeFor("file_changed")).toBe(7);
   });
 });

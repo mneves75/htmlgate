@@ -213,6 +213,11 @@ function onlyFull({ token }: Call, what: string) {
   if (token.role !== "full") throw new HttpError(403, "forbidden", `Only full-role tokens can ${what}.`);
 }
 
+/** Without this, a token barred from Public Shares could gate one, replace what it shows, and open it again. */
+function mayOpen({ token }: Call) {
+  if (!token.allowPublicWrite) throw new HttpError(403, "forbidden", "This token cannot make a Share Public.");
+}
+
 /** The row, or the answer for a Share this token cannot see. */
 function found<T>(row: T | null | undefined): T {
   if (!row) throw notFound();
@@ -768,6 +773,7 @@ async function changeSettings(c: Call) {
   const { store, cfg, token, at: [slug = ""] } = c;
   const fields = parseSettings(await readBody(c.req, true));
   if (fields.visibility !== undefined || fields.emails !== undefined) onlyFull(c, "change Share visibility or recipient emails");
+  if (fields.visibility === "public") mayOpen(c);
   const settings = await store.updateSettings(cfg.author, slug, fields, { kind: "token", id: token.id, token }, Date.now());
   if (!settings) throw await whyUnchanged(c, slug);
   purge(c, slug);
@@ -975,6 +981,7 @@ async function visibility(c: Call) {
   if (Object.keys(body).length !== 1 || typeof body.public !== "boolean") {
     throw new HttpError(400, "invalid_arg", "Send exactly {\"public\": true} or {\"public\": false}.");
   }
+  if (body.public) mayOpen(c);
   const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };
   if (!(await store.setPublic(cfg.author, slug, body.public, token.id, Date.now(), out, token.expiresAt))) throw notFound();
   purge(c, slug);

@@ -283,5 +283,12 @@ describe("scoped publisher and slug_writer tokens", () => {
       headers: { authorization: `Bearer ${fullNoPubTok}`, "content-type": "application/json" },
       body: JSON.stringify({ visibility: "gated" }),
     })).status).toBe(200);
+
+    // Nor can it open one: it would only have to gate a Public Share, replace what it shows, and open it again.
+    for (const [method, path, body] of [["POST", "visibility", { public: true }], ["PATCH", "settings", { visibility: "public" }]] as const) {
+      const opened = await inst.call(`/api/shares/${targetSlug}/${path}`, { method, headers: { authorization: `Bearer ${fullNoPubTok}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect([path, opened.status]).toEqual([path, 403]);
+    }
+    expect((await inst.api("GET", `/api/shares/${targetSlug}`)).json.public).toBe(false);
   });
 });

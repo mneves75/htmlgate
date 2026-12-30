@@ -61,7 +61,8 @@
   "amended": [
     "All before the first counted run, after one pilot per task under condition C, and the same for every condition.",
     "Product task: the pilot's answer said that Ana cannot reach 127.0.0.1 and that the server has no sign-in page, and the judge took 2.5 points for it. Both came from the harness. The prompt now says that the server stands in for the real one, and the server sends a visitor who is not signed in to sign in, as Cloudflare Access does.",
-    "Repository task: runs go one at a time, because the pilot wrote its logs to fixed names under /tmp, where two runs at once would read each other's output."
+    "Repository task: runs go one at a time, because the pilot wrote its logs to fixed names under /tmp, where two runs at once would read each other's output.",
+    "After the counted repository runs, before any of them was graded: the pilot's grade came out empty, because this Vitest writes its JSON report to a file and the grader read standard output. The grader now reads the file, and stops when there is none. No task, point or threshold changed."
   ],
   "void": "A run is repeated only if the model API or the harness failed, or if the transcript shows it read another run, the harness or the web. Every void is reported. A run that hits its time limit is graded as it stands.",
   "limits": "Three replicates find large effects only. One model, one effort level and two tasks: the result is about this repository, not about instructions in general."

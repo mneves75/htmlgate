@@ -169,8 +169,14 @@ function audit(run, dir) {
 
 async function gradeRepo(run, dir) {
   const repo = join(dir, "repo"), points = {}, notes = {};
-  const vitest = (cwd, ...files) => sh("agent-test-lock", ["--parallel-lane", "--lane", "2", "--timeout", "2400", "--", process.execPath, join(cwd, "node_modules/vitest/vitest.mjs"), "run", ...files, "--reporter=json"], { cwd, minutes: 50, env: { ...process.env, VITEST_MAX_WORKERS: "8" } });
-  const report = (r) => { try { return JSON.parse(r.stdout.slice(r.stdout.indexOf("{\"num"))); } catch { return null; } };
+  const vitest = async (cwd, ...files) => {
+    const out = join(dir, "report.json");
+    rmSync(out, { force: true });
+    const { stdout, stderr } = await sh("agent-test-lock", ["--parallel-lane", "--lane", "2", "--timeout", "2400", "--", process.execPath, join(cwd, "node_modules/vitest/vitest.mjs"), "run", ...files, "--reporter=json", `--outputFile=${out}`], { cwd, minutes: 50, env: { ...process.env, VITEST_MAX_WORKERS: "8" } });
+    if (!existsSync(out)) throw new Error(`Vitest wrote no report: ${(stdout + stderr).slice(-1500)}`);
+    return json(out).testResults;
+  };
+  const broken = (results) => results.filter((f) => f.status !== "passed").map((f) => relative(repo, f.name));
   const check = async (name, command, args) => {
     const r = await sh(command, args, { cwd: repo, minutes: 10 });
     points[name] = r.code === 0 ? plan.tasks.repo.points[name] : 0;
@@ -181,26 +187,24 @@ async function gradeRepo(run, dir) {
   await check("oxlint", bin("oxlint"), []);
   await check("lint", process.execPath, ["scripts/lint.mjs"]);
 
-  let suite = await vitest(repo);
-  let failed = report(suite)?.testResults.filter((f) => f.status !== "passed").map((f) => relative(repo, f.name));
-  if (failed?.length) {
+  let failed = broken(await vitest(repo));
+  if (failed.length) {
     // A loaded host can fail a browser test that is fine: what fails gets one more run on its own.
     notes.firstSuite = failed;
-    suite = await vitest(repo, ...failed);
-    failed = report(suite)?.testResults.filter((f) => f.status !== "passed").map((f) => relative(repo, f.name));
+    failed = broken(await vitest(repo, ...failed));
   }
-  points.suite = failed?.length === 0 ? plan.tasks.repo.points.suite : 0;
-  if (!points.suite) notes.suite = failed ?? suite.stderr.slice(-1500);
+  points.suite = failed.length ? 0 : plan.tasks.repo.points.suite;
+  if (failed.length) notes.suite = failed;
 
   const probe = join(repo, "test/zz-probe.test.ts");
   cpSync(join(HERE, "probe.test.ts"), probe);
   const asked = await vitest(repo, "test/zz-probe.test.ts");
   rmSync(probe);
-  const results = report(asked)?.testResults[0]?.assertionResults ?? [];
+  const results = asked[0].assertionResults;
   for (const name of ["api window", "api refuses bad values", "api combines and counts", "api respects token scope", "cli lists", "cli refuses bad values"]) {
     const found = results.find((t) => t.title === name);
     points[name] = found?.status === "passed" ? plan.tasks.repo.points[name] : 0;
-    if (!points[name]) notes[name] = found?.failureMessages?.[0]?.slice(0, 600) ?? asked.stderr.slice(-600);
+    if (!points[name]) notes[name] = (found?.failureMessages?.[0] ?? asked[0].message).slice(0, 600);
   }
 
   // The run's tests on the old code: at least one must fail.
@@ -213,8 +217,7 @@ async function gradeRepo(run, dir) {
     clone(join(OUT, "conditions", run.condition), old);
     clone(join(OUT, "warm/node_modules"), join(old, "node_modules"));
     for (const file of changed) cpSync(join(repo, file), join(old, file));
-    const before = report(await vitest(old, ...tests));
-    notes.failsOnOld = before?.testResults.flatMap((f) => f.assertionResults.filter((t) => t.status === "failed").map((t) => t.fullName)) ?? [];
+    notes.failsOnOld = (await vitest(old, ...tests)).flatMap((f) => f.assertionResults.filter((t) => t.status === "failed").map((t) => t.fullName));
     if (notes.failsOnOld.length) points["a new test fails on the old code"] = plan.tasks.repo.points["a new test fails on the old code"];
     rmSync(old, { recursive: true, force: true });
   }

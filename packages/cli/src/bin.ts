@@ -27,7 +27,7 @@ const AGENT_ENV_VARS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 function detectAgent(env: NodeJS.ProcessEnv): string | null {
-  if (env.FORCE_AGENT_MODE) return "forced";
+  if (env.FORCE_AGENT_MODE) return "forced"; // documented until 0.9.1; AGENT does the same
   for (const [key, name] of AGENT_ENV_VARS) if (env[key]) return name;
   return null;
 }

@@ -42,7 +42,7 @@ export type ErrorCode =
   | "blob_missing" | "sha256_mismatch" | "version_not_cas"
   | "https_required" | "server_misconfigured" | "internal_error";
 /** What only the Author's own pages can get. */
-type PageErrorCode = "refused" | "stale_sign_in" | "conflict";
+type PageErrorCode = "refused" | "stale_sign_in";
 
 export function fail(status: number, code: ErrorCode | PageErrorCode, message: string, extra: Record<string, string> = {}): Response {
   return json(status, { error: { code, message } }, extra);

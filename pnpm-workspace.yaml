@@ -1,5 +1,4 @@
 allowBuilds:
-  agent-browser: true
   esbuild: true
   workerd: true
 # A dependency version must be a week old before pnpm installs it: most poisoned releases are pulled within days.

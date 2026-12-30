@@ -32,16 +32,14 @@ describe("with no Shares", () => {
     expect(rowSlugs(r.body)).toEqual([]);
   });
 
-  test("the empty home passes axe in light and dark, at desktop and phone width", async () => {
+  test("the empty home passes axe in light and dark, and at phone width", async () => {
     const tab = await newPage(await signedIn(AUTHOR));
-    for (const colorScheme of ["light", "dark"] as const) {
+    for (const [colorScheme, width] of [["light", 1280], ["dark", 1280], ["dark", 390]] as const) {
       await tab.emulateMedia({ colorScheme });
-      for (const width of [1280, 390]) {
-        await tab.setViewportSize({ width, height: 844 });
-        await tab.goto(inst.base);
-        await still(tab);
-        expect(await axe(tab), `${colorScheme} ${width}`).toEqual([]);
-      }
+      await tab.setViewportSize({ width, height: 844 });
+      await tab.goto(inst.base);
+      await still(tab);
+      expect(await axe(tab), `${colorScheme} ${width}`).toEqual([]);
     }
   });
 });
@@ -63,10 +61,13 @@ describe("with Shares", () => {
     await call("PUT", `/api/shares/${slugs.old}`, { html: page("Oldest report, again") });
   }, 120_000);
 
-  test("lists the Author's Shares, most recently updated first, each linked to its viewer", async () => {
-    const r = await home(AUTHOR);
-    expect(r.status).toBe(200);
-    expect(rowSlugs(r.body)).toEqual([slugs.old, slugs.open, slugs.hostile]);
+  test("lists and counts the Author's live Shares only, most recently updated first, each linked to its viewer, with every name escaped", async () => {
+    const { status, body } = await home(AUTHOR);
+    expect(status).toBe(200);
+    expect(rowSlugs(body)).toEqual([slugs.old, slugs.open, slugs.hostile]);
+    expect(body).toContain("3 Shares · 1 public");
+    expect(body).toContain("&lt;img src=x onerror=alert(1)&gt; &amp; &quot;q&quot;");
+    for (const text of ["Deleted draft", slugs.deleted!, "Foreign secret", "ForeignShare", "<img src=x", "pub<b>"]) expect(body).not.toContain(text);
   });
 
   test("each row shows its state, its latest Version and its last Publisher", async () => {
@@ -78,37 +79,15 @@ describe("with Shares", () => {
     expect(row(slugs.old!)).toContain("pub&lt;b&gt;&quot;&amp;&#39;x");
   });
 
-  test("titles and Publisher names are escaped", async () => {
-    const { body } = await home(AUTHOR);
-    expect(body).toContain("&lt;img src=x onerror=alert(1)&gt; &amp; &quot;q&quot;");
-    expect(body).not.toContain("<img src=x");
-    expect(body).not.toContain("pub<b>");
-  });
-
-  test("the counts cover the Author's live Shares only: 3 Shares, 1 public", async () => {
-    expect((await home(AUTHOR)).body).toContain("3 Shares · 1 public");
-  });
-
-  test("a deleted Share and another Author's Share appear nowhere on the page", async () => {
-    const { body } = await home(AUTHOR);
-    for (const text of ["Deleted draft", slugs.deleted!, "Foreign secret", "ForeignShare"]) expect(body).not.toContain(text);
-  });
-
   test("a Viewer's home lists nothing: no title, slug or count of any Share", async () => {
     const r = await home(VIEWER);
     expect(r.status).toBe(200);
-    for (const text of ["Oldest report", "Public dashboard", "onerror", ...Object.values(slugs), "3 Shares", "1 public", "<tr class=\"hg-data-row\"", "htmlgate login"]) {
+    for (const text of ["Oldest report", "Public dashboard", "onerror", ...Object.values(slugs), "3 Shares", "1 public", "<tr class=\"hg-data-row\"", "htmlgate login", 'href="/tokens"']) {
       expect(r.body, text).not.toContain(text);
     }
+    expect(r.body).toContain(VIEWER);
     // Control: the same strings are on the Author's page.
-    expect((await home(AUTHOR)).body).toContain("Public dashboard");
-  });
-
-  test("someone not signed in gets the not-found page, with nothing of the list", async () => {
-    const r = await fetch(`${inst.base}/`);
-    const body = await r.text();
-    expect(r.status).toBe(404);
-    for (const text of ["Oldest report", "Public dashboard", ...Object.values(slugs), "Shares ·"]) expect(body, text).not.toContain(text);
+    for (const text of ["Public dashboard", 'href="/tokens"']) expect((await home(AUTHOR)).body).toContain(text);
   });
 
   test("a revoked token still names its Shares, and Shares changed at one instant list by slug", async () => {

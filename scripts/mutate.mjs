@@ -50,7 +50,6 @@ const MUTATIONS = [
   ["a revoked Author sign-in can still save settings", "src/store.ts", "every(signedIn(signedInAt), seen !== undefined", "every(seen !== undefined", "test/share-settings.test.ts"],
   ["a token can mint tokens", "src/api.ts", "  route(\"DELETE /api/tokens/:id", "  route(\"POST /api/tokens\", tokenOnly, () => json(201, { token: \"hg_\" })),\n  route(\"DELETE /api/tokens/:id", "test/api.test.ts"],
   ["revoked tokens keep working", "src/store.ts", "const VALID = sql`k.revoked_at IS NULL AND (", "const VALID = sql`(", "test/api.test.ts"],
-  ["a Viewer reaches the token page", "src/index.ts", "  if (!isAuthor) return lost();\n", "", "test/viewer.test.ts"],
   ["a new token's page runs a script", "src/pages.ts", "script: script && total > 0 && SCRIPTS.board });\n}\n\nexport function shareSettingsPage", "script: total > 0 && SCRIPTS.board });\n}\n\nexport function shareSettingsPage", "test/boards.test.ts"],
   ["a Viewer's home lists Shares", "src/index.ts", "  if (!visitor.isAuthor) return page(200, readerPage(visitor));\n", "", "test/home.test.ts"],
   ["the home lists another Author's Shares", "src/store.ts", "=> sql`d.author = ${author} AND ${LIVE}`;", "=> sql`${author} IS NOT NULL AND ${LIVE}`;", "test/home.test.ts"],

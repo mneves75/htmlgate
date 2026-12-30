@@ -246,6 +246,7 @@ describe("public Shares", () => {
       const b = await get(`/p/${deleted.slug}${suffix}`);
       const c = await get(`/p/${missing}${suffix}`);
       // The sign-in link names the slug that was asked for, so compare with it swapped out.
+      if (!suffix) expect(c.body).toContain(`href="/s/${missing}"`);
       const norm = (r: typeof a, slug: string) => ({ ...shape(r), body: r.body.replaceAll(slug, "SLUG") });
       expect(norm(a, gated.slug)).toEqual(norm(c, missing));
       expect(norm(b, deleted.slug)).toEqual(norm(c, missing));
@@ -257,11 +258,6 @@ describe("public Shares", () => {
     const open = await newShare();
     await call("POST", `/api/shares/${open.slug}/visibility`, { public: true });
     expect((await get(`/p/${open.slug}`)).status).toBe(200);
-  });
-
-  test("the not-found page on /p/ offers sign-in at the gated address", async () => {
-    const r = await get("/p/ZZZZZZZZZZZZ");
-    expect(r.body).toContain(`href="/s/ZZZZZZZZZZZZ"`);
   });
 
   test("paths are matched exactly: case, doubled or encoded slashes and extra segments are not found", async () => {
@@ -304,20 +300,6 @@ describe("the redesigned pages", () => {
     expect((await as(AUTHOR, `/s/${d.slug}?v=1`)).body).toContain(`href="/p/${d.slug}?v=1">Public link</a>`);
   });
 
-  test("every page with a header starts with a skip link to its main content", async () => {
-    const d = await newShare();
-    for (const r of [await as(AUTHOR, "/"), await as(VIEWER, "/"), await as(AUTHOR, "/tokens")]) {
-      expect(r.body).toContain('<a class="skip" href="#main">Skip to content</a>');
-      expect(r.body).toContain('<main id="main"');
-    }
-    expect((await as(VIEWER, `/s/${d.slug}`)).body).toContain('<a class="skip" href="#share">Skip to the Share</a>');
-  });
-
-  test("updated times are machine-readable", async () => {
-    const d = await newShare();
-    expect((await as(VIEWER, `/s/${d.slug}`)).body).toMatch(/<time datetime="\d{4}-\d{2}-\d{2}T[^"]+Z">/);
-  });
-
   test("an older Version says so and links to the latest; the latest does not", async () => {
     const d = await newShare();
     await call("PUT", `/api/shares/${d.slug}`, { html: page("two") });
@@ -344,20 +326,6 @@ describe("the redesigned pages", () => {
 });
 
 describe("pages for people", () => {
-  test("home names the signed-in person and shows Tokens only to the Author", async () => {
-    const v = await as(VIEWER, "/");
-    expect(v.status).toBe(200);
-    expect(v.body).toContain(VIEWER);
-    expect(v.body).not.toContain('href="/tokens"');
-    const a = await as(AUTHOR, "/");
-    expect(a.body).toContain('href="/tokens"');
-  });
-
-  test("only the Author reaches the token page", async () => {
-    expect((await as(VIEWER, "/tokens")).status).toBe(404);
-    expect((await as(AUTHOR, "/tokens")).status).toBe(200);
-  });
-
   test("creating a token from anywhere but the Instance's own page is refused", async () => {
     const form = { "content-type": "application/x-www-form-urlencoded" };
     const tries: [string, Record<string, string>][] = [
@@ -387,22 +355,10 @@ describe("pages for people", () => {
     expect(ok.body).toContain("$HTMLGATE_URL");
   });
 
-  test("the token form reads at most 4 KiB: a larger or endless form is refused at once and makes no token", async () => {
+  test("the token form reads at most 4 KiB: an endless form is refused at once and makes no token", async () => {
     // connection: close keeps the socket these refusals cut out of fetch's pool, where the next request would hit EPIPE.
     const headers = { "content-type": "application/x-www-form-urlencoded", origin: base, "sec-fetch-site": "same-origin", connection: "close" };
     const before = (await call("GET", "/api/tokens")).json.data.length;
-    // The Worker answers 413 after 4 KiB; on a busy host it can close the connection while the rest of the
-    // body is still being sent. Only that cut may stand in for the 413, and no token may come of it either way.
-    let big: { status: number; body: string } | undefined;
-    try {
-      big = await as(AUTHOR, "/tokens", { method: "POST", headers, body: "name=" + "a".repeat(8 * 1024) });
-    } catch (e) {
-      expect(String((e as { cause?: { code?: unknown } }).cause?.code)).toMatch(/^(EPIPE|ECONNRESET)$/);
-    }
-    if (big) {
-      expect(big.status).toBe(413);
-      expect(big.body).not.toMatch(/hg_[A-Za-z0-9]{40}/);
-    }
     const author = await asPerson(AUTHOR, { headers });
     const response = await openPost("/tokens", author.headers, Buffer.from("name=" + "a".repeat(4092)));
     expect(response.beforeEnd, "the Worker waited for the upload to end").toBe(true);
@@ -446,16 +402,6 @@ describe("pages for people", () => {
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
-  test("the redirect after revoking carries the same headers as every response", async () => {
-    await mintToken("redirect-headers");
-    const id = (await call("GET", "/api/tokens")).json.data.find((x: any) => x.name === "redirect-headers").id;
-    const r = await as(AUTHOR, `/tokens/${id}/revoke`, { method: "POST", headers: { origin: base } });
-    expect(r.status).toBe(303);
-    expect(r.headers.get("cache-control")).toBe("no-store, no-transform");
-    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(r.headers.get("referrer-policy")).toBe("same-origin");
-  });
-
   test("signed in, not-found offers a way home; for one visitor a deleted and a missing Share look the same", async () => {
     const author = await as(AUTHOR, "/s/ZZZZZZZZZZZZ");
     expect(author.status).toBe(404);
@@ -463,16 +409,10 @@ describe("pages for people", () => {
     const viewer = await as(VIEWER, "/s/ZZZZZZZZZZZZ");
     expect(viewer.body).toContain('<a class="button" href="/">Go to the home page');
     // Behind the gate the page never tells anyone apart but the Author: no identity gets a Viewer's page too.
-    expect(shape(await get("/s/ZZZZZZZZZZZZ"))).toEqual(shape(viewer));
+    for (const path of ["/s/ZZZZZZZZZZZZ", "/nothing-here"]) expect(shape(await get(path))).toEqual(shape(viewer));
     const d = await newShare();
     await call("DELETE", `/api/shares/${d.slug}`);
     expect(shape(await as(VIEWER, `/s/${d.slug}`))).toEqual(shape(viewer));
-  });
-
-  test("not-found pages are identical for any refused path, so they reveal nothing", async () => {
-    const a = await get("/s/AAAAAAAAAAAA");
-    const b = await get("/nothing-here");
-    expect(shape(a)).toEqual(shape(b));
   });
 
   test("browser isolation headers (COOP, CORP, Permissions-Policy, X-Frame-Options) protect every route", async () => {

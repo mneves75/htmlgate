@@ -342,7 +342,7 @@ const MUTATIONS = [
   ["putBlob accepts unverified SHA-256 bytes", "src/api.ts", "  if (actual !== sha256) {\n    throw new HttpError(400, \"sha256_mismatch\", \"Uploaded bytes do not match the requested SHA-256 digest.\");\n  }", "", "test/cas-blobs.test.ts"],
   ["publisher token bypasses anti-oracle scope in checkBlobs", "src/store.ts", "  grantScope(by) !== null && sql`(EXISTS (", "  false && sql`(EXISTS (", "test/cas-blobs.test.ts"],
   ["cloned Share skips gated read_scope and stays open to source public flag", "src/store.ts", "${p.tags ?? \"{}\"}, 0, ${p.readScope", "${p.tags ?? \"{}\"}, 1, ${p.readScope", "test/cas-blobs.test.ts"],
-  ["addVersion ignores If-Match expectedVersion fence", "src/store.ts", "expected !== undefined && sql`d.latest_version = ${expected}`", "false", "test/named-keys-and-etag.test.ts"],
+  ["addVersion ignores If-Match expectedVersion fence", "src/store.ts", "expected !== undefined && sql`d.latest_version = ${expected}`", "false", "test/store-races.test.ts"],
   ["by-key skips live check on share_keys resolution", "src/store.ts", "WHERE ${byAuthor(author)} AND d.slug = (SELECT slug FROM share_keys", "WHERE d.author = ${author} AND d.slug = (SELECT slug FROM share_keys", "test/named-keys-and-etag.test.ts"],
   ["X-Htmlgate-Meta smuggling bypasses public field check", "src/api.ts", "const f = parseFields(metaObj, [\"title\", \"description\", \"metadata\", \"expires_at\", \"provenance\"], policy);", "const f = metaObj as Fields;", "test/raw-html-and-inventory.test.ts"],
   ["contentDomain allows management routes", "src/index.ts", "  if (onContentHost) return (await contentHost(q)) ?? html(404, notFoundPage(cfg.language));\n", "", "test/content-domain-and-cache.test.ts"],

@@ -3,6 +3,7 @@
 // - where the model enables that action, one of its successors must show what the code shows;
 // - where it does not, the model refuses the step, so the code must show no change.
 // So a missing guard, a missing effect and an extra effect each fail. (tla 0.0.24 has no `--trace` of its own.)
+import { fail } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, formatValue } from "tla";
@@ -77,26 +78,26 @@ function shows(model: Model, n: Node, seen: Seen): boolean {
   });
 }
 
-/** Runs one action in the code and returns the model state it lands in, or throws with both sides. */
+/** Runs one action in the code and returns the model state it lands in, or fails with both sides. */
 async function step(model: Model, world: World, at: Node, action: string, path: string[]): Promise<Node> {
   path.push(action);
   const targets = at.next.get(action);
   if ((await world.act[action]!()) === false) {
     if (!targets) return at;
-    throw new Error(`${model.name}: the model enables ${action} but the code has nothing to run\n  steps: ${path.join(" ")}\n  before: ${show(at.vars)}`);
+    fail(`${model.name}: the model enables ${action} but the code has nothing to run\n  steps: ${path.join(" ")}\n  before: ${show(at.vars)}`);
   }
   const seen = await world.see();
   const to = (targets ?? [at]).find((t) => shows(model, t, seen));
   if (to) return to;
   const want = targets?.map((t) => show(t.vars)) ?? ["no change (the model refuses this step)"];
-  throw new Error(`${model.name}: the code left the model\n  steps: ${path.join(" ")}\n  before: ${show(at.vars)}\n  code:   ${JSON.stringify(seen)}\n  model:  ${want.join("\n          ")}`);
+  fail(`${model.name}: the code left the model\n  steps: ${path.join(" ")}\n  before: ${show(at.vars)}\n  code:   ${JSON.stringify(seen)}\n  model:  ${want.join("\n          ")}`);
 }
 
 async function fresh(model: Model, make: () => World | Promise<World>): Promise<[World, Node]> {
   const world = await make();
   const seen = await world.see();
   const at = model.initial.find((n) => shows(model, n, seen));
-  if (!at) throw new Error(`${model.name}: no initial state shows ${JSON.stringify(seen)}`);
+  if (!at) fail(`${model.name}: no initial state shows ${JSON.stringify(seen)}`);
   return [world, at];
 }
 

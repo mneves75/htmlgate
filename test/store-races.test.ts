@@ -41,6 +41,21 @@ test.each(["PATCH", "PUT"])("a %s held half-way keeps what another write changed
   expect((await api("PATCH", path, { description: "set", metadata: {} })).json).toMatchObject({ description: "set", metadata: {} });
 });
 
+test("a PUT that names the Version it replaces is refused when another one lands during its upload", async () => {
+  const { api, env, fake } = await startInstance();
+  const { slug } = (await api("POST", "/api/shares", { html: "original", title: "t" })).json;
+  const path = `/api/shares/${slug}`;
+  const held = gate();
+  const wait = once(held);
+  env.BODIES = { ...fake.bucket, put: async (key: string, value: string) => (await wait(), fake.bucket.put(key, value)) } as unknown as R2Bucket;
+  const late = api("PUT", path, { html: "late" }, { "if-match": `"${slug}-v1"` });
+  await held.arrived;
+  expect((await api("PUT", path, { html: "first" })).status).toBe(200);
+  held.open();
+  expect(await late).toMatchObject({ status: 412, json: { error: { code: "precondition_failed", current_version: 2 } } });
+  expect((await api("GET", path)).json.latest_version).toBe(2);
+});
+
 // While the upload runs its room is given to another Share, so its object is over the cap until the refused publish hands
 // it to the cleanup.
 test("a publish whose upload outlives its reservation is refused, and its body goes", async () => {

@@ -236,7 +236,7 @@ test("a write under a lifetime policy brings an older Share's expiry inside it, 
       const at = had === null ? null : Date.now() + had * DAY;
       await publish(world.store, "Share0000001", { by: full("aaaaaaaaaaaa"), expiry: { at, set: at !== null } });
       expect((await world.call("/api/shares/Share0000001", api(method, body))).status).toBeLessThan(300);
-      const got = (world.rows("SELECT expires_at FROM shares")[0] as { expires_at: number }).expires_at;
+      const got = (world.rows("SELECT expires_at FROM shares")[0] as { expires_at: number | null }).expires_at ?? Infinity;
       expect(got).toBeLessThanOrEqual(Math.min(at ?? Infinity, Date.now() + max * DAY));
       expect(got).toBeGreaterThan(Date.now() + Math.min(had ?? max, max) * DAY - 60_000);
     }),

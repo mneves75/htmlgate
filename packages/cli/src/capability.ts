@@ -119,14 +119,7 @@ export async function sealCapabilityPop(token: string, method: string, pathname:
 
 export async function attenuateCapability(
   parentToken: string,
-  caveat: {
-    role?: CapRole;
-    slug?: string;
-    exp?: number;
-    maxExpiryDays?: number;
-    allowPublicWrite?: boolean;
-    bearer?: boolean;
-  },
+  { bearer = false, ...caveat }: { role?: CapRole | undefined; slug?: string | undefined; exp?: number | undefined; maxExpiryDays?: number | undefined; allowPublicWrite?: boolean | undefined; bearer?: boolean },
 ): Promise<string> {
   const cred = parseDelegatable(parentToken);
   if (!cred) {
@@ -147,20 +140,13 @@ export async function attenuateCapability(
   const childJwk = await webcrypto.subtle.exportKey("jwk", childKp.privateKey);
   if (!childJwk.x || !childJwk.d) throw new CliError("unknown", "Failed to derive child Ed25519 key.");
 
-  const body: Record<string, unknown> = { pk: childJwk.x };
-  if (caveat.role !== undefined) body.role = caveat.role;
-  if (caveat.slug !== undefined) body.slug = caveat.slug;
-  if (caveat.exp !== undefined) body.exp = caveat.exp;
-  if (caveat.maxExpiryDays !== undefined) body.maxExpiryDays = caveat.maxExpiryDays;
-  if (caveat.allowPublicWrite !== undefined) body.allowPublicWrite = caveat.allowPublicWrite;
-
-  const dB64 = toB64Url(ENC.encode(JSON.stringify(body)));
+  const dB64 = toB64Url(ENC.encode(JSON.stringify({ pk: childJwk.x, ...caveat })));
   const prevSig = cred.chain.length === 0 ? "root" : cred.chain[cred.chain.length - 1]!.s;
   const linkMsg = ENC.encode(`htmlgate-link-v1\n${cred.id}\n${cred.chain.length}\n${prevSig}\n${dB64}`);
   const sB64 = toB64Url(new Uint8Array(await webcrypto.subtle.sign({ name: "Ed25519" }, parentSk, linkMsg)));
   const nextChain: CapLink[] = [...cred.chain, { d: dB64, s: sB64 }];
 
-  if (caveat.bearer) {
+  if (bearer) {
     const chainB64 = toB64Url(ENC.encode(JSON.stringify(nextChain)));
     const childSk = await importSeedPrivateKey(childJwk.d);
     const sealMsg = ENC.encode(`htmlgate-bearer-v1\n${cred.id}\n${chainB64}`);

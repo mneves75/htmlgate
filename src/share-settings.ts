@@ -5,6 +5,7 @@ import type { Incoming } from "./config";
 import { html, HttpError, readCappedBytes, redirect, sameOrigin } from "./http";
 import { shareSettingsPage, type Visitor } from "./pages";
 import type { ShareVisibility } from "./share-visibility";
+import type { SettingsNow } from "./store";
 
 export interface ShareSettings {
   visibility: ShareVisibility;
@@ -59,23 +60,24 @@ export async function serveShareSettings(q: Incoming, visitor: Visitor, slug: st
   const { req, url, cfg, store } = q;
   const posted = req.method === "POST";
   if (posted ? !sameOrigin(req, url) : req.method !== "GET") return null;
-  const note = posted ? await save(q, slug, issuedAt) : url.searchParams.get("saved") === "1" ? "saved" : undefined;
+  const { note, found } = posted ? await save(q, slug, issuedAt) : { note: url.searchParams.get("saved") === "1" ? "saved" as const : undefined };
   if (note === "missing") return null;
   if (posted && note === "saved") return redirect(`/shares/${slug}/settings?saved=1`);
-  const now = await store.getSettingsWithMeta(cfg.author, slug);
+  const now = found ?? await store.getSettingsWithMeta(cfg.author, slug);
   return now && html(note ? STATUS[note] : 200, shareSettingsPage(visitor, slug, now.settings, note, now));
 }
 
-async function save({ req, ctx, cfg, store }: Incoming, slug: string, issuedAt: number) {
+/** What to tell the Author, and the Share as the write found it when the write read it. */
+async function save({ req, ctx, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<{ note: keyof typeof STATUS | "missing"; found?: SettingsNow }> {
   const form = await readShareSettingsForm(req);
-  if (typeof form === "number") return form === 413 ? "large" : "invalid";
+  if (typeof form === "number") return { note: form === 413 ? "large" : "invalid" };
   const { revision, ...rest } = form;
   try {
-    const { status } = await store.updateSettingsAtomic(cfg.author, slug, parseSettings(rest), issuedAt, Date.now(), Number(revision));
-    if (status === "saved") purgeShares(ctx, cfg, [slug]);
-    return status;
+    const answer = await store.updateSettingsAtomic(cfg.author, slug, parseSettings(rest), issuedAt, Date.now(), Number(revision));
+    if (answer.status === "saved") purgeShares(ctx, cfg, [slug]);
+    return { note: answer.status, ...("settings" in answer && { found: answer }) };
   } catch (e) {
-    if (e instanceof HttpError && e.status === 400) return "invalid";
+    if (e instanceof HttpError && e.status === 400) return { note: "invalid" };
     throw e;
   }
 }

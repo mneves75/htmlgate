@@ -30,3 +30,7 @@ describe("the version and release date an Instance page shows", () => {
     expect(body).not.toContain('<footer class="foot">');
   });
 });
+
+test("the CLI is private, so it cannot be published to a registry by accident", () => {
+  expect(JSON.parse(readFileSync("packages/cli/package.json", "utf8"))).toMatchObject({ private: true, version });
+});

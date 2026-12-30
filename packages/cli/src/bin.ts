@@ -2,11 +2,11 @@
 import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
 import { InstanceApi, isVisibility, type ShareSettings, type Share, type Fields } from "./api.js";
-import { attenuateCapability, type CapRole } from "./capability.js";
+import { attenuateCapability } from "./capability.js";
 import { GLOBAL, help, isCommand, OPTIONS, PUBLIC_SCOPE } from "./commands.js";
 import { checkToken, checkWritable, forget, instanceOrigin, paths, resolve, save, selectInstance, type Paths } from "./config.js";
 import { CliError, exitCodeFor } from "./errors.js";
-import { loadPublishableCas, parseExpires, parseMetadata } from "./files.js";
+import { loadPublishable, parseExpires, parseMetadata } from "./files.js";
 import { readHidden, readStdin } from "./prompt.js";
 import { setAgent, VERSION } from "./useragent.js";
 
@@ -17,6 +17,7 @@ for (const stream of [process.stdout, process.stderr]) {
   });
 }
 
+// Closed on purpose: an agent that is not here sets AGENT, or passes --output json.
 const AGENT_ENV_VARS: ReadonlyArray<readonly [string, string]> = [
   ["CLAUDECODE", "claude-code"], ["CLAUDE_CODE", "claude-code"], ["CURSOR_AGENT", "cursor"], ["CODEX", "codex"],
   ["CODEX_AGENT", "codex"], ["OPENAI_CODEX", "codex"], ["OPENCODE", "opencode"], ["AIDER", "aider"], ["CLINE", "cline"],
@@ -43,6 +44,12 @@ const safeJson = (v: unknown) =>
 
 function emit(payload: unknown, text: () => string, stream: NodeJS.WriteStream = process.stdout): void {
   stream.write(redactSecrets(json ? safeJson(payload) + "\n" : printable(text())));
+}
+
+/** What may not work once published: beside the answer in JSON, before it for a person. */
+function warned(warnings: string[]): { warnings?: string[] } {
+  if (!json) for (const w of warnings) process.stderr.write(printable(`warning: ${cell(w)}\n`));
+  return warnings.length ? { warnings } : {};
 }
 
 function die(err: unknown): never {
@@ -205,17 +212,17 @@ async function resolveUpsertTarget(api: InstanceApi, metadata: Record<string, st
 async function publish(p: Paths, args: string[], v: Values) {
   const { file, slug, publishKey, metadata, hasMeta, rawIfMatch, given, fields } = parsePublishFlags(args, v);
   const upfrontIfMatch = rawIfMatch !== undefined && slug === undefined && !v.upsert ? parseIfMatchFlag(rawIfMatch) : undefined;
-  const { filePath, content } = await loadPublishableCas(file, v.zip === true);
+  const { path, content, warnings } = await loadPublishable(file);
   const api = await connect(p);
 
   if (publishKey !== undefined) {
     const res = await api.upsertByKey(publishKey, content, {
       ...fields,
-      title: given || defaultTitle(filePath),
+      title: given || defaultTitle(path),
       ...(hasMeta ? { metadata } : {}),
     }, upfrontIfMatch);
     emit(
-      { url: res.share.url, slug: res.share.slug, key: publishKey, created: res.created, latest_version: res.share.latest_version, etag: `"${res.share.slug}-v${res.share.latest_version}"`, kind: content.kind, expires_at: res.share.expires_at },
+      { url: res.share.url, slug: res.share.slug, key: publishKey, created: res.created, latest_version: res.share.latest_version, etag: `"${res.share.slug}-v${res.share.latest_version}"`, kind: content.kind, expires_at: res.share.expires_at, ...warned(warnings) },
       () => cell(res.share.url) + "\n" + (process.stdout.isTTY ? `${res.created ? "created" : "updated"} v${res.share.latest_version}\n` : ""),
     );
     return;
@@ -230,8 +237,8 @@ async function publish(p: Paths, args: string[], v: Values) {
   }
   const d = target
     ? await api.replace(target, content, matched ? fields : { ...fields, ...(hasMeta ? { metadata } : {}) }, ifMatch)
-    : await api.publish(content, { ...fields, title: given || defaultTitle(filePath), ...(hasMeta ? { metadata } : {}) });
-  emit({ url: d.url, slug: d.slug, kind: content.kind, expires_at: d.expires_at, ...(matched !== undefined ? { matched } : {}) },
+    : await api.publish(content, { ...fields, title: given || defaultTitle(path), ...(hasMeta ? { metadata } : {}) });
+  emit({ url: d.url, slug: d.slug, kind: content.kind, expires_at: d.expires_at, ...(matched !== undefined ? { matched } : {}), ...warned(warnings) },
     () => cell(d.url) + "\n" + (process.stdout.isTTY ? `expires: ${expiresText(d.expires_at)}\n` : ""));
 }
 
@@ -254,7 +261,7 @@ async function update(p: Paths, args: string[], v: Values) {
   if (!file && Object.keys(fields).length === 0) {
     throw new CliError("invalid_arg", "update needs --file, --title, --description, --metadata, --clear-metadata or --expires.");
   }
-  const content = file ? (await loadPublishableCas(file, v.zip === true)).content : undefined;
+  const { content, warnings } = file ? await loadPublishable(file) : { content: undefined, warnings: [] };
   if ((content?.kind === "site" || content?.kind === "site_cas") && v["clear-metadata"]) {
     throw new CliError("invalid_arg", "--clear-metadata cannot go with a site's --file.", { hint: "Run update --clear-metadata on its own first." });
   }
@@ -263,7 +270,7 @@ async function update(p: Paths, args: string[], v: Values) {
   const api = await connect(p);
   const d = content !== undefined ? await api.replace(slug, content, fields, ifMatch) : await api.patch(slug, fields);
   const mode = content !== undefined ? "put" : "patch";
-  emit({ url: d.url, slug: d.slug, mode, latest_version: d.latest_version }, () => `${mode === "put" ? "updated (new version)" : "patched"}: ${cell(d.url)}\n`);
+  emit({ url: d.url, slug: d.slug, mode, latest_version: d.latest_version, ...warned(warnings) }, () => `${mode === "put" ? "updated (new version)" : "patched"}: ${cell(d.url)}\n`);
 }
 
 const MAX_LIST_PAGES = 500;
@@ -326,38 +333,23 @@ async function attenuateToken(p: Paths, args: string[], v: Values) {
   if (roleRaw !== undefined && roleRaw !== "full" && roleRaw !== "publisher" && roleRaw !== "slug_writer") {
     throw new CliError("invalid_arg", `Invalid --role "${roleRaw}". Use full, publisher, or slug_writer.`);
   }
-  const role: CapRole | undefined = roleRaw;
+  const role = roleRaw;
   const slug = str(v.slug);
-  const expiresRaw = str(v.expires);
-  let exp: number | undefined;
-  if (expiresRaw !== undefined) {
-    const parsedExp = parseExpires(expiresRaw, Date.now());
-    if (parsedExp === null) throw new CliError("invalid_arg", "--expires cannot be 'never' when narrowing a capability.");
-    exp = parsedExp;
-  }
+  const { expires_at: exp } = expiresOf(v);
+  if (exp === null) throw new CliError("invalid_arg", "--expires cannot be 'never' when narrowing a capability.");
   const maxExpRaw = str(v["max-expiry-days"]);
-  let maxExpiryDays: number | undefined;
-  if (maxExpRaw !== undefined) {
-    if (!/^[1-9][0-9]{0,3}$/.test(maxExpRaw) || Number(maxExpRaw) > 3650) {
-      throw new CliError("invalid_arg", `Invalid --max-expiry-days "${maxExpRaw}". Expected 1 to 3650.`);
-    }
-    maxExpiryDays = Number(maxExpRaw);
+  if (maxExpRaw !== undefined && (!/^[1-9][0-9]{0,3}$/.test(maxExpRaw) || Number(maxExpRaw) > 3650)) {
+    throw new CliError("invalid_arg", `Invalid --max-expiry-days "${maxExpRaw}". Expected 1 to 3650.`);
   }
-  const rawParent = str(v.token);
-  const parentToken = rawParent === "-"
-    ? (await readStdin()).trim()
-    : rawParent !== undefined
-      ? rawParent.trim()
-      : (await resolve(p, process.env)).token;
-  const derived = await attenuateCapability(parentToken, {
-    ...(role !== undefined ? { role } : {}),
-    ...(slug !== undefined ? { slug } : {}),
-    ...(exp !== undefined ? { exp } : {}),
-    ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}),
-    ...(v["allow-public-write"] === true ? { allowPublicWrite: true } : {}),
-    ...(v.bearer === true ? { bearer: true } : {}),
+  const from = str(v.token);
+  if (from !== undefined && from !== "-") {
+    throw new CliError("invalid_arg", "--token takes only -, and reads the token from stdin: other programs on this machine can read an argument.");
+  }
+  const bearer = v.bearer === true;
+  const derived = await attenuateCapability(from ? (await readStdin()).trim() : (await resolve(p, process.env)).token, {
+    role, slug, exp, maxExpiryDays: maxExpRaw === undefined ? undefined : Number(maxExpRaw), allowPublicWrite: v["allow-public-write"] === true || undefined, bearer,
   });
-  const out = { token: derived, kind: v.bearer === true ? "bearer" : "delegatable", ...(role ? { role } : {}), ...(slug ? { slug } : {}), ...(exp !== undefined ? { expires_at: exp } : {}) };
+  const out = { token: derived, kind: bearer ? "bearer" : "delegatable", role, slug, expires_at: exp };
   process.stdout.write(json ? safeJson(out) + "\n" : derived + "\n");
 }
 

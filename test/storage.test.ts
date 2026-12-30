@@ -43,6 +43,16 @@ describe("bodies in R2", () => {
     expect(read.sort()).toEqual([...bodies].sort());
   });
 
+  test("Versions written while their Share is deleted leave no ledger row and no body that no Version names", async () => {
+    const { json: d } = await call("POST", "/api/shares", { html: page("base"), title: "t" });
+    const answers = await Promise.all([call("DELETE", `/api/shares/${d.slug}`), ...Array.from({ length: 4 }, (_, i) => call("PUT", `/api/shares/${d.slug}`, { html: page("late " + i) }))]);
+    for (const r of answers) expect([200, 204, 404]).toContain(r.status);
+    await inst.settled();
+    expect(await inst.sql("SELECT body_key FROM trash")).toEqual([]);
+    const [kept] = await inst.sql("SELECT COUNT(*) AS n FROM versions");
+    expect(objectCount()).toBe(kept!.n);
+  });
+
   test("a soft-deleted Share keeps its bodies in the bucket", async () => {
     const { json: d } = await call("POST", "/api/shares", { html: page("keep"), title: "t" });
     const before = objectCount();
@@ -64,6 +74,7 @@ describe("bodies in R2", () => {
         // Room is reserved before the upload, so a refused publish never puts a body in the bucket at all.
         expect(objectCount(small)).toBe(stored);
       }
+      expect(await small.sql("SELECT (SELECT COUNT(*) FROM shares) AS shares, (SELECT COUNT(*) FROM versions) AS versions")).toEqual([{ shares: 2, versions: 2 }]);
     } finally {
       await small.stop();
     }

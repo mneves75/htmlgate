@@ -2,18 +2,18 @@
 // from this Instance's own page; every Version, the Share's record and its bodies in R2 go, and the hourly cleanup
 // finishes the bodies if R2 fails at the time. Runs the real Worker in-process (test/reviewer-beta10-harness.ts).
 import { afterAll, describe, expect, test } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { AUTHOR, PAGE, startInstance, stopAccess, VIEWER, type Instance } from "./reviewer-beta10-harness";
 
 afterAll(stopAccess);
 
 const FORM = { "content-type": "application/x-www-form-urlencoded" };
 
-async function publish(i: Instance, versions = 1): Promise<string> {
-  const r = await i.api("POST", "/api/shares", { html: PAGE, title: "Report on someone" });
+async function publish(i: Instance, versions = 1, title = "Report on someone"): Promise<string> {
+  const r = await i.api("POST", "/api/shares", { html: PAGE, title });
   expect(r.status).toBe(201);
   for (let n = 2; n <= versions; n++) {
-    expect((await i.api("PUT", `/api/shares/${r.json.slug}`, { html: PAGE + n, title: "Report on someone" })).status).toBe(200);
+    expect((await i.api("PUT", `/api/shares/${r.json.slug}`, { html: PAGE + n, title })).status).toBe(200);
   }
   return r.json.slug;
 }
@@ -64,6 +64,19 @@ describe("the Author erases a Share for good", () => {
     expect(await home.text()).toContain(`<code>${slug}</code> is no longer available. Erasure removes the Share and its Version records immediately. Stored files are deleted separately`);
   });
 
+  test("a link naming a live Share never makes the home say it was erased, and reflects nothing off-shape", async () => {
+    const i = await startInstance();
+    const slug = await publish(i);
+    for (const [query, reflected] of [[`erased=${slug}`, ""], ["erased=//evil.com", "evil.com"], ["erased=%3Cimg%3E", "<img"], ["erased=https://evil.com", "evil.com"], ["next=//evil.com", ""], ["redirect=//evil.com", ""]] as const) {
+      const r = await i.call(`/?${query}`, { as: AUTHOR });
+      const body = await r.text();
+      expect([r.status, r.headers.get("location")], query).toEqual([200, null]);
+      expect(body, query).not.toContain("is no longer available");
+      if (reflected) expect(body, query).not.toContain(reflected);
+    }
+    expect(await (await i.call(`/?erased=${slug}`, { as: VIEWER })).text()).not.toContain("is no longer available");
+  });
+
   test("a Share already deleted, from the home's form, by its link", async () => {
     const i = await startInstance();
     const home = await (await i.call("/", { as: AUTHOR })).text();
@@ -93,9 +106,89 @@ describe("the Author erases a Share for good", () => {
     expect(body).toContain("Erase this Share?");
     expect(body).toContain("<strong>Report on someone</strong>");
     expect(body).toContain(`<input type="hidden" name="share" value="${slug}"><input type="hidden" name="confirm" value="1">`);
+    // Only confirm=1 confirms.
+    for (const confirm of ["0", "", "true", "11"]) {
+      const r = await i.call("/erase", { method: "POST", as: AUTHOR, headers: { ...FORM, origin: i.HOST }, body: `share=${slug}&confirm=${confirm}` });
+      expect(r.status, confirm).toBe(200);
+    }
     expect(held(i, slug, keys)).toEqual({ share: 1, versions: 1, trash: 0, objects: 1 });
     expect((await erase(i, slug)).status).toBe(303);
     expect(held(i, slug, keys)).toEqual({ share: 0, versions: 0, trash: 0, objects: 0 });
+  });
+
+  test("a Share's title is escaped in the Share page's question and the home's", async () => {
+    const i = await startInstance();
+    const slug = await publish(i, 1, `<img src=x onerror=alert(1)> & "quote"`);
+    for (const r of [await i.call(`/s/${slug}`, { as: AUTHOR }), await erase(i, slug, { confirm: false })]) {
+      const body = await r.text();
+      expect(body).not.toContain("<img src=x");
+      expect(body).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    }
+    expect(await (await i.call(`/s/${slug}`, { as: AUTHOR })).text()).not.toMatch(/<details[^>]*\sopen/);
+  });
+
+  test("an expired Share, purged or not, and one whose purge met an R2 outage, can still be erased", async () => {
+    const i = await startInstance();
+    const expire = (slug: string) => i.fake.sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ?").run(slug);
+    // Expired and not yet purged: it answers as missing, and its Author erases it by link.
+    const a = await publish(i, 2);
+    const keysA = keysOf(i, a);
+    expire(a);
+    expect((await i.call(`/s/${a}`, { as: AUTHOR })).status).toBe(404);
+    expect((await erase(i, a)).status).toBe(303);
+    expect(held(i, a, keysA)).toEqual({ share: 0, versions: 0, trash: 0, objects: 0 });
+    // Purged: only the record, marked deleted, remains.
+    const b = await publish(i);
+    expire(b);
+    await i.cron();
+    expect((await erase(i, b)).status).toBe(303);
+    expect(held(i, b, [])).toMatchObject({ share: 0 });
+    // Purged while R2 was down: ledgered bodies that no Version points at.
+    const c = await publish(i, 2);
+    const keysC = keysOf(i, c);
+    expire(c);
+    i.fake.hooks.failBucketDelete = true;
+    await i.cron().catch(() => undefined);
+    i.fake.hooks.failBucketDelete = false;
+    expect(held(i, c, keysC)).toMatchObject({ versions: 0, trash: 2, objects: 2 });
+    expect((await erase(i, c)).status).toBe(303);
+    expect(held(i, c, keysC)).toEqual({ share: 0, versions: 0, trash: 0, objects: 0 });
+  });
+
+  test("an R2 listing in several pages: every page of the Share's prefix is deleted", async () => {
+    const i = await startInstance();
+    const slug = await publish(i);
+    const other = await publish(i);
+    for (let n = 0; n < 5; n++) await i.fake.bucket.put(`bodies/${slug}/orphan${n}`, "late");
+    let pages = 0;
+    (i.fake.bucket as unknown as { list: (o?: { prefix?: string; cursor?: string }) => Promise<unknown> }).list = async (o = {}) => {
+      pages++;
+      const all = [...i.fake.objects.keys()].filter((k) => k.startsWith(o.prefix ?? "") && (o.cursor === undefined || k > o.cursor)).sort();
+      const some = all.slice(0, 2);
+      return { objects: some.map((key) => ({ key, size: i.fake.objects.get(key)!.length })), truncated: all.length > 2, cursor: some.at(-1) };
+    };
+    expect((await erase(i, slug)).status).toBe(303);
+    expect(pages).toBeGreaterThanOrEqual(3);
+    expect([...i.fake.objects.keys()].filter((k) => k.startsWith(`bodies/${slug}/`))).toEqual([]);
+    expect(held(i, other, keysOf(i, other))).toMatchObject({ share: 1, objects: 1 });
+  });
+
+  test.each(["after the upload", "before the upload"])("an erase that lands %s of a publish: the publish fails and nothing is left", async (when) => {
+    const i = await startInstance();
+    const slug = await publish(i);
+    const bucket = i.fake.bucket as unknown as { put: (k: string, v: string | Uint8Array, o?: unknown) => Promise<void> };
+    const put = bucket.put.bind(bucket);
+    bucket.put = async (k, v, o) => {
+      bucket.put = put;
+      if (when === "after the upload") await put(k, v, o);
+      expect((await erase(i, slug)).status).toBe(303);
+      if (when === "before the upload") await put(k, v, o);
+    };
+    expect((await i.api("PUT", `/api/shares/${slug}`, { html: PAGE + "racing" })).status).toBe(404);
+    await i.cron();
+    expect(held(i, slug, [])).toMatchObject({ share: 0, versions: 0 });
+    expect([...i.fake.objects.keys()].filter((k) => k.startsWith(`bodies/${slug}/`))).toEqual([]);
+    expect(i.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM trash").n).toBe(0);
   });
 
   test("the erased Share's bodies go at once even behind a backlog of other due bodies", async () => {
@@ -149,11 +242,13 @@ describe("the Author erases a Share for good", () => {
     const i = await startInstance();
     const slug = await publish(i, 2);
     const keys = keysOf(i, slug);
+    await i.fake.bucket.put(`bodies/${slug}/orphan`, "never ledgered");
     i.fake.hooks.failBucketDelete = true;
     expect((await erase(i, slug)).status).toBe(303);
     expect(held(i, slug, keys)).toEqual({ share: 0, versions: 0, trash: 2, objects: 2 });
     i.fake.hooks.failBucketDelete = false;
     await i.cron();
+    expect(i.fake.objects.has(`bodies/${slug}/orphan`)).toBe(false);
     expect(held(i, slug, keys)).toEqual({ share: 0, versions: 0, trash: 0, objects: 0 });
   });
 
@@ -187,6 +282,9 @@ describe("nobody else erases, and nothing else is erased", () => {
       { ...FORM, "sec-fetch-site": "same-site" },
       { ...FORM, origin: "https://evil.example" },
       { ...FORM },
+      { ...FORM, origin: "null" },
+      { ...FORM, "sec-fetch-site": "none" },
+      { ...FORM, origin: `${i.HOST}.evil.example` },
     ]) {
       const r = await erase(i, slug, { headers });
       expect(r.status, JSON.stringify(headers)).toBe(403);
@@ -195,6 +293,11 @@ describe("nobody else erases, and nothing else is erased", () => {
     }
 
     expect((await i.call("/erase", { as: AUTHOR })).status).toBe(404);
+    for (const [method, path] of [["PUT", "/erase"], ["DELETE", "/erase"], ["POST", "/erase/"], ["POST", "/Erase"], ["POST", "/erase/x"]] as const) {
+      const r = await i.call(path, { method, as: AUTHOR, headers: { ...FORM, origin: i.HOST }, body: `share=${slug}&confirm=1` });
+      expect(r.status, `${method} ${path}`).toBe(404);
+    }
+    expect(held(i, slug, keys)).toEqual(intact);
     // A Publisher's token is never a sign-in: with it alone, /erase is the same not-found.
     const token = await i.call("/erase", { method: "POST", headers: { ...FORM, origin: i.HOST, authorization: `Bearer ${i.token}` }, body: `share=${slug}&confirm=1` });
     expect(token.status).toBe(404);
@@ -221,6 +324,10 @@ describe("nobody else erases, and nothing else is erased", () => {
       ["not a slug", 400, "12-character slug"],
       [`${slug}x`, 400, "12-character slug"],
       [`${i.HOST}/tokens`, 400, "12-character slug"],
+      [`/s/${slug}/extra`, 400, "12-character slug"],
+      [`javascript:/s/${slug}`, 400, "12-character slug"],
+      [`https://x/s/${slug} and more`, 400, "12-character slug"],
+      ["a".repeat(3000), 400, "12-character slug"],
       ["AAAAAAAAAAAA", 404, "No Share with that link or slug"],
     ] as const) {
       const r = await erase(i, share);
@@ -240,8 +347,10 @@ describe("nobody else erases, and nothing else is erased", () => {
       VALUES ('FOREIGN00001', 'someone@else.example', 'theirs', '{}', 0, 1, 1, 1, 'x', 1)`);
     i.fake.sqlite.exec(`INSERT INTO versions (slug, n, body_key, size, created_at, token_id) VALUES ('FOREIGN00001', 1, 'foreign-key', 4, 1, 'x')`);
     await i.fake.bucket.put("foreign-key", "body");
-    const r = await erase(i, "FOREIGN00001");
+    const r = await erase(i, "FOREIGN00001", { confirm: false });
     expect(r.status).toBe(404);
+    expect(await r.text()).not.toContain("theirs");
+    expect((await erase(i, "FOREIGN00001")).status).toBe(404);
     expect(held(i, "FOREIGN00001", ["foreign-key"])).toEqual({ share: 1, versions: 1, trash: 0, objects: 1 });
     // And erasing one Share leaves the others alone.
     const other = await publish(i);
@@ -266,8 +375,14 @@ describe("nobody else erases, and nothing else is erased", () => {
     expect(stale.status).toBe(403);
     expect(await stale.text()).toContain("revoked after you signed in");
     expect(held(i, slug, keys)).toEqual({ share: 1, versions: 2, trash: 0, objects: 2 });
-    expect(await i.store.eraseShare(AUTHOR, slug, 0)).toBe("stale-sign-in");
-    expect(await i.store.eraseShare(AUTHOR, slug, now)).toBe("stale-sign-in");
+    // A sign-in time that is not a real instant is stale: on erase, on minting a token and on revoking one.
+    for (const at of [0, -1, now, Infinity, -Infinity, NaN]) {
+      expect((await i.store.eraseTarget(AUTHOR, slug, at, 1, "2026-01-01")).stale, String(at)).toBe(true);
+      expect(await i.store.updateSettingsAtomic(AUTHOR, slug, { tags: {} }, at, now + 120_000), String(at)).toEqual({ status: "stale" });
+      expect(await i.store.createToken("fencedtoken1", AUTHOR, "t", "digest", now + 120_000, at), String(at)).toBe(false);
+      expect(await i.store.revokeTokenFromSignIn(AUTHOR, "fencedtoken1", now + 120_000, at), String(at)).toBe("stale-sign-in");
+      expect(await i.store.eraseShare(AUTHOR, slug, at), String(at)).toBe("stale-sign-in");
+    }
     expect(held(i, slug, keys)).toEqual({ share: 1, versions: 2, trash: 0, objects: 2 });
     expect(i.fake.rows<{ slug: string }>("SELECT slug FROM erase_sweeps WHERE slug = ?", slug)).toEqual([]);
 

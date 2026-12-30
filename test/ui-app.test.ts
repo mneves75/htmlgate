@@ -10,6 +10,22 @@ import { RELEASE_DATE, VERSION } from "../src/version";
 
 const ab = abSession();
 
+const SAME = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
+const patch = async (path: string, body: unknown, headers: Record<string, string> = SAME) =>
+  fetch(base + path, await asPerson(AUTHOR, { method: "PATCH", headers, body: JSON.stringify(body) }));
+const post = async (path: string, fields: Record<string, string>) =>
+  fetch(base + path, await asPerson(AUTHOR, { method: "POST", headers: { "sec-fetch-site": "same-origin" }, body: new URLSearchParams(fields) }));
+const read = async (path: string) => (await (await fetch(base + path, await asPerson(AUTHOR))).json()) as any;
+/** A page that holds a secret or asks to destroy something runs no script at all. */
+async function zeroScript(r: Response): Promise<string> {
+  expect(r.status).toBe(200);
+  expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
+  expect(r.headers.get("content-security-policy")).not.toContain("script-src");
+  const body = await r.text();
+  expect(body).not.toContain("<script");
+  return body;
+}
+
 describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filtering", () => {
   let call: ReturnType<typeof api>;
   const slugs: string[] = [];
@@ -34,202 +50,88 @@ describe("Author UI JSON API (/ui/api/*) trust boundaries and pagination/filteri
   }, 120_000);
 
   test("rejects anonymous, Viewer, and Guest requests on /ui/api/* and never leaks recipient emails on list", async () => {
-    const guestHeaders = { "cf-access-jwt-assertion": await accessJwt("secret-guest@example.test", { aud: "htmlgate-test-guests" }) };
-    const guestAuthorHeaders = { "cf-access-jwt-assertion": await accessJwt(AUTHOR, { aud: "htmlgate-test-guests" }) };
+    const guest = async (email: string) => ({ headers: { "cf-access-jwt-assertion": await accessJwt(email, { aud: "htmlgate-test-guests" }) } });
     for (const path of ["/ui/api/shares", "/ui/api/tokens", `/ui/api/shares/${slugs[0]}/settings`]) {
-      expect((await fetch(base + path)).status, `anon ${path}`).toBe(404);
-      expect((await fetch(base + path, await asPerson(VIEWER))).status, `viewer ${path}`).toBe(404);
-      expect((await fetch(base + path, { headers: guestHeaders })).status, `guest ${path}`).toBe(404);
-      expect((await fetch(base + path, { headers: guestAuthorHeaders })).status, `guest-author ${path}`).toBe(404);
+      for (const init of [{}, await asPerson(VIEWER), await guest("secret-guest@example.test"), await guest(AUTHOR)]) {
+        expect((await fetch(base + path, init)).status, path).toBe(404);
+      }
     }
 
-    const listRes = await fetch(`${base}/ui/api/shares?page=1&pageSize=10&q=UI%20Board%20Item`, await asPerson(AUTHOR));
+    const listed = "/ui/api/shares?q=UI%20Board%20Item";
+    const listRes = await fetch(`${base}${listed}&page=1&pageSize=10`, await asPerson(AUTHOR));
     expect(listRes.status).toBe(200);
     expect(listRes.headers.get("cache-control")).toBe("no-store");
     const listBody = await listRes.text();
     expect(listBody).not.toContain("secret-guest@example.test");
-    const parsed = JSON.parse(listBody) as {
-      shares: { slug: string; visibility: string; tags: Record<string, string> }[];
-      filteredTotal: number;
-      allTags: { key: string; value: string; count: number }[];
-      pagination: { page: number; pageSize: number; totalPages: number };
-    };
-    expect(parsed.filteredTotal).toBe(12);
+    const parsed = JSON.parse(listBody);
+    expect(parsed).toMatchObject({ filteredTotal: 12, pagination: { page: 1, pageSize: 10, totalPages: 2 } });
     expect(parsed.shares).toHaveLength(10);
-    expect(parsed.pagination).toEqual({ page: 1, pageSize: 10, totalPages: 2 });
-    expect(parsed.allTags.some((t) => t.key === "team" && t.value === "finance")).toBe(true);
+    expect(parsed.allTags).toContainEqual(expect.objectContaining({ key: "team", value: "finance" }));
+    expect((await read(`${listed}&page=2&pageSize=10`)).shares).toHaveLength(2);
 
-    const page2 = await (await fetch(`${base}/ui/api/shares?page=2&pageSize=10&q=UI%20Board%20Item`, await asPerson(AUTHOR))).json() as {
-      shares: { slug: string }[];
-    };
-    expect(page2.shares).toHaveLength(2);
-
-    const byTag = await (await fetch(`${base}/ui/api/shares?q=UI%20Board%20Item&tag=team%3Dfinance`, await asPerson(AUTHOR))).json() as {
-      filteredTotal: number;
-      shares: { tags: Record<string, string> }[];
-    };
+    const byTag = await read(`${listed}&tag=team%3Dfinance`);
     expect(byTag.filteredTotal).toBe(4);
-    expect(byTag.shares.every((s) => s.tags.team === "finance")).toBe(true);
+    expect(byTag.shares.every((share: { tags: Record<string, string> }) => share.tags.team === "finance")).toBe(true);
+    expect(await read(`${listed}&visibility=restricted`)).toMatchObject({ filteredTotal: 1, shares: [{ slug: slugs[0] }] });
+    expect((await fetch(`${base}${listed}&sortBy=views_total&sortDir=desc`, await asPerson(AUTHOR))).status).toBe(200);
 
-    const byVisibility = await (await fetch(`${base}/ui/api/shares?q=UI%20Board%20Item&visibility=restricted`, await asPerson(AUTHOR))).json() as {
-      filteredTotal: number;
-      shares: { slug: string; visibility: string }[];
-    };
-    expect(byVisibility.filteredTotal).toBe(1);
-    expect(byVisibility.shares[0]?.slug).toBe(slugs[0]);
-
-    const byTotalViews = await fetch(`${base}/ui/api/shares?q=UI%20Board%20Item&sortBy=views_total&sortDir=desc`, await asPerson(AUTHOR));
-    expect(byTotalViews.status).toBe(200);
-
-    // /ui/api/tokens returns Author tokens with filtering/pagination and never leaks token hashes or plaintext
+    // The tokens list never carries a hash or a plaintext token.
     const tokRes = await fetch(`${base}/ui/api/tokens?page=1&pageSize=10&q=ui-api-test&status=active`, await asPerson(AUTHOR));
     expect(tokRes.status).toBe(200);
     expect(tokRes.headers.get("cache-control")).toBe("no-store");
     const tokRaw = await tokRes.text();
     expect(tokRaw).not.toContain("digest");
     expect(tokRaw).not.toContain("hg_");
-    const tokJson = JSON.parse(tokRaw) as {
-      tokens: { id: string; name: string; revoked_at: number | null }[];
-      filteredTotal: number;
-      activeTotal: number;
-    };
-    expect(tokJson.filteredTotal).toBeGreaterThanOrEqual(1);
-    expect(tokJson.tokens.some((k) => k.name === "ui-api-test" && k.revoked_at === null)).toBe(true);
+    expect(JSON.parse(tokRaw).tokens).toContainEqual(expect.objectContaining({ name: "ui-api-test", revoked_at: null }));
 
-    // POST /tokens (minted plaintext token response) stays strictly zero-script (default-src 'none')
-    const mintRes = await fetch(`${base}/tokens`, await asPerson(AUTHOR, {
-      method: "POST",
-      headers: { "sec-fetch-site": "same-origin" },
-      body: new URLSearchParams({ name: "zero-script-mint-check" }),
-    }));
-    expect(mintRes.status).toBe(200);
-    expect(mintRes.headers.get("content-security-policy")).toContain("default-src 'none'");
-    expect(mintRes.headers.get("content-security-policy")).not.toContain("script-src");
-    const mintBody = await mintRes.text();
-    expect(mintBody).toContain('id="new-token"');
-    expect(mintBody).not.toContain("<script");
+    expect(await zeroScript(await post("/tokens", { name: "zero-script-mint-check" }))).toContain('id="new-token"');
   });
 
-  test("PATCH /ui/api/shares/:slug/settings enforces sameOrigin CSRF and revocation fence", async () => {
+  test("PATCH /ui/api/shares/:slug/settings enforces sameOrigin CSRF, the revision it saw and the revocation fence", async () => {
     const target = slugs[0]!;
     const path = `/ui/api/shares/${target}/settings`;
-    const initialRes = await fetch(base + path, await asPerson(AUTHOR));
-    expect(initialRes.status).toBe(200);
-    const initialRev = ((await initialRes.json()) as any).revision as string;
-    const body = JSON.stringify({
-      visibility: "restricted",
-      emails: ["alice@example.test"],
-      tags: { team: "finance", status: "ok" },
-      expectedRevision: initialRev,
-    });
+    const form = `/shares/${target}/settings`;
+    const access = { visibility: "restricted", emails: ["alice@example.test"], tags: { team: "finance", status: "ok" } };
+    const body = { ...access, expectedRevision: (await read(path)).revision };
 
-    // Cross-site request refused
-    const crossSite = await fetch(base + path, await asPerson(AUTHOR, {
-      method: "PATCH",
-      headers: { "content-type": "application/json", "sec-fetch-site": "cross-site" },
-      body,
-    }));
-    expect(crossSite.status).toBe(403);
+    expect((await patch(path, body, { "content-type": "application/json", "sec-fetch-site": "cross-site" })).status).toBe(403);
+    // An access change needs the revision it was made from, and a safe integer.
+    expect((await patch(path, { visibility: "restricted", emails: ["alice@example.test"] })).status).toBe(400);
+    expect((await patch(path, { visibility: "private", expectedRevision: "9999999999999999" })).status).toBe(400);
 
-    // Access change without expectedRevision is rejected with 400
-    const missingRev = await fetch(base + path, await asPerson(AUTHOR, {
-      method: "PATCH",
-      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
-      body: JSON.stringify({ visibility: "restricted", emails: ["alice@example.test"] }),
-    }));
-    expect(missingRev.status).toBe(400);
-
-    // Same-origin with expectedRevision succeeds and returns new revision
-    const ok = await fetch(base + path, await asPerson(AUTHOR, {
-      method: "PATCH",
-      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
-      body,
-    }));
+    const ok = await patch(path, body);
     expect(ok.status).toBe(200);
     const saved = (await ok.json()) as any;
-    expect(saved.visibility).toBe("restricted");
-    expect(saved.emails).toEqual(["alice@example.test"]);
-    expect(saved.tags).toEqual({ team: "finance", status: "ok" });
-    expect(typeof saved.revision).toBe("string");
+    expect(saved).toMatchObject({ ...access, revision: expect.any(String) });
 
-    // Two-session conflict protection: Tab A holds stale revision from Public state,
-    // Tab B changes Share to Private -> Tab A's stale access change gets 409 and Share stays Private;
-    // Tab A's tag-only save succeeds without restoring Public or removed recipients.
-    const pubSave = await fetch(base + path, await asPerson(AUTHOR, {
-      method: "PATCH",
-      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
-      body: JSON.stringify({ visibility: "public", expectedRevision: saved.revision }),
-    }));
+    // Two sessions: A holds the revision of the Public state, B makes the Share Private. A's stale access change is
+    // refused; its tag-only save succeeds without restoring Public or removed recipients.
+    const pubSave = await patch(path, { visibility: "public", expectedRevision: saved.revision });
     expect(pubSave.status).toBe(200);
     const staleRev = ((await pubSave.json()) as any).revision as string;
-
-    const privSave = await fetch(base + path, await asPerson(AUTHOR, {
-      method: "PATCH",
-      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
-      body: JSON.stringify({ visibility: "private", emails: [], expectedRevision: staleRev }),
-    }));
+    const privSave = await patch(path, { visibility: "private", emails: [], expectedRevision: staleRev });
     expect(privSave.status).toBe(200);
     const privRev = ((await privSave.json()) as any).revision as string;
 
-    const conflictUi = await fetch(base + path, await asPerson(AUTHOR, {
-      method: "PATCH",
-      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
-      body: JSON.stringify({ visibility: "public", emails: ["alice@example.test"], expectedRevision: staleRev }),
-    }));
-    expect(conflictUi.status).toBe(409);
+    expect((await patch(path, { visibility: "public", emails: ["alice@example.test"], expectedRevision: staleRev })).status).toBe(409);
+    expect((await post(form, { visibility: "public", emails: "alice@example.test", tags: "{}", revision: staleRev })).status).toBe(409);
+    expect((await post(form, { visibility: "public", emails: "", tags: "{}" })).status).toBe(400);
 
-    const conflictSsr = await fetch(`${base}/shares/${target}/settings`, await asPerson(AUTHOR, {
-      method: "POST",
-      headers: { "sec-fetch-site": "same-origin" },
-      body: new URLSearchParams({ visibility: "public", emails: "alice@example.test", tags: "{}", revision: staleRev }),
-    }));
-    expect(conflictSsr.status).toBe(409);
-
-    // SSR POST without revision is rejected with 400
-    const missingRevSsr = await fetch(`${base}/shares/${target}/settings`, await asPerson(AUTHOR, {
-      method: "POST",
-      headers: { "sec-fetch-site": "same-origin" },
-      body: new URLSearchParams({ visibility: "public", emails: "", tags: "{}" }),
-    }));
-    expect(missingRevSsr.status).toBe(400);
-
-    // Tag-only save succeeds without expectedRevision and without re-opening Private Share
-    const tagOnly = await fetch(base + path, await asPerson(AUTHOR, {
-      method: "PATCH",
-      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
-      body: JSON.stringify({ tags: { team: "finance", reviewed: "yes" } }),
-    }));
+    const tagOnly = await patch(path, { tags: { team: "finance", reviewed: "yes" } });
     expect(tagOnly.status).toBe(200);
-    const afterTagOnly = (await tagOnly.json()) as any;
-    expect(afterTagOnly.visibility).toBe("private");
-    expect(afterTagOnly.emails).toEqual([]);
-    expect(afterTagOnly.tags).toEqual({ team: "finance", reviewed: "yes" });
-    expect(Number(afterTagOnly.revision)).toBeGreaterThan(Number(privRev));
-
-    // Confirm Share remains Private to anonymous and removed recipient
+    const after = (await tagOnly.json()) as any;
+    expect(after).toMatchObject({ visibility: "private", emails: [], tags: { team: "finance", reviewed: "yes" } });
+    expect(Number(after.revision)).toBeGreaterThan(Number(privRev));
     expect((await fetch(`${base}/p/${target}`)).status).toBe(404);
     expect((await fetch(`${base}/s/${target}`, await asPerson("alice@example.test"))).status).toBe(404);
 
-    // Confirm /erase confirmation and error pages stay strictly zero-script even when Author has Shares
-    const eraseConfirm = await fetch(`${base}/erase`, await asPerson(AUTHOR, {
-      method: "POST",
-      headers: { "sec-fetch-site": "same-origin" },
-      body: new URLSearchParams({ share: target }),
-    }));
-    expect(eraseConfirm.status).toBe(200);
-    expect(eraseConfirm.headers.get("content-security-policy")).toContain("default-src 'none'");
-    expect(eraseConfirm.headers.get("content-security-policy")).not.toContain("script-src");
-    expect(await eraseConfirm.text()).not.toContain("<script");
+    // The erase question stays script-free even when the Author has Shares.
+    await zeroScript(await post("/erase", { share: target }));
 
-    // Stale sign-in after revoke-all refused
+    // A sign-in from before revoke-all changes nothing.
     await localSql(`INSERT INTO revocations (id, at) VALUES (1, ${Date.now() + 60_000}) ON CONFLICT(id) DO UPDATE SET at = excluded.at`);
     try {
-      const stale = await fetch(base + path, await asPerson(AUTHOR, {
-        method: "PATCH",
-        headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
-        body: JSON.stringify({ visibility: "public", emails: [], tags: {}, expectedRevision: afterTagOnly.revision }),
-      }));
-      expect(stale.status).toBe(403);
+      expect((await patch(path, { visibility: "public", emails: [], tags: {}, expectedRevision: after.revision })).status).toBe(403);
     } finally {
       await localSql("DELETE FROM revocations WHERE id = 1");
     }
@@ -264,6 +166,88 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await Promise.all([ab("close"), pwContext?.close()]);
   });
 
+  const ev = async (expression: string) => JSON.parse(await ab("eval", expression));
+  const wait = (condition: string) => ab("wait", "--fn", condition);
+  const rows = (n: number) => wait(`document.querySelectorAll('.hg-data-row').length === ${n}`);
+  const mounted = (root: string) => wait(`document.getElementById('htmlgate-${root}-root')?.dataset.uiMounted === 'true'`);
+  const button = (name: string) => ab("find", "role", "button", "click", "--name", name);
+  const option = (name: string) => ab("find", "role", "option", "click", "--name", name);
+  const filter = (label: string, text: string) => ab("find", "label", label, "fill", text);
+
+  async function visit(path: string, root: string) {
+    await ab("set", "viewport", "1280", "900");
+    await ab("set", "media", "light");
+    await ab("open", `${base}${path}`);
+    await mounted(root);
+    await wait(`document.querySelectorAll('.hg-data-row').length > 0`);
+  }
+
+  /** Server-side search over the 12 Shares, a row's tag as a filter, Reset, then pages of 10. */
+  async function filtersAndPages(label: string) {
+    await filter(label, "Browser Table Share");
+    await rows(12);
+    await ab("click", ".hg-row-tag");
+    await rows(6);
+    await button("Reset");
+    await filter(label, "Browser Table Share");
+    await rows(12);
+    await ab("click", ".hg-size-trigger");
+    await option("10");
+    await rows(10);
+    await button("Next");
+    await rows(2);
+    await button("Previous");
+    await rows(10);
+  }
+
+  /** The column's separator moves with the arrow keys. */
+  async function resizes(column: string, separator: string) {
+    const width = () => ev(`Math.round(document.querySelector('th.hg-col-${column}').getBoundingClientRect().width)`);
+    const before = await width();
+    await ab("focus", `div[aria-label="Resize ${separator} column"]`);
+    await ab("press", "ArrowRight");
+    await ab("press", "ArrowRight");
+    expect(await width()).toBeGreaterThan(before);
+  }
+
+  /** No WCAG 2.2 AA violation, light and dark at desktop width and at 320px, where nothing scrolls sideways. */
+  async function accessible(board: string) {
+    expect(await axeViolations(ab), `${board} light`).toEqual([]);
+    await ab("set", "media", "dark");
+    expect(await axeViolations(ab), `${board} dark`).toEqual([]);
+    await ab("set", "media", "light");
+    await ab("set", "viewport", "320", "640");
+    await wait("document.getAnimations().length === 0");
+    expect(await axeViolations(ab), `${board} 320px`).toEqual([]);
+    const over = await ev(`[...document.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 6).map((e) => e.tagName + '.' + e.className)`);
+    expect(await ev("document.documentElement.scrollWidth <= window.innerWidth"), JSON.stringify(over)).toBe(true);
+  }
+
+  /** The next search for "held" is not answered until release(), even after the board cancels it. */
+  async function holdSearch() {
+    await pwPage.goto(`${base}/`);
+    await pwPage.locator(".hg-data-row").first().waitFor();
+    await pwPage.evaluate(`(() => {
+      const original = window.fetch;
+      window.fetch = (url, init) => {
+        if (new URL(String(url), location.href).searchParams.get('q') !== 'held') return original(url, init);
+        window.heldSignal = init.signal;
+        return new Promise((resolve) => {
+          window.releaseHeld = () => resolve(Response.json({
+            shares: [], allTags: [], filteredTotal: 0, total: 0, publicTotal: 0,
+            pagination: { page: 1, pageSize: 50, totalPages: 1 },
+          }));
+        });
+      };
+    })()`);
+    await pwPage.getByLabel("Filter shares").fill("held");
+    await waitForExpr(pwPage, `typeof window.releaseHeld === 'function'`);
+  }
+  const release = () => pwPage.evaluate(`window.releaseHeld(); new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
+  const refused = (status: number, code: string) =>
+    `new Response(JSON.stringify({ error: { code: "${code}", message: "x" } }), { status: ${status}, headers: { "content-type": "application/json" } })`;
+  const firstTitle = () => pwPage.locator(".hg-share-title").first().textContent();
+
   test.each([401, 302, 503])("board handles HTTP %i without retaining expired results or breaking transient retries", async (status) => {
     await pwPage.goto(base + "/");
     await pwPage.locator(".hg-data-row").first().waitFor();
@@ -288,164 +272,74 @@ describe("Redesigned Author UI in a real headless browser", () => {
   }, 30_000);
 
   test("a superseded search stops downloading and cannot replace the latest result", async () => {
-    await pwPage.goto(`${base}/`);
-    await pwPage.locator(".hg-data-row").first().waitFor();
-    // Deliberately finish an obsolete response even after the browser cancels it.
-    await pwPage.evaluate(`(() => {
-      const original = window.fetch;
-      window.fetch = (url, init) => {
-        if (new URL(String(url), location.href).searchParams.get('q') !== 'held') return original(url, init);
-        window.heldSignal = init.signal;
-        return new Promise((resolve) => {
-          window.releaseHeld = () => resolve(Response.json({
-            shares: [], allTags: [], filteredTotal: 0, total: 0, publicTotal: 0,
-            pagination: { page: 1, pageSize: 50, totalPages: 1 },
-          }));
-        });
-      };
-    })()`);
-    await pwPage.getByLabel("Filter shares").fill("held");
-    await waitForExpr(pwPage, `typeof window.releaseHeld === 'function'`);
+    await holdSearch();
     await pwPage.getByLabel("Filter shares").fill("Browser Table Share 01");
     await waitForExpr(pwPage, `document.querySelectorAll('.hg-data-row').length === 1`);
     expect(await pwPage.evaluate(`window.heldSignal.aborted`)).toBe(true);
-    await pwPage.evaluate(`window.releaseHeld(); new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
-    expect(await pwPage.locator(".hg-share-title").first().textContent()).toContain("Browser Table Share 01");
+    await release();
+    expect(await firstTitle()).toContain("Browser Table Share 01");
   });
 
   test("a late response cannot replace a cached selection", async () => {
-    await pwPage.goto(`${base}/`);
-    await pwPage.locator(".hg-data-row").first().waitFor();
-    const initialCount = await pwPage.locator(".hg-data-row").count();
-    expect(initialCount).toBeGreaterThan(1);
-    await pwPage.evaluate(`(() => {
-      const original = window.fetch;
-      window.fetch = (url, init) => {
-        if (new URL(String(url), location.href).searchParams.get('q') !== 'held') return original(url, init);
-        window.heldSignal = init.signal;
-        return new Promise((resolve) => {
-          window.releaseHeld = () => resolve(Response.json({
-            shares: [], allTags: [], filteredTotal: 0, total: 0, publicTotal: 0,
-            pagination: { page: 1, pageSize: 50, totalPages: 1 },
-          }));
-        });
-      };
-    })()`);
-    await pwPage.getByLabel("Filter shares").fill("held");
-    await waitForExpr(pwPage, `typeof window.releaseHeld === 'function'`);
-    // Returning to the cached initial query must bump seq so the late held response is ignored.
+    await holdSearch();
+    // Returning to the cached first query must still discard the held answer when it arrives.
     await pwPage.getByLabel("Filter shares").fill("");
     await waitForExpr(pwPage, `window.heldSignal.aborted === true`);
-    await pwPage.evaluate(`window.releaseHeld(); new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
-    expect(await pwPage.locator(".hg-data-row").count()).toBe(initialCount);
-    expect(await pwPage.locator(".hg-share-title").first().textContent()).toContain("Browser Table Share");
+    const shown = await pwPage.locator(".hg-data-row").count();
+    expect(shown).toBeGreaterThan(1);
+    await release();
+    expect(await pwPage.locator(".hg-data-row").count()).toBe(shown);
+    expect(await firstTitle()).toContain("Browser Table Share");
   });
 
   test("Author home mounts the board with pagination, tag filter, grouping, column resizing, and version+date", async () => {
-    await ab("open", `${base}/`);
-    await ab("wait", "--fn", `document.getElementById('htmlgate-shares-root')?.dataset.uiMounted === 'true'`);
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length > 0`);
+    await visit("/", "shares");
+    const footer = await ab("get", "text", "footer.foot");
+    expect(footer).toContain(`htmlgate ${VERSION}`);
+    expect(footer).toContain(RELEASE_DATE);
+    await filtersAndPages("Filter shares");
 
-    // Version + release date visible in footer
-    const footText = await ab("get", "text", "footer.foot");
-    expect(footText).toContain(`htmlgate ${VERSION}`);
-    expect(footText).toContain(RELEASE_DATE);
-
-    // Search filter narrows rows on the server
-    await ab("find", "label", "Filter shares", "fill", "Browser Table Share");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 12`);
-
-    // Click a row tag pill to filter by tag
-    await ab("click", ".hg-row-tag");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 6`);
-
-    // Clear filters via Reset button
-    await ab("find", "role", "button", "click", "--name", "Reset");
-    await ab("find", "label", "Filter shares", "fill", "Browser Table Share");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 12`);
-
-    // Change page size to 10 and paginate to page 2
-    await ab("click", ".hg-size-trigger");
-    await ab("find", "role", "option", "click", "--name", "10");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 10`);
-    await ab("find", "role", "button", "click", "--name", "Next");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 2`);
-    await ab("find", "role", "button", "click", "--name", "Previous");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 10`);
-
-    // Portaled Group by listbox preserves WCAG focus order on Tab / Shift+Tab / Escape
-    await ab("focus", 'button[aria-label="Group by"]');
-    await ab("press", "Enter");
-    await ab("wait", "--fn", `document.querySelector('button[aria-label="Group by"]')?.getAttribute('aria-expanded') === 'true'`);
+    // The portaled Group by listbox and Columns popover keep the focus order on Tab, Shift+Tab and Escape.
+    const active = async () => JSON.parse(await ev(`JSON.stringify({ tag: document.activeElement?.tagName ?? '', label: document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim() ?? '' })`)) as { tag: string; label: string };
+    const expanded = (selector: string) => ev(`document.querySelector('${selector}')?.getAttribute('aria-expanded')`);
+    const open = async (selector: string) => {
+      await ab("focus", selector);
+      await ab("press", "Enter");
+      await wait(`document.querySelector('${selector}')?.getAttribute('aria-expanded') === 'true'`);
+    };
+    const group = 'button[aria-label="Group by"]';
+    await open(group);
     await ab("press", "Tab");
-    const afterTab = JSON.parse(await ab("eval", `document.activeElement?.textContent?.trim() ?? ''`)) as string;
-    expect(afterTab).toContain("Columns");
-    await ab("focus", 'button[aria-label="Group by"]');
-    await ab("press", "Enter");
-    await ab("wait", "--fn", `document.querySelector('button[aria-label="Group by"]')?.getAttribute('aria-expanded') === 'true'`);
+    expect((await active()).label).toContain("Columns");
+    await open(group);
     await ab("press", "Shift+Tab");
-    const afterShiftTab = JSON.parse(await ab("eval", `document.activeElement?.getAttribute('aria-label') ?? ''`)) as string;
-    expect(afterShiftTab).toBe("Access");
-    await ab("focus", 'button[aria-label="Group by"]');
-    await ab("press", "Enter");
-    await ab("wait", "--fn", `document.querySelector('button[aria-label="Group by"]')?.getAttribute('aria-expanded') === 'true'`);
+    expect((await active()).label).toBe("Access");
+    await open(group);
     await ab("press", "Escape");
-    const afterEsc = JSON.parse(await ab("eval", `document.activeElement?.getAttribute('aria-label') ?? ''`)) as string;
-    expect(afterEsc).toBe("Group by");
+    expect((await active()).label).toBe("Group by");
 
-    // Portaled Columns dialog popover filters hidden checkbox inputs so Tab/Shift+Tab preserve focus order
     await ab("focus", ".hg-columns-btn");
     await ab("press", "Tab");
-    const closedAfterColumnsTab = JSON.parse(await ab("eval", `JSON.stringify({ tag: document.activeElement?.tagName ?? '', label: document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim() ?? '' })`)) as string;
-    const expectedNextAfterColumns = JSON.parse(closedAfterColumnsTab) as { tag: string; label: string };
-    expect(expectedNextAfterColumns.tag).not.toBe("BODY");
-    expect(expectedNextAfterColumns.label.length).toBeGreaterThan(0);
-
-    await ab("focus", ".hg-columns-btn");
-    await ab("press", "Enter");
-    await ab("wait", "--fn", `document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded') === 'true'`);
+    const next = await active();
+    expect(next.tag).not.toBe("BODY");
+    expect(next.label.length).toBeGreaterThan(0);
+    await open(".hg-columns-btn");
     await ab("press", "Shift+Tab");
-    await ab("wait", "--fn", `document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded') === 'false'`);
-    const columnsShiftTab = JSON.parse(await ab("eval", `document.activeElement?.getAttribute('aria-label') ?? ''`)) as string;
-    expect(columnsShiftTab).toBe("Group by");
+    await wait(`document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded') === 'false'`);
+    expect((await active()).label).toBe("Group by");
+    await open(".hg-columns-btn");
+    for (let step = 0; step < 12 && (await expanded(".hg-columns-btn")) !== "false"; step++) await ab("press", "Tab");
+    expect(await expanded(".hg-columns-btn")).toBe("false");
+    expect(await active()).toEqual(next);
 
-    await ab("focus", ".hg-columns-btn");
-    await ab("press", "Enter");
-    await ab("wait", "--fn", `document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded') === 'true'`);
-    for (let step = 0; step < 12; step++) {
-      const expanded = JSON.parse(await ab("eval", `document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded')`)) as string;
-      if (expanded === "false") break;
-      await ab("press", "Tab");
-    }
-    const columnsExpandedAfterTab = JSON.parse(await ab("eval", `document.querySelector('.hg-columns-btn')?.getAttribute('aria-expanded')`)) as string;
-    expect(columnsExpandedAfterTab).toBe("false");
-    const columnsAfterTab = JSON.parse(await ab("eval", `JSON.stringify({ tag: document.activeElement?.tagName ?? '', label: document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim() ?? '' })`)) as string;
-    expect(JSON.parse(columnsAfterTab)).toEqual(expectedNextAfterColumns);
-
-    // Group by Primary tag and collapse/expand group row
-    await ab("click", 'button[aria-label="Group by"]');
-    await ab("find", "role", "option", "click", "--name", "Primary tag");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-group-row').length >= 2`);
-    const beforeCollapse = Number(await ab("eval", "document.querySelectorAll('.hg-data-row').length"));
+    await ab("click", group);
+    await option("Primary tag");
+    await wait(`document.querySelectorAll('.hg-group-row').length >= 2`);
+    const before = await ev("document.querySelectorAll('.hg-data-row').length");
     await ab("click", ".hg-group-toggle");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length < ${beforeCollapse}`);
-
-    // Column resizing via keyboard on separator changes header width
-    const beforeWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-title').getBoundingClientRect().width)`));
-    await ab("focus", 'div[aria-label="Resize Share column"]');
-    await ab("press", "ArrowRight");
-    await ab("press", "ArrowRight");
-    const afterWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-title').getBoundingClientRect().width)`));
-    expect(afterWidth).toBeGreaterThan(beforeWidth);
-
-    // Zero axe WCAG 2.2 AA violations on desktop & 320px mobile
-    expect(await axeViolations(ab), "desktop redesigned home").toEqual([]);
-    await ab("set", "viewport", "320", "640");
-    await ab("wait", "--fn", "document.getAnimations().length === 0");
-    expect(await axeViolations(ab), "320px redesigned home").toEqual([]);
-    const overflow = await ab("eval", `JSON.stringify({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, offenders: [...document.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 6).map((e) => ({ tag: e.tagName, cls: String(e.className), r: Math.round(e.getBoundingClientRect().right), w: Math.round(e.getBoundingClientRect().width) })) })`);
-    const parsedOverflow = JSON.parse(JSON.parse(overflow)) as { sw: number; iw: number; offenders: unknown[] };
-    expect(parsedOverflow.sw, JSON.stringify(parsedOverflow)).toBeLessThanOrEqual(parsedOverflow.iw);
+    await wait(`document.querySelectorAll('.hg-data-row').length < ${before}`);
+    await resizes("title", "Share");
+    await accessible("home");
   }, 120_000);
 
   test("Share settings renders easy Email & Tag chip inputs with validation and persists via PATCH", async () => {
@@ -546,7 +440,7 @@ describe("Redesigned Author UI in a real headless browser", () => {
     await pwPage.getByText("secret-recipient@example.test").waitFor();
 
     // 1) save() returns 401/session_expired -> clears private DOM and expires session
-    await pwPage.evaluate(`(() => { window.fetch = () => Promise.resolve(new Response(JSON.stringify({ error: { code: "session_expired", message: "expired" } }), { status: 401, headers: { "content-type": "application/json" } })); })()`);
+    await pwPage.evaluate(`(() => { window.fetch = () => Promise.resolve(${refused(401, "session_expired")}); })()`);
     await pwPage.locator("#settings-tags-input").fill("newtag");
     await pwPage.getByRole("button", { name: "Save settings" }).click();
     await pwPage.getByText("Session expired. Sign in again.").waitFor();
@@ -556,128 +450,54 @@ describe("Redesigned Author UI in a real headless browser", () => {
     // 2) handleReloadLatest() returns stale_sign_in -> shows distinct stale error (not generic saveError)
     await pwPage.goto(`${base}/shares/${expiredSlug}/settings`);
     await waitForExpr(pwPage, `document.getElementById('htmlgate-settings-root')?.dataset.uiMounted === 'true'`);
-    await pwPage.evaluate(`(() => { window.__phase = "conflict"; window.fetch = () => window.__phase === "conflict" ? (window.__phase = "stale", Promise.resolve(new Response(JSON.stringify({ error: { code: "conflict", message: "conflict" } }), { status: 409, headers: { "content-type": "application/json" } }))) : Promise.resolve(new Response(JSON.stringify({ error: { code: "stale_sign_in", message: "stale" } }), { status: 403, headers: { "content-type": "application/json" } })); })()`);
+    await pwPage.evaluate(`(() => { window.__phase = "conflict"; window.fetch = () => window.__phase === "conflict" ? (window.__phase = "stale", Promise.resolve(${refused(409, "conflict")})) : Promise.resolve(${refused(403, "stale_sign_in")}); })()`);
     await pwPage.locator("#settings-tags-input").fill("edited");
     await pwPage.getByRole("button", { name: "Save settings" }).click();
     await pwPage.getByRole("button", { name: "Load latest" }).click();
     await pwPage.getByText(/revocation/i).waitFor();
 
     // 3) handleReloadLatest() returns 401/session_expired -> clears private DOM and expires session
-    await pwPage.evaluate(`(() => { window.fetch = () => Promise.resolve(new Response(JSON.stringify({ error: { code: "session_expired", message: "expired" } }), { status: 401, headers: { "content-type": "application/json" } })); })()`);
+    await pwPage.evaluate(`(() => { window.fetch = () => Promise.resolve(${refused(401, "session_expired")}); })()`);
     await pwPage.getByRole("button", { name: "Load latest" }).click();
     await pwPage.getByText("Session expired. Sign in again.").waitFor();
     expect(await pwPage.evaluate(`document.body.innerText.includes('secret-recipient@example.test')`)).toBe(false);
   }, 120_000);
 
   test("Metrics page mounts the board with pagination, tag filter, grouping, sorting, column resizing, and zero axe violations", async () => {
-    await ab("set", "viewport", "1280", "900");
-    await ab("set", "media", "light");
-    await ab("open", `${base}/metrics`);
-    await ab("wait", "--fn", `document.getElementById('htmlgate-metrics-root')?.dataset.uiMounted === 'true'`);
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length > 0`);
-
-    // Search narrows rows
-    await ab("find", "label", "Filter metrics", "fill", "Browser Table Share");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 12`);
-
-    // Click a row tag pill to filter by tag
-    await ab("click", ".hg-row-tag");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 6`);
-
-    // Clear filters via Reset button
-    await ab("find", "role", "button", "click", "--name", "Reset");
-    await ab("find", "label", "Filter metrics", "fill", "Browser Table Share");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 12`);
-
-    // Sort by All time views
-    await ab("find", "role", "button", "click", "--name", "All time");
-    await ab("wait", "--fn", `document.querySelector('th.hg-col-views_total')?.getAttribute('aria-sort') !== null`);
-
-    // Paginate with page size 10
-    await ab("click", ".hg-size-trigger");
-    await ab("find", "role", "option", "click", "--name", "10");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 10`);
-    await ab("find", "role", "button", "click", "--name", "Next");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 2`);
-    await ab("find", "role", "button", "click", "--name", "Previous");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 10`);
-
-    // Group by 30-day activity
+    await visit("/metrics", "metrics");
+    await filtersAndPages("Filter metrics");
+    await button("All time");
+    await wait(`document.querySelector('th.hg-col-views_total')?.getAttribute('aria-sort') !== null`);
     await ab("click", 'button[aria-label="Group by"]');
-    await ab("find", "role", "option", "click", "--name", "30-day activity");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-group-row').length >= 1`);
-
-    // Column resizing via keyboard
-    const beforeWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-title').getBoundingClientRect().width)`));
-    await ab("focus", 'div[aria-label="Resize Share column"]');
-    await ab("press", "ArrowRight");
-    await ab("press", "ArrowRight");
-    const afterWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-title').getBoundingClientRect().width)`));
-    expect(afterWidth).toBeGreaterThan(beforeWidth);
-
-    // Zero axe WCAG 2.2 AA violations on desktop light/dark & 320px mobile
-    expect(await axeViolations(ab), "metrics desktop light").toEqual([]);
-    await ab("set", "media", "dark");
-    expect(await axeViolations(ab), "metrics desktop dark").toEqual([]);
-    await ab("set", "media", "light");
-    await ab("set", "viewport", "320", "640");
-    await ab("wait", "--fn", "document.getAnimations().length === 0");
-    expect(await axeViolations(ab), "metrics 320px").toEqual([]);
-    const overflow = await ab("eval", `JSON.stringify({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })`);
-    const parsedOverflow = JSON.parse(JSON.parse(overflow)) as { sw: number; iw: number };
-    expect(parsedOverflow.sw).toBeLessThanOrEqual(parsedOverflow.iw);
+    await option("30-day activity");
+    await wait(`document.querySelectorAll('.hg-group-row').length >= 1`);
+    await resizes("title", "Share");
+    await accessible("metrics");
   }, 120_000);
 
   test("Tokens page mounts the board with search, status filter, grouping, column resizing, revoke popover, and zero axe violations", async () => {
-    // Ensure a dedicated token we can search and revoke via the redesigned UI
     await mintToken("ui-table-revoke-target");
-    await ab("set", "viewport", "1280", "900");
-    await ab("set", "media", "light");
-    await ab("open", `${base}/tokens`);
-    await ab("wait", "--fn", `document.getElementById('htmlgate-tokens-root')?.dataset.uiMounted === 'true'`);
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length > 0`);
+    await visit("/tokens", "tokens");
+    await filter("Filter tokens", "ui-table-revoke-target");
+    await rows(1);
+    await resizes("name", "Token");
 
-    // Search for the dedicated token
-    await ab("find", "label", "Filter tokens", "fill", "ui-table-revoke-target");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row').length === 1`);
-
-    // Column resizing via keyboard
-    const beforeWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-name').getBoundingClientRect().width)`));
-    await ab("focus", 'div[aria-label="Resize Token column"]');
-    await ab("press", "ArrowRight");
-    await ab("press", "ArrowRight");
-    const afterWidth = Number(await ab("eval", `Math.round(document.querySelector('th.hg-col-name').getBoundingClientRect().width)`));
-    expect(afterWidth).toBeGreaterThan(beforeWidth);
-
-    // Revoke via accessible Popover form (submits hardened POST /tokens/:id/revoke -> 303 /tokens)
-    await ab("find", "role", "button", "click", "--name", "Revoke ui-table-revoke-target");
+    // The popover's form posts to /tokens/:id/revoke and comes back to /tokens.
+    await button("Revoke ui-table-revoke-target");
     await ab("wait", "--text", "Revoke this token?");
-    await ab("find", "role", "button", "click", "--name", "Confirm revoke");
-    await ab("wait", "--fn", `document.getElementById('htmlgate-tokens-root')?.dataset.uiMounted === 'true' && !document.body.innerText.includes('Revoke this token?') && document.querySelectorAll('.hg-data-row.is-revoked').length >= 1`);
+    await button("Confirm revoke");
+    await wait(`document.getElementById('htmlgate-tokens-root')?.dataset.uiMounted === 'true' && !document.body.innerText.includes('Revoke this token?') && document.querySelectorAll('.hg-data-row.is-revoked').length >= 1`);
 
-    // Filter by Revoked status and group by Status
     await ab("wait", "--load", "networkidle");
     await ab("click", 'button[aria-label="Status"]');
-    await ab("wait", "--fn", `document.querySelector('button[aria-label="Status"]')?.getAttribute('aria-expanded') === 'true'`);
-    await ab("find", "role", "option", "click", "--name", "Revoked");
-    await ab("find", "label", "Filter tokens", "fill", "ui-table-revoke-target");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-data-row.is-revoked').length === 1`);
-
-    await ab("find", "role", "button", "click", "--name", "Reset");
+    await wait(`document.querySelector('button[aria-label="Status"]')?.getAttribute('aria-expanded') === 'true'`);
+    await option("Revoked");
+    await filter("Filter tokens", "ui-table-revoke-target");
+    await wait(`document.querySelectorAll('.hg-data-row.is-revoked').length === 1`);
+    await button("Reset");
     await ab("click", 'button[aria-label="Group by"]');
-    await ab("find", "role", "option", "click", "--name", "Status");
-    await ab("wait", "--fn", `document.querySelectorAll('.hg-group-row').length >= 1`);
-
-    // Zero axe WCAG 2.2 AA violations on desktop light/dark & 320px mobile
-    expect(await axeViolations(ab), "tokens desktop light").toEqual([]);
-    await ab("set", "media", "dark");
-    expect(await axeViolations(ab), "tokens desktop dark").toEqual([]);
-    await ab("set", "media", "light");
-    await ab("set", "viewport", "320", "640");
-    await ab("wait", "--fn", "document.getAnimations().length === 0");
-    expect(await axeViolations(ab), "tokens 320px").toEqual([]);
-    const overflow = await ab("eval", `JSON.stringify({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })`);
-    const parsedOverflow = JSON.parse(JSON.parse(overflow)) as { sw: number; iw: number };
-    expect(parsedOverflow.sw).toBeLessThanOrEqual(parsedOverflow.iw);
+    await option("Status");
+    await wait(`document.querySelectorAll('.hg-group-row').length >= 1`);
+    await accessible("tokens");
   }, 120_000);
 });

@@ -9,9 +9,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { parseSettings } from "../src/api";
-import { attenuateCapability, mintCapabilityRoot, parseCapabilityHeader, verifyCapabilityChain, type TokenRole, type TokenScope } from "../src/capability";
+import { attenuateCapability } from "../packages/cli/src/capability";
+import { mintCapabilityRoot, parseCapability, verifyCapability, type TokenRole, type TokenScope } from "../src/capability";
 import { readConfig, type Env } from "../src/config";
 import { contentTypeFor, readCapped, readCappedBytes, readStreamText } from "../src/http";
 import { sha256Hex } from "../src/ids";
@@ -121,8 +122,10 @@ test("no chain of attenuations gains power over, or outlives, the link before it
       let token = minted.token;
       let parent = root;
       for (const c of caveats) {
-        const parsed = parseCapabilityHeader(await attenuateCapability(token, { ...c, bearer: true }), NOW);
-        const child = parsed.ok && (await verifyCapabilityChain(parsed.value, minted.publicKey, root, "GET", "/", NOW));
+        // The CLI refuses some links itself; the Worker has to refuse the rest.
+        const sealed = await attenuateCapability(token, { ...c, bearer: true }).catch(() => "");
+        const parsed = parseCapability(sealed, NOW);
+        const child = parsed && (await verifyCapability(parsed, minted.publicKey, root, "GET", "/", NOW));
         if (!child) return;
         expect(rank[child.role]).toBeLessThanOrEqual(rank[parent.role]);
         if (parent.shareSlug !== null) expect(child.shareSlug).toBe(parent.shareSlug);
@@ -347,7 +350,8 @@ test("only the canonical spelling of a 32-byte key is a key", async () => {
   await fc.assert(
     fc.property(key, async (k) => {
       const loose = k.slice(0, 42) + B64[B64.indexOf(k[42]!) ^ 1]!;
-      expect([isTicketKey(k), isTicketKey(loose), await importTicketKey(loose)]).toEqual([true, false, null]);
+      expect([isTicketKey(k), isTicketKey(loose)]).toEqual([true, false]);
+      expect(await importTicketKey(loose)).toBeNull();
     }),
   );
 });
@@ -440,7 +444,7 @@ test("every file of a zip, wrapped in a folder or not, comes back byte for byte 
     fc.property(fc.constantFrom("", "dist/", "site-wrapper/"), fc.uniqueArray(fc.tuple(path, fc.string({ unit: "binary", maxLength: 60 })), { maxLength: 5, selector: ([p]) => p }), async (wrap, extras) => {
       const files = new Map([["index.html", "<p>"], ...extras].map(([p, body]) => [p!, new TextEncoder().encode(body)]));
       const zip = writeZip([...files].map(([p, data]) => ({ path: wrap + p, data })));
-      const entries = await readSite(zip);
+      const entries = await readSite(zip).catch((e: Error) => expect.unreachable(e.message));
       const index = JSON.parse(encodeIndex(entries)) as Record<string, unknown>;
       expect(listIndex(encodeIndex(entries))).toHaveLength(files.size);
       expect(entries.map((e) => e.path).sort()).toEqual([...files.keys()].sort());

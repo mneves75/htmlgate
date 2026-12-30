@@ -1,6 +1,6 @@
 ---------------------------- MODULE Access ----------------------------
 \* invariants: SealedVersionOnly ClosedMeansUnread ErasedNotCached
-\* Who reads one Share through the Worker (src/index.ts, src/store.ts): a member and a guest, who may be listed as
+\* Who reads one Share through the Worker (src/serve.ts, src/cache.ts, src/store.ts): a member and a guest, who may be listed as
 \* recipients, and an anonymous visitor, while its visibility, recipients, Versions, expiry and the Allowlist
 \* change. A reader may hold one sealed ticket, which the clock can age. The edge cache holds what was served
 \* until a purge.

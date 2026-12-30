@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 import { describe, expect, test, vi } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { entryStream, readSite, SITE_LIMITS, SiteError, siteRequestPath, streamStoreZip, type SiteEntry } from "../src/zip";
 
 interface Raw {

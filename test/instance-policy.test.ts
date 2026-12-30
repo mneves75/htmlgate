@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { AUTHOR, PAGE, startInstance, stopAccess, VIEWER } from "./reviewer-beta10-harness";
 
 const enc = new TextEncoder();

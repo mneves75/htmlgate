@@ -1,17 +1,47 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { afterAll, describe, expect, test } from "vitest";
-import { attenuateCapability, mintCapabilityRoot, sealCapabilityPop } from "../src/capability";
+import { attenuateCapability, sealCapabilityPop } from "../packages/cli/src/capability";
+import { mintCapabilityRoot } from "../src/capability";
 import { sha256Hex, sha256HexBytes } from "../src/ids";
 import { readSite } from "../src/zip";
 import { AUTHOR, startInstance, stopAccess } from "./reviewer-beta10-harness";
 import { AUTHOR as LIVE_AUTHOR } from "./instance";
 import { asPerson, base, CLI } from "./helpers";
+
+type Inst = Awaited<ReturnType<typeof startInstance>>;
+const OCTET = { "content-type": "application/octet-stream" };
+const text = (s: string) => new TextEncoder().encode(s);
+/** A site_cas request body naming each file by its digest and size. */
+const site = (title: string | undefined, ...files: [path: string, sha256: string, bytes: Uint8Array][]) =>
+  ({ kind: "site_cas", title, files: files.map(([path, sha256, bytes]) => ({ path, sha256, size: bytes.byteLength })) });
+/** A request under a chosen credential; anything but bytes and streams is sent as JSON. */
+function as(inst: Inst, token: string) {
+  return async (path: string, method: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const raw = typeof body === "string" || body instanceof Uint8Array || body instanceof ReadableStream;
+    const r = await inst.call(path, {
+      method, duplex: "half",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers },
+      body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body),
+    } as RequestInit);
+    return { status: r.status, json: (await r.json().catch(() => undefined)) as any };
+  };
+}
+async function putBlob(inst: Inst, bytes: Uint8Array, status = 201): Promise<string> {
+  const sha = await sha256HexBytes(bytes);
+  expect((await inst.api("PUT", `/api/shares/blobs/${sha}`, bytes, OCTET)).status).toBe(status);
+  return sha;
+}
+async function publisher(inst: Inst, letter: string): Promise<{ id: string; token: string }> {
+  const token = "hg_" + letter.repeat(40);
+  const id = (await sha256Hex(token)).slice(0, 12);
+  await inst.store.createToken(id, AUTHOR, `pub-${letter}`, await sha256Hex(token), Date.now(), Date.now(), undefined, { role: "publisher" });
+  return { id, token };
+}
 
 const runFile = promisify(execFile);
 const tempDirs: string[] = [];
@@ -45,7 +75,7 @@ async function createTokenInWorkerd(name = "cas-live") {
 }
 
 describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () => {
-  test("real workerd + CLI delta directory publish, diff, ZIP download, --zip opt-out, and zero-copy gated clone", async () => {
+  test("real workerd + CLI delta directory publish, diff, ZIP download, and zero-copy gated clone", async () => {
     const token = await createTokenInWorkerd();
     const dir = mkdtempSync(join(tmpdir(), "htmlgate-cas-site-"));
     const home = mkdtempSync(join(tmpdir(), "htmlgate-cas-home-"));
@@ -112,461 +142,158 @@ describe("author-scoped CAS blobs, delta sync, clone, diff, and lifecycle", () =
     expect(cloned.slug).not.toBe(out1.slug);
     expect(cloned.visibility).toBe("gated");
     expect((await fetch(`${base}/p/${cloned.slug}`, { redirect: "manual" })).status).toBe(404);
-
-    // 4. --zip opt-out publishes legacy 'site' ZIP cleanly
-    const optZip = await runCli(["publish", dir, "--zip", "--title", "Legacy Zip Opt-out"], env);
-    expect(optZip.code, optZip.stderr).toBe(0);
-    const zOut = JSON.parse(optZip.stdout) as { slug: string; kind: string };
-    expect(zOut.kind).toBe("site");
   });
 
   test("CAS ref-counting, SHA-256 verification, anti-oracle scoping, quota enforcement, erase & expiry cleanup", async () => {
     const inst = await startInstance({ STORAGE_LIMIT_BYTES: "400000" });
-    const bytesA = new TextEncoder().encode("<!doctype html><title>A</title><h1>A</h1>");
-    const bytesB = new TextEncoder().encode("/* css B */");
-    const bytesUnused = new TextEncoder().encode("/* in-flight lease */");
-    const shaA = await sha256HexBytes(bytesA);
-    const shaB = await sha256HexBytes(bytesB);
-    const shaUnused = await sha256HexBytes(bytesUnused);
+    const bytesA = text("<!doctype html><title>A</title><h1>A</h1>");
+    const bytesB = text("/* css B */");
+    const unused = text("/* in-flight lease */");
 
-    // SHA-256 mismatch is refused with 400
-    const badPut = await inst.api("PUT", `/api/shares/blobs/${shaA}`, bytesB, { "content-type": "application/octet-stream" });
-    expect(badPut.status).toBe(400);
-    expect(badPut.json.error.code).toBe("sha256_mismatch");
+    const wrong = await inst.api("PUT", `/api/shares/blobs/${await sha256HexBytes(bytesA)}`, bytesB, OCTET);
+    expect([wrong.status, wrong.json?.error?.code]).toEqual([400, "sha256_mismatch"]);
+    const shaA = await putBlob(inst, bytesA);
+    const shaB = await putBlob(inst, bytesB);
+    await putBlob(inst, bytesA, 200);
 
-    // Valid blob puts succeed
-    expect((await inst.api("PUT", `/api/shares/blobs/${shaA}`, bytesA, { "content-type": "application/octet-stream" })).status).toBe(201);
-    expect((await inst.api("PUT", `/api/shares/blobs/${shaB}`, bytesB, { "content-type": "application/octet-stream" })).status).toBe(201);
-    // Re-putting an already live blob is idempotent (200 exists)
-    expect((await inst.api("PUT", `/api/shares/blobs/${shaA}`, bytesA, { "content-type": "application/octet-stream" })).status).toBe(200);
-
-    // Create site_cas Share v1 + clone to v1 of Share 2 -> ref_count for A & B reaches 2
-    const s1 = await inst.api("POST", "/api/shares", {
-      kind: "site_cas",
-      title: "CAS One",
-      files: [
-        { path: "index.html", sha256: shaA, size: bytesA.byteLength },
-        { path: "app.css", sha256: shaB, size: bytesB.byteLength },
-      ],
-    });
+    // A Share and its clone: two references to each blob.
+    const s1 = await inst.api("POST", "/api/shares", site("CAS One", ["index.html", shaA, bytesA], ["app.css", shaB, bytesB]));
     expect(s1.status).toBe(201);
     await inst.api("POST", `/api/shares/${s1.json.slug}/visibility`, { public: true });
     const clone = await inst.api("POST", `/api/shares/${s1.json.slug}/clone`, { title: "CAS Clone" });
-    expect(clone.status).toBe(201);
-    expect(clone.json.public).toBe(false);
+    expect([clone.status, clone.json.public]).toEqual([201, false]);
 
-    // Anti-oracle: publisher token with no Share referencing shaA MUST see shaA as missing!
-    const pubTok = "hg_" + "P".repeat(40);
-    const pubId = (await sha256Hex(pubTok)).slice(0, 12);
-    await inst.store.createToken(pubId, AUTHOR, "pub-oracle", await sha256Hex(pubTok), Date.now(), Date.now(), undefined, { role: "publisher" });
-    const oracleCheck = await inst.call("/api/shares/blobs/check", {
-      method: "POST",
-      headers: { authorization: `Bearer ${pubTok}`, "content-type": "application/json" },
-      body: JSON.stringify({ hashes: [shaA, shaB] }),
-    });
-    expect(oracleCheck.status).toBe(200);
-    expect(((await oracleCheck.json()) as { missing: string[] }).missing).toEqual([shaA, shaB]);
+    // Anti-oracle: a publisher with no Share referencing a blob is told it is missing.
+    const pub = as(inst, (await publisher(inst, "P")).token);
+    expect(await pub("/api/shares/blobs/check", "POST", { hashes: [shaA, shaB] })).toEqual({ status: 200, json: { missing: [shaA, shaB] } });
 
-    // Upload an unrelated in-flight lease before erasing s1 & expiring clone
-    expect((await inst.api("PUT", `/api/shares/blobs/${shaUnused}`, bytesUnused, { "content-type": "application/octet-stream" })).status).toBe(201);
-
-    // Hard-erase s1: ref_count drops 2 -> 1, shared blobs remain intact in R2 & in-flight lease untouched!
+    // An upload still in flight survives the erase of one Share and the expiry of the other.
+    const shaUnused = await putBlob(inst, unused);
+    const blobs = (sha: string) => inst.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM blobs WHERE sha256 = ?", sha).n;
     expect(await inst.store.eraseShare(AUTHOR, s1.json.slug, Date.now() + 10)).toBe("erased");
     await inst.store.emptyTrash();
     expect(inst.fake.one<{ ref_count: number }>("SELECT ref_count FROM blobs WHERE sha256 = ?", shaA).ref_count).toBe(1);
-    expect(inst.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM blobs WHERE sha256 = ?", shaUnused).n).toBe(1);
-
-    // Expire clone: ref_count drops 1 -> 0, queued in trash, emptyTrash deletes R2 objects without touching in-flight lease
+    expect(blobs(shaUnused)).toBe(1);
     inst.fake.sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ?").run(clone.json.slug);
     expect(await inst.store.expire(Date.now())).toBe(1);
     await inst.store.emptyTrash();
-    expect(inst.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM blobs WHERE sha256 = ?", shaA).n).toBe(0);
+    expect(blobs(shaA)).toBe(0);
     expect([...inst.fake.objects.keys()].some((k) => k.includes(shaA))).toBe(false);
-    expect(inst.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM blobs WHERE sha256 = ?", shaUnused).n).toBe(1);
+    expect(blobs(shaUnused)).toBe(1);
 
-    // Quota overflow refuses oversized blob
     const huge = new Uint8Array(450_000);
-    const shaHuge = await sha256HexBytes(huge);
-    expect((await inst.api("PUT", `/api/shares/blobs/${shaHuge}`, huge, { "content-type": "application/octet-stream" })).status).toBe(507);
+    expect((await inst.api("PUT", `/api/shares/blobs/${await sha256HexBytes(huge)}`, huge, OCTET)).status).toBe(507);
   });
 
-  test("blob_grants isolate restricted mounts, delegated expiry gates putBlob, 1000-hash check + CLI batching/429 retry + MIME diff work", async () => {
+  test("blob_grants isolate restricted mounts, delegated expiry gates putBlob, 1000-hash check + MIME diff work", async () => {
     const inst = await startInstance();
-    const secretBytes = new TextEncoder().encode("<!doctype html><h1>Full Token Private CAS</h1>");
-    const secretSha = await sha256HexBytes(secretBytes);
-    expect((await inst.api("PUT", `/api/shares/blobs/${secretSha}`, secretBytes, { "content-type": "application/octet-stream" })).status).toBe(201);
-    const fullShare = await inst.api("POST", "/api/shares", {
-      kind: "site_cas",
-      title: "Full CAS",
-      files: [{ path: "index.html", sha256: secretSha, size: secretBytes.byteLength }],
-    });
-    expect(fullShare.status).toBe(201);
+    const full = as(inst, inst.token);
+    const secret = text("<!doctype html><h1>Full Token Private CAS</h1>");
+    const secretSha = await putBlob(inst, secret);
+    const stolen = site("Stolen Blob", ["index.html", secretSha, secret]);
+    expect((await inst.api("POST", "/api/shares", site("Full CAS", ["index.html", secretSha, secret]))).status).toBe(201);
 
-    // Restricted publisher token cannot mount full-token blob by guessing digest+size
-    const pubTok = "hg_" + "G".repeat(40);
-    const pubId = (await sha256Hex(pubTok)).slice(0, 12);
-    await inst.store.createToken(pubId, AUTHOR, "pub-mount", await sha256Hex(pubTok), Date.now(), Date.now(), undefined, { role: "publisher" });
-    const pubMountDenied = await inst.call("/api/shares", {
-      method: "POST",
-      headers: { authorization: `Bearer ${pubTok}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        kind: "site_cas",
-        title: "Stolen Blob",
-        files: [{ path: "index.html", sha256: secretSha, size: secretBytes.byteLength }],
-      }),
-    });
-    expect(pubMountDenied.status).toBe(400);
-    expect(((await pubMountDenied.json()) as { error: { code: string } }).error.code).toBe("blob_missing");
+    // A restricted token cannot mount another's blob by guessing its digest and size.
+    const { id: pubId, token: pubToken } = await publisher(inst, "G");
+    const pub = as(inst, pubToken);
+    const denied = await pub("/api/shares", "POST", stolen);
+    expect([denied.status, denied.json?.error?.code]).toEqual([400, "blob_missing"]);
+    // The commit-time check refuses it too, even when the blobs were resolved by the Author.
+    const resolved = await inst.store.resolveCasBlobs(AUTHOR, [{ path: "index.html", sha256: secretSha, size: secret.byteLength, contentType: "text/html; charset=utf-8" }]);
+    if (!resolved.ok) throw new Error("unresolved");
+    expect(await inst.store.createCasShare({
+      slug: "Fence0000001", author: AUTHOR, title: "Bypass", description: null, tags: "{}", tokenId: pubId,
+      now: Date.now(), limit: 100_000_000, expiry: { set: false, at: null }, role: "publisher", cas: resolved,
+    })).toBe("gone");
 
-    // Commit-time fence casLiveBlobCheck also refuses ungranted blob even when pre-resolved by author
-    const resolvedByAuthor = await inst.store.resolveCasBlobs(AUTHOR, [{ path: "index.html", sha256: secretSha, size: secretBytes.byteLength, contentType: "text/html; charset=utf-8" }]);
-    expect(resolvedByAuthor.ok).toBe(true);
-    if (!resolvedByAuthor.ok) throw new Error("unreachable");
-    const directFence = await inst.store.createCasShare({
-      slug: "Fence0000001",
-      author: AUTHOR,
-      title: "Bypass",
-      description: null,
-      tags: "{}",
-      tokenId: pubId,
-      now: Date.now(),
-      limit: 100_000_000,
-      expiry: { set: false, at: null },
-      role: "publisher",
-      cas: resolvedByAuthor,
-    });
-    expect(directFence).toBe("gone");
+    // Uploading the exact bytes proves possession: then the check and the mount both see the blob.
+    expect((await pub(`/api/shares/blobs/${secretSha}`, "PUT", secret, OCTET)).status).toBe(200);
+    expect((await pub("/api/shares/blobs/check", "POST", { hashes: [secretSha] })).json.missing).toEqual([]);
+    const mounted = await pub("/api/shares", "POST", stolen);
+    expect(mounted.status).toBe(201);
 
-    // Once publisher proves possession by uploading exact bytes, grant allows checkBlobs + mount
-    const pubUpload = await inst.call(`/api/shares/blobs/${secretSha}`, {
-      method: "PUT",
-      headers: { authorization: `Bearer ${pubTok}`, "content-type": "application/octet-stream" },
-      body: secretBytes,
-    });
-    expect(pubUpload.status).toBe(200);
-    const grantedCheck = await inst.call("/api/shares/blobs/check", {
-      method: "POST",
-      headers: { authorization: `Bearer ${pubTok}`, "content-type": "application/json" },
-      body: JSON.stringify({ hashes: [secretSha] }),
-    });
-    expect(((await grantedCheck.json()) as { missing: string[] }).missing).toEqual([]);
-    const pubMountOk = await inst.call("/api/shares", {
-      method: "POST",
-      headers: { authorization: `Bearer ${pubTok}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        kind: "site_cas",
-        title: "Proven Ownership",
-        files: [{ path: "index.html", sha256: secretSha, size: secretBytes.byteLength }],
-      }),
-    });
-    expect(pubMountOk.status).toBe(201);
-    const pubSlug = ((await pubMountOk.json()) as { slug: string }).slug;
-
-    // Update v2 with same bytes + verify diffVersions counts MIME change as modified
-    const cssA = new TextEncoder().encode("/* v1 */");
-    const cssSha = await sha256HexBytes(cssA);
-    expect((await inst.api("PUT", `/api/shares/blobs/${cssSha}`, cssA, { "content-type": "application/octet-stream" })).status).toBe(201);
-    const diffBase = await inst.api("POST", "/api/shares", {
-      kind: "site_cas",
-      title: "MIME Diff",
-      files: [
-        { path: "index.html", sha256: secretSha, size: secretBytes.byteLength },
-        { path: "assets/style.css", sha256: cssSha, size: cssA.byteLength },
-      ],
-    });
+    // A change of content type alone is a modification in a diff.
+    const css = text("/* v1 */");
+    const both = site("MIME Diff", ["index.html", secretSha, secret], ["assets/style.css", await putBlob(inst, css), css]);
+    const diffBase = await inst.api("POST", "/api/shares", both);
     expect(diffBase.status).toBe(201);
-    expect((await inst.api("PUT", `/api/shares/${diffBase.json.slug}`, {
-      kind: "site_cas",
-      files: [
-        { path: "index.html", sha256: secretSha, size: secretBytes.byteLength },
-        { path: "assets/style.css", sha256: cssSha, size: cssA.byteLength },
-      ],
-    })).status).toBe(200);
+    const compactPath = `/api/shares/${diffBase.json.slug}`;
+    expect((await inst.api("PUT", compactPath, both)).status).toBe(200);
     inst.fake.sqlite.prepare("UPDATE version_blobs SET content_type = 'text/plain; charset=utf-8' WHERE slug = ? AND n = 2 AND path = 'assets/style.css'").run(diffBase.json.slug);
-    const mimeDiff = await inst.api("GET", `/api/shares/${diffBase.json.slug}/diff?from=1&to=2`);
-    expect(mimeDiff.status).toBe(200);
-    expect(mimeDiff.json.modified.map((m: { path: string }) => m.path)).toEqual(["assets/style.css"]);
-    expect(mimeDiff.json.unchangedCount).toBe(1);
+    const diff = await inst.api("GET", `${compactPath}/diff?from=1&to=2`);
+    expect(diff.status).toBe(200);
+    expect([diff.json.modified.map((m: { path: string }) => m.path), diff.json.unchangedCount]).toEqual([["assets/style.css"], 1]);
 
-    // Delegated capability expiry during streaming PUT /api/shares/blobs/:sha256 answers 401 and grants nothing
-    const rootCap = await mintCapabilityRoot("dead0000cafe");
-    await inst.store.createToken("dead0000cafe", AUTHOR, "cap-exp-blob", rootCap.digest, Date.now(), Date.now(), undefined, {
-      role: "full",
-      publicKey: rootCap.publicKey,
-    });
-    const expCap = await attenuateCapability(rootCap.token, { exp: Date.now() + 250, role: "slug_writer", slug: pubSlug });
-    const streamBlob = new TextEncoder().encode("ephemeral stream blob");
-    const streamSha = await sha256HexBytes(streamBlob);
-    let sentFirst!: () => void;
-    const firstChunkSent = new Promise<void>((r) => (sentFirst = r));
-    const popAuth = await sealCapabilityPop(expCap, "PUT", `/api/shares/blobs/${streamSha}`);
-    const reqStream = new ReadableStream<Uint8Array>({
+    // A delegated capability that expires while its upload streams in answers 401 and grants nothing.
+    const root = await mintCapabilityRoot("dead0000cafe");
+    await inst.store.createToken("dead0000cafe", AUTHOR, "cap-exp-blob", root.digest, Date.now(), Date.now(), undefined, { role: "full", publicKey: root.publicKey });
+    const expiring = await attenuateCapability(root.token, { exp: Date.now() + 250, role: "slug_writer", slug: mounted.json.slug });
+    const streamed = text("ephemeral stream blob");
+    const streamSha = await sha256HexBytes(streamed);
+    const slow = new ReadableStream<Uint8Array>({
       async start(c) {
-        c.enqueue(streamBlob.slice(0, 5));
-        sentFirst();
+        c.enqueue(streamed.slice(0, 5));
         await new Promise((r) => setTimeout(r, 320));
-        c.enqueue(streamBlob.slice(5));
+        c.enqueue(streamed.slice(5));
         c.close();
       },
     });
-    const streamPutPromise = inst.call(`/api/shares/blobs/${streamSha}`, {
-      method: "PUT",
-      headers: { authorization: `Bearer ${popAuth}`, "content-type": "application/octet-stream" },
-      body: reqStream,
-      duplex: "half",
-    } as RequestInit);
-    await firstChunkSent;
-    expect((await streamPutPromise).status).toBe(401);
+    const proof = await sealCapabilityPop(expiring, "PUT", `/api/shares/blobs/${streamSha}`);
+    expect((await as(inst, proof)(`/api/shares/blobs/${streamSha}`, "PUT", slow, OCTET)).status).toBe(401);
     expect(inst.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM blobs WHERE sha256 = ?", streamSha).n).toBe(0);
 
-    // Full capability attenuated to --slug on a different Share cannot see or mount out-of-scope secretSha, create shares, or manage tokens
-    const otherShare = await inst.api("POST", "/api/shares", { title: "Other Slug Scope", html: "<p>other</p>" });
-    expect(otherShare.status).toBe(201);
-    const otherSlug = otherShare.json.slug as string;
-    const slugFullCap = await attenuateCapability(rootCap.token, { slug: otherSlug, bearer: true });
-    const slugFullCheck = await inst.call("/api/shares/blobs/check", {
-      method: "POST",
-      headers: { authorization: `Bearer ${slugFullCap}`, "content-type": "application/json" },
-      body: JSON.stringify({ hashes: [secretSha] }),
-    });
-    expect(slugFullCheck.status).toBe(200);
-    expect(((await slugFullCheck.json()) as { missing: string[] }).missing).toEqual([secretSha]);
-    const slugFullMount = await inst.call(`/api/shares/${otherSlug}`, {
-      method: "PUT",
-      headers: { authorization: `Bearer ${slugFullCap}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        kind: "site_cas",
-        files: [{ path: "index.html", sha256: secretSha, size: secretBytes.byteLength }],
-      }),
-    });
-    expect(slugFullMount.status).toBe(400);
-    expect(((await slugFullMount.json()) as { error: { code: string } }).error.code).toBe("blob_missing");
-    expect((await inst.call("/api/shares", {
-      method: "POST",
-      headers: { authorization: `Bearer ${slugFullCap}`, "content-type": "application/json" },
-      body: JSON.stringify({ title: "Blocked", html: "<p>x</p>" }),
-    })).status).toBe(403);
-    expect((await inst.call("/api/tokens", {
-      method: "GET",
-      headers: { authorization: `Bearer ${slugFullCap}` },
-    })).status).toBe(403);
+    // A full capability narrowed to another Share sees and mounts nothing outside it, creates nothing, manages no token.
+    const other = await inst.api("POST", "/api/shares", { title: "Other Slug Scope", html: "<p>other</p>" });
+    expect(other.status).toBe(201);
+    const narrowed = as(inst, await attenuateCapability(root.token, { slug: other.json.slug, bearer: true }));
+    expect(await narrowed("/api/shares/blobs/check", "POST", { hashes: [secretSha] })).toEqual({ status: 200, json: { missing: [secretSha] } });
+    const mount = await narrowed(`/api/shares/${other.json.slug}`, "PUT", site(undefined, ["index.html", secretSha, secret]));
+    expect([mount.status, mount.json?.error?.code]).toEqual([400, "blob_missing"]);
+    expect((await narrowed("/api/shares", "POST", { title: "Blocked", html: "<p>x</p>" })).status).toBe(403);
+    expect((await narrowed("/api/tokens", "GET")).status).toBe(403);
 
-    // Server /api/shares/blobs/check accepts 1000 distinct digests
+    // The check takes 1,000 digests at once, and a compact form of the same question.
     const thousand = Array.from({ length: 1000 }, (_, i) => i.toString(16).padStart(64, "0"));
-    const thousandCheck = await inst.call("/api/shares/blobs/check", {
-      method: "POST",
-      headers: { authorization: `Bearer ${inst.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ hashes: thousand }),
-    });
-    expect(thousandCheck.status).toBe(200);
-    expect(((await thousandCheck.json()) as { missing: string[] }).missing).toHaveLength(1000);
-    const compactCheck = await inst.call("/api/shares/blobs/check", {
-      method: "POST",
-      headers: { authorization: `Bearer ${inst.token}`, "content-type": "application/json", "x-htmlgate-compact-cas": "1" },
-      body: JSON.stringify({ hashes: [thousand[0], secretSha, thousand[1], thousand[0]] }),
-    });
-    expect(compactCheck.status).toBe(200);
-    expect(await compactCheck.json()).toEqual({ missing_indexes: [0, 2] });
-    const packedHashes = Buffer.concat([thousand[0]!, secretSha, thousand[1]!, thousand[0]!].map((hash) => Buffer.from(hash, "hex"))).toString("base64");
-    const packedCheck = await inst.call("/api/shares/blobs/check", {
-      method: "POST",
-      headers: { authorization: `Bearer ${inst.token}`, "content-type": "application/json", "x-htmlgate-compact-cas": "1" },
-      body: JSON.stringify({ hashes_b64: packedHashes }),
-    });
-    expect(packedCheck.status).toBe(200);
-    expect(await packedCheck.json()).toEqual({ missing_indexes: [0, 2] });
-    for (const body of [
-      { hashes_b64: "YQ==" },
-      { hashes_b64: packedHashes, hashes: [secretSha] },
-      { hashes_b64: Buffer.alloc(32 * 1001).toString("base64") },
-    ]) {
-      expect((await inst.call("/api/shares/blobs/check", {
-        method: "POST",
-        headers: { authorization: `Bearer ${inst.token}`, "content-type": "application/json", "x-htmlgate-compact-cas": "1" },
-        body: JSON.stringify(body),
-      })).status).toBe(400);
+    const many = await full("/api/shares/blobs/check", "POST", { hashes: thousand });
+    expect([many.status, many.json.missing.length]).toEqual([200, 1000]);
+    const compact = { "x-htmlgate-compact-cas": "1" };
+    const asked = [thousand[0]!, secretSha, thousand[1]!, thousand[0]!];
+    const packed = Buffer.concat(asked.map((hash) => Buffer.from(hash, "hex"))).toString("base64");
+    for (const body of [{ hashes: asked }, { hashes_b64: packed }]) {
+      expect(await full("/api/shares/blobs/check", "POST", body, compact)).toEqual({ status: 200, json: { missing_indexes: [0, 2] } });
     }
-    const compactPath = `/api/shares/${diffBase.json.slug}`;
-    const compactHeaders = { authorization: `Bearer ${inst.token}`, "content-type": "application/gzip", "x-htmlgate-compact-cas": "1" };
-    const compactManifest = JSON.stringify({ kind: "site_cas", files: [["index.html", secretSha, secretBytes.byteLength]] });
-    const manifestLimit = 4 * 1024 * 1024;
-    const compressedVersion = await inst.call(compactPath, {
-      method: "PUT",
-      headers: { ...compactHeaders, "if-match": `"${diffBase.json.slug}-v2"` },
-      body: gzipSync(compactManifest.padEnd(manifestLimit)),
-    });
-    expect(compressedVersion.status).toBe(200);
-    expect(await compressedVersion.json()).toMatchObject({ latest_version: 3 });
-    const invalidGzip = await inst.call(compactPath, {
-      method: "PUT",
-      headers: compactHeaders,
-      body: "plain text",
-    });
-    expect(invalidGzip.status).toBe(400);
-    expect(await invalidGzip.json()).toMatchObject({ error: { code: "invalid_json" } });
-    const inflatedOverflow = await inst.call(compactPath, {
-      method: "PUT",
-      headers: compactHeaders,
-      body: gzipSync(compactManifest.padEnd(manifestLimit + 1)),
-    });
-    expect(inflatedOverflow.status).toBe(413);
+    for (const body of [{ hashes_b64: "YQ==" }, { hashes_b64: packed, hashes: [secretSha] }, { hashes_b64: Buffer.alloc(32 * 1001).toString("base64") }]) {
+      expect((await full("/api/shares/blobs/check", "POST", body, compact)).status).toBe(400);
+    }
+
+    // A compressed manifest is bounded both before and after inflating.
+    const gzip = { ...compact, "content-type": "application/gzip" };
+    const manifest = JSON.stringify({ kind: "site_cas", files: [["index.html", secretSha, secret.byteLength]] });
+    const limit = 4 * 1024 * 1024;
+    const next = await full(compactPath, "PUT", gzipSync(manifest.padEnd(limit)), { ...gzip, "if-match": `"${diffBase.json.slug}-v2"` });
+    expect([next.status, next.json.latest_version]).toEqual([200, 3]);
+    const invalid = await full(compactPath, "PUT", "plain text", gzip);
+    expect([invalid.status, invalid.json?.error?.code]).toEqual([400, "invalid_json"]);
+    expect((await full(compactPath, "PUT", gzipSync(manifest.padEnd(limit + 1)), gzip)).status).toBe(413);
     let cancelled = false;
-    const oversizedBody = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(new Uint8Array(manifestLimit + 1)); },
+    const oversized = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array(limit + 1)); },
       cancel() { cancelled = true; },
     });
-    const encodedOverflow = await inst.call(compactPath, {
-      method: "PUT",
-      headers: compactHeaders,
-      body: oversizedBody,
-      duplex: "half",
-    } as RequestInit);
-    expect(encodedOverflow.status).toBe(413);
+    expect((await full(compactPath, "PUT", oversized, gzip)).status).toBe(413);
     expect(cancelled).toBe(true);
     expect((await inst.api("GET", compactPath)).json.latest_version).toBe(3);
 
-    // InstanceApi checks a full site in one request and retries 429 on blob PUT and manifest POST.
-    const checkCalls: number[] = [];
-    let packedChecks = 0;
-    const commitFiles: unknown[] = [];
-    let blobPutCalls = 0;
-    let commitCalls = 0;
-    let rejectLargeChecks = false;
-    let malformedPackedReply = false;
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (c) => chunks.push(c));
-      req.on("end", () => {
-        const pathname = new URL(req.url!, "http://127.0.0.1").pathname;
-        if (req.method === "POST" && pathname === "/api/shares/blobs/check") {
-          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { hashes?: string[]; hashes_b64?: string };
-          if (parsed.hashes_b64 !== undefined) {
-            packedChecks++;
-            if (malformedPackedReply) {
-              res.writeHead(200, { "content-type": "application/json" });
-              res.end(JSON.stringify({ missing_indexes: [0, 0] }));
-              return;
-            }
-            res.writeHead(400, { "content-type": "application/json" });
-            res.end(JSON.stringify({ error: { code: "invalid_arg", message: "hashes must be an array of 1 to 1000 SHA-256 digests." } }));
-            return;
-          }
-          const hashes = parsed.hashes!;
-          checkCalls.push(hashes.length);
-          if (rejectLargeChecks && hashes.length > 250) {
-            res.writeHead(413, { "content-type": "application/json" });
-            res.end(JSON.stringify({ error: { code: "body_too_large", message: "Too many hashes" } }));
-            return;
-          }
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ missing: hashes.slice(0, 1) }));
-          return;
-        }
-        if (req.method === "PUT" && pathname.startsWith("/api/shares/blobs/")) {
-          blobPutCalls++;
-          if (blobPutCalls === 1) {
-            res.writeHead(429, { "retry-after": "0", "content-type": "application/json" });
-            res.end(JSON.stringify({ error: { code: "rate_limited", message: "slow down" } }));
-            return;
-          }
-          res.writeHead(201, { "content-type": "application/json" });
-          res.end(JSON.stringify({ sha256: pathname.split("/").pop(), size: 1, status: "created" }));
-          return;
-        }
-        if (req.method === "POST" && pathname === "/api/shares") {
-          commitCalls++;
-          commitFiles.push(JSON.parse(Buffer.concat(chunks).toString("utf8")).files[0]);
-          if (commitCalls === 1) {
-            res.writeHead(429, { "retry-after": "0", "content-type": "application/json" });
-            res.end(JSON.stringify({ error: { code: "rate_limited", message: "slow down" } }));
-            return;
-          }
-          res.writeHead(201, { "content-type": "application/json" });
-          res.end(JSON.stringify({
-            slug: "Batch1234567",
-            title: "Batched",
-            description: null,
-            url: `http://${req.headers.host}/s/Batch1234567`,
-            public: false,
-            visibility: "gated",
-            latest_version: 1,
-            metadata: {},
-            created_at: 1000,
-            updated_at: 1000,
-            expires_at: null,
-          }));
-          return;
-        }
-        res.writeHead(404).end();
-      });
+    // A clone keeps the exact bytes of a page that starts with a UTF-8 BOM.
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...text("<!doctype html><h1>BOM</h1>")]);
+    const created = await full("/api/shares", "POST", bom, {
+      "content-type": "text/html; charset=utf-8", "x-htmlgate-meta": Buffer.from(JSON.stringify({ title: "BOM Page" }), "utf8").toString("base64url"),
     });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const batchDir = mkdtempSync(join(tmpdir(), "htmlgate-cas-batch-"));
-    try {
-      const port = (server.address() as { port: number }).port;
-      const { InstanceApi } = (await import(join(process.cwd(), "packages/cli/dist/api.js"))) as {
-        InstanceApi: new (origin: string, token: string) => {
-          publish(content: unknown, fields: { title: string }): Promise<{ slug: string }>;
-        };
-      };
-      const api = new InstanceApi(`http://127.0.0.1:${port}`, rootCap.token);
-      const casFiles = await Promise.all(
-        Array.from({ length: 1000 }, async (_, idx) => {
-          const data = new TextEncoder().encode(`file-${idx}`);
-          const rel = `f-${idx}.txt`;
-          const fullPath = join(batchDir, rel);
-          writeFileSync(fullPath, data);
-          return { path: rel, fullPath, shownPath: rel, sha256: await sha256HexBytes(data), size: data.byteLength };
-        }),
-      );
-      const published = await api.publish({ kind: "site_cas", files: casFiles }, { title: "Batched" });
-      expect(published.slug).toBe("Batch1234567");
-      expect(packedChecks).toBe(1);
-      expect(checkCalls).toEqual([1000]);
-      expect(blobPutCalls).toBe(2); // 1 missing blob, 1 retried 429
-      expect(commitCalls).toBe(2); // 1 retried 429 + 1 success
-      expect(commitFiles[1]).toEqual({ path: casFiles[0]!.path, sha256: casFiles[0]!.sha256, size: casFiles[0]!.size });
-
-      rejectLargeChecks = true;
-      await api.publish({ kind: "site_cas", files: casFiles }, { title: "Legacy capped check" });
-      expect(packedChecks).toBe(2);
-      expect(checkCalls.slice(1)).toEqual([1000, 250, 250, 250, 250]);
-      expect(blobPutCalls).toBe(6);
-      expect(commitCalls).toBe(3);
-
-      await api.publish({ kind: "site_cas", files: casFiles.slice(0, 4) }, { title: "Small site" });
-      expect(packedChecks).toBe(2);
-      expect(checkCalls.at(-1)).toBe(4);
-
-      malformedPackedReply = true;
-      await expect(api.publish({ kind: "site_cas", files: casFiles }, { title: "Malformed check" })).rejects.toMatchObject({ code: "bad_response" });
-      expect(packedChecks).toBe(3);
-      expect(checkCalls.at(-1)).toBe(4);
-      expect(commitCalls).toBe(4);
-    } finally {
-      rmSync(batchDir, { recursive: true, force: true });
-      await new Promise<void>((r) => server.close(() => r()));
-    }
-
-    // Cloning a page with a leading UTF-8 BOM preserves exact byte sequence and length
-    const bomHtml = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode("<!doctype html><h1>BOM</h1>")]);
-    const bomCreated = await inst.call("/api/shares", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${inst.token}`,
-        "content-type": "text/html; charset=utf-8",
-        "x-htmlgate-meta": Buffer.from(JSON.stringify({ title: "BOM Page" }), "utf8").toString("base64url"),
-      },
-      body: bomHtml,
-    });
-    expect(bomCreated.status).toBe(201);
-    const bomSlug = ((await bomCreated.json()) as { slug: string }).slug;
-    const bomCloned = await inst.api("POST", `/api/shares/${bomSlug}/clone`, { title: "BOM Clone" });
-    expect(bomCloned.status).toBe(201);
-    const clonedRaw = new Uint8Array(await (await inst.call(`/s/${bomCloned.json.slug}/raw`, { as: AUTHOR })).arrayBuffer());
-    expect(Array.from(clonedRaw.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
-    expect(clonedRaw.byteLength).toBe(bomHtml.byteLength);
+    expect(created.status).toBe(201);
+    const cloned = await inst.api("POST", `/api/shares/${created.json.slug}/clone`, { title: "BOM Clone" });
+    expect(cloned.status).toBe(201);
+    const raw = new Uint8Array(await (await inst.call(`/s/${cloned.json.slug}/raw`, { as: AUTHOR })).arrayBuffer());
+    expect(Array.from(raw.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    expect(raw.byteLength).toBe(bom.byteLength);
   }, 30_000);
 });

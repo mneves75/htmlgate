@@ -1,6 +1,10 @@
 import { writeFileSync } from "node:fs";
 
-const errors = (values = []) => values.map((e) => ({ name: e.name, message: e.message }));
+// A property that fails throws an Error of fast-check's own; what failed in it is the cause.
+const errors = (values = []) => values.map((e) => ({
+  name: e.message.startsWith("Property failed after") ? e.cause?.name ?? e.name : e.name,
+  message: e.message,
+}));
 
 export default class MutationReporter {
   onInit() {

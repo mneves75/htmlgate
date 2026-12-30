@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { writeFiles } from "./fixtures/write-files";
 import { api, base, CLI, htmlgate, mintToken, page, runCli } from "./helpers";
 

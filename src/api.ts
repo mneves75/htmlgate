@@ -1,9 +1,9 @@
 import { purgeShares } from "./cache";
-import { parseCapabilityHeader, verifyCapabilityChain, type ParsedCapabilityHeader, type TokenScope } from "./capability";
+import { claims, parseCapability, verifyCapability, type Capability, type TokenScope } from "./capability";
 import type { Config, Incoming } from "./config";
 import { foldEmail } from "./email";
 import { contentTypeFor, fail, HttpError, json, noContent, readCapped, readCappedBytes, ok, readStreamBytes, readStreamText } from "./http";
-import { EMAIL, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids";
+import { EMAIL, fromBase64url, POSITIVE, PUBLISH_KEY, SHA256, SLUG, TOKEN, TOKEN_ID, newSlug, sha256Hex, sha256HexBytes } from "./ids";
 import { shareVisibility } from "./share-visibility";
 import { KEEP_VERSIONS, Store, type Body, type EffectiveToken, type Expiry, type ShareRow, type TokenLookup, type TokenRow, type VersionMetaRow } from "./store";
 import type { ShareSettings } from "./share-settings";
@@ -177,28 +177,25 @@ async function write(c: Call, answer: () => Promise<Response>): Promise<Response
 }
 
 /** The token a request carries: a secret, or a capability signed offline that names its root token. */
-async function credential(req: Request, now: number): Promise<{ lookup: TokenLookup; cap?: ParsedCapabilityHeader } | { refused: string }> {
+async function credential(req: Request, now: number): Promise<{ lookup: TokenLookup; cap?: Capability } | { refused: string }> {
   const raw = /^Bearer (\S+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
   if (TOKEN.test(raw)) return { lookup: { kind: "digest", digest: await sha256Hex(raw) } };
-  const cap = parseCapabilityHeader(raw, now);
-  if (cap.ok) {
-    const { id, minClaimedRole, minClaimedSlug, claimedOwnerOnly } = cap.value;
-    return { lookup: { kind: "id", id, claimedRole: minClaimedRole, claimedSlug: minClaimedSlug, claimedOwnerOnly }, cap: cap.value };
-  }
+  const cap = parseCapability(raw, now);
+  if (cap) return { lookup: { kind: "id", id: cap.id, ...claims(cap) }, cap };
   return {
-    refused: cap.delegatableRefused
+    refused: raw.startsWith("hgcap1d.")
       ? "Refusing raw delegatable capability key on the wire; sign PoP (hgcap1p) or seal a bearer (hgcap1b)."
       : "Send a valid token as 'Authorization: Bearer hg_...'.",
   };
 }
 
-async function scopeOf(row: TokenRow, cap: ParsedCapabilityHeader | undefined, method: string, pathname: string, now: number, store: Store, ctx: ExecutionContext): Promise<TokenScope | null> {
+async function scopeOf(row: TokenRow, cap: Capability | undefined, method: string, pathname: string, now: number, store: Store, ctx: ExecutionContext): Promise<TokenScope | null> {
   const root: TokenScope = {
     role: row.role, expiresAt: row.expires_at, shareSlug: row.share_slug, maxExpiryDays: row.max_expiry_days,
     allowPublicWrite: row.allow_public_write === 1, ownerTokenOnly: row.role === "publisher",
   };
   if (cap) {
-    const scope = await verifyCapabilityChain(cap, row.public_key, root, method, pathname, now);
+    const scope = await verifyCapability(cap, row.public_key, root, method, pathname, now);
     if (scope && (row.last_used_at === null || row.last_used_at < now - 60_000)) ctx.waitUntil(store.touchToken(row.id, now).catch(() => {}));
     return scope;
   }
@@ -214,6 +211,11 @@ function notPinned({ token }: Call) {
 
 function onlyFull({ token }: Call, what: string) {
   if (token.role !== "full") throw new HttpError(403, "forbidden", `Only full-role tokens can ${what}.`);
+}
+
+/** Without this, a token barred from Public Shares could gate one, replace what it shows, and open it again. */
+function mayOpen({ token }: Call) {
+  if (!token.allowPublicWrite) throw new HttpError(403, "forbidden", "This token cannot make a Share Public.");
 }
 
 /** The row, or the answer for a Share this token cannot see. */
@@ -427,21 +429,9 @@ export function parseSettings(body: Record<string, unknown>): Partial<ShareSetti
 }
 
 function parseHtmlMetaHeader(raw: string): Record<string, unknown> {
-  if (raw.length === 0 || raw.length > 10_940 || !/^[A-Za-z0-9_-]+$/.test(raw)) {
-    throw new HttpError(400, "invalid_arg", "X-Htmlgate-Meta must be non-empty base64url JSON.");
-  }
-  const b64 = raw.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((raw.length + 3) % 4);
-  let bin: string;
-  try {
-    bin = atob(b64);
-  } catch {
-    throw new HttpError(400, "invalid_arg", "X-Htmlgate-Meta is not valid base64url.");
-  }
-  if (bin.length > MAX_META_HEADER_BYTES) {
-    throw new HttpError(400, "invalid_arg", `X-Htmlgate-Meta is at most ${MAX_META_HEADER_BYTES} bytes.`);
-  }
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const bytes = fromBase64url(raw);
+  if (!bytes?.length) throw new HttpError(400, "invalid_arg", "X-Htmlgate-Meta must be non-empty base64url JSON.");
+  if (bytes.length > MAX_META_HEADER_BYTES) throw new HttpError(400, "invalid_arg", `X-Htmlgate-Meta is at most ${MAX_META_HEADER_BYTES} bytes.`);
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -783,6 +773,7 @@ async function changeSettings(c: Call) {
   const { store, cfg, token, at: [slug = ""] } = c;
   const fields = parseSettings(await readBody(c.req, true));
   if (fields.visibility !== undefined || fields.emails !== undefined) onlyFull(c, "change Share visibility or recipient emails");
+  if (fields.visibility === "public") mayOpen(c);
   const settings = await store.updateSettings(cfg.author, slug, fields, { kind: "token", id: token.id, token }, Date.now());
   if (!settings) throw await whyUnchanged(c, slug);
   purge(c, slug);
@@ -990,6 +981,7 @@ async function visibility(c: Call) {
   if (Object.keys(body).length !== 1 || typeof body.public !== "boolean") {
     throw new HttpError(400, "invalid_arg", "Send exactly {\"public\": true} or {\"public\": false}.");
   }
+  if (body.public) mayOpen(c);
   const out: { share?: ShareRow; tokenName: string } = { tokenName: token.name };
   if (!(await store.setPublic(cfg.author, slug, body.public, token.id, Date.now(), out, token.expiresAt))) throw notFound();
   purge(c, slug);

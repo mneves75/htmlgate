@@ -1,6 +1,6 @@
 // Store-level behavior of expiry (plan 008) and sites (plan 009), on real SQLite with every migration. No Worker.
 import { describe, expect, test } from "vitest";
-import { writeZip } from "../packages/cli/src/zip";
+import { writeZip } from "./fixtures/zip";
 import { foldEmail } from "../src/email";
 import { KEEP_VERSIONS, Store, type Expiry } from "../src/store";
 import { readSite } from "../src/zip";

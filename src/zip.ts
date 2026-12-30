@@ -1,12 +1,3 @@
-import {
-  abortZipBatch,
-  createZipInflateBatch,
-  isZipBatchAborted,
-  registerZipReader,
-  releaseZipReader,
-  type ZipInflateBatchState,
-} from "./state-machines";
-
 export const SITE_LIMITS = {
   zipBytes: 10 * 1024 * 1024,
   files: 1000,
@@ -284,7 +275,8 @@ async function verifyZipEntries(zip: Uint8Array, found: ZipFound[]): Promise<voi
   }
   const CONCURRENCY = 4;
   for (let i = 0; i < inflates.length; i += CONCURRENCY) {
-    const batch = createZipInflateBatch<ReadableStreamDefaultReader<Uint8Array>>();
+    // The first entry that fails aborts its batch, which cancels the others' readers so no more is inflated.
+    const batch = new AbortController();
     const settled = await Promise.allSettled(
       inflates.slice(i, i + CONCURRENCY).map((e) => verifyBytes(zip.subarray(e.offset, e.offset + e.csize), e, e.crc, batch)),
     );
@@ -434,10 +426,6 @@ function verifyBytesSync(stored: Uint8Array, e: SiteEntry, crc: number): void {
   assertSizeAndCrc(stored.byteLength, crc32(0xffffffff, stored), e, crc);
 }
 
-function cancelBatchReader(reader: ReadableStreamDefaultReader<Uint8Array>): void {
-  void reader.cancel().catch(() => {});
-}
-
 // Each decoder write may expand in memory before the caller can check the output count.
 // Feed one small slice per pull so cancellation also stops work on the remaining input.
 export function inflateUpload(bytes: Uint8Array, format: "deflate-raw" | "gzip"): ReadableStream<Uint8Array> {
@@ -456,48 +444,39 @@ async function verifyBytes(
   stored: Uint8Array,
   e: SiteEntry,
   crc: number,
-  batch: ZipInflateBatchState<ReadableStreamDefaultReader<Uint8Array>>,
+  batch: AbortController,
 ): Promise<void> {
-  if (isZipBatchAborted(batch)) return;
+  const { signal } = batch;
+  if (signal.aborted) return;
   let out = 0;
   let sum = 0xffffffff;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    reader = inflateUpload(stored, "deflate-raw").getReader();
-    if (!registerZipReader(batch, reader)) {
-      await reader.cancel().catch(() => {});
-      return;
-    }
+    const current = (reader = inflateUpload(stored, "deflate-raw").getReader());
+    signal.addEventListener("abort", () => void current.cancel().catch(() => {}), { once: true });
     for (;;) {
-      if (isZipBatchAborted(batch)) {
-        await reader.cancel().catch(() => {});
-        return;
-      }
-      const { done, value } = await reader.read();
-      if (done || isZipBatchAborted(batch)) break;
+      const { done, value } = await current.read();
+      if (done || signal.aborted) break;
       out += value.byteLength;
       if (out > e.size) {
-        abortZipBatch(batch, cancelBatchReader);
+        batch.abort();
         throw invalid(`${quoted(e.path)} says it is ${e.size} bytes but is not.`);
       }
       sum = crc32(sum, value);
     }
   } catch (err) {
     if (err instanceof SiteError) throw err;
-    if (isZipBatchAborted(batch)) return;
-    abortZipBatch(batch, cancelBatchReader);
+    if (signal.aborted) return;
+    batch.abort();
     throw invalid(`${quoted(e.path)} is damaged: it does not inflate.`);
   } finally {
-    if (reader) {
-      releaseZipReader(batch, reader);
-      reader.releaseLock();
-    }
+    reader?.releaseLock();
   }
-  if (isZipBatchAborted(batch)) return;
+  if (signal.aborted) return;
   try {
     assertSizeAndCrc(out, sum, e, crc);
   } catch (err) {
-    abortZipBatch(batch, cancelBatchReader);
+    batch.abort();
     throw err;
   }
 }

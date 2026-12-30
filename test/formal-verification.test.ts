@@ -1,32 +1,28 @@
 // Store behaviour the models do not reach (two sweeps, same-millisecond ledger rows, the cron's D1 budget) and
-// the decisions src/state-machines.ts makes for production code. The models' own checks are test/model-*.test.ts.
+// the write lifecycle in src/state-machines.ts. The models' own checks are test/model-*.test.ts.
 import { expect, test } from "vitest";
 import worker from "../src/index";
-import {
-  abortZipBatch,
-  classifyRouteResponse,
-  createZipInflateBatch,
-  decideEraseShareOutcome,
-  decideShareSettingsOutcome,
-  initialApiWriteState,
-  isZipBatchAborted,
-  registerZipReader,
-  releaseZipReader,
-  transitionApiWrite,
-} from "../src/state-machines";
+import { classifyRouteResponse, initialApiWriteState, transitionApiWrite } from "../src/state-machines";
 import { Store } from "../src/store";
 import { fakeEnv } from "./fake-env";
 import { AUTHOR, BY, gate, storeEnv } from "./model-world";
 
-test("erase and settings outcomes: a stale sign-in wins over every other reason", () => {
-  expect(decideEraseShareOutcome(1, 1)).toBe("erased");
-  expect(decideEraseShareOutcome(0, 1)).toBe("stale-sign-in");
-  expect(decideEraseShareOutcome(0, 0)).toBe("not-found");
-  expect(decideShareSettingsOutcome(false, 1, true)).toBe("stale");
-  expect(decideShareSettingsOutcome(false, 1, false)).toBe("stale");
-  expect(decideShareSettingsOutcome(false, 0, true)).toBe("conflict");
-  expect(decideShareSettingsOutcome(false, 0, false)).toBe("missing");
-  expect(decideShareSettingsOutcome(true, 0, true)).toBe("saved");
+// Every combination of a revoked sign-in, a missing Share and an outdated settings revision, on the real Store.
+test("erase and settings outcomes: a stale sign-in is told before a conflict or a missing Share", async () => {
+  const env = storeEnv();
+  const SIGNED_IN = 1_000;
+  const share = (slug: string) => env.store.createShare({ slug, author: AUTHOR, title: slug, description: null, tags: "{}", body: "x", kind: "page", files: null, size: 1, tokenId: BY, now: Date.now(), limit: 1 << 30, expiry: { at: null, set: false } });
+  const revision = (slug: string) => env.rows<{ changed_at: number }>(`SELECT changed_at FROM shares WHERE slug = '${slug}'`)[0]?.changed_at ?? 0;
+  const save = async (slug: string, expected: number) => (await env.store.updateSettingsAtomic(AUTHOR, slug, { visibility: "private" }, SIGNED_IN, Date.now(), expected)).status;
+  await share("Settings0001");
+  expect(await save("Settings0001", -1)).toBe("conflict");
+  expect(await save("Missing00001", 0)).toBe("missing");
+  expect(await save("Settings0001", revision("Settings0001"))).toBe("saved");
+  expect(await env.store.eraseShare(AUTHOR, "Missing00001", SIGNED_IN)).toBe("not-found");
+
+  env.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?)").run(SIGNED_IN);
+  for (const [slug, expected] of [["Settings0001", -1], ["Settings0001", revision("Settings0001")], ["Missing00001", 0]] as const) expect(await save(slug, expected)).toBe("stale");
+  for (const slug of ["Settings0001", "Missing00001"]) expect(await env.store.eraseShare(AUTHOR, slug, SIGNED_IN)).toBe("stale-sign-in");
 });
 
 test("ApiWriteLifecycle enforces post-write token recheck on every non-2xx/non-401 outcome and fail-closed 503/401", () => {
@@ -71,23 +67,6 @@ test("ApiWriteLifecycle enforces post-write token recheck on every non-2xx/non-4
   });
   ok = transitionApiWrite(ok, { type: "route_completed", result: { kind: "ok_2xx", response: "ok" }, emptyTrashScheduled: true });
   expect(ok).toEqual({ phase: "completed", routeRan: true, emptyTrashScheduled: true, decision: { kind: "return_response", response: "ok" } });
-});
-
-test("ZipInflateBatch cancels active readers exactly once on abort and tracks lock release", () => {
-  const cancelled: string[] = [];
-  const batch = createZipInflateBatch<string>();
-  expect(isZipBatchAborted(batch)).toBe(false);
-  expect(registerZipReader(batch, "r1")).toBe(true);
-  expect(registerZipReader(batch, "r2")).toBe(true);
-  abortZipBatch(batch, (r) => cancelled.push(r));
-  abortZipBatch(batch, (r) => cancelled.push(r));
-  expect(isZipBatchAborted(batch)).toBe(true);
-  expect(cancelled).toEqual(["r1", "r2"]);
-  expect(registerZipReader(batch, "r3")).toBe(false);
-  releaseZipReader(batch, "r1");
-  releaseZipReader(batch, "r2");
-  releaseZipReader(batch, "r3");
-  expect(batch.readers.size).toBe(0);
 });
 
 // dfc-era race (#5): without a fresh nonce, a cron that selected the row in the same millisecond drops it.

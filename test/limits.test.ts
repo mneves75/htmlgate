@@ -2,8 +2,8 @@
 import { describe, expect, test, vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/config";
-import { AUTHOR, inProcess, PAGE } from "./instance";
-import { mintToken, openPost, page } from "./helpers";
+import { AUTHOR, inProcess, PAGE, page } from "./instance";
+import { mintToken, openPost } from "./helpers";
 
 // What is missing or malformed for each setting: test/config.test.ts.
 test("without one of its settings an Instance answers 503 on every path", async () => {

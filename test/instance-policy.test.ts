@@ -1,147 +1,59 @@
-import { describe, expect, test } from "vitest";
+// An Instance whose Operator set a longest expiry and Private by default. Settings that are refused: test/config.test.ts.
+import { beforeAll, expect, test } from "vitest";
 import { writeZip } from "./fixtures/zip";
-import { AUTHOR, inProcess, PAGE, VIEWER } from "./instance";
+import { AUTHOR, inProcess, type InProcess, PAGE, VIEWER } from "./instance";
 
-const enc = new TextEncoder();
 const DAY = 86_400_000;
-const siteZip = () => writeZip([{ path: "index.html", data: enc.encode("<!doctype html><title>s</title><p>ok</p>") }]);
+const site = writeZip([{ path: "index.html", data: new TextEncoder().encode(PAGE) }]);
+let i: InProcess;
+beforeAll(async () => {
+  i = await inProcess({ EXPIRY_DAYS: "5", MAX_EXPIRY_DAYS: "5", DEFAULT_VISIBILITY: "private" });
+});
+/** The same publish as a page and as a folder. */
+const publish = (kind: "page" | "site", method: string, path: string, expires?: number | null) => kind === "page"
+  ? i.api(method, path, { html: PAGE, title: "t", ...(expires !== undefined && { expires_at: expires }) })
+  : i.api(method, `${path}?title=t${expires === undefined ? "" : `&expires_at=${expires ?? "never"}`}`, site, i.zipHeaders);
+const inDays = (r: { json: any }) => (r.json.expires_at - Date.now()) / DAY;
 
-describe("instance policy: defaultVisibility=private and maxExpiryDays=5", () => {
-  test("creates HTML and ZIP Shares as private (Author-only) and enforces the 5-day expiry ceiling across POST, PUT, PATCH, and onboard", async () => {
-    const inst = await inProcess({
-      EXPIRY_DAYS: "5",
-      MAX_EXPIRY_DAYS: "5",
-      DEFAULT_VISIBILITY: "private",
-    });
-    const onboard = await inst.api("GET", "/api/onboard");
-    expect(onboard.status).toBe(200);
-    expect(onboard.json.default_visibility).toBe("private");
-    expect(onboard.json.expiry.default_days).toBe(5);
-    expect(onboard.json.expiry.max_days).toBe(5);
-    expect(onboard.json.expiry.rule).toContain("5 days");
-    expect(onboard.json.expiry.rule).toContain("PUT or PATCH to /api/shares/:slug without expires_at shortens any existing expiry beyond 5 days (or never) to the ceiling");
+test("says so to agents, and to who publishes: when a new Share ends, and that nobody else may read it", async () => {
+  const { json } = await i.api("GET", "/api/onboard");
+  expect(json).toMatchObject({ default_visibility: "private", expiry: { default_days: 5, max_days: 5, rule: expect.stringContaining("shortens any existing expiry beyond 5 days") } });
+  for (const kind of ["page", "site"] as const) {
+    const made = await publish(kind, "POST", "/api/shares");
+    expect(made).toMatchObject({ status: 201, json: { public: false, visibility: "private" } });
+    expect(inDays(made)).toBeCloseTo(5, 3);
+    const { slug } = made.json;
+    expect((await i.api("GET", `/api/shares/${slug}/settings`)).json.visibility).toBe("private");
+    expect([(await i.call(`/s/${slug}`, { as: AUTHOR })).status, (await i.call(`/s/${slug}`, { as: VIEWER })).status, (await i.call(`/p/${slug}`)).status]).toEqual([200, 404, 404]);
+  }
+});
 
-    const before = Date.now();
-    const createdHtml = await inst.api("POST", "/api/shares", { html: PAGE, title: "Private doc" });
-    expect(createdHtml.status).toBe(201);
-    expect(createdHtml.json.public).toBe(false);
-    expect(createdHtml.json.visibility).toBe("private");
-    expect(createdHtml.json.expires_at).toBeGreaterThanOrEqual(before + 5 * DAY);
-    expect(createdHtml.json.expires_at).toBeLessThanOrEqual(Date.now() + 5 * DAY);
+test("takes a date up to its limit, and refuses a later one or none at all, whatever sends it", async () => {
+  const { slug } = (await publish("page", "POST", "/api/shares")).json;
+  const share = `/api/shares/${slug}`;
+  const all = (expires: number | null) => Promise.all([
+    publish("page", "POST", "/api/shares", expires), publish("site", "POST", "/api/shares", expires), publish("page", "PUT", share, expires), i.api("PATCH", share, { expires_at: expires }),
+  ]);
+  const inside = Date.now() + 4 * DAY;
+  for (const r of await all(inside)) expect(r.json.expires_at).toBe(inside);
+  for (const expires of [null, Date.now() + 6 * DAY]) {
+    for (const r of await all(expires)) expect([r.status, r.json.error?.code]).toEqual([400, "invalid_expiry"]);
+  }
+});
 
-    const slug = createdHtml.json.slug as string;
-    expect((await inst.api("GET", `/api/shares/${slug}`)).json.visibility).toBe("private");
-    expect((await inst.api("GET", `/api/shares/${slug}/settings`)).json.visibility).toBe("private");
-    expect((await inst.call(`/s/${slug}`, { as: AUTHOR })).status).toBe(200);
-    expect((await inst.call(`/s/${slug}`, { as: VIEWER })).status).toBe(404);
-    expect((await inst.call(`/p/${slug}`)).status).toBe(404);
-
-    // ZIP creation also defaults to private and respects the 5-day expiry.
-    const createdZip = await inst.api("POST", "/api/shares?title=PrivateZip", siteZip(), inst.zipHeaders);
-    expect(createdZip.status).toBe(201);
-    expect(createdZip.json.public).toBe(false);
-    expect(createdZip.json.visibility).toBe("private");
-    expect((await inst.call(`/s/${createdZip.json.slug}`, { as: VIEWER })).status).toBe(404);
-    expect((await inst.call(`/s/${createdZip.json.slug}`, { as: AUTHOR })).status).toBe(200);
-
-    // Explicit date within 5 days is allowed.
-    const twoDays = Date.now() + 2 * DAY;
-    const within = await inst.api("POST", "/api/shares", { html: PAGE, title: "2d", expires_at: twoDays });
-    expect(within.status).toBe(201);
-    expect(within.json.expires_at).toBe(twoDays);
-
-    // Dates > 5d or null ("never") are rejected on POST (HTML + ZIP), PUT, and PATCH.
-    const tooFar = Date.now() + 6 * DAY;
-    for (const bad of [null, tooFar]) {
-      const rPost = await inst.api("POST", "/api/shares", { html: PAGE, title: "bad", expires_at: bad });
-      expect([rPost.status, rPost.json?.error?.code]).toEqual([400, "invalid_expiry"]);
-      const q = bad === null ? "never" : String(bad);
-      const rZip = await inst.api("POST", `/api/shares?title=BadZip&expires_at=${q}`, siteZip(), inst.zipHeaders);
-      expect([rZip.status, rZip.json?.error?.code]).toEqual([400, "invalid_expiry"]);
-      const rPut = await inst.api("PUT", `/api/shares/${slug}`, { html: PAGE + "v2", expires_at: bad });
-      expect([rPut.status, rPut.json?.error?.code]).toEqual([400, "invalid_expiry"]);
-      const rPatch = await inst.api("PATCH", `/api/shares/${slug}`, { expires_at: bad });
-      expect([rPatch.status, rPatch.json?.error?.code]).toEqual([400, "invalid_expiry"]);
+// A Share from before the limit keeps its date until something changes it.
+test("brings an older Share under its limit with the next change, and leaves a nearer date alone", async () => {
+  const change = {
+    page: (share: string) => publish("page", "PUT", share), site: (share: string) => publish("site", "PUT", share),
+    title: (share: string) => i.api("PATCH", share, { title: "new" }), metadata: (share: string) => i.api("PATCH", share, { metadata: { policy: "checked" } }),
+  };
+  for (const [what, make] of Object.entries(change)) {
+    for (const [had, days] of [[null, 5], [Date.now() + 30 * DAY, 5], [Date.now() + 2 * DAY, 2]] as const) {
+      const { slug } = (await publish("page", "POST", "/api/shares")).json;
+      i.fake.sqlite.prepare("UPDATE shares SET expires_at = ?, expiry_set = 1 WHERE slug = ?").run(had, slug);
+      const r = await make(`/api/shares/${slug}`);
+      expect(r.status).toBe(200);
+      expect(inDays(r), `${what}, ${had}`).toBeCloseTo(days, 3);
     }
-
-    // PATCH within 5 days succeeds.
-    const fourDays = Date.now() + 4 * DAY;
-    const okPatch = await inst.api("PATCH", `/api/shares/${slug}`, { expires_at: fourDays });
-    expect(okPatch.status).toBe(200);
-    expect(okPatch.json.expires_at).toBe(fourDays);
-  });
-
-  test("invalid MAX_EXPIRY_DAYS or DEFAULT_VISIBILITY fails closed with 503", async () => {
-    const badMax = await inProcess({ MAX_EXPIRY_DAYS: "5", EXPIRY_DAYS: "6" });
-    expect((await badMax.call("/api/onboard")).status).toBe(503);
-    const emptyMax = await inProcess({ MAX_EXPIRY_DAYS: "" });
-    expect((await emptyMax.call("/api/onboard")).status).toBe(503);
-    const badVis = await inProcess({ DEFAULT_VISIBILITY: "public" });
-    expect((await badVis.call("/api/onboard")).status).toBe(503);
-    const emptyVis = await inProcess({ DEFAULT_VISIBILITY: "   " });
-    expect((await emptyVis.call("/api/onboard")).status).toBe(503);
-  });
-
-  test("PUT and PATCH without expires_at clamp legacy NULL (never) and >maxExpiryDays expiries while preserving shorter ones", async () => {
-    const inst = await inProcess({
-      EXPIRY_DAYS: "5",
-      MAX_EXPIRY_DAYS: "5",
-      DEFAULT_VISIBILITY: "private",
-    });
-    const seedLegacy = async (title: string, expiresAt: number | null) => {
-      const created = await inst.api("POST", "/api/shares", { html: PAGE, title });
-      expect(created.status).toBe(201);
-      inst.fake.sqlite.prepare("UPDATE shares SET expires_at = ?, expiry_set = 1 WHERE slug = ?").run(expiresAt, created.json.slug);
-      return created.json.slug as string;
-    };
-
-    const farFuture = Date.now() + 30 * DAY;
-    const shortKeep = Date.now() + 2 * DAY;
-
-    // 1. PUT (HTML + ZIP) without expires_at clamps NULL and >5d to <=5d, while preserving 2d.
-    const slugNeverPut = await seedLegacy("legacy-never-put", null);
-    const slugFarPut = await seedLegacy("legacy-far-put", farFuture);
-    const slugShortPut = await seedLegacy("legacy-short-put", shortKeep);
-
-    const beforePut = Date.now();
-    const putNever = await inst.api("PUT", `/api/shares/${slugNeverPut}`, { html: PAGE + "v2" });
-    expect(putNever.status).toBe(200);
-    expect(typeof putNever.json.expires_at).toBe("number");
-    expect(putNever.json.expires_at).toBeGreaterThanOrEqual(beforePut + 5 * DAY);
-    expect(putNever.json.expires_at).toBeLessThanOrEqual(Date.now() + 5 * DAY);
-
-    const beforeZipPut = Date.now();
-    const putFarZip = await inst.api("PUT", `/api/shares/${slugFarPut}?title=UpdatedZip`, siteZip(), inst.zipHeaders);
-    expect(putFarZip.status).toBe(200);
-    expect(typeof putFarZip.json.expires_at).toBe("number");
-    expect(putFarZip.json.expires_at).toBeGreaterThanOrEqual(beforeZipPut + 5 * DAY);
-    expect(putFarZip.json.expires_at).toBeLessThanOrEqual(Date.now() + 5 * DAY);
-
-    const putShort = await inst.api("PUT", `/api/shares/${slugShortPut}`, { html: PAGE + "v2" });
-    expect(putShort.status).toBe(200);
-    expect(putShort.json.expires_at).toBe(shortKeep);
-
-    // 2. PATCH (title / metadata-only without expires_at) clamps NULL and >5d to <=5d, while preserving 2d.
-    const slugNeverPatch = await seedLegacy("legacy-never-patch", null);
-    const slugFarPatch = await seedLegacy("legacy-far-patch", farFuture);
-    const slugShortPatch = await seedLegacy("legacy-short-patch", shortKeep);
-
-    const beforePatchNever = Date.now();
-    const patchNever = await inst.api("PATCH", `/api/shares/${slugNeverPatch}`, { metadata: { policy: "checked" } });
-    expect(patchNever.status).toBe(200);
-    expect(typeof patchNever.json.expires_at).toBe("number");
-    expect(patchNever.json.expires_at).toBeGreaterThanOrEqual(beforePatchNever + 5 * DAY);
-    expect(patchNever.json.expires_at).toBeLessThanOrEqual(Date.now() + 5 * DAY);
-
-    const beforePatchFar = Date.now();
-    const patchFar = await inst.api("PATCH", `/api/shares/${slugFarPatch}`, { title: "clamped" });
-    expect(patchFar.status).toBe(200);
-    expect(typeof patchFar.json.expires_at).toBe("number");
-    expect(patchFar.json.expires_at).toBeGreaterThanOrEqual(beforePatchFar + 5 * DAY);
-    expect(patchFar.json.expires_at).toBeLessThanOrEqual(Date.now() + 5 * DAY);
-
-    const patchShort = await inst.api("PATCH", `/api/shares/${slugShortPatch}`, { title: "kept-short" });
-    expect(patchShort.status).toBe(200);
-    expect(patchShort.json.expires_at).toBe(shortKeep);
-  });
+  }
 });

@@ -67,7 +67,5 @@ export function api(token: string | null, at = base) {
   };
 }
 
-export const page = (html: string) => `<!doctype html><title>t</title><p>${html}</p>`;
-
-export { accessJwt } from "./instance";
+export { accessJwt, page } from "./instance";
 export { CLI, htmlgate, runCli, type CliResult } from "./run-cli";

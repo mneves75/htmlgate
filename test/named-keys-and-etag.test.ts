@@ -1,159 +1,79 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+// Publishing under a name of one's own (PUT /api/shares/by-key/:key), and If-Match, which refuses to write over anything but the
+// Version its writer last saw. A race for that Version: test/store-races.test.ts.
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { attenuateCapability } from "../packages/cli/src/capability";
 import { mintCapabilityRoot } from "../src/capability";
 import { sha256Hex } from "../src/ids";
+import { base, htmlgate, mintToken } from "./helpers";
 import { AUTHOR, inProcess, PAGE } from "./instance";
-import { asPerson, base, htmlgate } from "./helpers";
+import { tempDir } from "./run-cli";
 
-const tempDirs: string[] = [];
+const KEY = "/api/shares/by-key/nightly-report";
+const OTHER_SHARE = "AAAAAAAAAAAA";
 
-afterAll(() => {
-  for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+test("a key has one live Share: two first publishes make one, later ones update it, and another follows one that was deleted or ended", async () => {
+  const { api, fake } = await inProcess();
+  const publish = (html: string) => api("PUT", KEY, { html, title: "t" });
+  const [a, b] = await Promise.all([publish("a"), publish("b")]);
+  expect([a.status, b.status].sort()).toEqual([200, 201]);
+  expect(b.json.slug).toBe(a.json.slug);
+  expect((await publish("c")).json).toMatchObject({ slug: a.json.slug, latest_version: 3 });
+  const slugs = [a.json.slug];
+  for (const end of ["deleted_at = 1", "expires_at = 1"]) {
+    fake.sqlite.exec(`UPDATE shares SET ${end} WHERE slug = '${slugs.at(-1)}'`);
+    const next = await publish("d");
+    expect(next).toMatchObject({ status: 201, json: { latest_version: 1 } });
+    slugs.push(next.json.slug);
+  }
+  expect(new Set(slugs).size).toBe(3);
 });
 
-describe("named-key idempotent upserts and ETag / If-Match optimistic concurrency", () => {
-  test("by-key/:key creates once, updates live Share, refuses concurrent duplicates, and rotates slug after delete or expiry", async () => {
-    const inst = await inProcess();
+test("If-Match takes the slug and the Version that are live; anything else changes nothing and is told what is", async () => {
+  const { api, fake, store } = await inProcess();
+  const { slug } = (await api("PUT", KEY, { html: PAGE, title: "t" })).json;
+  const share = `/api/shares/${slug}`;
+  await api("PUT", share, { html: PAGE });
+  expect((await api("GET", share)).headers.get("etag")).toBe(`"${slug}-v2"`);
+  // By its key alone nobody knows which Share a bare Version is of: the one before it may have had the same number.
+  for (const [path, tag] of [[share, `"${slug}-v1"`], [share, `W/"${slug}-v2"`], [share, `"${OTHER_SHARE}-v2"`], [KEY, `W/"${slug}-v2"`], [KEY, `"${OTHER_SHARE}-v2"`], [KEY, '"v2"']] as const) {
+    const r = await api("PUT", path, { html: PAGE }, { "if-match": tag });
+    expect([r.status, r.json.error], `${path} ${tag}`).toEqual([412, expect.objectContaining({ code: "precondition_failed", current_slug: slug, current_version: 2 })]);
+  }
+  await store.emptyTrash();
+  expect(fake.objects.size).toBe(2);
+  expect((await api("PUT", share, { html: PAGE }, { "if-match": '"v2"' })).json.latest_version).toBe(3);
+  expect((await api("PUT", KEY, { html: PAGE }, { "if-match": `"${slug}-v3"` })).json.latest_version).toBe(4);
+  // A key without a Share matches nothing, and makes none.
+  expect((await api("PUT", "/api/shares/by-key/never-created", { html: PAGE, title: "t" }, { "if-match": "*" })).status).toBe(412);
+  expect(fake.one("SELECT COUNT(*) AS n FROM shares")).toEqual({ n: 1 });
+});
 
-    // 1. Concurrent first-create on an unmapped key produces only 1 live Share
-    const [r1, r2] = await Promise.all([
-      inst.api("PUT", "/api/shares/by-key/nightly-report", { html: PAGE, title: "Nightly A" }),
-      inst.api("PUT", "/api/shares/by-key/nightly-report", { html: "<p>Nightly B</p>", title: "Nightly B" }),
-    ]);
-    expect([r1.status, r2.status].sort()).toEqual([200, 201]);
-    expect(r1.json.slug).toBe(r2.json.slug);
-    const liveSlug = r1.json.slug as string;
-    expect(inst.fake.one<{ n: number }>("SELECT COUNT(*) AS n FROM shares WHERE deleted_at IS NULL").n).toBe(1);
+test("another Publisher, or a token for one other Share, cannot take over a key, make one, or learn what it holds", async () => {
+  const { api, store } = await inProcess();
+  await api("PUT", KEY, { html: PAGE, title: "t" });
+  const other = "hg_" + "K".repeat(40);
+  await store.createToken("bbbbbbbbbbbb", AUTHOR, "other", await sha256Hex(other), Date.now(), Date.now(), { role: "publisher" });
+  const root = await mintCapabilityRoot("beef0000cafe");
+  await store.createToken("beef0000cafe", AUTHOR, "root", root.digest, Date.now(), Date.now(), { publicKey: root.publicKey });
+  const pinned = attenuateCapability(root.token, { slug: OTHER_SHARE, bearer: true });
+  for (const [bearer, path, tag] of [[other, KEY], [other, KEY, `"${OTHER_SHARE}-v9"`], [pinned, KEY, `"${OTHER_SHARE}-v9"`], [pinned, KEY, '"bogus-v9"'], [pinned, "/api/shares/by-key/fresh-key"]]) {
+    const r = await api("PUT", path!, { html: PAGE, title: "t" }, { authorization: `Bearer ${bearer}`, ...(tag && { "if-match": tag }) });
+    expect([r.status, Object.keys(r.json.error)], `${path} ${tag}`).toEqual([403, ["code", "message"]]);
+  }
+});
 
-    // 2. ETag reflects slug + latest_version; weak / bare / stale If-Match returns 412 with current_slug + current_version and cleans up trash
-    const curRes = await inst.call(`/api/shares/${liveSlug}`, { headers: { authorization: `Bearer ${inst.token}` } });
-    const etag = curRes.headers.get("etag");
-    expect(etag).toBe(`"${liveSlug}-v2"`);
-
-    const objectsBefore = inst.fake.objects.size;
-    const stalePut = await inst.api(
-      "PUT",
-      `/api/shares/${liveSlug}`,
-      { html: "<p>stale collision</p>" },
-      { "if-match": `"${liveSlug}-v1"` },
-    );
-    expect(stalePut.status).toBe(412);
-    expect(stalePut.json.error.code).toBe("precondition_failed");
-    expect(stalePut.json.error.current_slug).toBe(liveSlug);
-    expect(stalePut.json.error.current_version).toBe(2);
-    await inst.store.emptyTrash();
-    expect(inst.fake.objects.size).toBe(objectsBefore);
-
-    // Weak ETag and bare "v2" on by-key are refused with 412
-    const weakPut = await inst.api("PUT", `/api/shares/by-key/nightly-report`, { html: "<p>weak</p>" }, { "if-match": `W/"${liveSlug}-v2"` });
-    expect(weakPut.status).toBe(412);
-    const bareKeyPut = await inst.api("PUT", `/api/shares/by-key/nightly-report`, { html: "<p>bare</p>" }, { "if-match": '"v2"' });
-    expect(bareKeyPut.status).toBe(412);
-
-    // Strong slug-bound ETag succeeds and advances version
-    const goodPut = await inst.api(
-      "PUT",
-      `/api/shares/by-key/nightly-report`,
-      { html: "<p>v3</p>" },
-      { "if-match": `"${liveSlug}-v2"` },
-    );
-    expect(goodPut.status).toBe(200);
-    expect(goodPut.json.latest_version).toBe(3);
-
-    // 3. After soft delete, by-key allocates a FRESH 12-char slug; old generation's ETag cannot overwrite it
-    expect((await inst.api("DELETE", `/api/shares/${liveSlug}`)).status).toBe(204);
-    const afterDelete = await inst.api("PUT", "/api/shares/by-key/nightly-report", { html: "<p>reborn</p>", title: "Reborn" });
-    expect(afterDelete.status).toBe(201);
-    const rebornSlug = afterDelete.json.slug as string;
-    expect(rebornSlug).not.toBe(liveSlug);
-    const crossGenCollision = await inst.api(
-      "PUT",
-      "/api/shares/by-key/nightly-report",
-      { html: "<p>overwrite reborn</p>" },
-      { "if-match": `"${liveSlug}-v1"` },
-    );
-    expect(crossGenCollision.status).toBe(412);
-    expect(crossGenCollision.json.error.current_slug).toBe(rebornSlug);
-    expect(crossGenCollision.json.error.current_version).toBe(1);
-
-    // 4. After expiry, by-key also allocates a fresh slug
-    inst.fake.sqlite.prepare("UPDATE shares SET expires_at = 1 WHERE slug = ?").run(rebornSlug);
-    const afterExpire = await inst.api("PUT", "/api/shares/by-key/nightly-report", { html: "<p>post-exp</p>", title: "PostExp" });
-    expect(afterExpire.status).toBe(201);
-    expect(afterExpire.json.slug).not.toBe(rebornSlug);
-
-    // 5. Scoped token cannot hijack another token's live publish key (403)
-    const otherTok = "hg_" + "K".repeat(40);
-    await inst.store.createToken((await sha256Hex(otherTok)).slice(0, 12), AUTHOR, "other-pub", await sha256Hex(otherTok), Date.now(), Date.now(), { role: "publisher" });
-    const hijack = await inst.call("/api/shares/by-key/nightly-report", {
-      method: "PUT",
-      headers: { authorization: `Bearer ${otherTok}`, "content-type": "application/json" },
-      body: JSON.stringify({ html: "<p>hijack</p>", title: "Hijack" }),
-    });
-    expect(hijack.status).toBe(403);
-
-    // 6. If-Match on inactive key returns 412 without creating
-    const ifMatchMissing = await inst.api("PUT", "/api/shares/by-key/never-created", { html: PAGE, title: "X" }, { "if-match": "*" });
-    expect(ifMatchMissing.status).toBe(412);
-
-    // 7. Slug-pinned full capability gets 403 (not 412 leaking current_slug) on another key and cannot create on unmapped key
-    const rootCap = await mintCapabilityRoot("beef0000cafe");
-    await inst.store.createToken("beef0000cafe", AUTHOR, "cap-slug-pin", rootCap.digest, Date.now(), Date.now(), { publicKey: rootCap.publicKey });
-    const pinnedCap = attenuateCapability(rootCap.token, { slug: "OtherSlug001", bearer: true });
-    for (const badIfMatch of ["\"AbCdEfGhIjKl-v99\"", "\"bogus-v99\""]) {
-      const crossKeyStale = await inst.call("/api/shares/by-key/nightly-report", {
-        method: "PUT",
-        headers: { authorization: `Bearer ${pinnedCap}`, "content-type": "application/json", "if-match": badIfMatch },
-        body: JSON.stringify({ html: "<p>probe</p>", title: "Probe" }),
-      });
-      expect(crossKeyStale.status).toBe(403);
-    }
-    const unmappedCreate = await inst.call("/api/shares/by-key/fresh-key-blocked", {
-      method: "PUT",
-      headers: { authorization: `Bearer ${pinnedCap}`, "content-type": "application/json" },
-      body: JSON.stringify({ html: "<p>create</p>", title: "Create" }),
-    });
-    expect(unmappedCreate.status).toBe(403);
-  });
-
-  test("CLI --key and --if-match work end-to-end against real workerd", async () => {
-    const res = await fetch(`${base}/tokens`, await asPerson(AUTHOR, {
-      method: "POST",
-      headers: { origin: base, "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
-      body: new URLSearchParams({ name: "cli-key-tok" }).toString(),
-      redirect: "manual",
-    }));
-    const token = /<code id="new-token">(hg_[A-Za-z0-9]{40})<\/code>/.exec(await res.text())?.[1];
-    expect(token).toBeTruthy();
-
-    const dir = mkdtempSync(join(tmpdir(), "htmlgate-key-cli-"));
-    tempDirs.push(dir);
-    const htmlFile = join(dir, "report.html");
-    writeFileSync(htmlFile, "<h1>V1</h1>");
-    const cli = (...args: string[]) => htmlgate(dir, { HOME: dir, HTMLGATE_URL: base, HTMLGATE_TOKEN: token! }, args);
-
-    const c1 = await cli("publish", htmlFile, "--key", "daily.build", "--title", "Daily");
-    expect(c1.code, c1.stderr).toBe(0);
-    const out1 = c1.out as { slug: string; created: boolean; latest_version: number; etag: string };
-    expect(out1.created).toBe(true);
-    expect(out1.latest_version).toBe(1);
-    expect(out1.etag).toBe(`"${out1.slug}-v1"`);
-
-    writeFileSync(htmlFile, "<h1>V2</h1>");
-    const c2 = await cli("publish", htmlFile, "--key", "daily.build", "--if-match", out1.etag);
-    expect(c2.code, c2.stderr).toBe(0);
-    const out2 = c2.out as { slug: string; created: boolean; latest_version: number };
-    expect(out2.slug).toBe(out1.slug);
-    expect(out2.created).toBe(false);
-    expect(out2.latest_version).toBe(2);
-
-    const stale = await cli("update", out1.slug, "--file", htmlFile, "--if-match", "1");
-    expect([stale.code, stale.err?.code]).toEqual([9, "precondition_failed"]);
-
-    const noTarget = await cli("publish", htmlFile, "--if-match", out1.etag);
-    expect([noTarget.code, noTarget.err?.code]).toEqual([7, "invalid_arg"]);
-  });
+test("the CLI's --key and --if-match do the same, and a lost race has an exit code of its own", async () => {
+  const dir = tempDir("htmlgate-keys-"), file = join(dir, "report.html");
+  writeFileSync(file, "<h1>V1</h1>");
+  const env = { HOME: dir, HTMLGATE_URL: base, HTMLGATE_TOKEN: await mintToken("keys") };
+  const cli = (...args: string[]) => htmlgate(dir, env, args);
+  const first = (await cli("publish", file, "--key", "daily.build", "--title", "Daily")).out as { slug: string; etag: string };
+  expect(first).toMatchObject({ created: true, latest_version: 1, etag: `"${first.slug}-v1"` });
+  expect((await cli("publish", file, "--key", "daily.build", "--if-match", first.etag)).out).toMatchObject({ slug: first.slug, created: false, latest_version: 2 });
+  const stale = await cli("update", first.slug, "--file", file, "--if-match", "1");
+  expect([stale.code, stale.err?.code]).toEqual([9, "precondition_failed"]);
+  const noTarget = await cli("publish", file, "--if-match", first.etag);
+  expect([noTarget.code, noTarget.err?.code]).toEqual([7, "invalid_arg"]);
 });

@@ -30,6 +30,9 @@ export async function accessJwt(email: string, over: { aud?: string; iss?: strin
   return (over.iat === null ? jwt : jwt.setIssuedAt(over.iat ?? now)).sign(over.key ?? (await (signingKey ??= importJWK(JSON.parse(inject("privateJwk")), "RS256"))));
 }
 
+/** A small page that says `html`. */
+export const page = (html: string) => `<!doctype html><title>t</title><p>${html}</p>`;
+
 /** What an Instance keeps doing after it answered (waitUntil), and a way to wait for it. */
 function background() {
   const pending = new Set<Promise<unknown>>();

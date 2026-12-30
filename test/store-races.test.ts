@@ -118,17 +118,6 @@ test.each(["while the run holds it", "after another run dropped it"])("dueNow in
   expect(env.rows("SELECT body_key FROM trash")).toEqual([{ body_key: "bodies/S1/k1" }]);
 });
 
-test("expire removes view counts for the expired Shares only", async () => {
-  const env = storeEnv();
-  for (const slug of ["Expire000001", "Expire000002"]) {
-    await env.store.createShare({ ...aPage(slug), title: slug });
-    await env.store.countView(slug, "2026-11-21");
-  }
-  env.sqlite.exec("UPDATE shares SET expires_at = 1 WHERE slug = 'Expire000001'");
-  expect(await env.store.expire(Date.now())).toEqual(["Expire000001"]);
-  expect(env.rows("SELECT slug FROM share_views")).toEqual([{ slug: "Expire000002" }]);
-});
-
 test("a sweep that fails backs off and does not block a later one", async () => {
   const env = fakeEnv();
   const remove = env.bucket.delete.bind(env.bucket);

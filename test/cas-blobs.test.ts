@@ -47,7 +47,7 @@ afterAll(() => {
 });
 
 async function createTokenInWorkerd(name = "cas-live") {
-  const res = await fetch(`${base}/tokens`, await asPerson(AUTHOR, {
+  const res = await fetch(`${base}/tokens/new`, await asPerson(AUTHOR, {
     method: "POST",
     headers: { origin: base, "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
     body: new URLSearchParams({ name }).toString(),

@@ -7,7 +7,9 @@ const shell = form.parentElement!;
 const pick = form.querySelector<HTMLSelectElement>("select[name=tag]"), order = form.querySelector<HTMLSelectElement>("select[name=sort]")!;
 
 const shown = () => (rows.firstElementChild as HTMLElement).dataset.q!;
-const address = (query: string) => (query ? `?${query}` : location.pathname);
+/** Not the address of this page: one that refused a form has the form's. */
+const address = (query: string) => form.action + (query && `?${query}`);
+const wait = (ms: number) => new Promise((over) => setTimeout(over, ms));
 /** What a row is about: the Share's slug or the token's id. */
 const rowOf = (el: Element) => el.closest("tr")?.querySelector(".flap")?.textContent ?? "";
 
@@ -45,10 +47,13 @@ async function send(query: string): Promise<void> {
   shell.ariaBusy = "true";
   let answer = await read().catch(() => null);
   if (!answer && !mine.signal.aborted) {
-    await new Promise((again) => setTimeout(again, 1000));
+    await wait(1000);
     answer = await read().catch(() => null);
   }
   clearTimeout(late);
+  // A press counts only when it ends on what it began on, so one under way ends before anything is replaced. It has a
+  // second: a finger can rest on the screen for long.
+  for (let waits = 60; waits-- && document.querySelector(":active");) await wait(16);
   if (running !== mine) return;
   running = undefined;
   // No board in it: they signed out, or it is no longer theirs to read. Going there says which, and leaves nothing here.
@@ -175,7 +180,8 @@ rows.addEventListener("click", (e) => {
 });
 
 const handle = (e: Event) => ((e.target as Element).matches(".hg-resizer") ? e.target as HTMLElement : null);
-rows.addEventListener("pointerdown", (e) => {
+// Heard on the whole page: only then does Safari on a phone say what is being pressed, which send() asks.
+addEventListener("pointerdown", (e) => {
   const bar = handle(e);
   if (!bar || e.button !== 0) return;
   const th = bar.parentElement!, from = e.clientX, width = th.offsetWidth;

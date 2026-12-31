@@ -124,7 +124,7 @@ describe("a board's answer", () => {
   });
 
   test("runs no script beside a new token or a question that destroys", async () => {
-    for (const [res, has] of [[await post("/tokens", { name: "no script here" }), 'id="new-token"'], [await post("/erase", { share: slugs[0]! }), 'name="confirm"']] as const) {
+    for (const [res, has] of [[await post("/tokens/new", { name: "no script here" }), 'id="new-token"'], [await post("/erase", { share: slugs[0]! }), 'name="confirm"']] as const) {
       expect(res.status).toBe(200);
       expect(res.headers.get("content-security-policy")).not.toContain("script-src");
       const body = await res.text();
@@ -287,6 +287,39 @@ describe("a board in a browser", () => {
       await button("Next").click();
     })).toBe("?q=board+item&size=10&page=2");
     await third;
+  });
+
+  test("a press that an answer comes in the middle of still counts, and the answer waits a second for it at most", async () => {
+    await page.goto(`${base}/?q=board+item&size=10`);
+    const pages: (string | null)[] = [];
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    await page.route(/page=/, async (route) => {
+      const asks = new URL(route.request().url()).searchParams.get("page");
+      pages.push(asks);
+      if (asks === "2") await held;
+      await route.continue();
+    });
+    await button("Next").click();
+    await page.mouse.down();
+    const came = page.waitForResponse(/page=2/);
+    release();
+    await (await came).finished();
+    // Long enough for the page to have shown it.
+    await page.waitForTimeout(150);
+    await page.mouse.up();
+    await expect.poll(() => pages).toEqual(["2", "3"]);
+    await rows(2);
+
+    // Nothing tells the end of some presses, like one that opens the browser's own menu.
+    await page.locator(".hg-board-status").hover();
+    await page.mouse.down();
+    await page.getByLabel("Filter shares").evaluate((el) => {
+      (el as unknown as { value: string }).value = "board item 01";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await expect.poll(() => count(".hg-data-row"), { timeout: 4000 }).toBe(1);
+    await page.mouse.up();
   });
 
   test("a newer question cancels the one before it", async () => {

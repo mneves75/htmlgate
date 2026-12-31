@@ -13,7 +13,7 @@ const pack = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("ba
 const unpack = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString());
 
 async function mint(fields: Record<string, string> = {}): Promise<{ token: string; id: string }> {
-  const res = await fetch(`${base}/tokens`, await asPerson(AUTHOR, { method: "POST", headers: FORM, body: new URLSearchParams({ name: "root", attenuatable: "1", ...fields }).toString() }));
+  const res = await fetch(`${base}/tokens/new`, await asPerson(AUTHOR, { method: "POST", headers: FORM, body: new URLSearchParams({ name: "root", attenuatable: "1", ...fields }).toString() }));
   const html = await res.text();
   expect(res.status, html).toBe(200);
   // Nothing runs on the page that shows a token.

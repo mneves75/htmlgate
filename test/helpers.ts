@@ -42,7 +42,7 @@ export const signedIn = async (email: string) => ({ extraHTTPHeaders: { "cf-acce
 
 /** Creates a token through the Author's token page, the way a person does. `at` is the Instance. */
 export async function mintToken(name = "test", at = base): Promise<string> {
-  const res = await fetch(`${at}/tokens`, await asPerson(AUTHOR, {
+  const res = await fetch(`${at}/tokens/new`, await asPerson(AUTHOR, {
     method: "POST",
     headers: { origin: at, "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ name }).toString(),

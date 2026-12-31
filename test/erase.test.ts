@@ -202,7 +202,7 @@ describe("nobody else erases, and nothing else is erased", () => {
     expect([stale.status, await stale.text()]).toEqual([403, expect.stringContaining("revoked after you signed in")]);
     for (const at of [0, -1, now, Infinity, -Infinity, NaN]) {
       expect((await i.store.eraseTarget(AUTHOR, slug, at)).stale, String(at)).toBe(true);
-      expect(await i.store.saveSettings(AUTHOR, slug, { tags: {} }, now + 120_000, at), String(at)).toEqual({ status: "stale" });
+      expect(await i.store.saveSettings(AUTHOR, slug, { tags: {} }, now + 120_000, at, 1), String(at)).toEqual({ status: "stale" });
       expect(await i.store.createToken("fencedtoken1", AUTHOR, "t", "digest", now + 120_000, at), String(at)).toBeNull();
       expect(await i.store.revokeTokenFromSignIn(AUTHOR, "fencedtoken1", now + 120_000, at), String(at)).toBe("stale-sign-in");
       expect(await i.store.eraseShare(AUTHOR, slug, at), String(at)).toBe("stale-sign-in");

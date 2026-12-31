@@ -82,20 +82,20 @@ describe("every page, rendered from src/pages.ts in every state and both languag
   ];
   const shares = (lang: Language, which: "home" | "metrics", query: string, rows = SHARES) => {
     const b = BOARDS[lang][which];
-    return { total: 80, publicTotal: 2, board: board(b, asked(b, new URLSearchParams(query)), rows, rows.length && 80, [{ key: "ZQ1", value: HOSTILE, count: 2 }], true) };
+    return { total: 80, publicTotal: 2, query, board: board(b, asked(b, new URLSearchParams(query)), rows, rows.length && 80, [{ key: "ZQ1", value: HOSTILE, count: 2 }], true) };
   };
-  const tokens = (lang: Language, query: string) => ({ total: 4, maxDays: 3650, board: board(BOARDS[lang].tokens, asked(BOARDS[lang].tokens, new URLSearchParams(query)), TOKENS, 4, undefined, true) });
-  const SCRIPTED = /^(?:home full|home grouped|home nothing found|metrics full|metrics by activity|tokens list|settings)$/;
+  const tokens = (lang: Language, query: string) => ({ total: 4, maxDays: 3650, query, board: board(BOARDS[lang].tokens, asked(BOARDS[lang].tokens, new URLSearchParams(query)), TOKENS, 4, undefined, true) });
+  const SCRIPTED = /^(?:home (?!empty|reader|erase confirm).*|metrics (?!empty).*|tokens (?!empty|created).*|settings)$/;
 
   function pages(lang: Language): Record<string, Page> {
-    const v = visitor(lang), none = { total: 0, publicTotal: 0, maxDays: 3650, board: tokens(lang, "").board }, full = shares(lang, "home", "");
+    const v = visitor(lang), none = { total: 0, publicTotal: 0, maxDays: 3650, query: "", board: tokens(lang, "").board }, full = shares(lang, "home", "");
     const view: View = { prefix: "s", share: { slug: "ZQviewer0001", title: HOSTILE, description: HOSTILE, public: 0, read_scope: null, updated_at: 1_700_000_000_000, expires_at: null, latest_version: 3 }, n: 3, versions: [3, 2, 1], origin: v.origin, frame: "/s/ZQviewer0001/raw?v=3" };
     const link = { title: HOSTILE, settings: { visibility: "restricted" as const, emails: ["ZQ@example.com"], tags: { ZQ1: HOSTILE } }, revision: "1", suggestedTags: [{ key: "ZQ2", value: HOSTILE, count: 1 }] };
     return {
-      "home empty": homePage(v, none, undefined, true),
-      "home full": homePage(v, full, undefined, true),
-      "home grouped": homePage(v, shares(lang, "home", `group=tag&hide=updated_at&tag=${encodeURIComponent(`ZQ1=${HOSTILE}`)}&q=${encodeURIComponent(HOSTILE)}&page=2`), undefined, true),
-      "home nothing found": homePage(v, shares(lang, "home", "q=x", []), undefined, true),
+      "home empty": homePage(v, none),
+      "home full": homePage(v, full),
+      "home grouped": homePage(v, shares(lang, "home", `group=tag&hide=updated_at&tag=${encodeURIComponent(`ZQ1=${HOSTILE}`)}&q=${encodeURIComponent(HOSTILE)}&page=2`)),
+      "home nothing found": homePage(v, shares(lang, "home", "q=x", [])),
       "home erase confirm": homePage(v, full, { confirm: { slug: "ZQshare00001", title: HOSTILE } }),
       "home erased": homePage(v, full, { erased: "ZQshare00001" }),
       ...Object.fromEntries((["refused", "too-large", "bad-share", "no-share", "stale-sign-in"] as const).map((error) => [`home erase ${error}`, homePage(v, full, { error, typed: HOSTILE })])),
@@ -103,10 +103,10 @@ describe("every page, rendered from src/pages.ts in every state and both languag
       "metrics empty": metricsPage(v, none),
       "metrics full": metricsPage(v, shares(lang, "metrics", "")),
       "metrics by activity": metricsPage(v, shares(lang, "metrics", "group=activity")),
-      "tokens empty": tokensPage(v, none, undefined, true),
-      "tokens list": tokensPage(v, tokens(lang, "group=status"), undefined, true),
+      "tokens empty": tokensPage(v, none),
+      "tokens list": tokensPage(v, tokens(lang, "group=status")),
       "tokens created": tokensPage(v, tokens(lang, ""), { created: HOSTILE, token: "hg_" + "a".repeat(40) }),
-      ...Object.fromEntries((["refused", "too-large", "bad-name", "bad-scope", "stale-sign-in"] as const).map((error) => [`tokens ${error}`, tokensPage(v, none, { error })])),
+      ...Object.fromEntries((["refused", "too-large", "bad-name", "bad-scope", "stale-sign-in"] as const).map((error) => [`tokens ${error}`, tokensPage(v, tokens(lang, ""), { error })])),
       "settings": shareSettingsPage(v, "ZQviewer0001", link, "conflict"),
       "viewer latest": viewerPage(lang, view),
       "viewer older": viewerPage(lang, { ...view, n: 1, settings: true, erase: true }),

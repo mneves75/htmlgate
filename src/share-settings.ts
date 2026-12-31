@@ -82,16 +82,14 @@ async function save({ req, cfg, store }: Incoming, slug: string, issuedAt: numbe
   }
 }
 
-/** Changes only what is named. A change of who may read says which settings it was made to; one of the tags need not. */
+/** Changes only what is named, and only in the settings it was made to. */
 async function patch({ req, url, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<Response> {
   if (!sameOrigin(req, url)) return fail(403, "refused", "This change did not come from this Instance's own page.");
   try {
     const { expectedRevision, ...named } = await readBody(req, true);
     const fields = parseSettings(named);
-    const revision = revisionOf(expectedRevision) ?? undefined;
-    if (revision === undefined && (expectedRevision !== undefined || fields.visibility !== undefined || fields.emails !== undefined)) {
-      return fail(400, "invalid_arg", "A change of who may read needs the expectedRevision it was made to.");
-    }
+    const revision = revisionOf(expectedRevision);
+    if (revision === null) return fail(400, "invalid_arg", "A change needs the expectedRevision it was made to.");
     const answer = await store.saveSettings(cfg.author, slug, fields, Date.now(), issuedAt, revision);
     if (answer.status === "missing") return fail(404, "not_found", "No such Share.");
     if (answer.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");

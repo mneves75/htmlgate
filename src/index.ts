@@ -2,7 +2,7 @@
 // so anything that is not one of these exact shapes gets the same not-found answer.
 import { guest, person } from "./access.ts";
 import { handleApi } from "./api.ts";
-import { asked, board, BOARDS, pageCount, type Ask } from "./board.ts";
+import { address, asked, board, BOARDS, pageCount, type Ask } from "./board.ts";
 import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs } from "./capability.ts";
 import { MAX_EXPIRY_DAYS, readConfig, type Env, type Incoming } from "./config.ts";
 import type { Safe } from "./html.ts";
@@ -187,6 +187,15 @@ async function people(q: Incoming): Promise<Response> {
 const inParts = (req: Request) => req.method === "GET" && req.headers.get("sec-fetch-dest") === "empty";
 const answer = (req: Request, list: { board: Safe }, whole: () => Page) => page(200, inParts(req) ? { body: list.board.s } : whole());
 
+/**
+ * What is asked of a list. The answer to a form shows the list that stood beside the form. The browser names the page it
+ * was sent from, whose address has that, unless that page answered a form too: then the form itself has it.
+ */
+const asks = (req: Request, url: URL, path: string) => {
+  const from = req.method === "POST" && URL.parse(req.headers.get("referer") ?? "");
+  return (from && from.pathname === path ? from : url).searchParams;
+};
+
 /** Reads the page that is asked for, or the last one when there are not so many. */
 async function listed<L extends { filteredTotal: number }>(ask: Ask, read: () => Promise<L>): Promise<L> {
   const list = await read();
@@ -198,9 +207,9 @@ async function listed<L extends { filteredTotal: number }>(ask: Ask, read: () =>
 
 async function sharesBoard({ req, url, cfg, store }: Incoming, name: "home" | "metrics") {
   const b = BOARDS[cfg.language][name];
-  const ask = asked(b, url.searchParams);
+  const ask = asked(b, asks(req, url, b.path));
   const list = await listed(ask, () => store.uiSharesPage(cfg.author, { ...ask, visibility: ask.filter || "all", tags: ask.tags.map(tagOf), sinceDay: dayFrom(Date.now(), -29) }));
-  return { ...list, board: board(b, ask, list.shares, list.filteredTotal, list.allTags, !inParts(req)) };
+  return { ...list, query: address(b, ask), board: board(b, ask, list.shares, list.filteredTotal, list.allTags, !inParts(req)) };
 }
 
 async function home(q: Incoming, visitor: Visitor): Promise<Response> {
@@ -208,7 +217,7 @@ async function home(q: Incoming, visitor: Visitor): Promise<Response> {
   if (!visitor.isAuthor) return page(200, readerPage(visitor));
   const slug = url.searchParams.get("erased") ?? "";
   const [list, erased] = await Promise.all([sharesBoard(q, "home"), SLUG.test(slug) ? store.eraseTarget(cfg.author, slug, 0) : undefined]);
-  return answer(req, list, () => homePage(visitor, list, erased?.title === null ? { erased: slug } : undefined, true));
+  return answer(req, list, () => homePage(visitor, list, erased?.title === null ? { erased: slug } : undefined));
 }
 
 /** The home's form names a Share, the Author confirms it, and it goes for good. */
@@ -262,13 +271,13 @@ async function tokens({ req, url, cfg, store }: Incoming, visitor: Visitor, issu
   const path = url.pathname;
   const maxDays = cfg.maxExpiryDays ?? MAX_EXPIRY_DAYS;
   const b = BOARDS[cfg.language].tokens;
-  const ask = asked(b, url.searchParams);
+  const ask = asked(b, asks(req, url, b.path));
   const query = () => ({ ...ask, status: ask.filter || "all" as const });
-  const show = ({ total, filteredTotal, tokens }: Awaited<ReturnType<Store["uiTokensPage"]>>) => ({ total, maxDays, board: board(b, ask, tokens, filteredTotal, undefined, !inParts(req)) });
+  const show = ({ total, filteredTotal, tokens }: Awaited<ReturnType<Store["uiTokensPage"]>>) => ({ total, maxDays, query: address(b, ask), board: board(b, ask, tokens, filteredTotal, undefined, !inParts(req)) });
   const read = async () => show(await listed(ask, () => store.uiTokensPage(cfg.author, query())));
   if (req.method === "GET" && path === "/tokens") {
     const list = await read();
-    return answer(req, list, () => tokensPage(visitor, list, undefined, true));
+    return answer(req, list, () => tokensPage(visitor, list));
   }
   if (req.method !== "POST") return null;
   const refuse = async (status: number, error: TokenError, typed?: URLSearchParams) => page(status, tokensPage(visitor, await read(), { error, typed }));
@@ -277,7 +286,7 @@ async function tokens({ req, url, cfg, store }: Incoming, visitor: Visitor, issu
   if (revoke) {
     return await store.revokeTokenFromSignIn(cfg.author, revoke[1]!, Date.now(), issuedAt) === "stale-sign-in" ? refuse(403, "stale-sign-in") : redirect("/tokens");
   }
-  if (path !== "/tokens") return null;
+  if (path !== "/tokens/new") return null;
   const form = await readCapped(req, MAX_FORM_BYTES);
   if (form === null) return refuse(413, "too-large");
   const typed = new URLSearchParams(form);

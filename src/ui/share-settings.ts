@@ -80,14 +80,14 @@ const edited = () => {
   draw();
 };
 
-/** Adds what is typed. False when it was refused: the reason is under the field and the text stays to be fixed. */
+/** Adds what is typed. False when some of it was refused: the reason is over the field, where that stays to be fixed. */
 const addEmails = (raw = E.input.value): boolean => {
   const res = parseEmailInputDraft(raw, emails, t);
   emails = res.next;
   E.input.value = res.remainingDraft;
   fail(E, res.error);
   edited();
-  return res.error === null;
+  return res.remainingDraft === "";
 };
 const addTags = (): boolean => {
   const res = parseTagInputDraft(T.input.value, tags);
@@ -161,16 +161,22 @@ form.addEventListener("submit", async (e) => {
   say(null);
   // What is still in a field is taken along here, and not when the field is left: the list would grow under the press on
   // Save and take the button away from it. What is wrong stays in its field, and the person is brought to it.
+  const { top } = status.getBoundingClientRect();
   for (const [f, add] of [[E, addEmails], [T, addTags]] as const) if (f.input.value.trim() && !add()) return f.input.focus();
+  // The list may have a row more now, and the button stays under the finger.
+  scrollBy(0, status.getBoundingClientRect().top - top);
   const sent = changes();
+  // On a narrow screen the answer is under the button, which can be at the foot of the screen.
+  status.parentElement!.scrollIntoView({ block: "nearest" });
   saved = !some(sent);
   if (saved) return sync();
+  const at = document.activeElement as HTMLElement;
   busy = true;
   sync();
   const res = await fetch(location.pathname, {
     method: "PATCH", headers: { "content-type": "application/json" }, redirect: "manual", signal: AbortSignal.timeout(15_000),
-    // A change of who may read names the settings it was made to; what is undefined is not sent.
-    body: JSON.stringify({ ...sent, expectedRevision: sent.visibility || sent.emails ? base.revision : undefined }),
+    // It names the settings it was made to; what is undefined is not sent.
+    body: JSON.stringify({ ...sent, expectedRevision: base.revision }),
   }).catch(() => null);
   // Signed out: the private values leave the page with everything else on it.
   if (res?.type === "opaqueredirect" || res?.status === 401) return location.assign(location.pathname);
@@ -180,11 +186,16 @@ form.addEventListener("submit", async (e) => {
     ({ emails, tags } = base = answer);
     for (const r of radios) r.checked = r.value === answer.visibility;
     saved = true;
-    return draw();
+    // A Public Share keeps no recipients. The room they had stays: without it all below would come up from under the finger.
+    if (answer.visibility === "public") E.list.style.minBlockSize = `${E.list.getBoundingClientRect().height}px`;
+    draw();
+  } else {
+    base = { revision: base.revision };
+    say(answer?.error?.code === "stale_sign_in" ? t.staleError : res?.status === 409 ? t.conflictError : t.saveError, res?.status === 409);
+    sync();
   }
-  base = { revision: base.revision };
-  say(answer?.error?.code === "stale_sign_in" ? t.staleError : res?.status === 409 ? t.conflictError : t.saveError, res?.status === 409);
-  sync();
+  // Disabled while it saved, what had the focus has lost it.
+  at.focus({ preventScroll: true });
 });
 
 // The lists of a page that gives back a refused form have what is stored, and its fields what was sent.

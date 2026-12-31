@@ -80,7 +80,7 @@ describe("token creation against revoke-all", () => {
   /** Sends the token page's form from an Access sign-in issued at `iat` (seconds, or null for one that does not say). */
   async function mint(on: InProcess, iat: number | null, form: RequestInit = { body: "name=late" }) {
     const headers = { "cf-access-jwt-assertion": await accessJwt(AUTHOR, { iat }), "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" };
-    const res = await on.call("/tokens", { method: "POST", headers, ...form });
+    const res = await on.call("/tokens/new", { method: "POST", headers, ...form });
     return { status: res.status, token: /<code id="new-token">(hg_[A-Za-z0-9]{40})<\/code>/.exec(await res.text())?.[1] };
   }
 

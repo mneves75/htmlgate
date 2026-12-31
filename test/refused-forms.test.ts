@@ -1,16 +1,20 @@
 // A form that is refused comes back as the person left it: where it was, with what was typed in it, and with the reason on
 // the screen. The answer may be a new page, so the browser's own record of layout shifts never sees such a move.
+import * as fc from "fast-check";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Page } from "playwright-core";
 import { api, base, mintToken, page as html, signedIn } from "./helpers";
-import { AUTHOR } from "./instance";
+import { accessJwt, AUTHOR, inProcess } from "./instance";
 import { newPage, sideways, still } from "./pw";
 
 const WIDTHS = [320, 375, 1280];
-let page: Page;
+let page: Page, plain: Page, call: ReturnType<typeof api>;
 beforeAll(async () => {
   page = await newPage(await signedIn(AUTHOR));
+  plain = await newPage({ ...(await signedIn(AUTHOR)), javaScriptEnabled: false });
+  call = api(await mintToken("refused-forms"));
 });
+const share = async (title = "Settings") => (await call("POST", "/api/shares", { title, html: html(title) })).json.slug as string;
 
 /** The place in the page and the size of every heading, link, field and button that is shown, the reason's own link aside. */
 const places = (page: Page) => page.evaluate<string[]>(`[...document.querySelectorAll("h1, h2, a, label, input, select, textarea, summary, button")].filter((el) => el.checkVisibility() && !el.closest("[role=alert]")).map((el) => {
@@ -26,7 +30,7 @@ async function refused(page: Page, button: string, why: string | RegExp, kept: R
   await reason.waitFor();
   await still(page);
   expect(await reason.innerText()).toMatch(why);
-  expect(await page.evaluate("getComputedStyle(document.querySelector('[role=alert]:not(:empty)').nextElementSibling).visibility"), "the text whose place it takes").toBe("hidden");
+  expect(await reason.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el.nextElementSibling).visibility), "the text whose place it takes").toBe("hidden");
   expect(await places(page)).toEqual(before);
   const { y, height } = (await reason.boundingBox())!;
   expect(y >= 0 && y + height <= page.viewportSize()!.height, `the reason is on the screen, at ${y}`).toBe(true);
@@ -35,8 +39,11 @@ async function refused(page: Page, button: string, why: string | RegExp, kept: R
 }
 
 test.each(WIDTHS)("at %i px a refused token or erase form is where it was, with what was typed and why it was refused", async (width) => {
+  // What was asked of the list beside the form is part of what was typed.
+  await share("Budget");
+  await share("Report");
   await page.setViewportSize({ width, height: 640 });
-  await page.goto(`${base}/tokens`);
+  await page.goto(`${base}/tokens?hide=status`);
   await page.locator("#name").fill(" ");
   await refused(page, "Create token", "Give the token a name of 1 to 64 characters, without control characters.", {});
   // The limits that were chosen are open, as they were when the button was pressed.
@@ -45,23 +52,68 @@ test.each(WIDTHS)("at %i px a refused token or erase form is where it was, with 
   await page.locator("#role").selectOption("slug_writer");
   await refused(page, "Create token", "Check the role, the Share pin (12 characters), the expiry (such as 7d) and the max Share days.", { "#name": "one Share", "#role": "slug_writer" });
 
-  await page.goto(base);
+  const search = page.getByRole("searchbox");
+  await page.goto(`${base}/?q=budget&size=10`);
   for (const [typed, why] of [["my report", "Paste a Share's link, or its 12-character slug."], ["AAAAAAAAAAAA", "No Share with that link or slug on this Instance."]] as const) {
     await page.locator("#erase-share").fill(typed);
     await refused(page, "Review and erase", why, { "#erase-share": typed });
+    expect(await search.inputValue()).toBe("budget");
   }
+  // The list goes on working on a page that refused a form, whose own address is another. As the script leaves it, it comes back.
+  await search.fill("report");
+  await expect.poll(() => page.url()).toBe(`${base}/?q=report&size=10`);
+  await page.locator("#erase-share").fill("my report");
+  await page.getByRole("button", { name: "Review and erase" }).click();
+  await page.getByRole("alert").filter({ hasText: "Paste a Share's link" }).waitFor();
+  expect([await search.inputValue(), await page.locator("#rows").innerText()]).toEqual(["report", expect.stringContaining("Report")]);
+
+  await plain.setViewportSize({ width, height: 640 });
+  await plain.goto(`${base}/?q=budget`);
+  await plain.locator("#erase-share").fill("my report");
+  await refused(plain, "Review and erase", "Paste a Share's link", { "#erase-share": "my report", "input[type=search]": "budget" });
+});
+
+test("the answer to a form shows the list that stood beside the form, whatever was done before", async () => {
+  const i = await inProcess();
+  const slug = (await i.api("POST", "/api/shares", { title: "Report", html: html("a list") })).json.slug as string;
+  // Who signed in before the last revoke-all is refused by every form.
+  const now = Math.floor(Date.now() / 1000), old = await accessJwt(AUTHOR, { iat: now - 120 });
+  i.fake.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at").run((now - 60) * 1000);
+  const lists = { "/": ["", "q=report", "q=%22%3E%26x", "size=10"], "/tokens": ["", "q=test", "q=%22%3E%26x", "status=active&size=25"] };
+  const actions = (page: string) => [...page.matchAll(/<form method="post" action="([^"#]*)/g)].map(([, action]) => action!.replaceAll("&amp;", "&"));
+  const isRevoke = (action: string) => action.includes("/revoke");
+
+  const step = fc.record({ script: fc.boolean(), one: fc.nat(3), form: fc.nat(9), stale: fc.boolean() });
+  await fc.assert(fc.asyncProperty(fc.constantFrom("/" as const, "/tokens" as const), fc.nat(3), fc.array(step, { minLength: 1, maxLength: 6 }), async (path, first, steps) => {
+    const at = (list: string) => path + (list && `?${list}`);
+    const get = async (list: string, headers = {}) => (await i.call(at(list), { as: AUTHOR, headers })).text();
+    let asked = lists[path][first]!, address = at(asked), page = await get(asked), rows = page;
+    for (const { script, one, form, stale } of steps) {
+      if (script) {
+        // What src/ui/board.ts does where it runs: other rows, and their address.
+        if (!page.includes("<script")) continue;
+        asked = lists[path][one]!;
+        address = at(asked);
+        rows = await get(asked, { "sec-fetch-dest": "empty" });
+      } else {
+        const all = [...actions(page).filter((action) => !isRevoke(action)), ...actions(rows).filter(isRevoke)];
+        const action = all[form % all.length]!;
+        const body = path === "/tokens" ? `name=${one % 2 ? "" : "another"}` : page.includes('name="confirm"') ? "share=AAAAAAAAAAAA&confirm=1" : `share=${one % 2 ? "a typo" : slug}`;
+        const headers = { origin: i.HOST, referer: i.HOST + address, "content-type": "application/x-www-form-urlencoded", "cf-access-jwt-assertion": stale || isRevoke(action) ? old : await accessJwt(AUTHOR) };
+        const res = await i.call(action, { method: "POST", headers, body });
+        expect([200, 400, 403, 404]).toContain(res.status);
+        page = rows = await res.text();
+        address = action;
+        if (page.includes('name="confirm"')) expect(page).toContain('href="' + at(asked) + '">Keep it</a>');
+      }
+      expect(/ data-q="([^"]*)"/.exec(rows)?.[1]!.replaceAll("&amp;", "&"), address).toBe(asked);
+    }
+  }), { seed: 1, numRuns: 80 });
 });
 
 describe("the settings of a Share", () => {
-  let plain: Page, call: ReturnType<typeof api>;
-  beforeAll(async () => {
-    plain = await newPage({ ...(await signedIn(AUTHOR)), javaScriptEnabled: false });
-    call = api(await mintToken("refused-forms"));
-  });
-
   test.each(WIDTHS)("at %i px are where they were when a save is refused or comes too late, and so is the card that erases the Share", async (width) => {
-    const { slug } = (await call("POST", "/api/shares", { title: "Settings", html: html("settings") })).json as { slug: string };
-    const path = `${base}/shares/${slug}/settings`;
+    const slug = await share(), path = `${base}/shares/${slug}/settings`;
     let edits = 0;
     const elsewhere = async () => expect((await call("PATCH", `/api/shares/${slug}/settings`, { tags: { edit: String(++edits) } })).status).toBe(200);
     const late = /^Settings changed in another tab or session\./;
@@ -96,7 +148,7 @@ describe("the settings of a Share", () => {
   });
 
   test("take along what is still in a field when Save is pressed, or bring the person back to it with the reason", async () => {
-    const { slug } = (await call("POST", "/api/shares", { title: "Settings", html: html("settings") })).json as { slug: string };
+    const slug = await share();
     const emails = ["maria.fernanda.silva@example.com", "joao.pedro.souza@example.com"];
     const stored = async () => (await call("GET", `/api/shares/${slug}/settings`)).json.emails as string[];
     await call("PATCH", `/api/shares/${slug}/settings`, { visibility: "restricted", emails: emails.slice(0, 1) });
@@ -106,12 +158,23 @@ describe("the settings of a Share", () => {
     await expect.poll(() => page.locator(".hg-nojs").count()).toBe(0);
     const field = page.locator("#settings-emails-input"), reason = page.locator("#settings-emails-err");
     // Held as long as a finger rests on it: a list that grows meanwhile takes the button away, and the press comes to nothing.
-    const press = () => page.getByRole("button", { name: "Save settings" }).click({ delay: 80 });
+    const save = page.getByRole("button", { name: "Save settings" });
+    const press = () => save.click({ delay: 80 });
+    const onScreen = async () => Math.round((await save.boundingBox())!.y);
 
     await field.fill(emails[1]!);
+    await save.scrollIntoViewIfNeeded();
+    const pressedAt = await onScreen();
     await press();
     await expect.poll(() => page.getByRole("status").innerText()).toBe("Settings saved.");
     expect(await stored()).toEqual(emails);
+    expect(await onScreen(), "the button stays under the finger, though the list above it has a row more").toBe(pressedAt);
+
+    // One that is in the list already is no reason to stop.
+    await field.fill(emails[0]!.toUpperCase());
+    await press();
+    await expect.poll(() => page.getByRole("status").innerText()).toBe("Settings saved.");
+    expect(await reason.innerText()).toBe("maria.fernanda.… is already in the list.");
 
     await page.setViewportSize({ width: 375, height: 640 });
     await field.fill("maria@empresa");
@@ -121,5 +184,25 @@ describe("the settings of a Share", () => {
     const { y, height } = (await reason.boundingBox())!;
     expect(y >= 0 && y + height <= 640, `the reason is on the screen, at ${y}`).toBe(true);
     expect([await field.inputValue(), await stored()]).toEqual(["maria@empresa", emails]);
+  });
+
+  test.each(WIDTHS)("at %i px stay where they are when saving as Public clears the recipients, with the answer on the screen and the focus where it was", async (width) => {
+    const slug = await share(), save = page.getByRole("button", { name: "Save settings" });
+    await call("PATCH", `/api/shares/${slug}/settings`, { visibility: "restricted", emails: ["ana@example.com", "maria.fernanda.silva@example.com", "joao.pedro.souza@example.com"] });
+    await page.setViewportSize({ width, height: 640 });
+    await page.goto(`${base}/shares/${slug}/settings`);
+    await expect.poll(() => page.locator(".hg-nojs").count()).toBe(0);
+    await page.getByRole("radio", { name: /^Public/ }).check();
+    // The button is at the foot of the screen, and on a narrow one the answer is under it.
+    await save.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    const before = (await places(page)).filter((place) => !place.startsWith("button  "));
+    await save.press("Enter");
+    const said = page.getByRole("status");
+    await expect.poll(() => said.innerText()).toBe("Settings saved.");
+    expect(await page.locator("#settings-emails-list").innerText()).toBe("No recipient emails added yet.");
+    expect(await places(page)).toEqual(before);
+    const { y, height } = (await said.boundingBox())!;
+    expect(y >= 0 && Math.floor(y + height) <= 640, `the answer is on the screen, at ${y}`).toBe(true);
+    expect(await page.evaluate("document.activeElement.textContent"), "the button still has the focus").toBe("Save settings");
   });
 });

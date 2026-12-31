@@ -271,10 +271,10 @@ describe("public Shares", () => {
       expect((await get(p)).status, p).toBe(404);
     }
     const own = await asPerson(AUTHOR, { headers: { origin: base } });
-    for (const p of ["/", "/tokens", "/erase", `/s/${d.slug}`, `/p/${d.slug}/raw`]) {
+    for (const p of ["/", "/tokens", "/tokens/new", "/erase", `/s/${d.slug}`, `/p/${d.slug}/raw`]) {
       for (const method of ["HEAD", "PUT", "POST", "PATCH", "DELETE", "OPTIONS"]) {
         // The two documented form posts, here naming neither a Share nor a token.
-        const expected = method === "POST" && (p === "/erase" || p === "/tokens") ? 400 : 404;
+        const expected = method === "POST" && (p === "/erase" || p === "/tokens/new") ? 400 : 404;
         expect((await get(p, { ...own, method })).status, `${method} ${p}`).toBe(expected);
       }
     }
@@ -337,7 +337,7 @@ describe("pages for people", () => {
       ["cross-site fetch", { ...form, origin: base, "sec-fetch-site": "cross-site" }],
     ];
     for (const [label, headers] of tries) {
-      const r = await as(AUTHOR, "/tokens", { method: "POST", headers, body: "name=sneaky" });
+      const r = await as(AUTHOR, "/tokens/new", { method: "POST", headers, body: "name=sneaky" });
       expect(r.status, label).toBe(403);
       expect(r.body, label).not.toMatch(/hg_[A-Za-z0-9]{40}/);
     }
@@ -345,12 +345,12 @@ describe("pages for people", () => {
     const own = { ...form, origin: base };
     for (const init of [{ headers: { ...own, authorization: `Bearer ${await mintToken("no-mint")}` } }, { headers: { ...own, cookie: `CF_Authorization=${await accessJwt(AUTHOR)}` } },
       await asPerson(VIEWER, { headers: own }), await asPerson("outsider@example.com", { headers: own })]) {
-      const r = await get("/tokens", { ...init, method: "POST", body: "name=sneaky" });
+      const r = await get("/tokens/new", { ...init, method: "POST", body: "name=sneaky" });
       expect(r.status).toBe(404);
       expect(r.body).not.toMatch(/hg_[A-Za-z0-9]{40}/);
     }
     // Control: the same request from the Instance's own page succeeds.
-    const ok = await as(AUTHOR, "/tokens", { method: "POST", headers: { ...form, origin: base, "sec-fetch-site": "same-origin" }, body: "name=fine" });
+    const ok = await as(AUTHOR, "/tokens/new", { method: "POST", headers: { ...form, origin: base, "sec-fetch-site": "same-origin" }, body: "name=fine" });
     expect(ok.status).toBe(200);
     expect(ok.body).toMatch(/<code id="new-token">hg_[A-Za-z0-9]{40}<\/code>/);
     // The token alone is refused without $HTMLGATE_URL, so the hint names both.
@@ -362,7 +362,7 @@ describe("pages for people", () => {
     const headers = { "content-type": "application/x-www-form-urlencoded", origin: base, "sec-fetch-site": "same-origin", connection: "close" };
     const before = (await call("GET", "/api/tokens")).json.data.length;
     const author = await asPerson(AUTHOR, { headers });
-    const response = await openPost("/tokens", author.headers, Buffer.from("name=" + "a".repeat(4092)));
+    const response = await openPost("/tokens/new", author.headers, Buffer.from("name=" + "a".repeat(4092)));
     expect(response.beforeEnd, "the Worker waited for the upload to end").toBe(true);
     expect(response.status).toBe(413);
     expect(response.body).not.toMatch(/hg_[A-Za-z0-9]{40}/);
@@ -372,15 +372,15 @@ describe("pages for people", () => {
   test("a token name with control or bidi characters is refused; any other 1 to 64 characters work", async () => {
     const headers = { "content-type": "application/x-www-form-urlencoded", origin: base, "sec-fetch-site": "same-origin" };
     for (const bad of ["pub\u001b]52;c;UFdORUQ=\u0007", "a\nb", "x\u202Eexe.txt", "zero\u200Bwidth"]) {
-      const r = await as(AUTHOR, "/tokens", { method: "POST", headers, body: new URLSearchParams({ name: bad }).toString() });
+      const r = await as(AUTHOR, "/tokens/new", { method: "POST", headers, body: new URLSearchParams({ name: bad }).toString() });
       expect(r.status, JSON.stringify(bad)).toBe(400);
       expect(r.body).not.toMatch(/hg_[A-Za-z0-9]{40}/);
     }
-    const ok = await as(AUTHOR, "/tokens", { method: "POST", headers, body: new URLSearchParams({ name: "Relatório 2 (CI)" }).toString() });
+    const ok = await as(AUTHOR, "/tokens/new", { method: "POST", headers, body: new URLSearchParams({ name: "Relatório 2 (CI)" }).toString() });
     expect(ok.status).toBe(200);
     // A zero-width joiner or non-joiner is part of ordinary names (emoji sequences, Persian).
     for (const name of ["family \u{1F468}\u200D\u{1F469}", "\u0645\u06CC\u200C\u062E"]) {
-      expect((await as(AUTHOR, "/tokens", { method: "POST", headers, body: new URLSearchParams({ name }).toString() })).status, name).toBe(200);
+      expect((await as(AUTHOR, "/tokens/new", { method: "POST", headers, body: new URLSearchParams({ name }).toString() })).status, name).toBe(200);
     }
   });
 

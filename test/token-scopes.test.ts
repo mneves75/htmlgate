@@ -29,7 +29,7 @@ async function listed(token: string): Promise<string[]> {
   expect(pagination.total).toBe(data.length);
   return data.map((share: { slug: string }) => `/api/shares/${share.slug}`);
 }
-const form = (fields: Record<string, string>) => inst.call("/tokens", {
+const form = (fields: Record<string, string>) => inst.call("/tokens/new", {
   as: AUTHOR, method: "POST", headers: { "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString(),
 });
 
@@ -188,7 +188,7 @@ test("the token page refuses a scope that makes no sense, and gives the form bac
   const refused = async (status: number, asked: Record<string, string>) => {
     const res = await form(asked);
     expect([res.status, tokens()]).toEqual([status, before]);
-    const html = /<form method="post" action="\/tokens"[^]*?<\/form>/.exec(await res.text())![0];
+    const html = /<form method="post" action="\/tokens\/new"[^]*?<\/form>/.exec(await res.text())![0];
     const again: Record<string, string> = {};
     for (const [input] of html.matchAll(/<input [^>]*>/g)) {
       const of = (attribute: string) => new RegExp(` ${attribute}="([^"]*)"`).exec(input)?.[1];

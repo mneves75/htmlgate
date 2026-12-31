@@ -108,7 +108,7 @@ interface Cell<T> {
   fixed?: true;
   /** What it says needs no heading beside it on a card. */
   plain?: true;
-  cell: (row: T, ask: Ask) => Part;
+  cell: (row: T, ask: Ask, query: string) => Part;
 }
 /** One that sorts names what the Store orders by, and the direction of the first press on its heading. */
 type Sorted<T, S> = Cell<T> & { id: S; sort: Dir };
@@ -208,7 +208,7 @@ function tokens(lang: Language): Board<TokenListItem, TokenOrder, TokenState> {
   const t = WORDS[lang], w = t.token;
   /* Revoking asks first, in a popover the browser opens and closes by itself: it works before any script has run.
      Focus lands on the way back, so Enter held down on Revoke cannot also confirm it. */
-  const revoke = (k: TokenListItem) => html`<button type="button" class="hg-btn-danger-ghost" popovertarget="rv-${k.id}" aria-label="${w.revokeNamed(k.name)}">${w.revoke}</button><div popover id="rv-${k.id}" class="hg-popup hg-revoke-popover" role="dialog" aria-label="${w.title}"><h2 class="hg-popup-title">${w.title}</h2><p class="hg-popup-desc">${w.ask(k.name)}</p><form method="post" action="/tokens/${k.id}/revoke"><button type="button" popovertarget="rv-${k.id}" popovertargetaction="hide" autofocus>${w.keep}</button><button class="danger">${w.confirm}</button></form></div>`;
+  const revoke = (k: TokenListItem, query: string) => html`<button type="button" class="hg-btn-danger-ghost" popovertarget="rv-${k.id}" aria-label="${w.revokeNamed(k.name)}">${w.revoke}</button><div popover id="rv-${k.id}" class="hg-popup hg-revoke-popover" role="dialog" aria-label="${w.title}"><h2 class="hg-popup-title">${w.title}</h2><p class="hg-popup-desc">${w.ask(k.name)}</p><form method="post" action="/tokens/${k.id}/revoke${query && `?${query}`}"><button type="button" popovertarget="rv-${k.id}" popovertargetaction="hide" autofocus>${w.keep}</button><button class="danger">${w.confirm}</button></form></div>`;
   return {
     t, path: "/tokens", order: "created_at", words: w, none: w.none, noun: t.tokens,
     filter: { name: "status", label: t.colState, all: w.all, of: w.states },
@@ -229,7 +229,7 @@ function tokens(lang: Language): Board<TokenListItem, TokenOrder, TokenState> {
       },
       { id: "created_at", head: w.created, sort: "desc", cell: (k) => time(k.created_at) },
       { id: "last_used_at", head: w.lastUsed, sort: "desc", cell: (k) => (k.last_used_at === null ? html`<span class="hg-by-cell">${w.never}</span>` : time(k.last_used_at)) },
-      { id: "actions", head: t.colActions, fixed: true, plain: true, cell: (k) => k.revoked_at === null && revoke(k) },
+      { id: "actions", head: t.colActions, fixed: true, plain: true, cell: (k, _, query) => k.revoked_at === null && revoke(k, query) },
     ],
   };
 }
@@ -343,7 +343,7 @@ function table<T, S extends string, F extends string>(b: Board<T, S, F>, a: Ask,
   const group = b.groups.find((g) => g.id === a.group);
   const cols = b.cols.filter((c) => !a.hide.includes(c.id) && c.id !== group?.col);
   const head = (c: Column<T, S>) => html`<th scope="col" class="hg-th hg-col-${c.id}"${c.id === a.sortBy && html` aria-sort="${a.sortDir === "asc" ? "ascending" : "descending"}"`}>${c.sort ? html`<button class="hg-sort-btn" form="board" name="by" value="${c.id}">${c.head}</button>` : c.head}</th>`;
-  const line = (row: T) => html`<tr class="hg-data-row${b.dim?.(row) && " is-revoked"}">${cols.map((c) => html`<td class="hg-col-${c.id}"${!c.plain && html` data-l="${c.head}"`}>${c.cell(row, a)}</td>`)}</tr>`;
+  const line = (row: T) => html`<tr class="hg-data-row${b.dim?.(row) && " is-revoked"}">${cols.map((c) => html`<td class="hg-col-${c.id}"${!c.plain && html` data-l="${c.head}"`}>${c.cell(row, a, query)}</td>`)}</tr>`;
   const bodies = group
     ? [...Map.groupBy(rows, group.of)].map(([label, list]) => html`<tbody><tr class="hg-group-row"><th scope="rowgroup" colspan="${cols.length}"><span class="hg-group-toggle"><span>${label}</span><span class="hg-group-count">${b.noun(list.length)}</span></span></th></tr>${list.map(line)}</tbody>`)
     : html`<tbody>${rows.map(line)}</tbody>`;

@@ -27,8 +27,9 @@ The same features with less than half the code. There is no migration.
 
 - **A Share opens sooner.** The Worker reads the body from R2 while D1 decides who may see it. The optional cache of bodies is gone: it made the first open slower.
 - **Home, Metrics and Tokens are complete pages.** What they show is in the address, so it can be reloaded, linked and printed, and it works without script. A first visit sends 42 to 48% fewer bytes. A later visit or a search can send up to 0.8 kB more, because the Worker now writes the rows.
-- Nothing moves while a page loads, or on a search, a sort or a filter. A form that is refused comes back where it was, with what was typed and the reason on the screen, and nothing around it moves.
-- On a Share's settings page, a press on Save or on × could do nothing while an address stood in its field, because the list was drawn again under the press. The first press counts now, and Save brings you back to a field that is wrong.
+- Nothing moves while a page loads, or on a search, a sort or a filter. A form that is refused comes back where it was, with what was typed, the reason on the screen and the same list beside it.
+- On a Share's settings page, the answer to a save moves nothing and leaves the focus where it was. A press on Save or on × could do nothing while an address stood in its field, because the list was drawn again under the press. The first press counts now: Save takes along what is still in a field, stays under the finger, and brings you back to what is wrong.
+- On Home, Metrics and Tokens, a press was lost when new rows arrived in the middle of it, so Next pressed quickly moved fewer pages. New rows now wait for the press to end.
 - The Worker compresses its answers with Brotli, or gzip. A browser that kept a Public page gets it again only when it changed.
 - The CLI sends pages and text files in gzip: a report of 30 kB goes up in 8 to 12 kB, depending on what it says. Older Instances get them as before.
 - The CLI runs from its source, with nothing to build. Homebrew installs it from the release's tag, on Linux too. Without Homebrew, link it: `cd packages/cli && npm link`.
@@ -44,7 +45,7 @@ The same features with less than half the code. There is no migration.
 
 ### Fixed
 
-- Settings: a form that was refused lost what was typed and, without script, did not say which address or tag was wrong, a save after a conflict said it was saved and sent nothing, a long paste of recipients lost those over 100, and a suggested tag with a comma in it was saved as two.
+- Settings: a form that was refused lost what was typed and, without script, did not say which address or tag was wrong, a save after a conflict said it was saved and sent nothing, a late save of the tags alone wrote over another session's, a long paste of recipients lost those over 100, and a suggested tag with a comma in it was saved as two.
 - Boards: a search missed a word whose accented letters were in the other case, a long name or tag broke a row on a phone, and the first Tab moved the page so that the next click missed.
 - CLI: `clone --version` cloned nothing, a page that is not UTF-8 was published broken, and an ended token was listed as active.
 - API: a token derived from one that is limited to a Share could write that Share and not read it, and a token with limits could learn that the Author already had a file.

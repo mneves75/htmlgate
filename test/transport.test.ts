@@ -45,7 +45,7 @@ beforeAll(async () => {
 describe("plain http on a real hostname", () => {
   test.each([
     ["GET", "/api"], ["HEAD", "/api/shares"], ["GET", "/api/shares"], ["GET", "/api/onboard"], ["POST", "/api/shares"], ["DELETE", "/api/tokens/0123456789ab"],
-    ["POST", "/tokens"], ["POST", "/tokens/0123456789ab/revoke"], ["PUT", "/p/AAAAAAAAAAAA"],
+    ["POST", "/tokens/new"], ["POST", "/tokens/0123456789ab/revoke"], ["PUT", "/p/AAAAAAAAAAAA"],
   ])("%s %s is refused with https_required, even with a valid token", async (method, path) => {
     const r = await hit(path, { host: HOST, method, headers: { authorization: `Bearer ${token}` } });
     expect(r.status).toBe(403);

@@ -676,12 +676,11 @@ export class Store {
     return row && settingsOf(row);
   }
 
-  /** The Author's own change, made to the settings they saw: a change of who may read must say which those were. */
-  async saveSettings(author: string, slug: string, settings: Partial<ShareSettings>, now: number, signedInAt: number, revision?: number): Promise<{ status: "saved" | "conflict" } & SettingsNow | { status: "stale" } | { status: "missing" }> {
-    const seen = revision ?? (settings.visibility || settings.emails ? -1 : undefined);
+  /** The Author's own change, made to the settings they saw. */
+  async saveSettings(author: string, slug: string, settings: Partial<ShareSettings>, now: number, signedInAt: number, revision: number): Promise<{ status: "saved" | "conflict" } & SettingsNow | { status: "stale" } | { status: "missing" }> {
     const [[saved], stale, [current]] = await this.batch<[SettingsRow, unknown, SettingsRow]>(
       // A token's id is hex, so "author" is none.
-      change(author, slug, "author", now, every(signedIn(signedInAt), seen !== undefined && sql`d.changed_at = ${seen}`), settingsSet(settings, now)),
+      change(author, slug, "author", now, every(signedIn(signedInAt), sql`d.changed_at = ${revision}`), settingsSet(settings, now)),
       ended(signedInAt),
       settingsRow(author, slug),
     );

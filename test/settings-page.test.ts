@@ -64,7 +64,7 @@ describe("the form", () => {
     ["there are more addresses than a Share takes", { ...form, emails: "a@example.test\n".repeat(101) }, "At most 100 recipient"],
     ["the tags are a list", { ...form, tags: "[]" }, 'Invalid tag "[]".'],
     ["the tags are not JSON", { ...form, tags: '{"team"}' }, 'Invalid tag "{"team"}".'],
-    ["a tag's value is no text", { ...form, tags: '{"team":42}' }, "Tag value is at most 256 characters."],
+    ["a tag's value is no text", { ...form, tags: '{"team":42}' }, "A tag's value is text of at most 256 characters."],
     ["a byte in it is not UTF-8", "visibility=private&emails=&tags=%7B%22status%22%3A%22%FF%22%7D&revision=1", 400],
     ["it is too large", { ...form, tags: "x".repeat(102_400) }, 413],
     ["a field comes twice", "visibility=private&visibility=public&emails=&tags=&revision=1", 400],
@@ -72,7 +72,7 @@ describe("the form", () => {
     ["what is typed is no tag", { ...form, tag: "not a key" }, 'Invalid tag "not a key".'],
     // Past MAX_SAFE_INTEGER it would compare equal to its neighbour.
     ["the revision is not a safe integer", { ...form, revision: "9999999999999999" }, 400],
-    ["a tag is nested as deep as there is room for", "visibility=private&emails=&revision=1&tags=%7B%22a%22:" + "[".repeat(51_000) + "]".repeat(51_000) + "%7D", "Tag value is at most 256 characters."],
+    ["a tag is nested as deep as there is room for", "visibility=private&emails=&revision=1&tags=%7B%22a%22:" + "[".repeat(51_000) + "]".repeat(51_000) + "%7D", "A tag's value is text of at most 256 characters."],
   ])("is refused when %s", async (_, fields, answer) => {
     expect(await read(fields)).toEqual(typeof answer === "string" ? expect.stringContaining(answer) : answer);
   });
@@ -106,17 +106,17 @@ describe("a change made on the page", () => {
     expect((await post(path, form, "cross-site")).status).toBe(404);
     expect((await post(path, { ...form, tags: '{"status":42}' })).status).toBe(400);
     expect((await post(path, { ...form, tags: "x".repeat(103_000) })).status).toBe(413);
-    for (const bad of [access, { visibility: "private" }, { emails: [] }, { tags: {}, expectedRevision: "9999999999999999" }, { ...access, expectedRevision: 1 }, { ...access, expectedRevision, other: 1 }]) {
+    for (const bad of [access, { visibility: "private" }, { emails: [] }, { tags: {} }, { tags: {}, expectedRevision: "9999999999999999" }, { ...access, expectedRevision: 1 }, { ...access, expectedRevision, other: 1 }]) {
       expect((await patch(path, bad)).status, JSON.stringify(bad)).toBe(400);
     }
-    expect((await patch("/shares/AAAAAAAAAAAA/settings", { tags: {} })).status).toBe(404);
+    expect((await patch("/shares/AAAAAAAAAAAA/settings", { tags: {}, expectedRevision })).status).toBe(404);
     expect(await settings(slug)).toMatchObject({ visibility: "gated", emails: [], tags: {} });
     expect(await patch(path, { ...access, expectedRevision })).toEqual({ status: 200, now: { ...access, revision: expect.stringMatching(/^\d+$/) } });
     expect(await settings(slug)).toMatchObject(access);
     expect((await call("GET", `/api/shares/${slug}`)).json.changed_by).toEqual({ id: "author", name: null });
   });
 
-  test("never undoes what another session did to who may read", async () => {
+  test("never undoes what another session did", async () => {
     const { slug, path } = await share({ visibility: "public" });
     const old = await revisionOf(path);
     const closed = await patch(path, { visibility: "private", emails: [], expectedRevision: old });
@@ -126,10 +126,11 @@ describe("a change made on the page", () => {
     const form = await post(path, { visibility: "public", emails: "alice@example.test", tags: "{}", revision: old });
     expect(form.status).toBe(409);
     expect(await form.text()).toContain("Settings changed in another tab or session");
-    // Its change of the tags alone still holds, and opens nothing.
-    const tagged = await patch(path, { tags: { reviewed: "yes" } });
+    const tagged = await patch(path, { tags: { reviewed: "yes" }, expectedRevision: closed.now.revision });
     expect(tagged).toMatchObject({ status: 200, now: { visibility: "private", emails: [], tags: { reviewed: "yes" } } });
     expect(Number(tagged.now.revision)).toBeGreaterThan(Number(closed.now.revision));
+    // The tags are written whole, so a late change of them alone would take away what the other session put there.
+    expect(await patch(path, { tags: { late: "" }, expectedRevision: closed.now.revision })).toEqual({ status: 409, now: tagged.now });
     expect((await fetch(`${base}/p/${slug}`)).status).toBe(404);
   });
 
@@ -217,6 +218,12 @@ describe("the page in a browser", () => {
     await says("No recipient emails added yet.");
     expect(await page.getByRole("radio", { name: /^Gated/ }).isChecked()).toBe(true);
     expect(await page.locator("#settings").innerText()).not.toMatch(/another tab|carol@/);
+    // A tag alone is no different.
+    expect((await patch(path, { tags: { team: "design" }, expectedRevision: await revisionOf(path) })).status).toBe(200);
+    await tags().fill("late");
+    await button("Save settings").click();
+    await says("Settings changed in another tab or session.");
+    expect((await settings(slug)).tags).toEqual({ team: "design" });
   });
 
   test("a choice made before the script has run is a change like any other", async () => {
@@ -283,7 +290,7 @@ describe("the page in a browser", () => {
       return plain.locator(where).innerText();
     };
     await plain.goto(base + path);
-    expect((await patch(path, { tags: { team: "design" } })).status).toBe(200);
+    expect((await patch(path, { tags: { team: "design" }, expectedRevision: await revisionOf(path) })).status).toBe(200);
     await recipients.fill("no address");
     await save();
     expect(await said()).toBe("Invalid email address: no address.");

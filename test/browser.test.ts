@@ -21,7 +21,7 @@ beforeAll(async () => {
     const erase = /^\/erase\/([A-Za-z0-9]{12})$/.exec(req.url ?? "");
     res.end(erase
       ? `<form method="post" action="${base}/erase"><input name="share" value="${erase[1]}"><input name="confirm" value="1"></form><script>document.forms[0].submit()</script>`
-      : `<form method="post" action="${base}/tokens"><input name="name" value="stolen"></form><script>document.forms[0].submit()</script>`);
+      : `<form method="post" action="${base}/tokens/new"><input name="name" value="stolen"></form><script>document.forms[0].submit()</script>`);
   });
   evilUrl = (await listen(evil)).replace("127.0.0.1", "localhost");
 });
@@ -197,7 +197,7 @@ describe("the forms", () => {
     const before = await tokens();
     const slug = await publish(call, "attack", `<!doctype html><title>x</title><script>
       const post = (path, body) => fetch(path, { method: "POST", credentials: "include", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
-      Promise.allSettled([post("/erase", "share=${victim}&confirm=1"), post("/tokens", "name=from-share")]).then(() => { document.title = "done"; });
+      Promise.allSettled([post("/erase", "share=${victim}&confirm=1"), post("/tokens/new", "name=from-share")]).then(() => { document.title = "done"; });
     </script>`);
     await page.goto(`${base}/s/${slug}/raw`);
     await waitForExpr(page, "document.title === 'done'");

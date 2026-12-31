@@ -53,7 +53,7 @@ async function instance(browser: Browser): Promise<void> {
     const jwt = await new SignJWT({ email: AUTHOR, type: "app" }).setProtectedHeader({ alg: "RS256", kid: "test-key" }).setIssuer(certs.teamUrl).setAudience(AUD)
       .setIssuedAt().setExpirationTime("1h").sign(await importJWK(certs.priv, "RS256"));
     const author = { "cf-access-jwt-assertion": jwt };
-    const made = await send(`${base}/tokens`, { method: "POST", headers: { ...author, "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded" }, body: "name=bench" });
+    const made = await send(`${base}/tokens/new`, { method: "POST", headers: { ...author, "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded" }, body: "name=bench" });
     const token = /<code id="new-token">(hg_[A-Za-z0-9]{40})<\/code>/.exec(await made.text())?.[1];
     const post = async (path: string, type: string, body: BodyInit) => {
       const res = await send(base + path, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": type }, body }, 30_000);

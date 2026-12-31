@@ -296,15 +296,13 @@ test("an edit keeps what it does not name, moves updated_at for tags only, and n
       const want: ShareSettings = { visibility: "gated", emails: [], tags: {} };
       let updated = NOW;
       let revision = NOW;
-      const save = (patch: Partial<ShareSettings>, at: number, saw: number | undefined) => store.saveSettings(AUTHOR, "Share0000001", patch, at, NOW, saw);
+      const save = (patch: Partial<ShareSettings>, at: number, saw: number) => store.saveSettings(AUTHOR, "Share0000001", patch, at, NOW, saw);
       for (const [i, patch] of edits.entries()) {
         const at = NOW + (i + 1) * 1000;
         Object.assign(want, patch);
         if (want.visibility === "public") want.emails = [];
         if (patch.tags) updated = at;
-        if (patch.visibility || patch.emails) {
-          for (const saw of [revision - 1, undefined]) expect((await save(patch, at, saw)).status).toBe("conflict");
-        }
+        expect((await save(patch, at, revision - 1)).status).toBe("conflict");
         const result = await save(patch, at, revision);
         expect(result).toMatchObject({ status: "saved", settings: want });
         revision = Number((result as { revision: string }).revision);

@@ -311,26 +311,26 @@ export const readerPage = (v: Visitor): Page => {
   return page(v, "/", "htmlgate", heading(t.viewerTitle, t.viewerLead), { style: INLINE.reader });
 };
 
-/** A list with its board, which is not shown before there is something to list. */
-interface Listed { total: number; board: Safe }
+/** A list with its board, which is not shown before there is something to list, and what is asked of it, which the forms beside it send along. */
+interface Listed { total: number; board: Safe; query: string }
 
 /** What stands above the home's list: that a Share is gone, or the question before it goes, far from where a second click lands. */
-function aboutErase(t: typeof en, note: HomeNote): Safe | false {
+function aboutErase(t: typeof en, note: HomeNote, asked: string): Safe | false {
   if ("erased" in note) return html`<div class="notice" role="status"><p>${t.erased(note.erased)}</p></div>`;
   if ("error" in note) return false;
   const { slug, title } = note.confirm;
   return html`<section class="notice err" aria-labelledby="erase">
 <h2 id="erase">${t.eraseCheck}</h2>
 <p>${t.eraseAsk(title)} <code>${slug}</code></p>
-<form method="post" action="/erase#erase" class="actions"><input type="hidden" name="share" value="${slug}"><input type="hidden" name="confirm" value="1"><button class="danger">${t.eraseConfirm}</button><a class="button quiet" href="/">${t.keep}</a></form>
+<form method="post" action="/erase${asked}#erase" class="actions"><input type="hidden" name="share" value="${slug}"><input type="hidden" name="confirm" value="1"><button class="danger">${t.eraseConfirm}</button><a class="button quiet" href="/${asked}">${t.keep}</a></form>
 </section>`;
 }
 
-/** `script` is false on a page that answers a form: one that asks or explains something runs none. */
-export function homePage(v: Visitor, { total, publicTotal, board }: Listed & { publicTotal: number }, note?: HomeNote, script = false): Page {
+export function homePage(v: Visitor, { total, publicTotal, board, query }: Listed & { publicTotal: number }, note?: HomeNote): Page {
   const t = STRINGS[v.lang];
   // Who has ten Shares knows how one is published and what its state means.
   const learning = total < 10;
+  const asked = query && `?${query}`;
   const refusal = note && "error" in note && note;
   const command = (label: string, text: string) => html`<pre tabindex="0" role="region" aria-label="${label}"><code>${text}</code></pre>`;
   const steps = html`<ol class="steps">
@@ -342,7 +342,7 @@ export function homePage(v: Visitor, { total, publicTotal, board }: Listed & { p
 ${heading(t.homeTitle, t.counts(total, publicTotal))}
 <div class="actions-row"><a class="button quiet" href="/metrics">${t.metrics}</a><a class="button" href="/tokens">${t.newToken}${ARROW}</a></div>
 </div>
-${note && aboutErase(t, note)}
+${note && aboutErase(t, note, asked)}
 ${total > 0 ? board : html`<section class="board" aria-labelledby="publish"><div class="empty">
 <h2 id="publish">${t.empty}</h2>
 <p>${t.emptyLead}</p>
@@ -361,13 +361,17 @@ ${learning && html`<section class="panel" aria-labelledby="sharing">
 ${!(note && "confirm" in note) && html`<section class="panel" aria-labelledby="erase">
 <h2 id="erase">${t.eraseTitle}</h2>
 <p>${instead(t.eraseLead, refusal && t.eraseErrors[refusal.error])}</p>
-<form method="post" action="/erase#erase" class="create">
+<form method="post" action="/erase${asked}#erase" class="create">
 <label for="erase-share">${t.eraseField}</label>
 <div class="row-input"><input id="erase-share" name="share" type="text"${refusal && html` value="${refusal.typed}"`} required maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="erase-hint"><button class="danger">${t.eraseStart}</button></div>
 <span id="erase-hint" class="hint">${t.eraseHint}</span>
 </form>
 </section>`}
-</div>`, { style: STYLES.home, script: script && total > 0 && SCRIPTS.board });
+</div>`, {
+    style: STYLES.home,
+    // Nothing but the person answers the question before an erase.
+    script: total > 0 && !(note && "confirm" in note) && SCRIPTS.board,
+  });
 }
 
 export function metricsPage(v: Visitor, { total, board }: Listed): Page {
@@ -376,8 +380,7 @@ export function metricsPage(v: Visitor, { total, board }: Listed): Page {
 ${total > 0 ? board : html`<section class="panel quiet"><h2>${t.empty}</h2><p>${t.metricsEmptyLead}</p></section>`}`, { style: STYLES.home, script: total > 0 && SCRIPTS.board });
 }
 
-/** `script` is false on a page that shows a new token or refuses something: no script is ever near a token in plain text. */
-export function tokensPage(v: Visitor, { total, board, maxDays }: Listed & { maxDays: number }, note?: { created: string; token: string } | { error: TokenError; typed?: URLSearchParams | undefined }, script = false): Page {
+export function tokensPage(v: Visitor, { total, board, query, maxDays }: Listed & { maxDays: number }, note?: { created: string; token: string } | { error: TokenError; typed?: URLSearchParams | undefined }): Page {
   const t = STRINGS[v.lang];
   const refusal = note && "error" in note && note;
   // A refused form comes back as it was filled: asked for again without its limits, the token would have more power.
@@ -395,7 +398,7 @@ ${note && "token" in note && html`<div class="pass reveal" role="status">
 </div>`}
 <section class="panel" aria-labelledby="create">
 <h2 id="create">${t.createTitle}</h2>
-<form method="post" action="/tokens" class="create">
+<form method="post" action="/tokens/new${query && `?${query}`}" class="create">
 <label for="name">${t.name}</label>
 <div class="row-input"><input id="name" name="name" type="text"${filled("name")} required maxlength="64" placeholder="${t.namePlaceholder}" aria-describedby="name-hint"><button>${t.create}</button></div>
 <span id="name-hint" class="hint">${t.nameHint}</span>
@@ -415,7 +418,11 @@ ${field("allow_public_write", t.publicWriteLabel, select("allow_public_write", [
 <section class="list" aria-labelledby="yours">
 <h2 id="yours">${t.yours}</h2>
 ${total > 0 ? board : html`<p class="empty">${t.noTokens}</p>`}
-</section>`, { style: STYLES.tokens, script: script && total > 0 && SCRIPTS.board });
+</section>`, {
+    style: STYLES.tokens,
+    // No script is ever near a token in plain text.
+    script: total > 0 && !(note && "token" in note) && SCRIPTS.board,
+  });
 }
 
 /** `typed` is a refused form as it was filled, and `why` what is wrong with it where that is known. */

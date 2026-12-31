@@ -43,10 +43,9 @@ test("takes a date up to its limit, and refuses a later one or none at all, what
 
 // A Share from before the limit keeps its date until something changes it.
 test("offers no token a longer limit than its own", async () => {
-  const form = async (init: object) => (await i.call("/tokens", { as: AUTHOR, ...init }));
-  expect(await (await form({})).text()).toMatch(/ name="max_expiry_days"[^>]* max="5"/);
-  const ask = (days: number) => form({
-    method: "POST", headers: { "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded" }, body: `name=ci&max_expiry_days=${days}`,
+  expect(await (await i.call("/tokens", { as: AUTHOR })).text()).toMatch(/ name="max_expiry_days"[^>]* max="5"/);
+  const ask = (days: number) => i.call("/tokens/new", {
+    as: AUTHOR, method: "POST", headers: { "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded" }, body: `name=ci&max_expiry_days=${days}`,
   });
   expect([(await ask(5)).status, (await ask(6)).status]).toEqual([200, 400]);
 });

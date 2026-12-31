@@ -176,14 +176,27 @@ describe("the settings of a Share", () => {
     await expect.poll(() => page.getByRole("status").innerText()).toBe("Settings saved.");
     expect(await reason.innerText()).toBe("maria.fernanda.… is already in the list.");
 
+    // Its field can be anywhere: off the screen, or at the very top of it, where the reason that stands above it is not in view.
     await page.setViewportSize({ width: 375, height: 640 });
-    await field.fill("maria@empresa");
-    await press();
-    await expect.poll(() => reason.innerText()).toBe("Invalid email address: maria@empresa.");
-    expect(await page.evaluate("document.activeElement.id")).toBe("settings-emails-input");
-    const { y, height } = (await reason.boundingBox())!;
-    expect(y >= 0 && y + height <= 640, `the reason is on the screen, at ${y}`).toBe(true);
-    expect([await field.inputValue(), await stored()]).toEqual(["maria@empresa", emails]);
+    const tag = page.locator("#settings-tags-input");
+    for (const [input, typed, why] of [[field, "maria@empresa", "Invalid email address: maria@empresa."], [tag, "a b:c", /^Invalid tag "a b"\./]] as const) {
+      const said = page.locator(`#${(await input.getAttribute("id"))!.replace("input", "err")}`);
+      // A mouse takes the focus to the button. A finger on an iPhone leaves it in the field.
+      for (const [top, how] of [[-200, "mouse"], [2, "mouse"], [-200, "finger"], [2, "Enter"]] as const) {
+        await input.fill("");
+        await input.fill(typed);
+        await input.evaluate((el, top) => el.ownerDocument.defaultView!.scrollBy(0, el.getBoundingClientRect().top - top), top);
+        await (how === "Enter" ? page.keyboard.press("Enter") : how === "mouse" ? press() : save.dispatchEvent("click"));
+        await expect.poll(() => said.innerText()).toMatch(why);
+        expect(await page.evaluate("document.activeElement.id")).toBe(await input.getAttribute("id"));
+        for (const [name, part] of [["the reason", said], ["its field", input]] as const) {
+          const { y, height } = (await part.boundingBox())!;
+          expect(y >= 0 && y + height <= 640, `${how}, the field at ${top}: ${name} is on the screen, at ${y}`).toBe(true);
+        }
+        expect([await input.inputValue(), await stored()]).toEqual([typed, emails]);
+      }
+      await input.fill("");
+    }
   });
 
   test.each(WIDTHS)("at %i px stay where they are when saving as Public clears the recipients, with the answer on the screen and the focus where it was", async (width) => {

@@ -483,6 +483,7 @@ const MUTATIONS = [
   ["a revoke refused twice comes back beside another list", "src/board.ts", "/revoke${query && `?${query}`}", "/revoke", "test/refused-forms.test.ts"],
   ["on the page that refused a form, the list asks the form's address", "src/ui/board.ts", "=> form.action + (query", "=> location.pathname + (query", "test/refused-forms.test.ts"],
   ["a save as Public pulls up what is under the recipients", "src/ui/share-settings.ts", "if (answer.visibility === \"public\") E.list", "if (false) E.list", "test/refused-forms.test.ts"],
+  ["the reason for a wrong address can be over the top of the screen", "src/ui/share-settings.ts", "  if (message) f.err.scrollIntoView({ block: \"nearest\" });\n", "", "test/refused-forms.test.ts"],
   ["an address that Save takes along pushes the button away from the finger", "src/ui/share-settings.ts", "  scrollBy(0, status.getBoundingClientRect().top - top);\n", "", "test/refused-forms.test.ts"],
   ["the answer to a save can be under the foot of the screen", "src/ui/share-settings.ts", "  status.parentElement!.scrollIntoView({ block: \"nearest\" });\n", "", "test/refused-forms.test.ts"],
   ["a save takes the focus from its button", "src/ui/share-settings.ts", "  at.focus({ preventScroll: true });\n", "", "test/refused-forms.test.ts"],

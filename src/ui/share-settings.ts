@@ -51,7 +51,9 @@ const some = (sent: object) => Object.values(sent).some(Boolean);
 const dirty = () => some(changes()) || E.input.value.trim() !== "" || T.input.value.trim() !== "";
 const fail = (f: typeof E, message: string | null) => {
   f.err.textContent = message ?? "";
-  f.input.setAttribute("aria-invalid", String(message !== null));
+  f.input.ariaInvalid = String(message !== null);
+  // It stands above its field, which can be at the very top of the screen.
+  if (message) f.err.scrollIntoView({ block: "nearest" });
 };
 const say = (error: string | null, conflict = false) => {
   banner.innerHTML = error === null ? "" : refused(t, error, conflict && location.pathname).s;

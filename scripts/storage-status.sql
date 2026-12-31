@@ -6,7 +6,7 @@ WITH clock(now_ms) AS (
   FROM versions
 ), trash_totals AS (
   SELECT COUNT(*) AS trash_count,
-         COALESCE(SUM(CASE WHEN body_key LIKE 'blobs/%' THEN size ELSE MAX(size, 20 * 1024) END), 0) AS trash_bytes,
+         COALESCE(SUM(size), 0) AS trash_bytes,
          COUNT(*) FILTER (WHERE due_at <= now_ms) AS due_trash_count,
          MIN(due_at) FILTER (WHERE due_at <= now_ms) AS oldest_due_trash_at_ms
   FROM trash CROSS JOIN clock

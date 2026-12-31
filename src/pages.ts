@@ -1,167 +1,115 @@
-import type { TokenRole } from "./capability";
-import type { Language } from "./config";
-import type { ShareSettings } from "./share-settings";
-import { shareVisibility, type ShareScope, type ShareVisibility } from "./share-visibility.ts";
-import type { TagFacet } from "./store";
-import { UI_ROUTE_ASSETS, type UiRouteKey } from "./ui/generated-assets.ts";
+// The Instance's own pages. Each works before a script has run, and none loads anything from another host: its style is in
+// the page where a page is opened once, and in a file that the browser keeps where the Author comes back all day.
+import { badge } from "./board.ts";
+import type { Language } from "./config.ts";
+import { MAX_RECIPIENTS } from "./email.ts";
+import { html, Safe, type Part } from "./html.ts";
+import { shareVisibility, type ShareVisibility } from "./share-visibility.ts";
+import type { SettingsNow, ShareRow } from "./store.ts";
+import { MAX_TAGS } from "./tags.ts";
+import { emailChips, ICO_MAIL, ICO_PLUS, ICO_TAG, refused, tagChips, tagOptions } from "./ui/chips.ts";
+import { INLINE, SCRIPTS, STYLES } from "./ui/generated-assets.ts";
+import { SETTINGS_STRINGS, type SettingsDict } from "./ui/settings-i18n.ts";
 import { RELEASE_DATE, VERSION } from "./version.ts";
-
-type SafeHtml = string & { readonly __brand: "SafeHtml" };
-
-const HTML_ESCAPE_RE = /[&<>"']/g;
-const HTML_ESCAPE_MAP: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-
-function escapeHtml(s: string): SafeHtml {
-  if (!/[&<>"']/.test(s)) return s as SafeHtml;
-  return s.replace(HTML_ESCAPE_RE, (c) => HTML_ESCAPE_MAP[c]!) as SafeHtml;
-}
-
-function minifyCss(raw: string): string {
-  return raw
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\s+/g, " ")
-    .replace(/\s*([{};,])\s*/g, "$1")
-    .replace(/;}/g, "}")
-    .replace(/([a-z0-9-])\s*:\s+/gi, "$1:")
-    .trim();
-}
 
 /** What a Share may do, in the viewer's iframe and as a top-level page. No allow-same-origin: issue #12. */
 export const SHARE_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
 
-export const OG_IMAGE_WIDTH = 1600;
-export const OG_IMAGE_HEIGHT = 900;
-
-export const HOME_SHARES = 50;
-
 export type TokenError = "refused" | "too-large" | "bad-name" | "bad-scope" | "stale-sign-in";
 export type EraseError = "refused" | "too-large" | "bad-share" | "no-share" | "stale-sign-in";
-export type HomeNote = { erased: string } | { error: EraseError } | { confirm: { slug: string; title: string } };
+export type HomeNote = { erased: string } | { error: EraseError; typed: string } | { confirm: { slug: string; title: string } };
+export type SettingsNote = "saved" | "invalid" | "large" | "stale" | "conflict";
+
+export interface Page { body: string; csp: string }
+export interface Visitor { email: string; isAuthor: boolean; origin: string; lang: Language }
+
+/** Counts in the reader's own separators: 1,284 in English, 1.284 in Portuguese. */
+const EN = new Intl.NumberFormat("en").format;
+const PT = new Intl.NumberFormat("pt-BR").format;
 
 const en = {
-  skip: "Skip to content",
-  skipShare: "Skip to the Share",
-  instance: "Instance",
-  shares: "Shares",
-  tokens: "Tokens",
-  signedIn: "Signed in",
-  homeOf: "htmlgate home",
-  gated: "Gated",
-  private: "Private",
-  restricted: "Restricted",
-  public: "Public",
+  skip: "Skip to content", skipShare: "Skip to the Share",
+  instance: "Instance", shares: "Shares", tokens: "Tokens", metrics: "Metrics", signedIn: "Signed in", homeOf: "htmlgate home",
+
+  viewerTitle: "You're signed in",
+  viewerLead: "Open a Share with the link its Author sent you. This Instance keeps no list of Shares, so there is nothing to browse here.",
   homeTitle: "Your Shares",
-  counts: (n: number, p: number) => `${n} ${n === 1 ? "Share" : "Shares"} · ${p} public`,
+  counts: (n: number, p: number) => `${EN(n)} ${n === 1 ? "Share" : "Shares"} · ${EN(p)} public`,
   newToken: "New token",
-  boardLabel: "Your Shares, most recently updated first",
-  status: "Status",
-  share: "Share",
-  version: "Version",
-  updated: "Updated",
-  by: "By",
-  truncated: (shown: number, total: number) => `Showing the ${shown} most recently updated of ${total}.`,
-  listAll: "lists every Share.",
   empty: "No Shares yet",
-  emptyLead: "Every Share published here starts gated. It opens only for the people on your Allowlist, after they sign in.",
+  emptyLead: "No Share published here starts public. It opens only for people who sign in: you alone or the people on your Allowlist, as this Instance is set up.",
   publishTitle: "Publish a Share",
-  step1: (link: string) => `Create a token for the Publisher on the ${link} page.`,
-  step2: "Sign the <code>htmlgate</code> CLI in to this Instance and paste the token:",
+  step1: html`Create a token for the Publisher on the <a href="/tokens">Tokens</a> page.`,
+  step2: html`Sign the <code>htmlgate</code> CLI in to this Instance and paste the token:`,
   step2Label: "Command to sign the CLI in to this Instance",
   step3: "Publish. The CLI prints the Share's link.",
   step3Label: "Command to publish a Share",
   publishExample: `htmlgate publish page.html --title "My page"`,
   whoTitle: "Who can open a Share",
-  privateMeans: "Only you (the Author), after signing in.",
-  restrictedMeans: "Only the specific email addresses you list for that Share, after signing in with Cloudflare Access.",
-  gatedMeans: "People on your Allowlist, after signing in. Every Share starts here, and a new Version never changes it.",
-  publicMeans: "Anyone with a <code>/p/</code> link can open any retained Version. New Versions are public while the Share stays public.",
+  means: {
+    private: "Only you (the Author), after signing in.",
+    restricted: "Only the specific email addresses you list for that Share, after signing in with Cloudflare Access.",
+    gated: "People on your Allowlist, after signing in. A new Version never changes who can open a Share.",
+    public: html`Anyone with a <code>/p/</code> link can open any retained Version. New Versions are public while the Share stays public.`,
+  } satisfies Record<ShareVisibility, Part>,
   requestsListed: "Every request is listed at",
-  viewerTitle: "You're signed in",
-  viewerLead: "Open a Share with the link its Author sent you. This Instance keeps no list of Shares, so there is nothing to browse here.",
-  cardLead: "Published with htmlgate, in its author's own Cloudflare account.",
-  cardImageAlt: "The htmlgate mark and the address htmlgate.com.",
-  showingRange: (start: number, end: number, total: number) => `Showing ${start}–${end} of ${total}`,
-  metrics: "Metrics",
-  metricsTitle: "Metrics",
+
   metricsLead: "How often each of this Instance's Shares was opened. The count happens on the server, from the request the browser already sends: no cookie, no script, and no visitor, address or identifier, so it says how often, never by whom.",
-  metricsEmpty: "No Shares yet",
   metricsEmptyLead: "Publish a Share and its count starts here: one row per Share and day, with no visitor, address or identifier.",
-  metricsShare: "Share",
-  metricsViews: "30 days",
-  metricsTotal: "All time",
-  metricsOpen: "Open",
-  tokensTitle: "Tokens",
-  tokensLead: "A token lets a Publisher create, change, delete and make public every Share on this Instance. Give each Publisher its own, and revoke one you no longer trust.",
-  errors: {
+
+  tokensLead: "A token lets a Publisher publish to this Instance, within the role you give it. Give each Publisher its own, and revoke one you no longer trust.",
+  tokenErrors: {
     refused: "Refused: this change did not come from this Instance's own page.",
     "too-large": "That form is too large. Give the token a name of 1 to 64 characters.",
     "bad-name": "Give the token a name of 1 to 64 characters, without control characters.",
-    "bad-scope": "Invalid token scope or expiry: choose a valid role, 12-character Share slug when pinned, expiry duration, or max Share days.",
+    "bad-scope": "Check the role, the Share pin (12 characters), the expiry (such as 7d) and the max Share days.",
     "stale-sign-in": "Refused: every token was revoked after you signed in. Sign in again to create a token.",
   } satisfies Record<TokenError, string>,
-  created: (name: SafeHtml) => `New token: ${name}`,
+  created: "New token:",
   copyNow: "Copy it now. It is not shown again.",
-  createdHint: "Paste it into <code>htmlgate login</code>, or set it as <code>$HTMLGATE_TOKEN</code> together with <code>$HTMLGATE_URL</code>.",
+  createdHint: html`Paste it into <code>htmlgate login</code>, or set it as <code>$HTMLGATE_TOKEN</code> together with <code>$HTMLGATE_URL</code>.`,
   createTitle: "Create a token",
-  name: "Name",
-  namePlaceholder: "laptop",
-  nameHint: "Name it after the Publisher that will use it.",
+  name: "Name", namePlaceholder: "laptop", nameHint: "Name it after the Publisher that will use it.",
   scopeSummary: "Scope, expiry, and delegation (optional)",
-  roleLabel: "Role",
-  roleFull: "Full access",
-  rolePublisher: "Publisher (own Shares only)",
-  roleSlugWriter: "Single Share (pinned)",
-  slugLabel: "Share pin (required when pinned)",
-  slugPlaceholder: "12-char slug",
-  expiresLabel: "Token expires in",
-  expiresPlaceholder: "never (or 7d, 12h, 30m)",
-  maxExpiryLabel: "Max Share days",
-  maxExpiryPlaceholder: "Instance default",
-  allowPublicWriteLabel: "Public Share updates",
-  allowPublicWriteAuto: "Default (on for Full, off for Scoped)",
-  allowPublicWriteYes: "Allow updating Public Shares",
-  allowPublicWriteNo: "Never update Public Shares",
-  attenuatableLabel: "Attenuatable Ed25519 key (for offline narrowing)",
+  roleLabel: "Role", roleFull: "Full access", rolePublisher: "Publisher (own Shares only)", roleSlugWriter: "Single Share (pinned)",
+  slugLabel: "Share pin (required when pinned)", slugPlaceholder: "12-char slug",
+  expiresLabel: "Token expires in", expiresPlaceholder: "never (or 7d, 12h, 30m)",
+  maxExpiryLabel: "Max Share days", maxExpiryPlaceholder: "Instance default",
+  publicWriteLabel: "Public Share updates", publicWriteAuto: "Default (on for Full, off for Scoped)", publicWriteYes: "Allow updating Public Shares", publicWriteNo: "Never update Public Shares",
+  attenuatable: "Attenuatable Ed25519 key (for offline narrowing)",
   create: "Create token",
   yours: "Your tokens",
   noTokens: "No tokens yet. Create one for each Publisher.",
-  createdLabel: "Created",
-  lastUsed: "Last used",
-  state: "State",
-  active: "Active",
-  expired: "Expired",
-  revoked: "Revoked",
-  never: "never",
-  revoke: "Revoke",
-  revokeAsk: (name: SafeHtml) => `Publishers using <strong>${name}</strong> stop working on their next request.`,
-  revokeNamed: (name: SafeHtml) => `Revoke ${name}`,
+
+  settings: {
+    title: "Link settings", link: "Settings", open: "Open link",
+    emails: "Recipient email addresses", emailHint: "One exact email address per line. Used only for restricted links. Leave blank to clear the list.",
+    tags: "Tags", tagHint: 'Use a JSON object with text keys and values, for example {"project":"design"}. Leave blank to clear tags.',
+    tooLarge: "The form is too large.", invalid: "Check the visibility, email addresses, and tags.",
+  },
+
   versions: "Versions",
   versionOf: (n: number, latest: number) => `v${n} of ${latest}`,
   versionsLabel: (n: number, latest: number) => `Versions, showing v${n} of ${latest}`,
   latestTag: "(latest)",
-  updatedAt: "Updated ",
-  expiresAt: "Expires ",
-  openTab: "Open in a new tab",
-  exportPdf: "Export PDF",
-  publicLink: "Public link",
+  updatedAt: "Updated", expiresAt: "Expires",
+  openTab: "Open in a new tab", exportPdf: "Export PDF", publicLink: "Public link",
   older: (n: number, latest: number) => `You are viewing v${n}. The latest is v${latest}.`,
   showLatest: "Show the latest",
+  cardLead: "Published with htmlgate, in its author's own Cloudflare account.",
+  cardImageAlt: "The htmlgate mark and the address htmlgate.com.",
+
   notFound: "Not found",
   notFoundLead: "This Share does not exist, or you cannot open it.",
-  signInRetry: "Sign in and try again",
-  backToShares: "Back to your Shares",
-  goHome: "Go to the home page",
+  signInRetry: "Sign in and try again", backToShares: "Back to your Shares", goHome: "Go to the home page",
+
   erase: "Erase",
-  eraseAsk: (title: SafeHtml) => `Erase <strong>${title}</strong> for good? Its links stop working immediately and its records are removed. Stored files are deleted separately. You cannot undo this in htmlgate.`,
-  eraseConfirm: "Erase for good",
-  eraseCheck: "Erase this Share?",
-  eraseStart: "Review and erase",
-  keep: "Keep it",
+  eraseAsk: (title: string) => html`Erase <strong>${title}</strong> for good? Its links stop working immediately and its records are removed. Stored files are deleted separately. You cannot undo this in htmlgate.`,
+  eraseConfirm: "Erase for good", eraseCheck: "Erase this Share?", eraseStart: "Review and erase", keep: "Keep it",
   eraseTitle: "Erase a Share for good",
   eraseLead: "Erasure removes the Share and its Version records, including for Shares hidden by an API or CLI delete. Stored files are deleted separately.",
-  eraseField: "Share link or slug",
-  eraseHint: "Paste the Share's link, or its 12-character slug.",
-  erased: (slug: SafeHtml) => `<code>${slug}</code> is no longer available. Erasure removes the Share and its Version records immediately. Stored files are deleted separately. Scheduled cleanup retries failures when enabled.`,
+  eraseField: "Share link or slug", eraseHint: "Paste the Share's link, or its 12-character slug.",
+  erased: (slug: string) => html`<code>${slug}</code> is no longer available. Erasure removes the Share and its Version records immediately. Stored files are deleted separately. Scheduled cleanup retries failures when enabled.`,
   eraseErrors: {
     refused: "Refused: this change did not come from this Instance's own page.",
     "too-large": "That form is too large. Paste one Share's link or slug.",
@@ -172,1090 +120,438 @@ const en = {
 };
 
 const ptBR: typeof en = {
-  skip: "Pular para o conteúdo",
-  skipShare: "Pular para o Share",
-  instance: "Instância",
-  shares: "Shares",
-  tokens: "Tokens",
-  signedIn: "Conectado",
-  homeOf: "Início do htmlgate",
-  gated: "Fechado",
-  private: "Privado",
-  restricted: "Restrito",
-  public: "Público",
+  skip: "Pular para o conteúdo", skipShare: "Pular para o Share",
+  instance: "Instância", shares: "Shares", tokens: "Tokens", metrics: "Métricas", signedIn: "Conectado", homeOf: "Início do htmlgate",
+
+  viewerTitle: "Você entrou",
+  viewerLead: "Abra um Share pelo link que o autor mandou. Esta Instância não mostra uma lista de Shares, então não há nada para navegar aqui.",
   homeTitle: "Seus Shares",
-  counts: (n: number, p: number) => `${n} ${n === 1 ? "Share" : "Shares"} · ${p} ${p === 1 ? "público" : "públicos"}`,
+  counts: (n, p) => `${PT(n)} ${n === 1 ? "Share" : "Shares"} · ${PT(p)} ${p === 1 ? "público" : "públicos"}`,
   newToken: "Novo token",
-  boardLabel: "Seus Shares, do atualizado mais recentemente ao mais antigo",
-  status: "Situação",
-  share: "Share",
-  version: "Versão",
-  updated: "Atualizado",
-  by: "Por",
-  truncated: (shown: number, total: number) => `Mostrando os ${shown} Shares atualizados mais recentemente, de ${total}.`,
-  listAll: "lista todos os Shares.",
   empty: "Nenhum Share ainda",
-  emptyLead: "Todo Share publicado aqui nasce fechado. Ele só abre para quem está na sua lista de acesso, depois de entrar.",
+  emptyLead: "Nenhum Share publicado aqui nasce público. Ele só abre para quem entra: só você ou quem está na sua lista de acesso, conforme a configuração desta Instância.",
   publishTitle: "Publique um Share",
-  step1: (link: string) => `Crie um token para o publicador na página ${link}.`,
-  step2: "Conecte a CLI <code>htmlgate</code> a esta Instância e cole o token:",
+  step1: html`Crie um token para o publicador na página <a href="/tokens">Tokens</a>.`,
+  step2: html`Conecte a CLI <code>htmlgate</code> a esta Instância e cole o token:`,
   step2Label: "Comando para conectar a CLI a esta Instância",
   step3: "Publique. A CLI mostra o link do Share.",
   step3Label: "Comando para publicar um Share",
   publishExample: `htmlgate publish pagina.html --title "Minha página"`,
   whoTitle: "Quem pode abrir um Share",
-  privateMeans: "Somente você (o autor), depois de entrar.",
-  restrictedMeans: "Somente os endereços de e-mail listados para aquele Share, após entrar pelo Cloudflare Access.",
-  gatedMeans: "Quem está na sua lista de acesso, depois de entrar. Todo Share nasce assim, e uma nova Versão não muda isso.",
-  publicMeans: "Qualquer pessoa com um link <code>/p/</code> pode abrir qualquer Versão guardada. As novas Versões ficam públicas enquanto o Share estiver público.",
+  means: {
+    private: "Somente você (o autor), depois de entrar.",
+    restricted: "Somente os endereços de e-mail listados para aquele Share, após entrar pelo Cloudflare Access.",
+    gated: "Quem está na sua lista de acesso, depois de entrar. Uma nova Versão não muda quem pode abrir um Share.",
+    public: html`Qualquer pessoa com um link <code>/p/</code> pode abrir qualquer Versão guardada. As novas Versões ficam públicas enquanto o Share estiver público.`,
+  },
   requestsListed: "Todos os pedidos estão listados em",
-  viewerTitle: "Você entrou",
-  viewerLead: "Abra um Share pelo link que o autor mandou. Esta Instância não mostra uma lista de Shares, então não há nada para navegar aqui.",
-  cardLead: "Publicado com o htmlgate, na conta Cloudflare do próprio autor.",
-  cardImageAlt: "A marca htmlgate e o endereço htmlgate.com.",
-  showingRange: (start: number, end: number, total: number) => `Mostrando ${start}–${end} de ${total}`,
-  metrics: "Métricas",
-  metricsTitle: "Métricas",
+
   metricsLead: "Quantas vezes cada Share desta Instância foi aberto. A contagem é no servidor, a partir do pedido que o navegador já manda: sem cookie, sem script e sem visitante, endereço ou identificador, então ela diz quantas vezes, nunca por quem.",
-  metricsEmpty: "Nenhum Share ainda",
   metricsEmptyLead: "Publique um Share e a contagem começa aqui: uma linha por Share e por dia, sem visitante, endereço ou identificador.",
-  metricsShare: "Share",
-  metricsViews: "30 dias",
-  metricsTotal: "Total",
-  metricsOpen: "Abrir",
-  tokensTitle: "Tokens",
-  tokensLead: "Um token deixa um publicador criar, mudar, apagar e tornar público qualquer Share desta Instância. Dê um token para cada publicador e revogue o que não for mais de confiança.",
-  errors: {
+
+  tokensLead: "Um token deixa um publicador publicar nesta Instância, dentro do papel que você der a ele. Dê um token para cada publicador e revogue o que não for mais de confiança.",
+  tokenErrors: {
     refused: "Recusado: este pedido não veio da página desta Instância.",
     "too-large": "Formulário grande demais. Dê ao token um nome de 1 a 64 caracteres.",
     "bad-name": "Dê ao token um nome de 1 a 64 caracteres, sem caracteres de controle.",
-    "bad-scope": "Escopo ou validade inválidos: escolha um papel válido, slug de 12 caracteres quando fixado, prazo ou limite de dias.",
+    "bad-scope": "Confira o papel, o slug fixado (12 caracteres), a validade (como 7d) e os dias máximos do Share.",
     "stale-sign-in": "Recusado: todos os tokens foram revogados depois que você entrou. Entre de novo para criar um token.",
-  } satisfies Record<TokenError, string>,
-  created: (name: SafeHtml) => `Novo token: ${name}`,
+  },
+  created: "Novo token:",
   copyNow: "Copie agora. Ele não aparece de novo.",
-  createdHint: "Cole no <code>htmlgate login</code>, ou defina como <code>$HTMLGATE_TOKEN</code> junto com <code>$HTMLGATE_URL</code>.",
+  createdHint: html`Cole no <code>htmlgate login</code>, ou defina como <code>$HTMLGATE_TOKEN</code> junto com <code>$HTMLGATE_URL</code>.`,
   createTitle: "Criar um token",
-  name: "Nome",
-  namePlaceholder: "notebook",
-  nameHint: "Use o nome do publicador que vai usar o token.",
+  name: "Nome", namePlaceholder: "notebook", nameHint: "Use o nome do publicador que vai usar o token.",
   scopeSummary: "Escopo, validade e delegação (opcional)",
-  roleLabel: "Papel",
-  roleFull: "Acesso total",
-  rolePublisher: "Publicador (só Shares próprios)",
-  roleSlugWriter: "Share único (fixo)",
-  slugLabel: "Slug fixado (obrigatório quando fixo)",
-  slugPlaceholder: "slug de 12 caracteres",
-  expiresLabel: "Validade do token",
-  expiresPlaceholder: "nunca (ou 7d, 12h, 30m)",
-  maxExpiryLabel: "Dias máximos do Share",
-  maxExpiryPlaceholder: "Padrão da Instância",
-  allowPublicWriteLabel: "Shares públicos",
-  allowPublicWriteAuto: "Padrão (ativo para Total, desativado para restrito)",
-  allowPublicWriteYes: "Permitir atualizar Shares públicos",
-  allowPublicWriteNo: "Nunca atualizar Shares públicos",
-  attenuatableLabel: "Chave Ed25519 atenuável (para restrição offline)",
+  roleLabel: "Papel", roleFull: "Acesso total", rolePublisher: "Publicador (só Shares próprios)", roleSlugWriter: "Share único (fixo)",
+  slugLabel: "Slug fixado (obrigatório quando fixo)", slugPlaceholder: "slug de 12 caracteres",
+  expiresLabel: "Validade do token", expiresPlaceholder: "nunca (ou 7d, 12h, 30m)",
+  maxExpiryLabel: "Dias máximos do Share", maxExpiryPlaceholder: "Padrão da Instância",
+  publicWriteLabel: "Shares públicos", publicWriteAuto: "Padrão (ativo para Total, desativado para restrito)", publicWriteYes: "Permitir atualizar Shares públicos", publicWriteNo: "Nunca atualizar Shares públicos",
+  attenuatable: "Chave Ed25519 atenuável (para restrição offline)",
   create: "Criar token",
   yours: "Seus tokens",
   noTokens: "Nenhum token ainda. Crie um para cada publicador.",
-  createdLabel: "Criado",
-  lastUsed: "Último uso",
-  state: "Situação",
-  active: "Ativo",
-  expired: "Expirado",
-  revoked: "Revogado",
-  never: "nunca",
-  revoke: "Revogar",
-  revokeAsk: (name: SafeHtml) => `Quem usa <strong>${name}</strong> para de funcionar no próximo pedido.`,
-  revokeNamed: (name: SafeHtml) => `Revogar ${name}`,
+
+  settings: {
+    title: "Configurações do link", link: "Configurações", open: "Abrir link",
+    emails: "E-mails dos destinatários", emailHint: "Um endereço de e-mail exato por linha. Usado somente em links restritos. Deixe em branco para limpar a lista.",
+    tags: "Tags", tagHint: 'Use um objeto JSON com chaves e valores de texto, por exemplo {"projeto":"design"}. Deixe em branco para limpar as tags.',
+    tooLarge: "O formulário é grande demais.", invalid: "Confira a visibilidade, os endereços de e-mail e as tags.",
+  },
+
   versions: "Versões",
-  versionOf: (n: number, latest: number) => `v${n} de ${latest}`,
-  versionsLabel: (n: number, latest: number) => `Versões, mostrando a v${n} de ${latest}`,
+  versionOf: (n, latest) => `v${n} de ${latest}`,
+  versionsLabel: (n, latest) => `Versões, mostrando a v${n} de ${latest}`,
   latestTag: "(mais recente)",
-  updatedAt: "Atualizado em ",
-  expiresAt: "Expira em ",
-  openTab: "Abrir em nova aba",
-  exportPdf: "Exportar PDF",
-  publicLink: "Link público",
-  older: (n: number, latest: number) => `Você está vendo a v${n}. A mais recente é a v${latest}.`,
+  updatedAt: "Atualizado em", expiresAt: "Expira em",
+  openTab: "Abrir em nova aba", exportPdf: "Exportar PDF", publicLink: "Link público",
+  older: (n, latest) => `Você está vendo a v${n}. A mais recente é a v${latest}.`,
   showLatest: "Ver a mais recente",
+  cardLead: "Publicado com o htmlgate, na conta Cloudflare do próprio autor.",
+  cardImageAlt: "A marca htmlgate e o endereço htmlgate.com.",
+
   notFound: "Não encontrado",
   notFoundLead: "Este Share não existe, ou você não pode abri-lo.",
-  signInRetry: "Entrar e tentar de novo",
-  backToShares: "Voltar aos seus Shares",
-  goHome: "Ir para o início",
+  signInRetry: "Entrar e tentar de novo", backToShares: "Voltar aos seus Shares", goHome: "Ir para o início",
+
   erase: "Eliminar",
-  eraseAsk: (title: SafeHtml) => `Eliminar <strong>${title}</strong> de vez? Os links param de funcionar imediatamente e os registros são removidos. A exclusão dos arquivos armazenados ocorre separadamente. Não dá para desfazer no htmlgate.`,
-  eraseConfirm: "Eliminar de vez",
-  eraseCheck: "Eliminar este Share?",
-  eraseStart: "Revisar e eliminar",
-  keep: "Manter",
+  eraseAsk: (title) => html`Eliminar <strong>${title}</strong> de vez? Os links param de funcionar imediatamente e os registros são removidos. A exclusão dos arquivos armazenados ocorre separadamente. Não dá para desfazer no htmlgate.`,
+  eraseConfirm: "Eliminar de vez", eraseCheck: "Eliminar este Share?", eraseStart: "Revisar e eliminar", keep: "Manter",
   eraseTitle: "Eliminar um Share de vez",
   eraseLead: "A eliminação remove o Share e os registros das Versões, inclusive de Shares ocultados pela API ou pela CLI. A exclusão dos arquivos armazenados ocorre separadamente.",
-  eraseField: "Link ou slug do Share",
-  eraseHint: "Cole o link do Share, ou o slug de 12 caracteres.",
-  erased: (slug: SafeHtml) => `<code>${slug}</code> não está mais disponível. A eliminação remove imediatamente o Share e os registros das Versões. A exclusão dos arquivos armazenados ocorre separadamente. A limpeza agendada, quando ativa, tenta novamente se houver falha.`,
+  eraseField: "Link ou slug do Share", eraseHint: "Cole o link do Share, ou o slug de 12 caracteres.",
+  erased: (slug) => html`<code>${slug}</code> não está mais disponível. A eliminação remove imediatamente o Share e os registros das Versões. A exclusão dos arquivos armazenados ocorre separadamente. A limpeza agendada, quando ativa, tenta novamente se houver falha.`,
   eraseErrors: {
     refused: "Recusado: este pedido não veio da página desta Instância.",
     "too-large": "Formulário grande demais. Cole o link ou o slug de um Share.",
     "bad-share": "Cole o link de um Share, ou o slug de 12 caracteres.",
     "no-share": "Nenhum Share com esse link ou slug nesta Instância.",
     "stale-sign-in": "Recusado: todos os tokens foram revogados depois que você entrou. Entre de novo para eliminar um Share.",
-  } satisfies Record<EraseError, string>,
+  },
 };
 
 const STRINGS: Record<Language, typeof en> = { en, "pt-BR": ptBR };
 
-const BASE_CSS = `
-:root {
-  color-scheme: light dark;
-  --ground: light-dark(oklch(100% 0 0), oklch(15.5% .008 255));
-  --sunken: light-dark(oklch(97% .004 255), oklch(19% .01 255));
-  --ink: light-dark(oklch(21% .015 255), oklch(95% .005 255));
-  --muted: light-dark(oklch(46% .015 255), oklch(74% .01 255));
-  --rule: light-dark(oklch(90% .006 255), oklch(30% .01 255));
-  --field: light-dark(oklch(55% .015 255), oklch(62% .01 255));
-  --board: light-dark(oklch(23% .012 255), oklch(21.5% .012 255));
-  --board-edge: light-dark(oklch(23% .012 255), oklch(34% .012 255));
-  --board-ink: oklch(96% .006 255);
-  --board-dim: oklch(76% .01 255);
-  --board-rule: oklch(33% .012 255);
-  --cell: oklch(27.5% .012 255);
-  --hinge: oklch(17% .01 255);
-  --signal: oklch(86% .175 92);
-  --signal-hover: oklch(82% .17 88);
-  --signal-ink: oklch(21% .02 90);
-  --public: oklch(76% .16 55);
-  --danger: light-dark(oklch(50% .19 27), oklch(72% .17 25));
-  --danger-ink: light-dark(oklch(100% 0 0), oklch(15% .02 27));
-  --focus-ground: light-dark(oklch(21% .015 255), oklch(86% .175 92));
-  --focus: var(--focus-ground);
-  --board-danger: oklch(72% .17 25);
-  --radius: 4px;
-  --sans: system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
-}
-@media (prefers-contrast: more) { :root { --rule: var(--field); --muted: var(--ink); --board-dim: var(--board-ink); --board-rule: var(--board-dim); } }
-@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
-* { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; scroll-padding-top: 4.5rem; }
-body { margin: 0; min-height: 100dvh; background: var(--ground); color: var(--ink); font: 400 1rem/1.55 var(--sans); accent-color: var(--signal); caret-color: currentColor; }
-::selection { background: var(--signal); color: var(--signal-ink); }
-a, button, summary, input, select, textarea, label { -webkit-tap-highlight-color: transparent; }
-a { color: inherit; text-decoration-color: color-mix(in oklab, currentColor 50%, transparent); text-underline-offset: .22em; text-decoration-thickness: 1px; }
-@media (hover: hover) and (pointer: fine) { a:hover { text-decoration-color: currentColor; text-decoration-thickness: 2px; } }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
-h1, h2 { text-wrap: balance; margin: 0; }
-h1 { font-size: 1.875rem; line-height: 1.15; font-weight: 750; letter-spacing: -.022em; }
-p { margin: 0; text-wrap: pretty; }
-.skip { position: absolute; left: 1rem; top: -4rem; z-index: 3; padding: .5rem .85rem; background: var(--signal); color: var(--signal-ink); border-radius: var(--radius); font-weight: 650; text-decoration: none; }
-/* Focused, the skip link takes its own row above the header, so it never covers the brand link (WCAG 2.5.8). */
-.skip:focus { position: static; display: block; flex: none; width: fit-content; margin: .5rem 1rem; }
-.mark { display: block; width: 1.5rem; height: 1.5rem; flex: none; color: var(--signal); }
-@media print { .skip { display: none !important; } body { background: #fff; color: #000; } }
-`;
+const MARK = html`<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 20.5V10a6.5 6.5 0 0 1 13 0v10.5"/><path d="M3 20.5h18"/><path d="M12 12.5v4"/></svg>`;
+const ARROW = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg>`;
+const RELEASE = html`${VERSION} · <time>${RELEASE_DATE}</time>`;
+/* The phone's status bar takes the colour of what is under it: the graphite of the header and of the viewer's bar,
+   which is --board. Light and dark differ by three steps in 255, so one value serves both. */
+const TOP_COLOR = "#191d23";
 
-/* The Instance's frame: graphite in both themes, so it never reads as part of a Share. */
-const CHROME_CSS = `
-h2 { font-size: 1.0625rem; line-height: 1.3; font-weight: 700; letter-spacing: -.01em; }
-.lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.top { --focus: var(--signal); display: flex; align-items: center; gap: 1rem; min-height: 3.5rem; padding: env(safe-area-inset-top) max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-right)) 0 max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-left)); background: var(--board); color: var(--board-ink); border-bottom: 1px solid var(--board-edge); }
-.brand { display: flex; align-items: center; gap: .55rem; min-height: 2.75rem; color: inherit; text-decoration: none; font-weight: 750; letter-spacing: -.01em; }
-.host { font-family: var(--mono); font-size: .8125rem; color: var(--board-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.top nav { margin-left: auto; display: flex; align-items: center; gap: 1.25rem; align-self: stretch; }
-.top nav + .who { margin-left: 0; }
-.top nav a { display: flex; align-items: center; align-self: stretch; padding-top: 3px; border-bottom: 3px solid transparent; color: inherit; text-decoration: none; font-weight: 600; font-size: .9375rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-@media (hover: hover) and (pointer: fine) { .top nav a:hover { border-bottom-color: var(--board-dim); } }
-.top nav a[aria-current] { border-bottom-color: var(--signal); }
-.who { margin-left: auto; color: var(--board-dim); font-size: .875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16rem; }
-@media (max-width: 40rem) { .host, .who { display: none; } }
-@media (max-width: 24rem) { .top { gap: .6rem; padding-inline: max(.75rem, env(safe-area-inset-left)) max(.75rem, env(safe-area-inset-right)); } .top nav { gap: .75rem; } .top nav a { font-size: .875rem; } }
-main.page { max-width: 76rem; margin: 0 auto; padding: 2.25rem max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-right)) 4rem max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-left)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
-.lead { color: var(--muted); margin-top: .45rem; max-width: 62ch; font-variant-numeric: tabular-nums; }
-/* The release an Operator is running: a footer under the Instance's pages, a chip in the viewer's bar. */
-.foot { max-width: 76rem; margin: 0 auto; padding: .9rem max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-left)); color: var(--muted); font-family: var(--mono); font-size: .75rem; font-variant-numeric: tabular-nums; }
-@media print { .top nav, .foot { display: none !important; } }
-`;
-
-const TIME_CSS = `time { font-variant-numeric: tabular-nums; }`;
-
-/* Controls: the main action is the yellow sign; danger is red and only on revoke/erase. */
-const BUTTON_CSS = `
-.button, button { font: inherit; font-weight: 650; font-size: .9375rem; display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.5rem; padding: .45rem 1rem; border: 0; border-radius: var(--radius); background: var(--signal); color: var(--signal-ink); cursor: pointer; text-decoration: none; white-space: nowrap; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-@media (hover: hover) and (pointer: fine) { .button:hover, button:hover { background: var(--signal-hover); } }
-.button svg { width: 1.05rem; height: 1.05rem; flex: none; }
-@media (pointer: coarse) { .button, button { min-height: 2.75rem; } }
-@media (prefers-reduced-motion: no-preference) {
-  .button, button { transition: transform .12s cubic-bezier(.23, 1, .32, 1); }
-  .button:not(.quiet, .danger) { transition: background-color .15s cubic-bezier(.23, 1, .32, 1), transform .12s cubic-bezier(.23, 1, .32, 1); }
-  .button:active:not(:disabled), button:active:not(:disabled) { transform: scale(0.98); }
-}
-@media (forced-colors: active) { .button, button { border: 1px solid CanvasText; } }
-`;
-
-const QUIET_BUTTON_CSS = `
-.actions-row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
-.button.quiet { background: none; color: var(--ink); box-shadow: inset 0 0 0 1px var(--field); }
-@media (hover: hover) and (pointer: fine) { .button.quiet:hover { background: var(--sunken); } }
-@media print { .actions-row { display: none !important; } }
-`;
-
-const DANGER_BUTTON_CSS = `
-button.danger { background: var(--danger); color: var(--danger-ink); }
-@media (hover: hover) and (pointer: fine) { button.danger:hover { background: var(--danger); filter: brightness(1.08); } }
-`;
-
-/* Panels on the ground */
-const PANEL_CSS = `
-.panel { border: 1px solid var(--rule); border-radius: 6px; padding: 1.2rem 1.35rem; display: grid; gap: .85rem; align-content: start; min-width: 0; }
-.panel.quiet { background: var(--sunken); border-color: transparent; }
-@media (forced-colors: active) { .panel { border: 1px solid CanvasText; } }
-`;
-
-const ROWS_CSS = `.rows { list-style: none; margin: 0; padding: 0; }`;
-
-const FORM_CSS = `
-code, pre { font-family: var(--mono); font-size: .875em; }
-:not(pre) > code { padding: .05em .3em; border-radius: 3px; background: var(--sunken); }
-.hint { color: var(--muted); font-size: .875rem; }
-label { font-weight: 650; font-size: .9375rem; }
-input[type=text], input[type=number], select { font: inherit; font-size: max(1rem, .9375rem); width: 100%; min-width: 0; max-width: 100%; min-height: 2.5rem; padding: .45rem .75rem; border: 1px solid var(--field); border-radius: var(--radius); background: var(--ground); color: var(--ink); }
-input::placeholder { color: var(--muted); opacity: 1; }
-.create { display: grid; gap: .45rem; }
-.create .row-input { display: flex; flex-wrap: wrap; gap: .6rem .75rem; }
-.create input { flex: 1 1 14rem; width: auto; }
-.notice { border: 1px solid var(--rule); border-radius: 6px; padding: 1rem 1.15rem; display: grid; gap: .55rem; }
-.notice.err { border-color: var(--danger); }
-.notice.err strong { color: var(--danger); }
-.notice strong { unicode-bidi: isolate; }
-@media (forced-colors: active) { .notice { border: 1px solid CanvasText; } }
-`;
-
-/* State: Gated is quiet with an arch, Public is a filled orange sign with a ring. */
-const STATE_CSS = `
-.state { display: inline-flex; align-items: center; gap: .45rem; padding: .12rem .5rem; border: 1px solid currentColor; border-radius: 3px; font-size: .75rem; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; line-height: 1.45; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.state::before { content: ""; flex: none; width: .5rem; height: .6rem; border: 1.5px solid currentColor; border-bottom: 0; border-radius: .3rem .3rem 0 0; }
-.state-public { background: var(--public); border-color: var(--public); color: var(--signal-ink); }
-.state-public::before { height: .5rem; border-bottom: 1.5px solid currentColor; border-radius: 50%; }
-@media (forced-colors: active) { .state { border: 1px solid CanvasText; } }
-`;
-
-const CONFIRM_CSS = `
-details.confirm { position: relative; text-align: left; }
-details.confirm summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; min-height: 2.25rem; padding: .3rem .85rem; border: 1px solid var(--danger); border-radius: var(--radius); color: var(--danger); font-weight: 650; font-size: .875rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-details.confirm summary::-webkit-details-marker { display: none; }
-details.confirm[open] summary { background: var(--danger); color: var(--danger-ink); }
-details.confirm .ask { position: absolute; right: 0; top: calc(100% + .4rem); z-index: 2; width: min(18rem, 80vw); padding: .9rem 1rem; display: grid; gap: .65rem; font-size: .875rem; background: var(--ground); color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; box-shadow: 0 14px 30px -12px oklch(0% 0 0 / .35); overscroll-behavior: contain; }
-@media (pointer: coarse) { details.confirm summary { min-height: 2.75rem; } }
-.ask strong { unicode-bidi: isolate; }
-@media (forced-colors: active) { details.confirm summary { border: 1px solid CanvasText; } }
-@media print { details.confirm { display: none !important; } }
-`;
-
-const HOME_CSS = `
-.heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem 1.5rem; }
-.notes { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
-.steps { margin: 0; padding-left: 1.25rem; display: grid; gap: .8rem; }
-.steps li { padding-left: .2rem; min-width: 0; }
-.steps li::marker { font-weight: 750; }
-pre { --focus: var(--signal); margin: .45rem 0 0; padding: .65rem .9rem; background: var(--board); color: var(--board-ink); border-radius: var(--radius); overflow-x: auto; line-height: 1.6; font-size: .8125rem; }
-.legend { display: grid; gap: .9rem; margin: 0; }
-.legend div { display: grid; gap: .35rem; justify-items: start; }
-.legend dd { margin: 0; color: var(--muted); font-size: .9375rem; }
-/* Split-flap cells: one flap per character (1ch plus the letter-spacing), the hinge through the middle.
-   The trailing letter-spacing would show a sliver of a next flap, so it is clipped and its space taken back. */
-.flap {
-  --ls: .3ch;
-  display: inline-block; padding: .1em 0 .1em calc((var(--ls) - .1ch) / 2); margin-right: calc(-1 * (var(--ls) + .1ch) / 2);
-  font-family: var(--mono); line-height: 1.5; letter-spacing: var(--ls); font-variant-numeric: tabular-nums;
-  background:
-    linear-gradient(transparent calc(50% - .5px), var(--hinge) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)),
-    repeating-linear-gradient(90deg, var(--cell) 0 calc(1ch + var(--ls) - .1ch), transparent 0 calc(1ch + var(--ls)));
-  clip-path: inset(0 calc((var(--ls) + .1ch) / 2) 0 0);
-}
-/* The Shares board */
-.board { --focus: var(--signal); background: var(--board); color: var(--board-ink); border: 1px solid var(--board-edge); border-radius: 6px; container-type: inline-size; }
-.board-head, .row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) 4.5rem 4.5rem 10.5rem minmax(0, 8rem); gap: 0 1.1rem; align-items: center; padding: .75rem 1.2rem; }
-.board-head { font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--board-dim); border-bottom: 1px solid var(--board-rule); }
-/* A streamed Settings link can add a third line after the status has painted. */
-.board:not(.hg-ssr-board) .c-state { align-self: start; }
-.row + .row { border-top: 1px solid var(--board-rule); }
-.c-share { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; min-width: 0; max-width: 100%; }
-.c-share a { justify-self: start; display: inline-flex; align-items: center; min-height: 1.5rem; min-width: 1.5rem; font-weight: 650; text-decoration: none; overflow-wrap: anywhere; }
-@media (hover: hover) and (pointer: fine) { .c-share a:hover { text-decoration: underline; } }
-.c-share a, .c-by { unicode-bidi: isolate; }
-.c-share .flap { font-size: .8125rem; color: var(--board-dim); justify-self: start; }
-.c-ver .flap, .c-when .flap { font-size: .9375rem; color: var(--board-ink); }
-.c-when time { display: inline-grid; gap: .1rem; justify-items: start; }
-.c-when .date { font-size: .75rem; }
-.c-views { color: var(--board-ink); font-size: .9375rem; font-variant-numeric: tabular-nums; font-weight: 600; }
-.c-when, .c-by { color: var(--board-dim); font-size: .875rem; min-width: 0; overflow-wrap: anywhere; }
-.board .empty { padding: 1.4rem 1.35rem 1.6rem; display: grid; gap: .55rem; }
-.board .empty > p { color: var(--board-dim); max-width: 60ch; }
-.board .steps { margin-top: .5rem; }
-.board pre { background: var(--cell); }
-.board :not(pre) > code { background: var(--cell); }
-@container (max-width: 40rem) {
-  .board-head { display: none; }
-  .row { grid-template-columns: auto auto; grid-template-areas: "state ver" "share share" "views views" "when when" "by by"; justify-content: space-between; gap: .45rem .75rem; padding: .9rem 1rem; }
-  .c-state { grid-area: state; } .c-ver { grid-area: ver; justify-self: end; } .c-share { grid-area: share; } .c-views { grid-area: views; } .c-when { grid-area: when; } .c-by { grid-area: by; }
-  .row .lbl { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
-}
-/* The home asks which Share a pasted link names before erasing it: the danger button, and a quiet way back. */
-.notice .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .75rem; }
-@media (forced-colors: active) {
-  .board { border: 1px solid CanvasText; }
-  .flap { background: none; clip-path: none; margin-right: 0; }
-}
-`;
-
-/* Metrics: one row per Share, a name then two numbers and the way in. The numbers are always a number, so a Share
-   nobody opened yet reads as 0 rather than as an empty cell; the count columns line up with their headings. */
-const METRICS_CSS = `
-.metrics { border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; container-type: inline-size; }
-.metrics-head, .metrics-row { display: grid; grid-template-columns: minmax(0, 1fr) 5rem 5rem 6.5rem; gap: .75rem; align-items: center; padding: .6rem .9rem; }
-.metrics-head { background: var(--board); color: var(--board-dim); font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
-.metrics-head .m-views, .metrics-head .m-total { text-align: right; }
-.metrics-row { border-top: 1px solid var(--rule); }
-.metrics-row .m-page { display: grid; gap: .1rem; min-width: 0; }
-.metrics-row .m-title { display: inline-block; min-height: 1.5rem; font-weight: 650; overflow-wrap: anywhere; unicode-bidi: isolate; }
-.metrics-row .m-slug { font-family: var(--mono); font-size: .75rem; color: var(--muted); overflow-wrap: anywhere; }
-.metrics-row .m-views, .metrics-row .m-total { text-align: right; font-variant-numeric: tabular-nums; font-size: 1.0625rem; font-weight: 650; }
-.metrics-row .m-total { color: var(--muted); }
-/* A Share with no opening yet: the zero is there, quieter, so the column never looks broken. */
-.metrics-row .zero { color: var(--muted); font-weight: 500; }
-.metrics-row .button.quiet { min-height: 2rem; padding: .2rem .6rem; font-size: .8125rem; }
-.metrics-row .button svg { width: .9rem; height: .9rem; }
-@container (max-width: 40rem) {
-  /* A phone keeps both counts: the all-time figure moves under the 30-day one rather than leaving the table for
-     sighted and screen-reader readers alike. */
-  .metrics-head { grid-template-columns: minmax(0, 1fr) 4rem auto; }
-  .metrics-head .m-total { visibility: hidden; }
-  .metrics-row { grid-template-columns: minmax(0, 1fr) 4rem auto; grid-template-areas: "page views open" "page total open"; }
-  .metrics-row .m-page { grid-area: page; } .metrics-row .m-views { grid-area: views; }
-  .metrics-row .m-total { grid-area: total; font-size: .8125rem; }
-  /* Stacked under the 30-day count, the all-time figure needs its own label: the token list reveals its labels the
-     same way on narrow screens. */
-  .metrics-row .m-total .lbl { position: static; width: auto; height: auto; overflow: visible; clip-path: none; font-size: .75rem; }
-  .metrics-row .m-open { grid-area: open; }
-  .metrics-row { gap: 0 .6rem; padding: .6rem .7rem; }
-}
-`;
-
-const TOKENS_CSS = `
-.pass { --focus: var(--signal); background: var(--board); color: var(--board-ink); border: 1px solid var(--board-edge); border-radius: 6px; padding: 1.2rem 1.35rem; display: grid; gap: .65rem; border-top: 6px solid var(--signal); }
-.pass .hint { color: var(--board-dim); }
-.pass :not(pre) > code { background: var(--cell); }
-.pass.reveal h2 { unicode-bidi: isolate; }
-#new-token { display: block; padding: .8rem 1rem; background: var(--cell); border: 1px dashed var(--signal); border-radius: var(--radius); font-size: 1rem; word-break: break-all; user-select: all; -webkit-user-select: all; cursor: text; }
-@media (prefers-reduced-motion: no-preference) {
-  .reveal { transition: opacity .2s cubic-bezier(.23, 1, .32, 1), translate .2s cubic-bezier(.23, 1, .32, 1); }
-  @starting-style { .reveal { opacity: 0; translate: 0 6px; } }
-}
-/* Tokens list: columns on wide screens, stacked fields on narrow ones */
-.list { display: grid; gap: .6rem; container-type: inline-size; }
-.list-head, .token { display: grid; grid-template-columns: minmax(0, 1fr) 11rem 11rem 11rem 6rem; gap: 0 1rem; align-items: start; }
-.list-head { padding-bottom: .5rem; border-bottom: 1px solid var(--rule); font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
-.tokens { list-style: none; margin: 0; padding: 0; }
-.token { padding: .85rem 0; }
-.token + .token { border-top: 1px solid var(--rule); }
-.token.revoked { color: var(--muted); }
-.t-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; unicode-bidi: isolate; }
-.t-name .id { display: block; font-family: var(--mono); font-size: .75rem; font-weight: 400; color: var(--muted); }
-.t-created, .t-used, .t-state { font-size: .9375rem; font-variant-numeric: tabular-nums; }
-.t-action { justify-self: end; }
-.t-state time { display: block; }
-.on { display: inline-flex; align-items: center; gap: .4rem; font-weight: 650; }
-.on::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
-@container (max-width: 44rem) {
-  .list-head { display: none; }
-  .token { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name action" "created created" "used used" "state state"; gap: .3rem 1rem; }
-  .t-name { grid-area: name; } .t-created { grid-area: created; } .t-used { grid-area: used; } .t-state { grid-area: state; } .t-action { grid-area: action; }
-  .token .lbl { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--muted); }
-}
-p.empty { color: var(--muted); }
-details.token-scope { margin-top: .75rem; border: 1px solid var(--rule); border-radius: var(--radius); padding: .35rem .85rem; }
-details.token-scope summary { display: flex; align-items: center; min-height: 2.25rem; cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--muted); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-.scope-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .7rem .9rem; margin-top: .7rem; }
-.scope-field { display: grid; gap: .25rem; min-width: 0; }
-.scope-checks { display: grid; gap: .45rem; margin-top: .7rem; }
-.scope-check { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.25rem; font-size: .9rem; cursor: pointer; }
-@media (pointer: coarse) { details.token-scope summary, .scope-check { min-height: 2.75rem; } }
-.scope-check input[type="checkbox"] { width: 1.5rem; height: 1.5rem; min-width: 24px; min-height: 24px; margin: 0; accent-color: var(--signal); flex: 0 0 auto; }
-.t-meta { display: block; font-size: .75rem; color: var(--muted); font-family: var(--mono); margin-top: .15rem; overflow-wrap: anywhere; }
-@media (forced-colors: active) { .pass, #new-token { border: 1px solid CanvasText; } }
-`;
-
-/* Viewer: a thin graphite frame over the Share, so the Share never passes for the Instance */
-const VIEWER_CSS = `
-body.viewer { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
-.bar { --focus: var(--signal); display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; padding: max(.4rem, env(safe-area-inset-top)) max(clamp(.75rem, 3vw, 1.25rem), env(safe-area-inset-right)) .4rem max(clamp(.75rem, 3vw, 1.25rem), env(safe-area-inset-left)); background: var(--board); color: var(--board-ink); border-bottom: 1px solid var(--board-edge); }
-.bar .title { align-self: flex-start; display: flex; align-items: center; gap: .6rem; min-width: 0; flex: 1 1 18rem; }
-.brand { display: flex; align-items: center; gap: .55rem; min-height: 2.75rem; color: inherit; text-decoration: none; font-weight: 750; letter-spacing: -.01em; }
-.bar .brand { min-height: 2rem; }
-.bar h1 { unicode-bidi: isolate; font-size: .9375rem; line-height: 1.35; font-weight: 650; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-@media (max-width: 40rem) { .bar h1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; } }
-/* Size the toolbar before the last links arrive in a streamed response. */
-.bar .meta { display: flex; flex: 3 1 48rem; min-width: 0; flex-wrap: wrap; align-items: center; gap: .35rem .9rem; font-size: .8125rem; color: var(--board-dim); }
-details.versions { position: relative; }
-details.versions summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: .45rem; min-height: 1.75rem; padding: .1rem .55rem; border: 1px solid var(--board-rule); border-radius: var(--radius); color: var(--board-ink); font-family: var(--mono); font-size: .8125rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-details.versions summary::-webkit-details-marker { display: none; }
-details.versions summary::after { content: ""; width: .38rem; height: .38rem; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; rotate: 45deg; translate: 0 -2px; }
-details.versions[open] summary::after { rotate: 225deg; translate: 0 2px; }
-details.versions ul { position: absolute; z-index: 2; right: 0; top: calc(100% + .35rem); margin: 0; padding: .3rem; list-style: none; min-width: 11rem; max-height: 60dvh; overflow: auto; overscroll-behavior: contain; background: var(--board); border: 1px solid var(--board-rule); border-radius: 6px; box-shadow: 0 12px 28px -10px oklch(0% 0 0 / .5); }
-details.versions a { display: block; padding: .35rem .6rem; border-radius: 3px; color: var(--board-ink); text-decoration: none; font-family: var(--mono); font-size: .8125rem; }
-@media (hover: hover) and (pointer: fine) { details.versions a:hover { background: var(--cell); } }
-details.versions a[aria-current] { background: var(--signal); color: var(--signal-ink); font-weight: 700; }
-@media (prefers-reduced-motion: no-preference) { details.versions summary::after { transition: rotate .16s cubic-bezier(.23, 1, .32, 1); } }
-.bar .open { display: inline-flex; align-items: center; min-height: 1.75rem; color: var(--board-ink); font-weight: 600; }
-@media (pointer: coarse) { details.versions summary, .bar .open, .bar details.confirm summary { min-height: 2.75rem; } details.versions a { display: flex; align-items: center; min-height: 2.75rem; } }
-.bar .ver { margin: 0; color: var(--board-dim); font-family: var(--mono); font-size: .75rem; }
-.older { margin: 0; padding: .45rem clamp(.75rem, 3vw, 1.25rem); background: var(--signal); color: var(--signal-ink); font-size: .875rem; font-weight: 600; --focus: var(--signal-ink); }
-.older a { font-weight: 750; }
-iframe.share { flex: 1; width: 100%; border: 0; background: Canvas; }
-@media (forced-colors: active) { details.versions summary { border: 1px solid CanvasText; } }
-@media print { .bar, .older { display: none !important; } }
-`;
-
-/* The Author's Erase on the graphite bar: sized like its neighbours; its question opens on the ground, kept on screen. */
-const VIEWER_CONFIRM_CSS = `
-.bar details.confirm summary { min-height: 1.75rem; padding: .1rem .6rem; font-size: .8125rem; border-color: var(--board-danger); color: var(--board-danger); }
-.bar details.confirm[open] summary { background: var(--board-danger); color: oklch(15% .02 27); }
-.bar details.confirm .ask { position: fixed; top: auto; right: clamp(.75rem, 3vw, 1.25rem); margin-top: .4rem; width: min(20rem, calc(100vw - 1.5rem)); max-height: max(8rem, calc(100dvh - 10rem)); overflow-y: auto; --focus: var(--focus-ground); }
-`;
-
-/* Not found: a sign on the ground */
-const LOST_CSS = `
-main.center { min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem clamp(1rem, 4vw, 2rem); }
-.lost { max-width: 28rem; display: grid; gap: 1rem; justify-items: start; }
-.plate { display: grid; place-items: center; padding: .65rem; border: 1px solid var(--board-edge); border-radius: var(--radius); background: var(--board); }
-.plate .mark { width: 2.5rem; height: 2.5rem; }
-.lost h1 { font-size: 2.25rem; font-weight: 800; letter-spacing: -.028em; }
-.lost p { color: var(--muted); }
-p.ver { margin: 0; color: var(--muted); font-family: var(--mono); font-size: .75rem; }
-`;
-
-const HOME_VIEWER_CSS = minifyCss(BASE_CSS + CHROME_CSS);
-const HOME_AUTHOR_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + QUIET_BUTTON_CSS + DANGER_BUTTON_CSS + PANEL_CSS + FORM_CSS + STATE_CSS + TIME_CSS + ROWS_CSS + HOME_CSS);
-const METRICS_PAGE_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + QUIET_BUTTON_CSS + PANEL_CSS + STATE_CSS + TIME_CSS + ROWS_CSS + METRICS_CSS);
-const TOKENS_PAGE_CSS = minifyCss(BASE_CSS + CHROME_CSS + BUTTON_CSS + DANGER_BUTTON_CSS + PANEL_CSS + FORM_CSS + CONFIRM_CSS + STATE_CSS + TIME_CSS + TOKENS_CSS);
-const VIEWER_PAGE_CSS = minifyCss(BASE_CSS + STATE_CSS + TIME_CSS + VIEWER_CSS);
-const VIEWER_ERASE_CSS = minifyCss(BASE_CSS + STATE_CSS + TIME_CSS + BUTTON_CSS + DANGER_BUTTON_CSS + CONFIRM_CSS + VIEWER_CSS + VIEWER_CONFIRM_CSS);
-const NOT_FOUND_CSS = minifyCss(BASE_CSS + BUTTON_CSS + LOST_CSS);
-
-export interface PageResult {
-  body: string;
-  csp: string;
+interface Layout {
+  style: { css: string; sha256: string } | string;
+  script?: string | false;
+  /** The element that ends what a first paint shows. */
+  end?: "share";
+  /** The other origin that a frame may load. */
+  frames?: string;
+  /** Nothing in it runs or opens, not even for a browser with a hole in it: what anyone can ask for. */
+  sandbox?: true;
+  meta?: Part;
 }
 
-const ENC = new TextEncoder();
-const cssHashes = new Map<string, Promise<string>>();
-const resolvedHashes = new Map<string, string>();
-function hashOf(css: string): string | Promise<string> {
-  const hit = resolvedHashes.get(css);
-  if (hit !== undefined) return hit;
-  let pending = cssHashes.get(css);
-  if (!pending) {
-    pending = crypto.subtle.digest("SHA-256", ENC.encode(css))
-      .then((d) => {
-        const h = btoa(String.fromCharCode(...new Uint8Array(d)));
-        resolvedHashes.set(css, h);
-        return h;
-      });
-    cssHashes.set(css, pending);
-  }
-  return pending;
-}
-
-const MARK = `<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5.5 20.5V10a6.5 6.5 0 0 1 13 0v10.5"/><path d="M3 20.5h18"/><path d="M12 12.5v4"/></svg>`;
-const ARROW = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg>`;
-
-const VER = `htmlgate ${VERSION}`;
-const VER_HTML = `htmlgate ${VERSION} · <time datetime="${RELEASE_DATE}">${RELEASE_DATE}</time>`;
-
-function safeJsonScript(data: unknown): string {
-  return JSON.stringify(data)
-    .replace(/</g, "\\u003c")
-    .replace(/>/g, "\\u003e")
-    .replace(/&/g, "\\u0026")
-    .replace(/\u2028/g, "\\u2028")
-    .replace(/\u2029/g, "\\u2029");
-}
-
-export interface SocialCard {
-  title: string;
-  description: string;
-  url: string;
-  image: string;
-  imageAlt: string;
-  imageWidth: number;
-  imageHeight: number;
-  siteName: string;
-}
-
-function cardMeta(c: SocialCard): string {
-  const e = (s: string) => escapeHtml(s);
-  return `<meta property="og:type" content="website">
-<meta property="og:site_name" content="${e(c.siteName)}">
-<meta property="og:title" content="${e(c.title)}">
-<meta property="og:description" content="${e(c.description)}">
-<meta property="og:url" content="${e(c.url)}">
-<meta property="og:image" content="${e(c.image)}">
-<meta property="og:image:type" content="image/jpeg">
-<meta property="og:image:width" content="${c.imageWidth}">
-<meta property="og:image:height" content="${c.imageHeight}">
-<meta property="og:image:alt" content="${e(c.imageAlt)}">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="${e(c.title)}">
-<meta name="twitter:description" content="${e(c.description)}">
-<meta name="twitter:image" content="${e(c.image)}">
-<meta name="twitter:image:alt" content="${e(c.imageAlt)}">`;
-}
-
-async function layout(lang: Language, title: string, body: string, opts: { css?: string; bodyClass?: string; frames?: boolean; frameOrigin?: string; sandbox?: boolean; card?: SocialCard; app?: false | UiRouteKey } = {}): Promise<PageResult> {
-  const css = opts.app ? ":root{color-scheme:light dark}" : (opts.css ?? NOT_FOUND_CSS);
-  const styleHash = () => hashOf(css);
-  const uiAssets = opts.app ? UI_ROUTE_ASSETS[opts.app] : undefined;
-  const uiCssPath = uiAssets?.css;
-  const uiJsPath = uiAssets?.js[lang];
-  const html = `<!doctype html>
+function layout(lang: Language, title: string, body: Part, { style, script, end, frames, sandbox, meta }: Layout): Page {
+  // A page can arrive in two flights, and the browser paints the first on its own: a header or heading row whose
+  // right-hand end is still on the way is drawn, then drawn again further left. The first paint waits for the last
+  // element instead; the whole page is one flight in practice, so the wait costs nothing.
+  const page = html`<!doctype html>
 <html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
-<title>${escapeHtml(title)}</title>${opts.card ? "\n" + cardMeta(opts.card) : ""}
-<style>${css}</style>${opts.app ? `\n<link rel="stylesheet" href="${uiCssPath}">` : ""}
-</head>
-<body${opts.bodyClass ? ` class="${opts.bodyClass}"` : ""}>
-${body}${opts.bodyClass === "viewer" || opts.sandbox ? "" : `
-<footer class="foot">${VER_HTML}</footer>`}${opts.app ? `\n<script type="module" src="${uiJsPath}"></script>` : ""}
+<title>${title}</title>
+${!sandbox && html`<meta name="theme-color" content="${TOP_COLOR}">
+<link rel="expect" href="#${end ?? "end"}" blocking="render">
+`}${meta}${typeof style === "string" ? html`<link rel="stylesheet" href="${style}">` : html`<style>${new Safe(style.css)}</style>`}
+${script && html`<script type="module" src="${script}"></script>
+`}</head>
+<body${end ? html` class="viewer"` : script && html` class="live"`}>
+${body}${!end && !sandbox && html`
+<footer class="foot" id="end">htmlgate ${RELEASE}</footer>`}
 </body>
 </html>`;
   const csp = [
     "default-src 'none'",
-    opts.sandbox ? "sandbox" : "",
-    opts.app ? "script-src 'self'" : "",
-    `style-src 'sha256-${await styleHash()}'${opts.app ? " 'self'" : ""}`,
-    opts.app ? "connect-src 'self'" : "",
-    opts.frames ? `frame-src 'self'${opts.frameOrigin ? ` ${opts.frameOrigin}` : ""}` : "",
-    "form-action 'self'",
-    "base-uri 'none'",
-    "frame-ancestors 'none'",
-  ].filter(Boolean).join("; ");
-  return { body: html, csp };
+    sandbox && "sandbox",
+    script && "script-src 'self'; connect-src 'self'",
+    `style-src ${typeof style === "string" ? "'self'" : `'sha256-${style.sha256}'`}`,
+    end && `frame-src 'self' ${frames ?? ""}`.trim(),
+    "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'",
+  ];
+  return { body: page.s, csp: csp.filter(Boolean).join("; ") };
 }
 
-export interface Visitor {
-  email: string;
-  isAuthor: boolean;
-  origin: string;
-  lang: Language;
-}
+const skip = (to: "main" | "share", text: string) => html`<a class="skip" href="#${to}">${text}</a>`;
 
-export interface HomeList {
-  total: number;
-  publicTotal: number;
-  shares: ({ slug: string; title: string; tags?: Record<string, string>; latest_version: number; created_at?: number; updated_at: number; expires_at?: number | null; changed_by_name: string | null } & ShareScope)[];
-  allTags?: TagFacet[];
-}
-
-function header(v: Visitor, current: "home" | "tokens" | "metrics"): string {
+/** A page for a person who signed in, with the Instance's header over it. */
+function page(v: Visitor, current: "/" | "/tokens" | "/metrics", title: string, main: Part, o: Layout): Page {
   const t = STRINGS[v.lang];
-  const here = (page: typeof current) => (page === current ? ' aria-current="page"' : "");
-  return `<header class="top">
+  const link = (href: typeof current, text: string) => html`<a href="${href}"${href === current && html` aria-current="page"`}>${text}</a>`;
+  return layout(v.lang, title, html`<header class="top">
+${skip("main", t.skip)}
 <a class="brand" href="/">${MARK}<span>htmlgate</span></a>
-<span class="host">${escapeHtml(new URL(v.origin).host)}</span>
-${v.isAuthor ? `<nav aria-label="${t.instance}">\n<a href="/"${here("home")}>${t.shares}</a>\n<a href="/tokens"${here("tokens")}>${t.tokens}</a>\n<a href="/metrics"${here("metrics")}>${t.metrics}</a>\n</nav>` : ""}
-<span class="who" title="${t.signedIn}">${escapeHtml(v.email)}</span>
-</header>`;
+<span class="host">${new URL(v.origin).host}</span>
+${v.isAuthor && html`<nav aria-label="${t.instance}">${link("/", t.shares)}${link("/tokens", t.tokens)}${link("/metrics", t.metrics)}</nav>`}
+<span class="who" title="${t.signedIn}">${v.email}</span>
+</header>
+<main id="main" class="page">
+${main}
+</main>`, o);
 }
 
-const skip = (lang: Language) => `<a class="skip" href="#main">${STRINGS[lang].skip}</a>`;
-
-const iso = (ms: number) => new Date(ms).toISOString();
-const when = (ms: number) => iso(ms).replace("T", " ").slice(0, 16) + " UTC";
-const timeTag = (ms: number, prefix = "") => `<time datetime="${iso(ms)}">${prefix}${when(ms)}</time>`;
-const boardTime = (ms: number) => `<time datetime="${iso(ms)}"><span class="flap">${iso(ms).slice(11, 16)}</span> <span class="date">${iso(ms).slice(0, 10)} UTC</span></time>`;
-const state = (lang: Language, visibility: ShareVisibility) =>
-  `<span class="state state-${visibility === "public" ? "public" : "gated"}">${STRINGS[lang][visibility]}</span>`;
-
-const notFoundCache = new Map<string, Promise<PageResult>>();
-export function notFoundPage(lang: Language, opts: { signInPath?: string; home?: "author" | "viewer" } = {}): Promise<PageResult> {
-  const { signInPath, home } = opts;
-  if (signInPath === undefined) {
-    const key = `${lang}:${home ?? ""}`;
-    const hit = notFoundCache.get(key);
-    if (hit) return hit;
-    const created = renderNotFoundPage(lang, undefined, home);
-    notFoundCache.set(key, created);
-    return created;
-  }
-  return renderNotFoundPage(lang, signInPath, home);
-}
-
-function renderNotFoundPage(lang: Language, signInPath?: string, home?: "author" | "viewer"): Promise<PageResult> {
+export function notFoundPage(lang: Language, { signInPath, home }: { signInPath?: string; home?: "author" | "viewer" } = {}): Page {
   const t = STRINGS[lang];
-  return layout(lang, t.notFound, `${skip(lang)}
-<main id="main" class="center">
+  const way = (href: string, text: string) => html`<a class="button" href="${href}">${text}${ARROW}</a>`;
+  return layout(lang, t.notFound, html`<main class="center">
 <div class="lost">
 <div class="plate">${MARK}</div>
 <h1>${t.notFound}</h1>
 <p>${t.notFoundLead}</p>
-${signInPath ? `<a class="button" href="${escapeHtml(signInPath)}">${t.signInRetry}${ARROW}</a>` : ""}${home ? `<a class="button" href="/">${home === "author" ? t.backToShares : t.goHome}${ARROW}</a>` : ""}
-<p class="ver">${VER_HTML}</p>
+${signInPath && way(signInPath, t.signInRetry)}${home && way("/", home === "author" ? t.backToShares : t.goHome)}
+<p class="ver">htmlgate ${RELEASE}</p>
 </div>
-</main>`, { sandbox: true });
+</main>`, { style: INLINE.lost, sandbox: true });
 }
 
-export interface ShareViews {
-  total: number;
-  recent: number;
-}
+/** A refusal in the place of the text above its form, which still takes its room: the form comes back where it was. */
+const instead = (text: Part, refusal: Part) => (refusal ? html`<span class="over"><strong role="alert">${refusal}</strong><span>${text}</span></span>` : text);
 
-export function metricsPage(
-  v: Visitor,
-  shares: HomeList["shares"],
-  views: Map<string, ShareViews>,
-  meta?: { total?: number; publicTotal?: number; allTags?: TagFacet[]; interactive?: boolean },
-): Promise<PageResult> {
+const heading = (title: string, lead: Part) => html`<div>
+<h1>${title}</h1>
+<p class="lead">${lead}</p>
+</div>`;
+
+/** What a person sees who may read here but does not publish. */
+export const readerPage = (v: Visitor): Page => {
   const t = STRINGS[v.lang];
-  const useApp = Boolean(meta?.interactive) && v.isAuthor && shares.length > 0;
-  const rows = shares.map((d) => {
-    const seen = views.get(d.slug);
-    const vis = shareVisibility(d);
-    const tagsAttr = useApp && d.tags && Object.keys(d.tags).length > 0 ? ` data-t="${escapeHtml(JSON.stringify(d.tags))}"` : "";
-    const metaAttrs = useApp ? ` data-v="${vis}" data-u="${d.updated_at}"${tagsAttr}` : "";
-    const count = (value: number, label: string) =>
-      `<span class="lbl">${label} </span><span${value === 0 ? ' class="zero"' : ""}>${value}</span>`;
-    return `<li class="metrics-row"${metaAttrs}>
-<span class="m-page"><a href="/s/${d.slug}"><span class="m-title">${escapeHtml(d.title)}</span></a><span class="m-slug">${d.slug}</span></span>
-<span class="m-views">${count(seen?.recent ?? 0, t.metricsViews)}</span>
-<span class="m-total">${count(seen?.total ?? 0, t.metricsTotal)}</span>
-<span class="m-open"><a class="button quiet" href="/s/${d.slug}">${t.metricsOpen}${ARROW}</a></span>
-</li>`;
-  }).join("\n");
-  const total = meta?.total ?? shares.length;
-  const publicTotal = meta?.publicTotal ?? shares.filter((d) => d.public === 1).length;
-  const ssrStatus = t.showingRange(1, Math.min(shares.length, HOME_SHARES, total), total);
-  const ssrTagCls = (meta?.allTags?.length ?? 0) > 0 ? " has-tags" : "";
-  const bootScript = useApp
-    ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
-        // Compact keys keep inline boot HTML minimal: t=total, p=publicTotal, s=pageSize, a=allTags tuples.
-        kind: "metrics",
-        t: total,
-        p: publicTotal,
-        s: HOME_SHARES,
-        a: (meta?.allTags ?? []).map((f) => [f.key, f.value, f.count]),
-      })}</script>`
-    : "";
-  return layout(v.lang, `${t.metricsTitle} · htmlgate`, `${skip(v.lang)}
-${header(v, "metrics")}
-<main id="main" class="page">
-<div>
-<h1>${t.metricsTitle}</h1>
-<p class="lead">${t.metricsLead}</p>
-</div>
-${rows
-    ? `<div id="htmlgate-metrics-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar${ssrTagCls}" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${ssrStatus}</span></div>\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>` : ""}
-<div class="metrics${useApp ? " hg-ssr-metrics" : ""}">
-<div class="metrics-head" aria-hidden="true"><span>${t.metricsShare}</span><span class="m-views">${t.metricsViews}</span><span class="m-total">${t.metricsTotal}</span><span></span></div>
-<ol class="rows">
-${rows}
-</ol>
-</div>${useApp ? `\n</div>` : ""}
-</div>`
-    : `<section class="panel quiet"><div class="empty">
-<h2>${t.metricsEmpty}</h2>
-<p>${t.metricsEmptyLead}</p>
-</div></section>`}${bootScript}
-</main>`, { css: METRICS_PAGE_CSS, app: useApp ? "metrics" : false });
+  return page(v, "/", "htmlgate", heading(t.viewerTitle, t.viewerLead), { style: INLINE.reader });
+};
+
+/** A list with its board, which is not shown before there is something to list, and what is asked of it, which the forms beside it send along. */
+interface Listed { total: number; board: Safe; query: string }
+
+/** What stands above the home's list: that a Share is gone, or the question before it goes, far from where a second click lands. */
+function aboutErase(t: typeof en, note: HomeNote, asked: string): Safe | false {
+  if ("erased" in note) return html`<div class="notice" role="status"><p>${t.erased(note.erased)}</p></div>`;
+  if ("error" in note) return false;
+  const { slug, title } = note.confirm;
+  return html`<section class="notice err" aria-labelledby="erase">
+<h2 id="erase">${t.eraseCheck}</h2>
+<p>${t.eraseAsk(title)} <code>${slug}</code></p>
+<form method="post" action="/erase${asked}#erase" class="actions"><input type="hidden" name="share" value="${slug}"><input type="hidden" name="confirm" value="1"><button class="danger">${t.eraseConfirm}</button><a class="button quiet" href="/${asked}">${t.keep}</a></form>
+</section>`;
 }
 
-const SETTINGS = {
-  en: {
-    title: "Link settings", link: "Settings", open: "Open link", visibility: "Who can open this link?",
-    options: { private: "Private · author only", public: "Public · anyone with the link", restricted: "Restricted · listed email addresses", gated: "Gated · instance allowlist" },
-    emails: "Recipient email addresses", emailHint: "One exact email address per line. Used only for restricted links. Leave blank to clear the list.",
-    tags: "Tags", tagHint: 'Use a JSON object with text keys and values, for example {"project":"design"}. Leave blank to clear tags.',
-    save: "Save settings", saved: "Settings saved.", invalid: "Check the visibility, email addresses and tags.", large: "The form is too large.", stale: "Sign in again to save settings.", conflict: "Settings changed in another tab or session. Review the current policy below before saving again.",
-  },
-  "pt-BR": {
-    title: "Configurações do link", link: "Configurações", open: "Abrir link", visibility: "Quem pode abrir este link?",
-    options: { private: "Privado · somente o autor", public: "Público · qualquer pessoa com o link", restricted: "Restrito · endereços de e-mail da lista", gated: "Protegido · lista de acesso da instância" },
-    emails: "E-mails dos destinatários", emailHint: "Um endereço de e-mail exato por linha. Usado somente em links restritos. Deixe em branco para limpar a lista.",
-    tags: "Tags", tagHint: 'Use um objeto JSON com chaves e valores de texto, por exemplo {"projeto":"design"}. Deixe em branco para limpar as tags.',
-    save: "Salvar configurações", saved: "Configurações salvas.", invalid: "Confira a visibilidade, os endereços de e-mail e as tags.", large: "O formulário é grande demais.", stale: "Entre novamente para salvar as configurações.", conflict: "As configurações mudaram em outra aba ou sessão. Revise o acesso atual abaixo antes de salvar novamente.",
-  },
-} as const;
-
-const SETTINGS_CSS = minifyCss(`${BASE_CSS}${CHROME_CSS}${BUTTON_CSS}${DANGER_BUTTON_CSS}${PANEL_CSS}${FORM_CSS}${STATE_CSS}${TIME_CSS}
-.settings { width: 100%; min-width: 0; max-width: 48rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
-.settings-head { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: .45rem; }
-.settings-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; min-width: 0; color: var(--muted); font-size: .9375rem; overflow-wrap: anywhere; }
-.settings-sub strong { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
-.settings fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
-.settings legend { font-weight: 650; padding: 0; }
-.settings label { display: flex; align-items: center; gap: .6rem; min-height: 2rem; }
-.settings input[type=radio] { width: 1rem; flex: 0 0 1rem; }
-.settings textarea { display: block; width: 100%; padding: .6rem; font: inherit; font-size: max(1rem, .9375rem); background: var(--ground); color: var(--ink); border: 1px solid var(--field); border-radius: var(--radius); resize: vertical; }
-.settings .hint { margin: .3rem 0 1rem; overflow-wrap: anywhere; }
-.settings button { justify-self: start; }
-.settings-danger { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
-`);
-
-export function shareSettingsPage(
-  v: Visitor,
-  slug: string,
-  settings: ShareSettings,
-  note?: "saved" | "invalid" | "large" | "stale" | "conflict",
-  meta?: { title?: string; suggestedTags?: TagFacet[]; revision?: string },
-): Promise<PageResult> {
-  const t = SETTINGS[v.lang];
-  const s = STRINGS[v.lang];
-  const path = `/s/${encodeURIComponent(slug)}`;
-  const shareTitle = meta?.title ?? slug;
-  const revision = meta?.revision ?? "0";
-  const options = (Object.keys(t.options) as ShareVisibility[]).map((mode) =>
-    `<label><input type="radio" name="visibility" value="${mode}"${mode === settings.visibility ? " checked" : ""}> ${t.options[mode]}</label>`).join("");
-  const message = note ? `<div class="notice${note === "saved" ? "" : " err"}" role="${note === "saved" ? "status" : "alert"}"><p>${t[note]}</p></div>` : "";
-  const boot = {
-    kind: "settings" as const,
-    lang: v.lang,
-    initial: {
-      slug,
-      title: shareTitle,
-      visibility: settings.visibility,
-      emails: settings.emails,
-      tags: settings.tags,
-      suggestedTags: meta?.suggestedTags ?? [],
-      revision,
-    },
-    ...(note ? { note } : {}),
-  };
-  return layout(v.lang, `${t.title} · htmlgate`, `${skip(v.lang)}
-${header(v, "home")}
-<main id="main" class="page">
-<div class="settings">
-<div class="settings-head">
-<h1>${t.title}</h1>
-<p class="settings-sub">${meta?.title ? `<strong>${escapeHtml(meta.title)}</strong> · ` : ""}<a href="${path}">${t.open}</a> <code>${escapeHtml(slug)}</code> · <a href="/">${s.backToShares}</a></p>
-</div>
-<div id="htmlgate-settings-root">
-${message}
-<form method="post" action="/shares/${encodeURIComponent(slug)}/settings" class="panel create">
-<input type="hidden" name="revision" value="${escapeHtml(revision)}">
-<fieldset><legend>${t.visibility}</legend>${options}</fieldset>
-<label for="settings-emails">${t.emails}</label>
-<textarea id="settings-emails" name="emails" rows="4" spellcheck="false" autocomplete="off" aria-describedby="settings-email-hint">
-${escapeHtml(settings.emails.join("\n"))}</textarea>
-<p id="settings-email-hint" class="hint">${t.emailHint}</p>
-<label for="settings-tags">${t.tags}</label>
-<textarea id="settings-tags" name="tags" rows="5" spellcheck="false" autocomplete="off" aria-describedby="settings-tag-hint">
-${escapeHtml(JSON.stringify(settings.tags, null, 2))}</textarea>
-<p id="settings-tag-hint" class="hint">${escapeHtml(t.tagHint)}</p>
-<button type="submit">${t.save}</button>
-</form>
-</div>
-<section class="panel settings-danger" aria-labelledby="erase-settings">
-<h2 id="erase-settings">${s.eraseTitle}</h2>
-<form method="post" action="/erase"><input type="hidden" name="share" value="${escapeHtml(slug)}"><button class="danger" type="submit">${s.eraseStart}</button></form>
-</section>
-<script id="htmlgate-boot" type="application/json">${safeJsonScript(boot)}</script>
-</div>
-</main>`, { css: SETTINGS_CSS, app: "settings" });
-}
-
-export function homePage(v: Visitor, list: HomeList | null, note?: HomeNote, views?: Map<string, ShareViews>, interactive = false): Promise<PageResult> {
+export function homePage(v: Visitor, { total, publicTotal, board, query }: Listed & { publicTotal: number }, note?: HomeNote): Page {
   const t = STRINGS[v.lang];
-  if (!list) {
-    return layout(v.lang, "htmlgate", `${skip(v.lang)}
-${header(v, "home")}
-<main id="main" class="page">
-<div>
-<h1>${t.viewerTitle}</h1>
-<p class="lead">${t.viewerLead}</p>
-</div>
-</main>`, { css: HOME_VIEWER_CSS });
-  }
-  const useApp = interactive && v.isAuthor && list.shares.length > 0;
-  const rows = list.shares.map((d) => {
-    const vis = shareVisibility(d);
-    const tagEntries = useApp ? Object.entries(d.tags ?? {}) : [];
-    const ssrTags = tagEntries.length > 0
-      ? `<div class="hg-row-tags-inline" aria-hidden="true">${tagEntries.map(([k, val]) => `<span class="hg-row-tag">${escapeHtml(val === "" ? k : `${k}: ${val}`)}</span>`).join("")}</div>`
-      : "";
-    const rowAttrs = useApp ? ` data-v="${vis}"${tagEntries.length > 0 ? ` data-t="${escapeHtml(JSON.stringify(d.tags))}"` : ""}` : "";
-    const slugAndSettings = `<span class="flap">${d.slug}</span>${v.isAuthor ? `<a href="/shares/${d.slug}/settings" aria-label="${SETTINGS[v.lang].link} · ${escapeHtml(d.title)}">${SETTINGS[v.lang].link}</a>` : ""}`;
-    return `<li class="row"${rowAttrs}>
-<span class="c-state">${state(v.lang, vis)}</span>
-<span class="c-share"><a href="/s/${d.slug}">${escapeHtml(d.title)}</a>${useApp ? `<span class="c-share-sub">${slugAndSettings}</span>` : slugAndSettings}${ssrTags}</span>
-<span class="c-ver"><span class="lbl">${t.version} </span><span class="flap">v${d.latest_version}</span></span>
-<span class="c-views"><span class="lbl">${t.metricsViews} </span>${views?.get(d.slug)?.recent ?? 0}</span>
-<span class="c-when"><span class="lbl">${t.updated} </span>${boardTime(d.updated_at)}</span>
-<span class="c-by">${d.changed_by_name === null ? "" : `<span class="lbl">${t.by} </span>${escapeHtml(d.changed_by_name)}`}</span>
-</li>`;
-  }).join("\n");
-  const ssrHomeStatus = t.showingRange(1, Math.min(list.shares.length, HOME_SHARES, list.total), list.total);
-  const ssrHomeTagCls = (list.allTags?.length ?? 0) > 0 ? " has-tags" : "";
-  const board = rows
-    ? `<div id="htmlgate-shares-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar${ssrHomeTagCls}" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${ssrHomeStatus}</span></div>\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>` : ""}
-<div class="board${useApp ? " hg-ssr-board" : ""}">
-<div class="board-head" aria-hidden="true"><span>${t.status}</span><span>${t.share}</span><span>${t.version}</span><span>${t.metricsViews}</span><span>${t.updated}</span><span>${t.by}</span></div>
-<ol class="rows" aria-label="${t.boardLabel}">
-${rows}
-</ol>
-</div>${list.total > list.shares.length ? `\n<p class="hint">${t.truncated(list.shares.length, list.total)} <code>htmlgate list</code> ${t.listAll}</p>` : ""}${useApp ? `\n</div>` : ""}
-</div>`
-    : "";
-  const bootScript = useApp
-    ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
-        // Compact keys keep inline boot HTML minimal: t=total, p=publicTotal, s=pageSize, a=allTags tuples.
-        kind: "home",
-        t: list.total,
-        p: list.publicTotal,
-        s: HOME_SHARES,
-        a: (list.allTags ?? []).map((f) => [f.key, f.value, f.count]),
-      })}</script>`
-    : "";
-  const config = `htmlgate login ${v.origin}`;
-  const steps = `<ol class="steps">
-<li>${t.step1(`<a href="/tokens">${t.tokens}</a>`)}</li>
-<li>${t.step2}<pre tabindex="0" role="region" aria-label="${t.step2Label}"><code>${escapeHtml(config)}</code></pre></li>
-<li>${t.step3}<pre tabindex="0" role="region" aria-label="${t.step3Label}"><code>${escapeHtml(t.publishExample)}</code></pre></li>
+  // Who has ten Shares knows how one is published and what its state means.
+  const learning = total < 10;
+  const asked = query && `?${query}`;
+  const refusal = note && "error" in note && note;
+  const command = (label: string, text: string) => html`<pre tabindex="0" role="region" aria-label="${label}"><code>${text}</code></pre>`;
+  const steps = html`<ol class="steps">
+<li>${t.step1}</li>
+<li>${t.step2}${command(t.step2Label, `htmlgate login ${v.origin}`)}</li>
+<li>${t.step3}${command(t.step3Label, t.publishExample)}</li>
 </ol>`;
-  const lead = board || `<section class="board" aria-labelledby="publish"><div class="empty">
+  return page(v, "/", `${t.homeTitle} · htmlgate`, html`<div class="heading">
+${heading(t.homeTitle, t.counts(total, publicTotal))}
+<div class="actions-row"><a class="button quiet" href="/metrics">${t.metrics}</a><a class="button" href="/tokens">${t.newToken}${ARROW}</a></div>
+</div>
+${note && aboutErase(t, note, asked)}
+${total > 0 ? board : html`<section class="board" aria-labelledby="publish"><div class="empty">
 <h2 id="publish">${t.empty}</h2>
 <p>${t.emptyLead}</p>
 ${steps}
-</div></section>`;
-  return layout(v.lang, `${t.homeTitle} · htmlgate`, `${skip(v.lang)}
-${header(v, "home")}
-<main id="main" class="page">
-<div class="heading">
-<div>
-<h1>${t.homeTitle}</h1>
-<p class="lead">${t.counts(list.total, list.publicTotal)}</p>
-</div>
-<div class="actions-row"><a class="button quiet" href="/metrics">${t.metrics}</a><a class="button" href="/tokens">${t.newToken}${ARROW}</a></div>
-</div>
-${note === undefined ? "" : "erased" in note
-    ? `<div class="notice" role="status"><p>${t.erased(escapeHtml(note.erased))}</p></div>\n`
-    : "confirm" in note
-      ? `<section class="notice err" aria-labelledby="erase-check">
-<h2 id="erase-check">${t.eraseCheck}</h2>
-<p>${t.eraseAsk(escapeHtml(note.confirm.title))} <code>${escapeHtml(note.confirm.slug)}</code></p>
-<form method="post" action="/erase" class="actions"><input type="hidden" name="share" value="${escapeHtml(note.confirm.slug)}"><input type="hidden" name="confirm" value="1"><button class="danger" type="submit">${t.eraseConfirm}</button><a class="button quiet" href="/">${t.keep}</a></form>
-</section>\n`
-      : `<div class="notice err" role="alert"><p><strong>${t.eraseErrors[note.error]}</strong></p></div>\n`}${lead}
-<div class="notes">
-${board ? `<section class="panel quiet" aria-labelledby="publish">
+</div></section>`}
+<div class="notes${total === 0 && " two"}">
+${learning && total > 0 && html`<section class="panel quiet" aria-labelledby="publish">
 <h2 id="publish">${t.publishTitle}</h2>
 ${steps}
-</section>
-` : ""}<section class="panel" aria-labelledby="sharing">
+</section>`}
+${learning && html`<section class="panel" aria-labelledby="sharing">
 <h2 id="sharing">${t.whoTitle}</h2>
-<dl class="legend">
-<div><dt>${state(v.lang, "private")}</dt><dd>${t.privateMeans}</dd></div>
-<div><dt>${state(v.lang, "restricted")}</dt><dd>${t.restrictedMeans}</dd></div>
-<div><dt>${state(v.lang, "gated")}</dt><dd>${t.gatedMeans}</dd></div>
-<div><dt>${state(v.lang, "public")}</dt><dd>${t.publicMeans}</dd></div>
-</dl>
+<dl class="legend">${(["private", "restricted", "gated", "public"] as const).map((m) => html`<div><dt>${badge(v.lang, m)}</dt><dd>${t.means[m]}</dd></div>`)}</dl>
 <p class="hint">${t.requestsListed} <a href="/api/onboard">/api/onboard</a>.</p>
-</section>
-<section class="panel" aria-labelledby="erase">
+</section>`}
+${!(note && "confirm" in note) && html`<section class="panel" aria-labelledby="erase">
 <h2 id="erase">${t.eraseTitle}</h2>
-<p>${t.eraseLead}</p>
-<form method="post" action="/erase" class="create">
+<p>${instead(t.eraseLead, refusal && t.eraseErrors[refusal.error])}</p>
+<form method="post" action="/erase${asked}#erase" class="create">
 <label for="erase-share">${t.eraseField}</label>
-<div class="row-input"><input id="erase-share" name="share" type="text" required maxlength="512" autocomplete="off" spellcheck="false" aria-describedby="erase-hint"><button class="danger" type="submit">${t.eraseStart}</button></div>
+<div class="row-input"><input id="erase-share" name="share" type="text"${refusal && html` value="${refusal.typed}"`} required maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="erase-hint"><button class="danger">${t.eraseStart}</button></div>
 <span id="erase-hint" class="hint">${t.eraseHint}</span>
 </form>
-</section>
-</div>${bootScript}
-</main>`, { css: HOME_AUTHOR_CSS, app: useApp ? "shares" : false });
+</section>`}
+</div>`, {
+    style: STYLES.home,
+    // Nothing but the person answers the question before an erase.
+    script: total > 0 && !(note && "confirm" in note) && SCRIPTS.board,
+  });
 }
 
-export type TokensPageItem = {
-  id: string;
-  name: string;
-  created_at: number;
-  last_used_at: number | null;
-  revoked_at: number | null;
-  role?: TokenRole;
-  expires_at?: number | null;
-  share_slug?: string | null;
-  max_expiry_days?: number | null;
-  allow_public_write?: number;
-  attenuatable?: boolean;
-};
-
-export function tokensPage(
-  v: Visitor,
-  tokens: TokensPageItem[],
-  created?: { name: string; token: string },
-  error?: TokenError,
-  interactive = false,
-): Promise<PageResult> {
+export function metricsPage(v: Visitor, { total, board }: Listed): Page {
   const t = STRINGS[v.lang];
-  const now = Date.now();
-  // Never load scripts on responses that display a newly minted plaintext token or a security error.
-  const useApp = interactive && v.isAuthor && tokens.length > 0 && !created && !error;
-  const normalized = tokens.map((k) => ({
-    id: k.id,
-    name: k.name,
-    role: k.role ?? ("full" as TokenRole),
-    expires_at: k.expires_at ?? null,
-    share_slug: k.share_slug ?? null,
-    max_expiry_days: k.max_expiry_days ?? null,
-    allow_public_write: k.allow_public_write ?? ((k.role ?? "full") === "full" ? 1 : 0),
-    attenuatable: Boolean(k.attenuatable),
-    created_at: k.created_at,
-    last_used_at: k.last_used_at,
-    revoked_at: k.revoked_at,
-  }));
-  const revokedTotal = normalized.filter((k) => k.revoked_at !== null).length;
-  const expiredTotal = normalized.filter((k) => k.revoked_at === null && k.expires_at !== null && k.expires_at <= now).length;
-  const activeTotal = normalized.length - revokedTotal - expiredTotal;
-  const bootScript = useApp
-    ? `\n<script id="htmlgate-boot" type="application/json">${safeJsonScript({
-        // Compact keys keep inline boot HTML minimal: t=total, a=activeTotal, r=revokedTotal, e=expiredTotal, s=pageSize.
-        kind: "tokens",
-        t: normalized.length,
-        a: activeTotal,
-        r: revokedTotal,
-        e: expiredTotal,
-        s: HOME_SHARES,
-      })}</script>`
-    : "";
-  const items = normalized.map((k) => {
-    const name = escapeHtml(k.name);
-    const isRevoked = k.revoked_at !== null;
-    const isExpired = !isRevoked && k.expires_at !== null && k.expires_at <= now;
-    const live = !isRevoked && !isExpired;
-    const action = !isRevoked
-      ? `<details class="confirm" data-token-name="${name}">
-<summary>${t.revoke}</summary>
-<div class="ask">
-<p>${t.revokeAsk(name)}</p>
-<form method="post" action="/tokens/${k.id}/revoke"><button class="danger" type="submit" aria-label="${t.revokeNamed(name)}">${t.revokeNamed(name)}</button></form>
-</div>
-</details>`
-      : "";
-    const roleLabel = k.role === "publisher" ? t.rolePublisher : k.role === "slug_writer" ? t.roleSlugWriter : t.roleFull;
-    const metaParts = [roleLabel, ...(k.share_slug ? [escapeHtml(k.share_slug)] : []), ...(k.attenuatable ? ["Ed25519"] : [])];
-    const stateHtml = isRevoked
-      ? `${t.revoked} ${timeTag(k.revoked_at!)}`
-      : isExpired
-        ? `${t.expired} ${timeTag(k.expires_at!)}`
-        : `<span class="on">${t.active}</span>`;
-    const attrs = useApp
-      ? `${k.role !== "full" ? ` data-r="${k.role}"` : ""}${k.share_slug ? ` data-sl="${escapeHtml(k.share_slug)}"` : ""}${k.attenuatable ? " data-at" : ""}${k.revoked_at !== null ? ` data-rv="${k.revoked_at}"` : ""}${k.expires_at !== null ? ` data-ex="${k.expires_at}"` : ""}`
-      : "";
-    return `<li class="token${live ? "" : " revoked"}"${attrs}>
-<span class="t-name">${name}<span class="id">${k.id}</span><span class="t-meta">${metaParts.join(" · ")}</span></span>
-<span class="t-created"><span class="lbl">${t.createdLabel} </span>${timeTag(k.created_at)}</span>
-<span class="t-used"><span class="lbl">${t.lastUsed} </span>${k.last_used_at === null ? t.never : timeTag(k.last_used_at)}</span>
-<span class="t-state">${stateHtml}</span>
-<span class="t-action">${action}</span>
-</li>`;
-  }).join("\n");
-  return layout(v.lang, `${t.tokensTitle} · htmlgate`, `${skip(v.lang)}
-${header(v, "tokens")}
-<main id="main" class="page">
-<div>
-<h1>${t.tokensTitle}</h1>
-<p class="lead">${t.tokensLead}</p>
-</div>
-${error ? `<div class="notice err" role="alert"><p><strong>${t.errors[error]}</strong></p></div>` : ""}
-${created ? `<div class="pass reveal" role="status">
-<h2>${t.created(escapeHtml(created.name))}</h2>
+  return page(v, "/metrics", `${t.metrics} · htmlgate`, html`${heading(t.metrics, t.metricsLead)}
+${total > 0 ? board : html`<section class="panel quiet"><h2>${t.empty}</h2><p>${t.metricsEmptyLead}</p></section>`}`, { style: STYLES.home, script: total > 0 && SCRIPTS.board });
+}
+
+export function tokensPage(v: Visitor, { total, board, query, maxDays }: Listed & { maxDays: number }, note?: { created: string; token: string } | { error: TokenError; typed?: URLSearchParams | undefined }): Page {
+  const t = STRINGS[v.lang];
+  const refusal = note && "error" in note && note;
+  // A refused form comes back as it was filled: asked for again without its limits, the token would have more power.
+  const typed = refusal ? refusal.typed : undefined;
+  const limited = typed && [...typed].some(([name, value]) => name !== "name" && !["", "full", "auto"].includes(value));
+  const filled = (name: string) => typed && html` value="${typed.get(name)}"`;
+  const field = (name: string, label: string, control: Part) => html`<div class="scope-field"><label for="${name}">${label}</label>${control}</div>`;
+  const select = (name: string, options: [value: string, text: string][]) => html`<select id="${name}" name="${name}">${options.map(([value, text]) => html`<option value="${value}"${typed?.get(name) === value && html` selected`}>${text}</option>`)}</select>`;
+  return page(v, "/tokens", `${t.tokens} · htmlgate`, html`${heading(t.tokens, instead(t.tokensLead, refusal && t.tokenErrors[refusal.error]))}
+${note && "token" in note && html`<div class="pass reveal" role="status">
+<h2>${t.created} ${note.created}</h2>
 <p>${t.copyNow}</p>
-<code id="new-token">${created.token}</code>
+<code id="new-token">${note.token}</code>
 <p class="hint">${t.createdHint}</p>
-</div>` : ""}
+</div>`}
 <section class="panel" aria-labelledby="create">
 <h2 id="create">${t.createTitle}</h2>
-<form method="post" action="/tokens" class="create">
+<form method="post" action="/tokens/new${query && `?${query}`}" class="create">
 <label for="name">${t.name}</label>
-<div class="row-input"><input id="name" name="name" type="text" required maxlength="64" placeholder="${t.namePlaceholder}" aria-describedby="name-hint"><button type="submit">${t.create}</button></div>
+<div class="row-input"><input id="name" name="name" type="text"${filled("name")} required maxlength="64" placeholder="${t.namePlaceholder}" aria-describedby="name-hint"><button>${t.create}</button></div>
 <span id="name-hint" class="hint">${t.nameHint}</span>
-<details class="token-scope">
+<details class="token-scope"${limited && html` open`}>
 <summary>${t.scopeSummary}</summary>
 <div class="scope-grid">
-<div class="scope-field"><label for="role">${t.roleLabel}</label><select id="role" name="role"><option value="full">${t.roleFull}</option><option value="publisher">${t.rolePublisher}</option><option value="slug_writer">${t.roleSlugWriter}</option></select></div>
-<div class="scope-field"><label for="share_slug">${t.slugLabel}</label><input id="share_slug" name="share_slug" type="text" maxlength="12" pattern="[A-Za-z0-9]{12}" placeholder="${t.slugPlaceholder}"></div>
-<div class="scope-field"><label for="expires_in">${t.expiresLabel}</label><input id="expires_in" name="expires_in" type="text" maxlength="16" placeholder="${t.expiresPlaceholder}"></div>
-<div class="scope-field"><label for="max_expiry_days">${t.maxExpiryLabel}</label><input id="max_expiry_days" name="max_expiry_days" type="number" min="1" max="3650" placeholder="${t.maxExpiryPlaceholder}"></div>
-<div class="scope-field"><label for="allow_public_write">${t.allowPublicWriteLabel}</label><select id="allow_public_write" name="allow_public_write"><option value="auto" selected>${t.allowPublicWriteAuto}</option><option value="1">${t.allowPublicWriteYes}</option><option value="0">${t.allowPublicWriteNo}</option></select></div>
+${field("role", t.roleLabel, select("role", [["full", t.roleFull], ["publisher", t.rolePublisher], ["slug_writer", t.roleSlugWriter]]))}
+${field("share_slug", t.slugLabel, html`<input id="share_slug" name="share_slug" type="text"${filled("share_slug")} autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="12" pattern="[A-Za-z0-9]{12}" placeholder="${t.slugPlaceholder}">`)}
+${field("expires_in", t.expiresLabel, html`<input id="expires_in" name="expires_in" type="text"${filled("expires_in")} autocapitalize="none" maxlength="16" placeholder="${t.expiresPlaceholder}">`)}
+${field("max_expiry_days", t.maxExpiryLabel, html`<input id="max_expiry_days" name="max_expiry_days" type="number"${filled("max_expiry_days")} inputmode="numeric" min="1" max="${maxDays}" placeholder="${t.maxExpiryPlaceholder}">`)}
+${field("allow_public_write", t.publicWriteLabel, select("allow_public_write", [["auto", t.publicWriteAuto], ["1", t.publicWriteYes], ["0", t.publicWriteNo]]))}
 </div>
-<div class="scope-checks">
-<label class="scope-check"><input type="checkbox" name="attenuatable" value="1"> <span>${t.attenuatableLabel}</span></label>
-</div>
+<label class="scope-check"><input type="checkbox" name="attenuatable" value="1"${typed?.has("attenuatable") && html` checked`}> <span>${t.attenuatable}</span></label>
 </details>
 </form>
 </section>
 <section class="list" aria-labelledby="yours">
 <h2 id="yours">${t.yours}</h2>
-${items
-    ? `<div id="htmlgate-tokens-root">${useApp ? `\n<div class="hg-board-shell">\n<div class="hg-toolbar hg-ssr-toolbar" aria-hidden="true"></div>\n<div class="hg-board-status"><span>${t.showingRange(1, Math.min(tokens.length, HOME_SHARES), tokens.length)}</span></div>\n<div class="hg-pager hg-ssr-pager" aria-hidden="true"></div>` : ""}
-<div class="list-head" aria-hidden="true"><span>${t.name}</span><span>${t.createdLabel}</span><span>${t.lastUsed}</span><span>${t.state}</span><span></span></div>
-<ul class="tokens">
-${items}
-</ul>${useApp ? `\n</div>` : ""}
-</div>`
-    : `<p class="empty">${t.noTokens}</p>`}
-</section>${bootScript}
-</main>`, { css: TOKENS_PAGE_CSS, app: useApp ? "tokens" : false });
+${total > 0 ? board : html`<p class="empty">${t.noTokens}</p>`}
+</section>`, {
+    style: STYLES.tokens,
+    // No script is ever near a token in plain text.
+    script: total > 0 && !(note && "token" in note) && SCRIPTS.board,
+  });
 }
 
-export function viewerPage(lang: Language, d: { slug: string; title: string; description?: string | null; updated_at: number; expires_at: number | null } & ShareScope, prefix: "s" | "p", shown: number,
-  versions: number[], latest: number, frame?: string, erase = false, origin = "", authorSettings = false, contentOrigin?: string): Promise<PageResult> {
+/** `typed` is a refused form as it was filled, and `why` what is wrong with it where that is known. */
+export function shareSettingsPage(v: Visitor, slug: string, now: SettingsNow, note?: SettingsNote, typed?: URLSearchParams, why?: (t: SettingsDict) => string): Page {
+  const t = STRINGS[v.lang], s = t.settings, f = SETTINGS_STRINGS[v.lang];
+  const refusals = { invalid: why?.(f) ?? s.invalid, large: s.tooLarge, stale: f.staleError, conflict: f.conflictError };
+  const { title, revision, suggestedTags = [], settings: { visibility, emails, tags } } = now;
+  const modes = ["private", "restricted", "gated", "public"] as const;
+  const chosen = modes.find((m) => m === typed?.get("visibility")) ?? visibility;
+  const mode = (m: ShareVisibility) => html`<label class="hg-mode-card${m === "public" && " is-public"}"><span class="hg-mode-top"><input type="radio" class="hg-radio" name="visibility" value="${m}"${m === chosen && html` checked`}>${badge(v.lang, m)}</span><span class="hg-mode-desc">${f.modes[m]}</span></label>`;
+  const input = (list: string, name: string, icon: Safe, more: Part) => html`<span class="hg-input-lead" aria-hidden="true">${icon}</span><input id="settings-${list}-input" name="${name}"${typed && html` value="${typed.get(name)}"`}${more} autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="settings-${list}-desc settings-${list}-err">`;
+  /* One list of the form: its heading and count, what to type, the field with its Add, and the list. The script works
+     on these parts as they are and draws only the list again. `plain` is what a browser running no script edits
+     instead, and where the script reads the values it starts with. The error shares the hint's place, so neither
+     showing nor clearing one moves the list. */
+  const field = (o: { name: "emails" | "tags"; label: string; n: number; count: string; clear: string; hint: Part; input: Part; add: string; list: Safe; plain: Part }) => html`<div class="hg-section-block${o.name === "emails" && " hg-recipients"}"><div class="hg-field">
+<div class="hg-field-head"><label class="hg-field-label" for="settings-${o.name}-input">${o.label}</label><div class="hg-field-meta hg-js"><span class="hg-counter" id="settings-${o.name}-count">${o.count}</span><button type="button" class="hg-text-btn" id="settings-${o.name}-clear"${o.n === 0 && html` disabled`}>${o.clear}</button></div></div>
+<div class="hg-hints over hg-js"><p id="settings-${o.name}-desc" class="hg-field-desc over">${o.hint}</p><p id="settings-${o.name}-err" class="hg-field-error" role="alert"></p></div>
+<div class="hg-input-row hg-js"><div class="hg-input-group">${o.input}</div><button type="button" class="hg-btn-secondary" id="settings-${o.name}-add">${ICO_PLUS}${o.add}</button></div>
+<div class="hg-js" id="settings-${o.name}-list">${o.list}</div>
+<div class="hg-nojs">${o.plain}</div>
+</div></div>`;
+  return page(v, "/", `${s.title} · htmlgate`, html`<div class="settings">
+<div class="settings-head">
+<h1>${s.title}</h1>
+<p class="settings-sub"><strong>${title}</strong><span><a href="/s/${slug}">${s.open}</a> <code>${slug}</code></span><a href="/">${t.backToShares}</a></p>
+</div>
+<form id="settings" method="post" action="/shares/${slug}/settings#save" class="panel hg-settings-form"${typed && html` data-typed`}>
+<input type="hidden" name="revision" value="${typed ? typed.get("revision") : revision}">
+<fieldset class="hg-field"><legend class="hg-field-label">${f.accessLegend}</legend><div class="hg-mode-grid">${modes.map(mode)}</div></fieldset>
+${field({
+    name: "emails", label: s.emails, n: emails.length, count: f.emailCount(emails.length, MAX_RECIPIENTS), clear: f.clearEmails, add: f.addEmail,
+    // Every hint is in the page, one over the other: the chosen mode shows its own, and the tallest holds the height.
+    hint: html`<span data-m="restricted">${f.emailsHintActive}</span><span data-m="private">${f.emailsHintRetained}</span><span data-m="gated">${f.emailsHintIgnored}</span><span data-m="public">${f.emailsHintCleared}</span>`,
+    input: input("emails", "email", ICO_MAIL, html` type="email" placeholder="${f.emailsPlaceholder}"`),
+    list: emailChips(f, emails),
+    plain: html`<textarea id="settings-emails" name="emails" rows="4" spellcheck="false" autocomplete="off" aria-label="${s.emails}" aria-describedby="settings-email-hint">
+${typed?.get("emails") ?? emails.join("\n")}</textarea><p id="settings-email-hint" class="hint">${s.emailHint}</p>`,
+  })}
+${field({
+    name: "tags", label: s.tags, n: Object.keys(tags).length, count: f.tagCount(Object.keys(tags).length, MAX_TAGS), clear: f.clearTags, add: f.addTag,
+    hint: f.tagsHint,
+    input: html`${input("tags", "tag", ICO_TAG, html` placeholder="${f.tagsPlaceholder}" list="settings-offer"`)}<datalist id="settings-offer">${tagOptions(suggestedTags, tags)}</datalist>`,
+    list: tagChips(f, tags),
+    plain: html`<textarea id="settings-tags" name="tags" rows="5" spellcheck="false" autocomplete="off" aria-label="${s.tags}" aria-describedby="settings-tag-hint">
+${typed?.get("tags") ?? JSON.stringify(tags, null, 2)}</textarea><p id="settings-tag-hint" class="hint">${s.tagHint}</p>`,
+  })}
+<div id="save" class="hg-settings-actions"><button>${f.save}</button><div class="over"><strong id="settings-banner" role="alert">${note && note !== "saved" && refused(f, refusals[note], note === "conflict" && `/shares/${slug}/settings`)}</strong><span id="settings-status" role="status"${note === "saved" && html` class="hg-notice-ok"`}>${note === "saved" && f.saved}</span></div></div>
+</form>
+<section class="panel settings-danger" aria-labelledby="erase-settings">
+<h2 id="erase-settings">${t.eraseTitle}</h2>
+<form method="post" action="/erase#erase"><input type="hidden" name="share" value="${slug}"><button class="danger">${t.eraseStart}</button></form>
+</section>
+</div>`, { style: STYLES.settings, script: SCRIPTS.settings[v.lang] });
+}
+
+export interface View {
+  /** In its address: `s` for a person who signed in, `p` for anyone. */
+  prefix: "s" | "p";
+  share: Pick<ShareRow, "slug" | "title" | "description" | "updated_at" | "expires_at" | "latest_version" | "public" | "read_scope">;
+  /** The Version shown, and the ones there are, newest first. */
+  n: number;
+  versions: number[];
+  origin: string;
+  /** Where the frame loads it, and the other host that address is on, if it is. */
+  frame: string;
+  frames?: string;
+  /** The Author reads it, and may erase it from here. */
+  settings?: boolean;
+  erase?: boolean;
+}
+
+/** What a chat or a social site shows of a link to a Public Share. */
+function card(t: typeof en, { slug, title, description }: View["share"], origin: string): Safe {
+  const text = description?.trim() || t.cardLead, image = `${origin}/p/${slug}/card.jpg`;
+  return html`<meta property="og:type" content="website">
+<meta property="og:site_name" content="htmlgate">
+<meta property="og:title" content="${title}">
+<meta property="og:description" content="${text}">
+<meta property="og:url" content="${origin}/p/${slug}">
+<meta property="og:image" content="${image}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:image:alt" content="${t.cardImageAlt}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${title}">
+<meta name="twitter:description" content="${text}">
+<meta name="twitter:image" content="${image}">
+<meta name="twitter:image:alt" content="${t.cardImageAlt}">
+`;
+}
+
+export function viewerPage(lang: Language, { prefix, share, n, versions, origin, frame, frames, settings, erase }: View): Page {
   const t = STRINGS[lang];
-  const written = d.description?.trim();
-  const card: SocialCard | undefined = prefix === "p" && d.public === 1 && origin !== "" ? {
-    title: d.title,
-    description: written ? written : t.cardLead,
-    url: `${origin}/p/${d.slug}`,
-    image: `${origin}/p/${d.slug}/card.jpg`,
-    imageAlt: t.cardImageAlt,
-    imageWidth: OG_IMAGE_WIDTH,
-    imageHeight: OG_IMAGE_HEIGHT,
-    siteName: "htmlgate",
-  } : undefined;
-  const latestHref = `/${prefix}/${d.slug}`;
-  const items = versions.map((n) => {
-    const href = n === latest ? latestHref : `/${prefix}/${d.slug}?v=${n}`;
-    const label = n === latest ? `v${n} ${t.latestTag}` : `v${n}`;
-    return `<li><a href="${href}"${n === shown ? ' aria-current="page"' : ""}>${label}</a></li>`;
-  }).join("");
-  const raw = `/${prefix}/${d.slug}/raw?v=${shown}`;
-  const pdf = `/${prefix}/${d.slug}/pdf?v=${shown}`;
-  const mark = prefix === "s" ? `<a class="brand" href="/" aria-label="${t.homeOf}">${MARK}</a>` : MARK;
-  return layout(lang, d.title, `<a class="skip" href="#share">${t.skipShare}</a>
-<header class="bar">
-<div class="title">${mark}<h1>${escapeHtml(d.title)}</h1>${state(lang, shareVisibility(d))}</div>
+  const { slug, title, latest_version: latest } = share;
+  const at = (path: string, version: number) => `/${prefix}/${slug}${path}?v=${version}`;
+  const open = (href: string, text: string) => html`<a class="open" href="${href}">${text}</a>`;
+  const tab = (href: string, text: string) => html`<a class="open" href="${href}" target="_blank" rel="noopener">${text}</a>`;
+  const when = (label: string, ms: number) => {
+    const iso = new Date(ms).toISOString();
+    return html`<time datetime="${iso}">${label} ${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC</time>`;
+  };
+  return layout(lang, title, html`<header class="bar">
+${skip("share", t.skipShare)}
+<div class="title">${prefix === "s" ? html`<a class="brand" href="/" aria-label="${t.homeOf}">${MARK}</a>` : MARK}<h1>${title}</h1>${badge(lang, shareVisibility(share))}</div>
 <div class="meta">
-${timeTag(d.updated_at, t.updatedAt)}
-${d.expires_at === null ? "" : timeTag(d.expires_at, t.expiresAt)}
+${when(t.updatedAt, share.updated_at)}
+${share.expires_at !== null && when(t.expiresAt, share.expires_at)}
 <details class="versions">
-<summary aria-label="${t.versionsLabel(shown, latest)}">${t.versionOf(shown, latest)}</summary>
-<nav aria-label="${t.versions}"><ul>${items}</ul></nav>
+<summary aria-label="${t.versionsLabel(n, latest)}">${t.versionOf(n, latest)}</summary>
+<nav aria-label="${t.versions}"><ul>${versions.map((v) => html`<li><a href="${v === latest ? `/${prefix}/${slug}` : at("", v)}"${v === n && html` aria-current="page"`}>v${v}${v === latest && ` ${t.latestTag}`}</a></li>`)}</ul></nav>
 </details>
-<a class="open" href="${raw}" target="_blank" rel="noopener">${t.openTab}</a>
-<a class="open" href="${pdf}" target="_blank" rel="noopener">${t.exportPdf}</a>
-${authorSettings ? `<a class="open" href="/shares/${d.slug}/settings">${SETTINGS[lang].link}</a>` : ""}
-${erase && d.public === 1 ? `<a class="open" href="/p/${d.slug}${shown === latest ? "" : `?v=${shown}`}">${t.publicLink}</a>` : ""}
-<span class="ver">v${VERSION} · <time datetime="${RELEASE_DATE}">${RELEASE_DATE}</time></span>
-${erase ? `<details class="confirm">
+${tab(at("/raw", n), t.openTab)}
+${tab(at("/pdf", n), t.exportPdf)}
+${settings && open(`/shares/${slug}/settings`, t.settings.link)}
+${erase && share.public === 1 && open(`/p/${slug}${n === latest ? "" : `?v=${n}`}`, t.publicLink)}
+<span class="ver">v${RELEASE}</span>
+${erase && html`<details class="confirm">
 <summary>${t.erase}</summary>
 <div class="ask">
-<p>${t.eraseAsk(escapeHtml(d.title))}</p>
-<form method="post" action="/erase"><input type="hidden" name="share" value="${d.slug}"><input type="hidden" name="confirm" value="1"><button class="danger" type="submit">${t.eraseConfirm}</button></form>
+<p>${t.eraseAsk(title)}</p>
+<form method="post" action="/erase#erase"><input type="hidden" name="share" value="${slug}"><input type="hidden" name="confirm" value="1"><button class="danger">${t.eraseConfirm}</button></form>
 </div>
-</details>
-` : ""}</div>
+</details>`}
+</div>
 </header>
-${shown === latest ? "" : `<p class="older" role="status">${t.older(shown, latest)} <a href="${latestHref}">${t.showLatest}</a></p>\n`}<iframe class="share" sandbox="${SHARE_SANDBOX}" src="${escapeHtml(frame ?? raw)}" referrerpolicy="no-referrer" id="share" title="${escapeHtml(d.title)}"></iframe>`, { css: erase ? VIEWER_ERASE_CSS : VIEWER_PAGE_CSS, bodyClass: "viewer", frames: true, ...(contentOrigin ? { frameOrigin: contentOrigin } : {}), ...(card ? { card } : {}) });
+${n !== latest && html`<p class="older" role="status">${t.older(n, latest)} <a href="/${prefix}/${slug}">${t.showLatest}</a></p>
+`}<iframe class="share" sandbox="${SHARE_SANDBOX}" src="${frame}" referrerpolicy="no-referrer" id="share" title="${title}"></iframe>`, {
+    style: erase ? STYLES.author : INLINE.viewer, end: "share", frames, meta: prefix === "p" && share.public === 1 && card(t, share, origin),
+  });
 }

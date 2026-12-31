@@ -28,7 +28,7 @@
         parsed.origin === ALLOWED_ORIGIN &&
         (parsed.pathname === GLASS_HOST || parsed.pathname.indexOf(GLASS_HOST + "/") === 0)
       );
-    } catch (_error) {
+    } catch {
       return false;
     }
   }
@@ -74,7 +74,7 @@
           });
           if (pending && typeof pending.catch === "function") pending.catch(function () {});
           return true;
-        } catch (_error) {
+        } catch {
           return false;
         }
       }
@@ -83,7 +83,7 @@
     guardedBeacon.__hgGlass = true;
     try {
       navigator.sendBeacon = guardedBeacon;
-    } catch (_error) {}
+    } catch {}
   }
 
   function cleanUrl(raw) {
@@ -94,7 +94,7 @@
       parsed.search = "";
       parsed.hash = "";
       return parsed.href;
-    } catch (_error) {
+    } catch {
       return null;
     }
   }
@@ -110,7 +110,7 @@
         return parsed.href;
       }
       return parsed.origin;
-    } catch (_error) {
+    } catch {
       return null;
     }
   }

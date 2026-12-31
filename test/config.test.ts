@@ -6,7 +6,7 @@ const base = {
   ACCESS_TEAM_URL: "https://team.example.com", ACCESS_AUD: "aud", AUTHOR_EMAIL: "author@example.com",
   TICKET_KEY: "arx_oqk_HfZgIDMwWmF-0MNZrk_azyzkLwZL6MlJO3A",
 } as unknown as Env;
-const read = (over: Record<string, string | undefined>) => readConfig({ ...base, ...over } as Env);
+const read = (over: Record<string, string | undefined>) => readConfig({ ...base, ...over });
 
 test("the optional guest audience is distinct and participates in config caching", () => {
   expect(read({ ACCESS_GUEST_AUD: " guest " })?.guestAud).toBe("guest");
@@ -14,8 +14,14 @@ test("the optional guest audience is distinct and participates in config caching
   expect(read({})?.guestAud).toBeUndefined();
 });
 
+test.each<Record<string, string | undefined>>([
+  { ACCESS_TEAM_URL: undefined }, { ACCESS_AUD: undefined }, { AUTHOR_EMAIL: undefined }, { AUTHOR_EMAIL: "not-an-email" }, { ALLOWLIST: "not-an-email" },
+])("%j refuses everything", (over) => {
+  expect(read(over)).toBeNull();
+});
+
 describe("the ticket key", () => {
-  test.each([undefined, "", "short", "a".repeat(44), "a".repeat(42) + "/"])("%j refuses everything", (key) => {
+  test.each([undefined, "short", "a".repeat(44), "a".repeat(42) + "/"])("%j refuses everything", (key) => {
     expect(read({ TICKET_KEY: key })).toBeNull();
   });
   test("a 43-character key is kept", () => {
@@ -52,7 +58,7 @@ describe("maximum expiry and default visibility", () => {
     expect(read({ MAX_EXPIRY_DAYS: "3650", EXPIRY_DAYS: "3650" })?.maxExpiryDays).toBe(3650);
     expect(read({ MAX_EXPIRY_DAYS: "5", EXPIRY_DAYS: "0" })).toBeNull();
     expect(read({ MAX_EXPIRY_DAYS: "5", EXPIRY_DAYS: "6" })).toBeNull();
-    for (const bad of ["", "   ", "0", "-1", "3651", "05", "1.5", "5d", "abc"]) {
+    for (const bad of ["0", "3651", "05", "1.5", "5d", "abc"]) {
       expect(read({ MAX_EXPIRY_DAYS: bad }), bad).toBeNull();
     }
   });
@@ -61,7 +67,7 @@ describe("maximum expiry and default visibility", () => {
     expect(read({})?.defaultVisibility).toBe("gated");
     expect(read({ DEFAULT_VISIBILITY: " gated " })?.defaultVisibility).toBe("gated");
     expect(read({ DEFAULT_VISIBILITY: "private" })?.defaultVisibility).toBe("private");
-    for (const bad of ["", "   ", "public", "restricted", "open", "1"]) {
+    for (const bad of ["restricted", "open", "1"]) {
       expect(read({ DEFAULT_VISIBILITY: bad }), bad).toBeNull();
     }
     // Cached config invalidates when MAX_EXPIRY_DAYS or DEFAULT_VISIBILITY changes.

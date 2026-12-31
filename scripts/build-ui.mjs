@@ -1,158 +1,65 @@
 #!/usr/bin/env node
+// Builds what the pages load from src/ui into src/ui/generated-assets.ts: the style sheets and scripts that are files, and
+// the styles that are in the page itself with the hash its policy names. `--check` fails when that file is out of date.
+//
+// Usage: pnpm run build:ui [--check]
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { build } from "esbuild";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const OUT_FILE = join(ROOT, "src/ui/generated-assets.ts");
-const LANGS = ["en", "pt-BR"];
+const UI = resolve(import.meta.dirname, "../src/ui");
+const OUT = resolve(UI, "generated-assets.ts");
+// The browser keeps a file, so the pages that one person opens all day load one, and the pages that a person opens once do not.
+const FILES = {
+  home: ["base", "chrome", "state", "button", "form", "notice", "board", "home"],
+  tokens: ["base", "chrome", "state", "button", "form", "board", "tokens"],
+  settings: ["base", "chrome", "state", "button", "form", "settings"],
+  author: ["base", "state", "button", "viewer", "erase"],
+};
+const INLINE = {
+  reader: ["base", "chrome"],
+  viewer: ["base", "state", "viewer"],
+  lost: ["base", "button", "lost"],
+};
 
-function shortHash(text) {
-  return createHash("sha256").update(text, "utf8").digest("hex").slice(0, 12);
-}
-
-function extractCssConst(pagesSrc, name) {
-  const re = new RegExp(`const ${name} = \`([\\s\\S]*?)\`;`);
-  const m = re.exec(pagesSrc);
-  if (!m) throw new Error(`Could not extract CSS constant ${name} from src/pages.ts.`);
-  return m[1];
-}
-
-function extractSettingsExtraCss(pagesSrc) {
-  const m = /const SETTINGS_CSS = minifyCss\(`\$\{BASE_CSS\}[^`\n]*\n([\s\S]*?)`\);/.exec(pagesSrc);
-  if (!m) throw new Error("Could not extract SETTINGS_CSS rules from src/pages.ts.");
-  return m[1];
-}
-
-async function buildJs(root, entry, lang) {
-  const res = await build({
-    entryPoints: [join(root, entry)],
-    bundle: true,
-    minify: true,
-    format: "esm",
-    target: ["es2022", "chrome120", "firefox120", "safari17"],
-    define: {
-      "process.env.NODE_ENV": '"production"',
-      __UI_LANG__: JSON.stringify(lang),
-    },
-    write: false,
-    legalComments: "none",
+async function bundle(options) {
+  const { outputFiles } = await build({
+    bundle: true, minify: true, write: false, legalComments: "none", target: ["es2022", "chrome120", "firefox120", "safari17"], ...options,
   });
-  const text = res.outputFiles[0]?.text ?? "";
-  if (!text) throw new Error(`UI JS build (${entry}, ${lang}) produced empty output.`);
-  const hash = shortHash(text);
-  return { hash, path: `/assets/app.${hash}.js`, text };
+  return outputFiles[0].text.trimEnd();
 }
+const css = (sheets) => bundle({ stdin: { contents: sheets.map((name) => `@import "./${name}.css";`).join("\n"), resolveDir: UI, loader: "css" } });
+const js = (entry, language) => bundle({ entryPoints: [resolve(UI, entry)], format: "esm", define: { __UI_LANG__: JSON.stringify(language) } });
 
-async function buildCss(root, ssrCss, files) {
-  const contents = [ssrCss, ...files.map((f) => readFileSync(join(root, f), "utf8"))].join("\n");
-  const res = await build({
-    stdin: { contents, resolveDir: root, loader: "css" },
-    minify: true,
-    target: ["chrome120", "firefox120", "safari17"],
-    write: false,
-    legalComments: "none",
-  });
-  const text = res.outputFiles[0]?.text ?? "";
-  if (!text) throw new Error(`UI CSS build (${files.join(",")}) produced empty output.`);
-  const hash = shortHash(text);
-  return { hash, path: `/assets/app.${hash}.css`, text };
+const assets = {};
+/** Its name is what is in it, so a browser may keep it for good. */
+function file(extension, type, body) {
+  const path = `/assets/app.${createHash("sha256").update(body).digest("hex").slice(0, 12)}.${extension}`;
+  assets[path] = { body, type: `${type}; charset=utf-8` };
+  return path;
 }
+const each = async (all, make) => Object.fromEntries(await Promise.all(Object.entries(all).map(async ([name, value]) => [name, await make(value)])));
 
-export async function generateUiAssets(root = ROOT) {
-  const pagesSrc = readFileSync(join(root, "src/pages.ts"), "utf8");
-  const c = (name) => extractCssConst(pagesSrc, name);
-  const base = c("BASE_CSS") + c("CHROME_CSS");
-  const btn = c("BUTTON_CSS");
-  const quietBtn = c("QUIET_BUTTON_CSS");
-  const dangerBtn = c("DANGER_BUTTON_CSS");
-  const panel = c("PANEL_CSS");
-  const form = c("FORM_CSS");
-  const confirm = c("CONFIRM_CSS");
-  const state = c("STATE_CSS");
-  const time = c("TIME_CSS");
-  const rows = c("ROWS_CSS");
+const styles = await each(FILES, async (sheets) => file("css", "text/css", await css(sheets)));
+const inline = await each(INLINE, async (sheets) => {
+  const body = await css(sheets);
+  return { css: body, sha256: createHash("sha256").update(body).digest("base64") };
+});
+const settings = await each({ en: "en", "pt-BR": "pt-BR" }, async (language) => file("js", "text/javascript", await js("share-settings.ts", language)));
+const scripts = { board: file("js", "text/javascript", await js("board.ts", "en")), settings };
 
-  const routes = {
-    shares: {
-      entry: "src/ui/entry-shares.ts",
-      ssrCss: base + btn + quietBtn + dangerBtn + panel + form + state + time + rows + c("HOME_CSS"),
-      cssFiles: ["src/ui/board-base.css", "src/ui/tag-filter.css", "src/ui/shares.css"],
-    },
-    metrics: {
-      entry: "src/ui/entry-metrics.ts",
-      ssrCss: base + btn + quietBtn + panel + state + time + rows + c("METRICS_CSS"),
-      cssFiles: ["src/ui/board-base.css", "src/ui/tag-filter.css", "src/ui/metrics.css"],
-    },
-    tokens: {
-      entry: "src/ui/entry-tokens.ts",
-      ssrCss: base + btn + dangerBtn + panel + form + confirm + state + time + c("TOKENS_CSS"),
-      cssFiles: ["src/ui/board-base.css", "src/ui/tokens.css"],
-    },
-    settings: {
-      entry: "src/ui/entry-settings.ts",
-      ssrCss: base + btn + dangerBtn + panel + form + state + time + extractSettingsExtraCss(pagesSrc),
-      cssFiles: ["src/ui/settings.css"],
-    },
-  };
+const constant = (name, value) => `export const ${name} = ${JSON.stringify(value, null, 2)};\n`;
+const generated = [
+  "// Generated by scripts/build-ui.mjs. Do not edit by hand.\n",
+  constant("STYLES", styles), constant("SCRIPTS", scripts), constant("INLINE", inline),
+  constant("UI_ASSETS: Record<string, { body: string; type: string }>", Object.fromEntries(Object.entries(assets).sort())),
+].join("");
 
-  const assets = {};
-  const routeMap = {};
-  const summaryParts = [];
-
-  for (const [name, spec] of Object.entries(routes)) {
-    const [css, ...jsList] = await Promise.all([
-      buildCss(root, spec.ssrCss, spec.cssFiles),
-      ...LANGS.map((lang) => buildJs(root, spec.entry, lang)),
-    ]);
-    assets[css.path] = { body: css.text, contentType: "text/css; charset=utf-8", etag: `"${css.hash}"` };
-    const jsPaths = {};
-    LANGS.forEach((lang, i) => {
-      const built = jsList[i];
-      assets[built.path] = { body: built.text, contentType: "text/javascript; charset=utf-8", etag: `"${built.hash}"` };
-      jsPaths[lang] = built.path;
-      summaryParts.push(`${name}.${lang}.js ${(Buffer.byteLength(built.text) / 1024).toFixed(1)} KB`);
-    });
-    routeMap[name] = { css: css.path, js: jsPaths };
-    summaryParts.push(`${name}.css ${(Buffer.byteLength(css.text) / 1024).toFixed(1)} KB`);
-  }
-
-  const lines = [
-    "// Generated by scripts/build-ui.mjs. Do not edit by hand.",
-    'export type UiRouteKey = "shares" | "metrics" | "tokens" | "settings";',
-    "export interface UiAsset { body: string; contentType: string; etag: string }",
-    `export const UI_ROUTE_ASSETS: Record<UiRouteKey, { css: string; js: Record<"en" | "pt-BR", string> }> = ${JSON.stringify(routeMap, null, 2)};`,
-    "export const UI_ASSETS: Record<string, UiAsset> = {",
-    ...Object.entries(assets).map(
-      ([path, a]) => `  ${JSON.stringify(path)}: { body: ${JSON.stringify(a.body)}, contentType: ${JSON.stringify(a.contentType)}, etag: ${JSON.stringify(a.etag)} },`,
-    ),
-    "};",
-    "",
-  ];
-
-  return { generated: lines.join("\n"), summary: summaryParts.join(", ") };
+if (!process.argv.includes("--check")) writeFileSync(OUT, generated);
+else if (readFileSync(OUT, "utf8") !== generated) {
+  console.error("src/ui/generated-assets.ts is out of date. Run `pnpm run build:ui`.");
+  process.exit(1);
 }
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const checkOnly = process.argv.includes("--check");
-  const res = await generateUiAssets(ROOT);
-  if (checkOnly) {
-    let existing = "";
-    try {
-      existing = readFileSync(OUT_FILE, "utf8");
-    } catch {
-      console.error("src/ui/generated-assets.ts is missing. Run `pnpm run build:ui`.");
-      process.exit(1);
-    }
-    if (existing !== res.generated) {
-      console.error("src/ui/generated-assets.ts is out of date. Run `pnpm run build:ui`.");
-      process.exit(1);
-    }
-    console.log(`UI assets verified: ${res.summary}.`);
-  } else {
-    writeFileSync(OUT_FILE, res.generated);
-    console.log(`Built UI assets: ${res.summary}.`);
-  }
-}
+const size = (name, text) => `${name} ${(Buffer.byteLength(text) / 1024).toFixed(1)} KB`;
+console.log([...Object.entries(assets).map(([path, { body }]) => size(path.slice(8), body)), ...Object.entries(inline).map(([name, { css: body }]) => size(`${name} (in the page)`, body))].join(", "));

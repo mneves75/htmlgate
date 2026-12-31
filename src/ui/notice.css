@@ -1,0 +1,7 @@
+/* What a form answers in a box of its own, and some room above the part of the page where its answer opens. */
+:target { scroll-margin-top: 1.5rem; }
+.notice { border: 1px solid var(--rule); border-radius: 6px; padding: 1rem 1.15rem; display: grid; gap: .55rem; }
+.notice.err { border-color: var(--danger); }
+.notice.err strong { color: var(--danger); }
+.notice strong { unicode-bidi: isolate; }
+@media (forced-colors: active) { .notice { border: 1px solid CanvasText; } }

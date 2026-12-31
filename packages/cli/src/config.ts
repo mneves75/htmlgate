@@ -2,8 +2,8 @@ import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { isValidCapabilityToken } from "./capability.js";
-import { CliError } from "./errors.js";
+import { isValidCapabilityToken } from "./capability.ts";
+import { CliError } from "./errors.ts";
 
 const TOKEN = /^hg_[A-Za-z0-9]{40}$/;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -177,11 +177,31 @@ export async function checkWritable(p: Paths): Promise<void> {
   await readStore(p.store);
 }
 
+const isAbandoned = (lock: string) => stat(lock).then((s) => Date.now() - s.mtimeMs > LOCK_STALE_MS, () => false);
+
+// One waiter at a time removes a lock a dead command left, and looks again first. Without the claim, two waiters that
+// both saw it abandoned could remove each other's new lock and both write, and one change (a logout, say) is lost.
+async function removeAbandoned(lock: string, claim: string): Promise<boolean> {
+  try {
+    await (await open(claim, "wx", 0o600)).close();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw e;
+  }
+  try {
+    if (await isAbandoned(lock)) await unlink(lock).catch(() => {});
+  } finally {
+    await unlink(claim).catch(() => {});
+  }
+  return true;
+}
+
 async function locked<T>(p: Paths, fn: () => Promise<T>): Promise<T> {
   const dir = dirname(p.store);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700);
   const lock = `${p.store}.lock`;
+  const claim = `${lock}.claim`;
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
@@ -189,10 +209,9 @@ async function locked<T>(p: Paths, fn: () => Promise<T>): Promise<T> {
       break;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const age = await stat(lock).then((s) => Date.now() - s.mtimeMs, () => 0);
-      if (age > LOCK_STALE_MS) await unlink(lock).catch(() => {});
-      else if (Date.now() > deadline) throw new CliError("unsafe_path", `${lock} is held by another htmlgate. If none is running, delete it.`);
-      else await new Promise((r) => setTimeout(r, 25 + Math.random() * 50));
+      if ((await isAbandoned(lock)) && (await removeAbandoned(lock, claim))) continue;
+      if (Date.now() > deadline) throw new CliError("unsafe_path", `${lock} is held by another htmlgate. If none is running, delete it and ${claim}.`);
+      await new Promise((r) => setTimeout(r, 25 + Math.random() * 50));
     }
   }
   try {

@@ -1,9 +1,12 @@
 // Run the public setup command. Only provider processes/transports are controlled; the decision and config writes are real.
 import { execFile } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "vitest";
+// @ts-expect-error plain JavaScript module
+import { cfArgs } from "../scripts/setup.mjs";
 
 const run = promisify(execFile);
 const NAME = "ownership-control";
@@ -39,6 +42,8 @@ async function setup(change: Scenario = {}) {
     mkdirSync(join(dir, "scripts"));
     copyFileSync("scripts/setup.mjs", join(dir, "scripts/setup.mjs"));
     copyFileSync("scripts/token.mjs", join(dir, "scripts/token.mjs"));
+    copyFileSync("scripts/lib.ts", join(dir, "scripts/lib.ts"));
+    symlinkSync(join(process.cwd(), "src"), join(dir, "src"));
     mkdirSync(join(dir, ".instance"));
     const receiptPath = join(dir, ".instance", `${NAME}.bootstrap.json`);
     if (change.receipt !== undefined) writeFileSync(receiptPath, JSON.stringify(change.receipt), { mode: 0o600 });
@@ -84,6 +89,7 @@ const page = pageAt < 0 ? 1 : Number(args[pageAt + 1]);
     return '';
   }
   if (bin !== 'cf') throw new Error('unexpected provider ' + bin);
+  if (args[0] === 'zones') return json([]);
   if (args[0] === 'auth') return json({ tokenValid: true, accounts: [{ id: s.accessAccount, name: s.accessAccount }] });
   if (args[0] === 'd1' && args[1] === 'create') { createdDb = true; return json(s.createdDb); }
   if (args[1] === 'organization' && args[2] === 'get') return json({ auth_domain: 'team.cloudflareaccess.com' });
@@ -549,4 +555,66 @@ test("setup on existing non-guest Instance fetches Access app and preserves allo
   expect(sent.allowed_idps).toEqual(["idp-preserved"]);
   expect(sent.session_duration).toBe("8h");
   expect(sent.policies).toEqual(customPolicies);
+});
+
+test("cf is refused a list that may be one page only, and given --force for what it would ask about", () => {
+  expect(() => cfArgs(["d1", "database", "list"])).toThrow(/only the first page/);
+  for (const flag of ["--per-page", "--name", "--bucket-name"]) {
+    expect(cfArgs(["d1", "database", "list", flag, "x"])).toEqual(["d1", "database", "list", flag, "x"]);
+  }
+  for (const verb of ["delete", "revoke-tokens"]) {
+    expect(cfArgs(["thing", verb, "x"])).toEqual(["thing", verb, "x", "--force"]);
+    expect(cfArgs(["thing", verb, "x", "--force"])).toEqual(["thing", verb, "x", "--force"]);
+  }
+});
+
+test("setup and the landing deploy only committed source, from the root of their own checkout", async () => {
+  const sandbox = mkdtempSync(join(tmpdir(), "htmlgate-clean-tree-"));
+  const clone = join(sandbox, "checkout");
+  const git = (cwd: string, ...args: string[]) => run("git", ["-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd });
+  const verdict = async (cwd = clone, flags: string[] = []) =>
+    (await run(process.execPath, [...flags, "-e", "import('./scripts/setup.mjs').then(m=>{try{m.checkCleanTree();console.log('CLEAN')}catch(e){console.log('REFUSED '+e.message.replaceAll('\\n',' '))}})"], { cwd })).stdout.trim();
+  try {
+    const project = (dir: string) => {
+      for (const part of ["scripts", "src"]) cpSync(part, join(dir, part), { recursive: true });
+      for (const file of ["site/public/index.html", "migrations/0001.sql"]) {
+        mkdirSync(join(dir, file, ".."), { recursive: true });
+        writeFileSync(join(dir, file), "committed\n");
+      }
+    };
+    project(clone);
+    writeFileSync(join(clone, ".gitignore"), ".scratch/\n");
+    await git(clone, "init", "-q");
+    await git(clone, "add", ".");
+    await git(clone, "commit", "-qm", "fixture");
+    expect(await verdict()).toBe("CLEAN");
+    symlinkSync(clone, join(sandbox, "alias"), "dir");
+    expect(await verdict(join(sandbox, "alias"), ["--preserve-symlinks"])).toBe("CLEAN");
+    // Git answers for the outer checkout there, which ignores the directory and so calls it clean.
+    const nested = join(clone, ".scratch/unversioned");
+    project(nested);
+    expect((await git(nested, "rev-parse", "--show-toplevel")).stdout.trim()).toBe(realpathSync(clone));
+    expect(await verdict(nested)).toMatch(/^REFUSED .*Git checkout root/);
+    project(join(sandbox, "no-git"));
+    expect(await verdict(join(sandbox, "no-git"))).toMatch(/^REFUSED.*(git|repository)/i);
+    appendFileSync(join(clone, "src/index.ts"), "edit\n");
+    expect(await verdict()).toMatch(/^REFUSED .*src\/index\.ts/);
+    await git(clone, "add", "src/index.ts");
+    expect(await verdict()).toMatch(/^REFUSED .*src\/index\.ts/);
+    await git(clone, "reset", "-q", "--hard");
+    writeFileSync(join(clone, "site/public/new.html"), "x");
+    expect(await verdict()).toMatch(/^REFUSED .*site\/public\/new\.html/);
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["a domain no zone of the account covers", { instance: { domain: "app.example.com" } }, /no active zone/],
+  ["Wrangler and cf on different accounts", { accessAccount: "foreign" }, /same account/],
+] as const)("setup refuses %s before its first write", async (_name, scenario, message) => {
+  const r = await setup(scenario);
+  expect(r.writes).toEqual([]);
+  expect(r.code, r.stdout + r.stderr).toBe(1);
+  expect(r.stderr).toMatch(message);
 });

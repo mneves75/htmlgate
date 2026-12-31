@@ -1,4 +1,4 @@
-import { CliError } from "./errors.js";
+import { CliError } from "./errors.ts";
 
 const MAX_STDIN_BYTES = 4 * 1024;
 

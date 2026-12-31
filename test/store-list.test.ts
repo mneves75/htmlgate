@@ -1,8 +1,10 @@
-// The API's Share list (Store.listShares) against an independent SQL oracle on a varied database: the same total,
+// The API's Share list (Store.useTokenWithShares) against an independent SQL oracle on a varied database: the same total,
 // rows, order and tie-breaking for every filter, sort and page, including a page past the end. The list's total and
-// page are read in one batch (docs/perf/PLAN.md W3); this pins that the batch changed nothing they return.
+// page are read in one batch; this pins that the batch changed nothing they return.
+import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import { Store } from "../src/store";
+import { MAX_TAGS } from "../src/tags";
 import { fakeEnv } from "./fake-env";
 
 const AUTHOR = "a@example.com";
@@ -10,6 +12,7 @@ const NOW = Date.now();
 
 function seeded() {
   const fake = fakeEnv();
+  fake.sqlite.exec(`INSERT INTO tokens (id, author, name, digest, created_at) VALUES ('tok', '${AUTHOR}', 't', 'd', 0)`);
   const insert = fake.sqlite.prepare(`INSERT INTO shares (slug, author, title, description, tags, public, latest_version, created_at, updated_at,
     changed_by, changed_at, deleted_at, expires_at, expiry_set) VALUES (?, ?, ?, NULL, ?, ?, 1, ?, ?, 'tok', ?, ?, ?, 0)`);
   for (let i = 0; i < 37; i++) {
@@ -36,7 +39,7 @@ function oracle(fake: ReturnType<typeof fakeEnv>, q: Query) {
   return { total: live.length, slugs: live.slice((q.page - 1) * q.pageSize, q.page * q.pageSize).map((d) => d.slug) };
 }
 
-describe("listShares", () => {
+describe("the API's Share list", () => {
   const queries: Query[] = [];
   for (const sort of ["updated_at", "created_at"] as const)
     for (const tags of [[], [["run", "r1"]], [["run", "r1"], ["pr", "0"]], [["run", "nope"]]] as [string, string][][])
@@ -48,9 +51,9 @@ describe("listShares", () => {
     const store = new Store(fake.db, fake.bucket);
     let empty = 0;
     for (const q of queries) {
-      const got = await store.listShares(AUTHOR, q);
+      const got = await store.useTokenWithShares({ digest: "d" }, AUTHOR, q, NOW);
       const want = oracle(fake, q);
-      expect({ total: got.total, slugs: got.rows.map((r) => r.slug) }, JSON.stringify(q)).toEqual(want);
+      expect({ total: got.total, slugs: got.shares.map((d) => d.slug) }, JSON.stringify(q)).toEqual(want);
       if (want.slugs.length === 0 && want.total > 0) empty++;
     }
     // The page past the end still reports the total: the case a single windowed query would lose.
@@ -59,7 +62,26 @@ describe("listShares", () => {
 
   test("returns the row fields the API answers with", async () => {
     const fake = seeded();
-    const [first] = (await new Store(fake.db, fake.bucket).listShares(AUTHOR, { tags: [], sort: "updated_at", page: 1, pageSize: 1 })).rows;
-    expect(Object.keys(first!).sort()).toEqual(["changed_at", "changed_by", "changed_by_name", "created_at", "description", "expires_at", "latest_version", "public", "read_scope", "slug", "tags", "title", "updated_at", "author"].sort());
+    const [first] = (await new Store(fake.db, fake.bucket).useTokenWithShares({ digest: "d" }, AUTHOR, { tags: [], sort: "updated_at", page: 1, pageSize: 1 }, NOW)).shares;
+    expect(Object.keys(first!).sort()).toEqual(["changed_at", "changed_by", "changed_by_name", "created_at", "description", "expires_at", "latest_version", "public", "read_scope", "slug", "tags", "title", "updated_at"]);
+  });
+});
+
+describe("the pages' own lists", () => {
+  test("no search text and no page breaks them", async () => {
+    const fake = seeded();
+    const store = new Store(fake.db, fake.bucket);
+    // Everything a board can be asked at once: what it binds has to fit in a statement of D1.
+    const tags = Array.from({ length: MAX_TAGS }, (_, i): [string, string] => ["tag" + i, "x"]);
+    const shares = (page: number, pageSize: number, q = "") =>
+      store.uiSharesPage(AUTHOR, { page, pageSize, q, visibility: "gated", tags, sortBy: "updated_at", sortDir: "desc", sinceDay: "2026-01-01" });
+    const tokens = (page: number, pageSize: number, q = "") => store.uiTokensPage(AUTHOR, { page, pageSize, q, status: "all", sortBy: "created_at", sortDir: "desc" });
+    await expect(shares(1, 25, "Съешь же ещё этих мягких французских булок, да выпей чаю")).resolves.toMatchObject({ filteredTotal: 0 });
+    const { total } = await shares(1, 25);
+    const needle = fc.oneof(fc.constantFrom("' OR '1'='1", '{"$ne":null}', "%_\\", "___", "\\", "a\u0000b", '"; DROP TABLE shares; --', "$[0].env"), fc.string({ maxLength: 60 }));
+    await fc.assert(fc.asyncProperty(needle, fc.integer({ min: 1, max: 999_999_999 }), fc.integer({ min: 1, max: 200 }), async (q, page, pageSize) => {
+      expect((await shares(page, pageSize, q)).total).toBeLessThanOrEqual(total);
+      expect((await tokens(page, pageSize, q)).total).toBeLessThanOrEqual(1);
+    }), { seed: 1, numRuns: 50 });
   });
 });

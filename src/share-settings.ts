@@ -1,122 +1,98 @@
-import { checkJsonShape } from "./api";
-import { readCappedBytes, redirect, text } from "./http";
-import { notFoundPage, shareSettingsPage, type Visitor } from "./pages";
+// The settings page of one Share. A browser without script posts its form; the page's own script sends the same change as
+// JSON, so that what is typed stays on the screen whatever the answer is.
+import { parseSettings, readBody } from "./api.ts";
+import type { Incoming } from "./config.ts";
+import { foldEmail, isRecipient, MAX_RECIPIENTS } from "./email.ts";
+import { fail, HttpError, json, page, readCappedBytes, redirect, sameOrigin } from "./http.ts";
+import { shareSettingsPage, type SettingsNote, type Visitor } from "./pages.ts";
+import type { SettingsNow } from "./store.ts";
+import { parseTagInputDraft, shown, typedEmails } from "./ui/email-tag.ts";
+import type { SettingsDict } from "./ui/settings-i18n.ts";
 
-import type { ShareVisibility } from "./share-visibility";
-import type { TagFacet } from "./store";
+/** Room for the settings twice, the new ones and the ones they replace: 100 addresses of 254 letters, where those are Latin. */
+const MAX_BYTES = 102_400;
 
-export interface ShareSettings {
-  visibility: ShareVisibility;
-  emails: string[];
-  tags: Record<string, string>;
+const FIELDS = ["visibility", "emails", "tags", "revision"];
+/** What is typed beside the two lists. The page's script adds it before it saves; where that never came, it is added here. */
+const TYPED = ["email", "tag"];
+
+/** Why a form is refused, in the page's own words. */
+type Why = (t: SettingsDict) => string;
+
+/** What the form asks for, which parseSettings has yet to check, or why not: in words where the reader can mend it. */
+function parseForm(fields: URLSearchParams): { visibility: string; emails: string[]; tags: Record<string, string>; revision: string } | 400 | Why {
+  const names = [...fields.keys()];
+  if (names.length !== new Set(names).size || names.some((name) => !FIELDS.includes(name) && !TYPED.includes(name)) || FIELDS.some((name) => !fields.has(name))) return 400;
+  const lines = fields.get("emails")!.split(/\r\n|\r|\n/).filter((line) => /[^ \t]/.test(line));
+  const emails = [...lines, ...typedEmails(fields.get("email") ?? "")].map(foldEmail);
+  const bad = emails.find((email) => !isRecipient(email));
+  if (bad !== undefined) return (t) => t.emailInvalid(shown(bad));
+  if (emails.length > MAX_RECIPIENTS) return (t) => t.emailLimit(MAX_RECIPIENTS);
+  const listed = parseTagInputDraft(fields.get("tags")!, {});
+  const tags = listed.ok ? parseTagInputDraft(fields.get("tag") ?? "", listed.next) : listed;
+  return tags.ok ? { visibility: fields.get("visibility")!, emails, tags: tags.next, revision: fields.get("revision")! } : tags.error;
 }
 
-export type ShareSettingsRead =
-  | ShareSettings
-  | { title?: string; settings: ShareSettings; suggestedTags?: TagFacet[]; revision?: string };
-
-// The shared settings validator owns email normalization and metadata constraints.
-export async function readShareSettingsForm(req: Request): Promise<{
-  visibility: string;
-  emails: string[];
-  tags: Record<string, unknown>;
-  revision: string;
-} | 400 | 413> {
-  if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") return 400;
-  const raw = await readCappedBytes(req, 102_400);
-  if (raw === null) return 413;
+/** `typed` is what a page that refuses the form gives back. */
+export async function readShareSettingsForm(req: Request): Promise<{ wants: ReturnType<typeof parseForm> | 413; typed?: URLSearchParams }> {
+  if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") return { wants: 400 };
+  const raw = await readCappedBytes(req, MAX_BYTES);
+  if (raw === null) return { wants: 413 };
   let encoded: string;
   try {
     encoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(raw);
     decodeURIComponent(encoded);
   } catch {
-    return 400;
+    return { wants: 400 };
   }
-  const fields = new URLSearchParams(encoded);
-  const names = ["visibility", "emails", "tags", "revision"];
-  if ([...fields].length !== names.length || names.some((name) => fields.getAll(name).length !== 1)) return 400;
-  const revision = fields.get("revision")!;
-  if (!/^[0-9]{1,16}$/.test(revision) || !Number.isSafeInteger(Number(revision))) return 400;
+  const typed = new URLSearchParams(encoded);
+  return { wants: parseForm(typed), typed };
+}
 
-  let tags: unknown;
+const STATUS: Record<SettingsNote, number> = { saved: 200, invalid: 400, stale: 403, conflict: 409, large: 413 };
+
+/** Null when the Author has no such Share. */
+export async function serveShareSettings(q: Incoming, visitor: Visitor, slug: string, issuedAt: number): Promise<Response | null> {
+  const { req, url, cfg, store } = q;
+  if (req.method === "PATCH") return patch(q, slug, issuedAt);
+  const posted = req.method === "POST";
+  if (posted ? !sameOrigin(req, url) : req.method !== "GET") return null;
+  const { note, found, typed, why }: Partial<Saved> = posted ? await save(q, slug, issuedAt) : url.searchParams.get("saved") === "1" ? { note: "saved" } : {};
+  if (note === "missing") return null;
+  if (posted && note === "saved") return redirect(`/shares/${slug}/settings?saved=1`);
+  const now = found ?? await store.settings(cfg.author, slug);
+  return now && page(note ? STATUS[note] : 200, shareSettingsPage(visitor, slug, now, note, typed, why));
+}
+
+/** What to tell the Author, the Share as the write found it when the write read it, and what was typed. */
+interface Saved { note: SettingsNote | "missing"; found?: SettingsNow; typed?: URLSearchParams | undefined; why?: Why | undefined }
+
+async function save({ req, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<Saved> {
+  const { wants, typed } = await readShareSettingsForm(req);
+  if (typeof wants !== "object") return { note: wants === 413 ? "large" : "invalid", typed, why: typeof wants === "function" ? wants : undefined };
+  const { revision, ...rest } = wants;
   try {
-    const rawTags = fields.get("tags")!.trim() || "{}";
-    checkJsonShape(rawTags);
-    tags = JSON.parse(rawTags);
-  } catch {
-    return 400;
+    const answer = await store.saveSettings(cfg.author, slug, parseSettings(rest), Date.now(), issuedAt, revision);
+    return { note: answer.status, typed, ...("settings" in answer && { found: answer }) };
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 400) return { note: "invalid", typed };
+    throw e;
   }
-  if (typeof tags !== "object" || tags === null || Array.isArray(tags)) return 400;
-  return {
-    visibility: fields.get("visibility")!,
-    emails: fields.get("emails")!.split(/\r\n|\r|\n/).filter((line) => /[^ \t]/.test(line)),
-    tags: tags as Record<string, unknown>,
-    revision,
-  };
 }
 
-type FormFields = Exclude<Awaited<ReturnType<typeof readShareSettingsForm>>, number>;
-
-type SettingsWriteOutcome = "saved" | "invalid" | "stale" | "conflict" | "missing" | { status: "stale" | "conflict"; current: ShareSettingsRead };
-
-async function applySettingsPost(
-  req: Request,
-  issuedAt: number,
-  write: (fields: FormFields, issuedAt: number) => Promise<SettingsWriteOutcome>,
-): Promise<{ status: number; note: Parameters<typeof shareSettingsPage>[3]; prefetched?: ShareSettingsRead } | "saved" | "missing"> {
-  const form = await readShareSettingsForm(req);
-  if (typeof form === "number") return { status: form, note: form === 413 ? "large" : "invalid" };
-  const result = await write(form, issuedAt);
-  const outcome = typeof result === "string" ? result : result.status;
-  if (outcome === "saved" || outcome === "missing") return outcome;
-  return {
-    status: outcome === "stale" ? 403 : outcome === "conflict" ? 409 : 400,
-    note: outcome,
-    ...(typeof result !== "string" ? { prefetched: result.current } : {}),
-  };
-}
-
-export async function serveShareSettings(
-  req: Request,
-  visitor: Visitor,
-  slug: string,
-  issuedAt: number,
-  sameOrigin: boolean,
-  settings: {
-    read: () => Promise<ShareSettingsRead | null>;
-    write: (fields: FormFields, issuedAt: number) => Promise<SettingsWriteOutcome>;
-  },
-): Promise<Response> {
-  const page = async (status: number, result: ReturnType<typeof shareSettingsPage>) => {
-    const { body, csp } = await result;
-    return text(status, body, "text/html; charset=utf-8", { "content-security-policy": csp, "x-frame-options": "DENY" });
-  };
-  const missing = () => page(404, notFoundPage(visitor.lang));
-  if (!visitor.isAuthor || (req.method !== "GET" && req.method !== "POST")) return missing();
-  if (req.method === "POST" && !sameOrigin) return missing();
-
-  let status = 200;
-  let note: Parameters<typeof shareSettingsPage>[3];
-  let prefetched: ShareSettingsRead | undefined;
-  if (req.method === "POST") {
-    if (!Number.isFinite(issuedAt) || issuedAt <= 0) {
-      status = 403;
-      note = "stale";
-    } else {
-      const post = await applySettingsPost(req, issuedAt, settings.write);
-      if (post === "saved") return redirect(`/shares/${encodeURIComponent(slug)}/settings?saved=1`);
-      if (post === "missing") return missing();
-      status = post.status;
-      note = post.note;
-      prefetched = post.prefetched;
-    }
-  } else if (new URL(req.url).searchParams.get("saved") === "1") {
-    note = "saved";
+/** Changes only what is named, and only in the settings it was made to. One that names nothing asks if they still hold. */
+async function patch({ req, url, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<Response> {
+  if (!sameOrigin(req, url)) return fail(403, "refused", "This change did not come from this Instance's own page.");
+  try {
+    const { expectedRevision, ...named } = await readBody(req, true, undefined, MAX_BYTES);
+    const fields = Object.keys(named).length ? parseSettings(named) : {};
+    if (typeof expectedRevision !== "string") return fail(400, "invalid_arg", "A change needs the expectedRevision it was made to.");
+    const answer = await store.saveSettings(cfg.author, slug, fields, Date.now(), issuedAt, expectedRevision);
+    if (answer.status === "missing") return fail(404, "not_found", "No such Share.");
+    if (answer.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");
+    return json(answer.status === "saved" ? 200 : 409, { ...answer.settings, revision: answer.revision });
+  } catch (e) {
+    if (e instanceof HttpError) return fail(e.status, e.code, e.message);
+    throw e;
   }
-  const current = prefetched ?? await settings.read();
-  if (!current) return missing();
-  if ("settings" in current) {
-    return page(status, shareSettingsPage(visitor, slug, current.settings, note, { title: current.title, suggestedTags: current.suggestedTags, revision: current.revision }));
-  }
-  return page(status, shareSettingsPage(visitor, slug, current, note));
 }

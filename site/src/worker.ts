@@ -1,3 +1,5 @@
+import { compressed } from "../../src/http";
+
 interface Env {
   ASSETS: Fetcher;
   SITE_ORIGIN: string;
@@ -14,42 +16,41 @@ const HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
   "strict-transport-security": "max-age=31536000; includeSubDomains",
-  "cache-control": "public, max-age=300",
+  // no-transform: or Cloudflare adds its Web Analytics script, from a host the policy above does not name.
+  "cache-control": "public, max-age=300, no-transform",
+  vary: "accept-encoding",
 };
-
-const HEADER_ENTRIES = Object.entries(HEADERS);
-
-let cachedSiteOrigin: string | undefined;
-let cachedSite: URL | undefined;
-function siteUrl(origin: string): URL {
-  if (cachedSite !== undefined && cachedSiteOrigin === origin) return cachedSite;
-  cachedSite = new URL(origin);
-  cachedSiteOrigin = origin;
-  return cachedSite;
-}
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    if (req.method !== "GET" && req.method !== "HEAD") {
-      return withHeaders(new Response("Method not allowed\n", { status: 405, headers: { allow: "GET, HEAD", "content-type": "text/plain; charset=utf-8" } }));
-    }
     const url = new URL(req.url);
-    const site = siteUrl(env.SITE_ORIGIN);
-    if (url.hostname === `www.${site.hostname}`) {
-      const to = new URL(site.origin);
-      to.pathname = url.pathname;
-      to.search = url.search;
-      return redirect(to.href, 301);
-    }
-    if (url.pathname === "/app" || url.pathname === "/app/") return redirect(env.APP_URL, 302);
-
-    const res = withHeaders(await env.ASSETS.fetch(req));
+    const site = new URL(env.SITE_ORIGIN);
+    const own = answer(req, url, site, env.APP_URL);
+    const found = own ?? await env.ASSETS.fetch(req);
+    const res = new Response(found.body, found);
+    for (const [name, value] of Object.entries(HEADERS)) res.headers.set(name, value);
+    if (own) return res;
     if (url.pathname.startsWith("/media/")) res.headers.set("cross-origin-resource-policy", "cross-origin");
     if (url.hostname !== site.hostname) res.headers.set("x-robots-tag", "noindex");
     else if (req.method === "GET") countView(req, url, res, site, env.PAGE_VIEWS);
-    return res;
+    return compressed(req, res);
   },
 } satisfies ExportedHandler<Env>;
+
+/** What the Worker answers without an asset. */
+function answer(req: Request, url: URL, site: URL, app: string): Response | undefined {
+  const redirect = (location: string, status: number) => new Response(null, { status, headers: { location } });
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    return new Response("Method not allowed\n", { status: 405, headers: { allow: "GET, HEAD", "content-type": "text/plain; charset=utf-8" } });
+  }
+  if (url.hostname === `www.${site.hostname}`) {
+    const to = new URL(site.origin);
+    to.pathname = url.pathname;
+    to.search = url.search;
+    return redirect(to.href, 301);
+  }
+  return url.pathname === "/app" || url.pathname === "/app/" ? redirect(app, 302) : undefined;
+}
 
 function countView(req: Request, url: URL, res: Response, site: URL, dataset: AnalyticsEngineDataset): void {
   // Browsers send Sec-Purpose for speculative prefetch/prerender, which is not a real page view.
@@ -68,14 +69,4 @@ function countView(req: Request, url: URL, res: Response, site: URL, dataset: An
   } catch (e) {
     console.error("page count failed", e);
   }
-}
-
-function redirect(location: string, status: 301 | 302): Response {
-  return withHeaders(new Response(null, { status, headers: { location } }));
-}
-
-function withHeaders(res: Response): Response {
-  const out = new Response(res.body, res);
-  for (const [k, v] of HEADER_ENTRIES) out.headers.set(k, v);
-  return out;
 }

@@ -1,0 +1,28 @@
+/* Viewer: a thin graphite frame over the Share, so the Share never passes for the Instance. */
+body.viewer { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+.bar { --focus: var(--signal); display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; padding: max(.4rem, env(safe-area-inset-top)) max(clamp(.75rem, 3vw, 1.25rem), env(safe-area-inset-right)) .4rem max(clamp(.75rem, 3vw, 1.25rem), env(safe-area-inset-left)); background: var(--board); color: var(--board-ink); border-bottom: 1px solid var(--board-edge); }
+.bar .title { align-self: flex-start; display: flex; align-items: center; gap: .6rem; min-width: 0; flex: 1 1 18rem; }
+.brand { display: flex; align-items: center; gap: .55rem; min-height: 2.75rem; color: inherit; text-decoration: none; font-weight: 750; letter-spacing: -.01em; }
+.bar .brand { min-height: 2rem; }
+.bar h1 { unicode-bidi: isolate; font-size: .9375rem; line-height: 1.35; font-weight: 650; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+@media (max-width: 40rem) { .bar h1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; } }
+/* Size the toolbar before the last links arrive in a streamed response. */
+.bar .meta { display: flex; flex: 3 1 48rem; min-width: 0; flex-wrap: wrap; align-items: center; gap: .35rem .9rem; font-size: .8125rem; color: var(--board-dim); }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: .45rem; min-height: 1.75rem; padding: .1rem .55rem; border: 1px solid var(--board-rule); border-radius: var(--radius); color: var(--board-ink); font-family: var(--mono); font-size: .8125rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+details.versions summary::-webkit-details-marker { display: none; }
+details.versions summary::after { content: ""; width: .38rem; height: .38rem; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; rotate: 45deg; translate: 0 -2px; }
+details.versions[open] summary::after { rotate: 225deg; translate: 0 2px; }
+details.versions ul { position: absolute; z-index: 2; right: 0; top: calc(100% + .35rem); margin: 0; padding: .3rem; list-style: none; min-width: 11rem; max-height: 60dvh; overflow: auto; overscroll-behavior: contain; background: var(--board); border: 1px solid var(--board-rule); border-radius: 6px; box-shadow: 0 12px 28px -10px oklch(0% 0 0 / .5); }
+details.versions a { display: block; padding: .35rem .6rem; border-radius: 3px; color: var(--board-ink); text-decoration: none; font-family: var(--mono); font-size: .8125rem; }
+@media (hover: hover) and (pointer: fine) { details.versions a:hover { background: var(--cell); } }
+details.versions a[aria-current] { background: var(--signal); color: var(--signal-ink); font-weight: 700; }
+@media (prefers-reduced-motion: no-preference) { details.versions summary::after { transition: rotate .16s cubic-bezier(.23, 1, .32, 1), translate .16s cubic-bezier(.23, 1, .32, 1); } }
+.bar .open { display: inline-flex; align-items: center; min-height: 1.75rem; color: var(--board-ink); font-weight: 600; }
+@media (pointer: coarse) { details.versions summary, .bar .open, .bar details.confirm summary { min-height: 2.75rem; } details.versions a { display: flex; align-items: center; min-height: 2.75rem; } }
+.bar .ver { margin: 0; color: var(--board-dim); font-family: var(--mono); font-size: .75rem; }
+.older { margin: 0; padding: .45rem clamp(.75rem, 3vw, 1.25rem); background: var(--signal); color: var(--signal-ink); font-size: .875rem; font-weight: 600; --focus: var(--signal-ink); }
+.older a { font-weight: 750; }
+iframe.share { flex: 1; width: 100%; border: 0; background: Canvas; }
+@media (forced-colors: active) { details.versions summary { border: 1px solid CanvasText; } }
+@media print { .bar, .older { display: none !important; } }

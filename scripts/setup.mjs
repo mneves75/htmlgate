@@ -4,13 +4,14 @@
 // Order (issue #18): domain check, database, migrations, deploy with workers.dev off, Access
 // application, deploy with the custom domain on (or workers.dev, without one). The Worker is never reachable before its gate exists, and it
 // refuses every gated request on its own if the gate is ever removed.
-//
-// Usage: pnpm run setup [--config instance.json] [--rotate-ticket-key]
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MAX_EXPIRY_DAYS, validHost } from "../src/config.ts";
+import { EMAIL, foldEmail } from "../src/email.ts";
+import { readArgs, send } from "./lib.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
@@ -32,40 +33,48 @@ function parseLocationHint(raw, field) {
   return raw;
 }
 
+function hostname(raw, field, example) {
+  const host = raw === undefined || typeof raw === "string" ? validHost(raw) : null;
+  if (host === null) throw new Error(`${field} must be a hostname such as ${example}, without https:// or a path.`);
+  return host;
+}
+
 export const generatedConfig = (inst) => join(ROOT, ".instance", `${inst.name}.wrangler.jsonc`);
+
+const SETTINGS = new Set([
+  "name", "authorEmail", "allowlist", "domain", "language", "expiryDays", "maxExpiryDays", "defaultVisibility", "storageLimitGB", "mfa", "guestAccess",
+  "contentDomain", "d1Location", "r2Location", "r2Jurisdiction", "rateLimitNamespaceBase", "staging", "bootstrapStorage",
+]);
 
 export function readInstance(path) {
   let raw;
   try {
     raw = JSON.parse(readFileSync(path, "utf8"));
   } catch (e) {
-    throw new Error(`Cannot read ${path}: ${e.message}. Copy instance.example.json to instance.json and fill it in.`);
+    throw new Error(`Cannot read ${path}: ${e.message}. Copy instance.example.json to instance.json and fill it in.`, { cause: e });
   }
-  const email = /^[^\s@,]+@[^\s@,]+$/;
+  const unknown = Object.keys(raw).filter((key) => !SETTINGS.has(key));
+  if (unknown.length) throw new Error(`${path} has unknown settings: ${unknown.join(", ")}. The settings are ${[...SETTINGS].join(", ")}.`);
   if (typeof raw.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,52}$/.test(raw.name)) {
     throw new Error("name must be 1 to 53 lowercase letters, digits or '-', starting with a letter or digit.");
   }
   if (raw.name === "htmlgate-site" || raw.name === "htmlgate-site-preview") {
     throw new Error(`name ${raw.name} belongs to the htmlgate landing's Worker. Pick another name.`);
   }
-  if (typeof raw.authorEmail !== "string" || !email.test(raw.authorEmail)) throw new Error("authorEmail must be an email address.");
-  if (!Array.isArray(raw.allowlist) || !raw.allowlist.every((e) => typeof e === "string" && email.test(e))) {
+  if (typeof raw.authorEmail !== "string" || !EMAIL.test(raw.authorEmail)) throw new Error("authorEmail must be an email address.");
+  if (!Array.isArray(raw.allowlist) || !raw.allowlist.every((e) => typeof e === "string" && EMAIL.test(e))) {
     throw new Error("allowlist must be a list of email addresses (it may be empty; the Author is always allowed).");
   }
-  const hostname = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-  const domain = typeof raw.domain === "string" ? raw.domain.trim().toLowerCase() : raw.domain;
-  if (domain !== undefined && (typeof domain !== "string" || !hostname.test(domain) || domain.length > 253)) {
-    throw new Error("domain must be a hostname such as html.example.com, without https:// or a path.");
-  }
+  const domain = hostname(raw.domain, "domain", "html.example.com");
   const language = raw.language === undefined ? "en" : raw.language;
   if (language !== "en" && language !== "pt-BR") throw new Error('language must be "en" or "pt-BR" (default "en").');
   const maxExpiryDays = raw.maxExpiryDays;
-  if (maxExpiryDays !== undefined && (!Number.isSafeInteger(maxExpiryDays) || maxExpiryDays < 1 || maxExpiryDays > 3650)) {
-    throw new Error("maxExpiryDays must be a whole number of days from 1 to 3650.");
+  if (maxExpiryDays !== undefined && (!Number.isSafeInteger(maxExpiryDays) || maxExpiryDays < 1 || maxExpiryDays > MAX_EXPIRY_DAYS)) {
+    throw new Error(`maxExpiryDays must be a whole number of days from 1 to ${MAX_EXPIRY_DAYS}.`);
   }
   const expiryDays = raw.expiryDays === undefined ? (maxExpiryDays !== undefined ? Math.min(30, maxExpiryDays) : 30) : raw.expiryDays;
-  if (!Number.isSafeInteger(expiryDays) || expiryDays < 0 || expiryDays > 3650) {
-    throw new Error("expiryDays must be a whole number of days from 0 (never) to 3650.");
+  if (!Number.isSafeInteger(expiryDays) || expiryDays < 0 || expiryDays > MAX_EXPIRY_DAYS) {
+    throw new Error(`expiryDays must be a whole number of days from 0 (never) to ${MAX_EXPIRY_DAYS}.`);
   }
   if (maxExpiryDays !== undefined && (expiryDays === 0 || expiryDays > maxExpiryDays)) {
     throw new Error("expiryDays must be from 1 to maxExpiryDays when maxExpiryDays is set.");
@@ -74,15 +83,18 @@ export function readInstance(path) {
   if (defaultVisibility !== undefined && defaultVisibility !== "gated" && defaultVisibility !== "private") {
     throw new Error('defaultVisibility must be "gated" or "private" (default "gated").');
   }
+  const { storageLimitGB } = raw;
+  if (storageLimitGB !== undefined && !(typeof storageLimitGB === "number" && storageLimitGB >= 0.001 && storageLimitGB <= 100_000)) {
+    throw new Error("storageLimitGB must be a number of gigabytes from 0.001 to 100000 (default 5).");
+  }
   const mfa = raw.mfa === undefined ? false : raw.mfa;
   if (typeof mfa !== "boolean") throw new Error("mfa must be true or false (default false).");
   const staging = raw.staging === undefined ? false : raw.staging;
   if (typeof staging !== "boolean") throw new Error("staging must be true or false (default false).");
-  // ASCII letters only: the fold the Worker applies to a sign-in's email (src/access.ts).
   // A non-ASCII capital is refused: 0.1.24 stored its rows under the Unicode lowercase, which this fold no longer reaches.
   const fold = (e) => {
-    const folded = e.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
-    if (folded !== folded.toLowerCase()) throw new Error(`Write ${e.trim()} in lowercase: htmlgate lowercases only A to Z in an email.`);
+    const folded = foldEmail(e);
+    if (folded !== folded.toLowerCase()) throw new Error(`Write ${e} in lowercase: htmlgate lowercases only A to Z in an email.`);
     return folded;
   };
   const author = fold(raw.authorEmail);
@@ -96,13 +108,8 @@ export function readInstance(path) {
   if (r2Jurisdiction !== undefined && (typeof r2Jurisdiction !== "string" || !R2_JURISDICTIONS.includes(r2Jurisdiction))) {
     throw new Error('r2Jurisdiction must be "eu" or "fedramp".');
   }
-  const bodyCache = raw.bodyCache === undefined ? false : raw.bodyCache;
-  if (typeof bodyCache !== "boolean") throw new Error("bodyCache must be true or false (default false).");
-  const contentDomain = typeof raw.contentDomain === "string" ? raw.contentDomain.trim().toLowerCase() : raw.contentDomain;
+  const contentDomain = hostname(raw.contentDomain, "contentDomain", "content.example.com");
   if (contentDomain !== undefined) {
-    if (typeof contentDomain !== "string" || !hostname.test(contentDomain) || contentDomain.length > 253) {
-      throw new Error("contentDomain must be a hostname such as content.example.com, without https:// or a path.");
-    }
     if (!domain) throw new Error("contentDomain requires domain to be set.");
     if (contentDomain === domain) throw new Error("contentDomain must be a different hostname from domain.");
   }
@@ -114,11 +121,11 @@ export function readInstance(path) {
     name: raw.name, author, allowlist, domain, language, expiryDays, mfa, staging,
     ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}),
     ...(defaultVisibility !== undefined ? { defaultVisibility } : {}),
+    ...(storageLimitGB !== undefined ? { storageLimitGB } : {}),
     ...(raw.guestAccess ? { guestAccess: true } : {}),
     ...(d1Location !== undefined ? { d1Location } : {}),
     ...(r2Location !== undefined ? { r2Location } : {}),
     ...(r2Jurisdiction !== undefined ? { r2Jurisdiction } : {}),
-    ...(bodyCache ? { bodyCache: true } : {}),
     ...(contentDomain !== undefined ? { contentDomain } : {}),
     ...(rateLimitNamespaceBase !== undefined ? { rateLimitNamespaceBase } : {}),
     ...(raw.bootstrapStorage === undefined ? {} : { bootstrapStorage: raw.bootstrapStorage }),
@@ -130,20 +137,41 @@ export const instanceVars = (inst, teamUrl, aud, guestAud) => ({
   EXPIRY_DAYS: String(inst.expiryDays),
   ...(inst.maxExpiryDays !== undefined ? { MAX_EXPIRY_DAYS: String(inst.maxExpiryDays) } : {}),
   ...(inst.defaultVisibility !== undefined ? { DEFAULT_VISIBILITY: inst.defaultVisibility } : {}),
-  ...(inst.bodyCache ? { BODY_CACHE_ENABLED: "1" } : {}),
+  ...(inst.storageLimitGB !== undefined ? { STORAGE_LIMIT_BYTES: String(Math.round(inst.storageLimitGB * 1e9)) } : {}),
   ...(inst.contentDomain ? { CONTENT_DOMAIN: inst.contentDomain, PRIMARY_DOMAIN: inst.domain } : {}),
   ...(guestAud ? { ACCESS_GUEST_AUD: guestAud } : {}),
 });
 
 export function sh(cmd, args, opts = {}) {
   try {
-    return execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1" }, ...opts });
+    return execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1" }, maxBuffer: 2 ** 28, ...opts });
   } catch (e) {
-    throw new Error(`${cmd} ${args.slice(0, 4).join(" ")} failed:\n${(e.stderr || e.stdout || e.message).toString().slice(0, 2000)}`);
+    throw new Error(`${cmd} ${args.slice(0, 4).join(" ")} failed:\n${(e.stderr || e.stdout || e.message).toString().slice(0, 2000)}`, { cause: e });
   }
 }
 
-export const cf = (...args) => JSON.parse(sh(CF, args));
+/**
+ * Runs SQL on the Instance's database, or with --local on the one `wrangler dev` keeps, and answers the last statement's
+ * result. Not `--file`: remotely that runs as an import, which can interrupt the Instance and returns no rows.
+ */
+export function d1(sql, inst, { local, "persist-to": kept }, config = generatedConfig(inst), statements = 1) {
+  const target = local ? ["--local", "--persist-to", kept, "-c", join(ROOT, "wrangler.jsonc")] : ["--remote", "-c", config];
+  const results = JSON.parse(sh(WRANGLER, ["d1", "execute", local ? "htmlgate-dev" : `${inst.name}-db`, "--json", "--command", sql, ...target]));
+  if (!Array.isArray(results) || results.length !== statements || results.some((r) => r?.success !== true || !Array.isArray(r.results))) {
+    throw new Error("Wrangler did not confirm the database operation.");
+  }
+  return results.at(-1);
+}
+
+/** cf answers a list with its first page and says nothing about the rest, and asks before it destroys, which no one can answer here. */
+export function cfArgs(args) {
+  if (args.includes("list") && !["--per-page", "--name", "--bucket-name"].some((flag) => args.includes(flag))) {
+    throw new Error(`cf ${args.join(" ")} may return only the first page. Read every page, or ask for one name.`);
+  }
+  return ["delete", "revoke-tokens"].some((verb) => args.includes(verb)) && !args.includes("--force") ? [...args, "--force"] : args;
+}
+
+export const cf = (...args) => JSON.parse(sh(CF, cfArgs(args)));
 
 const DEPLOYED = ["src", "site", "migrations", "packages/cli/src", "scripts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json"];
 const gitStatus = () => {
@@ -220,17 +248,12 @@ export function workerConfig(inst, db, { open, vars, accountId }) {
     preview_urls: false,
     d1_databases: [{ binding: "DB", database_name: db.name, database_id: db.uuid, migrations_dir: "../migrations" }],
     r2_buckets: [{ binding: "BODIES", bucket_name: bodiesBucket(inst), ...(inst.r2Jurisdiction ? { jurisdiction: inst.r2Jurisdiction } : {}) }],
-    ...(inst.bodyCache ? {
-      exports: {
-        default: { type: "worker", cache: { enabled: false } },
-        BodyCache: { type: "worker", cache: { enabled: true } },
-      },
-    } : {}),
     ratelimits: [
       { name: "WRITE_LIMIT", namespace_id: String(rateLimitBase), simple: { limit: 60, period: 60 } },
       { name: "VIEW_LIMIT", namespace_id: String(rateLimitBase + 1), simple: { limit: 1, period: 60 } },
     ],
     triggers: { crons: inst.staging ? [] : CRONS },
+    // No `limits.cpu_ms`, as the owner decided on 2026-10-12: nobody has measured the largest valid zip or cleanup, and a limit would cut it off.
     rules: [{ type: "Data", globs: ["**/media/*.jpg"], fallthrough: true }],
     observability: { enabled: true, logs: { enabled: true, invocation_logs: false }, traces: { enabled: false } },
     vars: { ...vars, HTMLGATE_INSTANCE: inst.name },
@@ -420,7 +443,7 @@ export function findDatabase(inst) {
   return matches[0];
 }
 
-export const isDefaultBucketJurisdiction = (jurisdiction) => jurisdiction === undefined || jurisdiction === "default";
+const isDefaultBucketJurisdiction = (jurisdiction) => jurisdiction === undefined || jurisdiction === "default";
 export const matchesBucketJurisdiction = (actual, expected) => expected ? actual === expected : isDefaultBucketJurisdiction(actual);
 const bucketIdentity = (bucket) => ({ createdAt: bucket?.creation_date, jurisdiction: bucket?.jurisdiction === undefined ? "default" : bucket.jurisdiction });
 const validBucketIdentity = (bucket, expectedJurisdiction) => typeof bucket?.createdAt === "string" && Number.isFinite(Date.parse(bucket.createdAt))
@@ -454,7 +477,7 @@ function readBootstrapReceipt(file) {
     if (!stat.isFile() || (stat.mode & 0o077)) throw new Error("expected a private regular file (0600)");
     return JSON.parse(readFileSync(fd, "utf8"));
   } catch (e) {
-    if (e.code !== "ENOENT") throw new Error(`Cannot read bootstrap storage receipt: ${e.message}`);
+    if (e.code !== "ENOENT") throw new Error(`Cannot read bootstrap storage receipt: ${e.message}`, { cause: e });
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -464,7 +487,7 @@ function writeBootstrapReceipt(file, proof) {
   try {
     writePrivateAtomic(file, JSON.stringify(proof, null, 2) + "\n", { fsyncDir: true });
   } catch (e) {
-    throw new Error(`Cannot save bootstrap storage receipt: ${e.message}. Before retrying, verify which resources were created and pin their identities in bootstrapStorage.`);
+    throw new Error(`Cannot save bootstrap storage receipt: ${e.message}. Before retrying, verify which resources were created and pin their identities in bootstrapStorage.`, { cause: e });
   }
 }
 
@@ -547,13 +570,13 @@ export async function gated(url, gate, { budgetMs = 180_000, pauseMs = 2000 } = 
     if (left <= 0) break;
     try {
       const signal = AbortSignal.timeout(Math.min(10_000, left));
-      home = await fetch(url + "/", { redirect: "manual", signal });
-      api = await fetch(url + "/api/shares", { redirect: "manual", signal });
-      files = await fetch(url + "/f/" + "A".repeat(64) + "/", { redirect: "manual", signal });
-      if (gate.guestAud) share = await fetch(url + "/s/guest-access-check/pdf", { redirect: "manual", signal });
+      home = await send(url + "/", { signal });
+      api = await send(url + "/api/shares", { signal });
+      files = await send(url + "/f/" + "A".repeat(64) + "/", { signal });
+      if (gate.guestAud) share = await send(url + "/s/guest-access-check/pdf", { signal });
       if (gate.contentUrl) {
-        cRaw = await fetch(gate.contentUrl + "/c/" + "A".repeat(64) + "/raw", { redirect: "manual", signal });
-        cFiles = await fetch(gate.contentUrl + "/f/" + "A".repeat(64) + "/", { redirect: "manual", signal });
+        cRaw = await send(gate.contentUrl + "/c/" + "A".repeat(64) + "/raw", { signal });
+        cFiles = await send(gate.contentUrl + "/f/" + "A".repeat(64) + "/", { signal });
       }
     } catch {
       ok = false;
@@ -568,9 +591,9 @@ export async function gated(url, gate, { budgetMs = 180_000, pauseMs = 2000 } = 
   return done();
 }
 
-export const expectedPublicPaths = (inst) => (inst.contentDomain ? [...PUBLIC_PATHS, "/c/*"] : PUBLIC_PATHS);
+const expectedPublicPaths = (inst) => (inst.contentDomain ? [...PUBLIC_PATHS, "/c/*"] : PUBLIC_PATHS);
 
-export function hasRequiredPublicOverrides(app, inst) {
+function hasRequiredPublicOverrides(app, inst) {
   const overrides = app?.destinations?.[0]?.overrides;
   if (!Array.isArray(overrides)) return false;
   return expectedPublicPaths(inst).every((p) => overrides.some((o) => o?.behavior === "public" && o?.path_pattern === p));
@@ -584,9 +607,8 @@ export function reconcileManagementAccessApp(management, inst, workerId, orgMfa 
       mergedOverrides.push({ behavior: "public", path_pattern: p });
     }
   }
-  const dest = { ...(management?.destinations?.[0] ?? {}), type: "worker", worker_id: workerId, overrides: mergedOverrides };
-  const { destinations: _ignored, ...base } = accessApp(inst, workerId, orgMfa);
-  void _ignored;
+  const dest = { ...management?.destinations?.[0], type: "worker", worker_id: workerId, overrides: mergedOverrides };
+  const { destinations: _destinations, ...base } = accessApp(inst, workerId, orgMfa);
   const allowlistName = `htmlgate: ${inst.name} allowlist`;
   const existingPolicies = management?.policies;
   const policies = Array.isArray(existingPolicies) && existingPolicies.length > 0
@@ -617,7 +639,6 @@ export function accessApp(inst, workerId, orgMfa = []) {
   if (inst.mfa && !methods.length) {
     throw new Error("mfa is on, but the Zero Trust organization allows no second factor for web sign-in. In the dashboard: Zero Trust, Access controls, Access settings, Allow multi-factor authentication: choose Biometrics, Security key or Authenticator application, save, enrol yours at https://<team>.cloudflareaccess.com/AddMfaDevice, then run setup again.");
   }
-  const publicPaths = inst.contentDomain ? [...PUBLIC_PATHS, "/c/*"] : PUBLIC_PATHS;
   return {
     type: "self_hosted",
     name: `htmlgate: ${inst.name}`,
@@ -627,7 +648,7 @@ export function accessApp(inst, workerId, orgMfa = []) {
     same_site_cookie_attribute: "lax",
     http_only_cookie_attribute: true,
     app_launcher_visible: false,
-    destinations: [{ type: "worker", worker_id: workerId, overrides: publicPaths.map((p) => ({ behavior: "public", path_pattern: p })) }],
+    destinations: [{ type: "worker", worker_id: workerId, overrides: expectedPublicPaths(inst).map((p) => ({ behavior: "public", path_pattern: p })) }],
     policies: [{ name: `htmlgate: ${inst.name} allowlist`, decision: "allow", include: inst.allowlist.map((email) => ({ email: { email } })) }],
     ...(inst.mfa ? { mfa_config: { mfa_disabled: false, allowed_authenticators: methods, session_duration: "24h" } } : {}),
   };
@@ -681,7 +702,7 @@ export function guestAccessApp(inst, management) {
   }
   const mfa = guestMfa(management, "management");
   if (inst.mfa && !mfa) throw new Error("Guest Access requires the configured application MFA on management.");
-  const { destinations, ...app } = accessApp({ ...inst, mfa: false });
+  const { destinations: _destinations, ...app } = accessApp({ ...inst, mfa: false });
   return {
     ...app,
     name: guestName(inst),
@@ -766,22 +787,11 @@ export function putTicketKey(config) {
   if (!out.includes("Success! Uploaded secret TICKET_KEY")) throw new Error("Wrangler did not confirm that it uploaded the ticket key.");
 }
 
-export function parseSetupArgs(argv) {
-  let config = "instance.json";
-  let rotateTicketKey = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--config") {
-      const value = argv[++i];
-      if (!value || value.startsWith("-")) throw new Error("--config requires a path.");
-      config = value;
-    } else if (a === "--rotate-ticket-key") {
-      rotateTicketKey = true;
-    } else {
-      throw new Error(`Unknown argument "${a}". Usage: pnpm run setup [--config instance.json] [--rotate-ticket-key]`);
-    }
-  }
-  return { config, rotateTicketKey };
+export function parseSetupArgs(args) {
+  const { values } = readArgs("Usage: pnpm run setup [--config <path>] [--rotate-ticket-key]", {
+    args, options: { config: { type: "string", default: "instance.json" }, "rotate-ticket-key": { type: "boolean", default: false } },
+  });
+  return { config: values.config, rotateTicketKey: values["rotate-ticket-key"] };
 }
 
 const AUTH_DOMAIN_HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -849,11 +859,7 @@ function ensureStorage(inst, accountId, db, freshDb, dbName, owned) {
     ensureInstanceDir(instanceDir);
     const receiptFile = join(instanceDir, `${inst.name}.bootstrap.json`);
     const receipt = readBootstrapReceipt(receiptFile);
-    if (inst.r2Jurisdiction) {
-      if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt", inst.r2Jurisdiction);
-    } else {
-      if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt");
-    }
+    if (receipt !== undefined) checkStorageProof(receipt, accountId, db, existingBucket, "receipt", inst.r2Jurisdiction);
     if (owned.worker) return db;
 
     const adoption = inst.bootstrapStorage;
@@ -887,7 +893,7 @@ function ensureStorage(inst, accountId, db, freshDb, dbName, owned) {
   } catch (e) {
     if (!r2NotEnabled(e.message)) throw e;
     throw new Error("R2 is not enabled on this account. In the Cloudflare dashboard open Storage & databases, R2, Overview, and "
-      + "complete the checkout to add the R2 subscription (it includes a free monthly allowance), then run setup again.");
+      + "complete the checkout to add the R2 subscription (it includes a free monthly allowance), then run setup again.", { cause: e });
   }
 }
 

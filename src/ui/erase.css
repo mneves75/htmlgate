@@ -1,0 +1,13 @@
+details.confirm { position: relative; text-align: left; }
+details.confirm summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; min-height: 2.25rem; padding: .3rem .85rem; border: 1px solid var(--danger); border-radius: var(--radius); color: var(--danger); font-weight: 650; font-size: .875rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+details.confirm summary::-webkit-details-marker { display: none; }
+details.confirm[open] summary { background: var(--danger); color: var(--danger-ink); }
+details.confirm .ask { position: absolute; right: 0; top: calc(100% + .4rem); z-index: 2; width: min(18rem, 80vw); padding: .9rem 1rem; display: grid; gap: .65rem; font-size: .875rem; background: var(--ground); color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; box-shadow: 0 14px 30px -12px oklch(0% 0 0 / .35); overscroll-behavior: contain; }
+@media (pointer: coarse) { details.confirm summary { min-height: 2.75rem; } }
+.ask strong { unicode-bidi: isolate; }
+@media (forced-colors: active) { details.confirm summary { border: 1px solid CanvasText; } }
+@media print { details.confirm { display: none !important; } }
+/* The Author's Erase on the graphite bar: sized like its neighbours; its question opens on the ground, kept on screen. */
+.bar details.confirm summary { min-height: 1.75rem; padding: .1rem .6rem; font-size: .8125rem; border-color: var(--board-danger); color: var(--board-danger); }
+.bar details.confirm[open] summary { background: var(--board-danger); color: oklch(15% .02 27); }
+.bar details.confirm .ask { position: fixed; top: auto; right: clamp(.75rem, 3vw, 1.25rem); margin-top: .4rem; width: min(20rem, calc(100vw - 1.5rem)); max-height: max(8rem, calc(100dvh - 10rem)); overflow-y: auto; --focus: var(--focus-ground); }

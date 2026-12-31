@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir, readlink, type FileHandle } from "node:fs/promises";
-import { join, parse, resolve, sep } from "node:path";
-import { CliError } from "./errors.js";
-import { SITE_LIMITS, writeZip, type ZipFile } from "./zip.js";
+import { basename, join, parse, posix, resolve, sep } from "node:path";
+import { unescape } from "node:querystring";
+import { CliError } from "./errors.ts";
 
-export interface CasFolderRef {
+export interface SiteFile {
   path: string;
   fullPath: string;
   shownPath: string;
@@ -16,11 +16,12 @@ export interface CasFolderRef {
 export type Content =
   | { kind: "page"; html: string }
   | { kind: "site"; zip: Uint8Array }
-  | { kind: "site_cas"; files: CasFolderRef[] };
+  | { kind: "site_cas"; files: SiteFile[] };
 
-const MAX_HTML_BYTES = 2 * 1024 * 1024;
-const MAX_FOLDER_ENTRIES = 4096;
+const LIMITS = { htmlBytes: 2 * 1024 * 1024, zipBytes: 10 * 1024 * 1024, files: 1000, fileBytes: 5 * 1024 * 1024, totalBytes: 25 * 1024 * 1024, pathBytes: 512, folderEntries: 4096 };
 const MAX_KEYS = 10;
+const MAX_WARNINGS = 5;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const DEC = new TextDecoder();
 
 // macOS sys/fcntl.h (11+): fail open if any path component is a symlink; not exported by Node.
@@ -68,112 +69,78 @@ async function openReal(path: string): Promise<FileHandle> {
   return fh;
 }
 
-export async function loadPublishableCas(file: string, forceZip = false): Promise<{ filePath: string; content: Content }> {
-  const filePath = resolve(file);
-  const isZip = /\.zip$/i.test(filePath);
-  const cap = isZip ? SITE_LIMITS.zipBytes : MAX_HTML_BYTES;
-  const read = await readReal(filePath, file, cap, isZip ? "a site's zip" : "a Share", true);
-  if (read === "folder") {
-    if (forceZip) return { filePath, content: { kind: "site", zip: await zipFolder(filePath, file) } };
-    return { filePath, content: { kind: "site_cas", files: await scanFolderFiles(filePath, file) } };
-  }
-  if (isZip) return { filePath, content: { kind: "site", zip: new Uint8Array(read) } };
-  return { filePath, content: { kind: "page", html: DEC.decode(read) } };
+const notAFile = (shown: string) => new CliError("file_not_found", `No such file: ${shown}`, { hint: "Pass an HTML file, a .zip or a folder with an index.html." });
+const tooLarge = (message: string) => new CliError("file_too_large", message, { hint: "Compress or leave out large media, or publish fewer files." });
+
+async function openShown(path: string, shown: string): Promise<FileHandle> {
+  return openReal(path).catch((e: unknown) => {
+    if (e instanceof CliError) throw e;
+    const { code } = e as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") throw notAFile(shown);
+    throw new CliError("file_unreadable", `Cannot read ${shown}: ${code === "EACCES" || code === "EPERM" ? "permission denied" : (code ?? "unknown error")}.`, { hint: "Check the file's permissions." });
+  });
 }
 
-async function readReal(filePath: string, shown: string, cap: number, what: string, folders: boolean): Promise<Uint8Array | "folder"> {
-  const notFound = () => new CliError("file_not_found", `No such file: ${shown}`, { hint: "Pass an HTML file, a .zip or a folder with an index.html." });
-  const fh = await openReal(filePath).catch((e: unknown) => {
-    if (e instanceof CliError) throw e;
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") throw notFound();
-    throw new CliError("file_unreadable", `Cannot read ${shown}: ${code === "EACCES" || code === "EPERM" ? "permission denied" : (code ?? "unknown error")}.`, {
-      hint: "Check the file's permissions.",
-    });
-  });
+/** Hands a real file over in pieces of one buffer. `each` keeps a copy of what it needs after it returns. */
+async function read(path: string, shown: string, cap: number, each: (piece: Buffer) => void): Promise<void> {
+  const fh = await openShown(path, shown);
   try {
     const st = await fh.stat();
-    if (folders && st.isDirectory()) return "folder";
-    if (!st.isFile()) throw notFound();
-    const tooLarge = (size: number | string) => new CliError("file_too_large", `${shown} is ${size} bytes; ${what} is at most ${cap}.`, {
-      hint: "Inline less, or compress images.",
-    });
-    if (st.size > cap) throw tooLarge(st.size);
-    const chunks: Buffer[] = [];
-    let n = 0;
-    const chunkSize = Math.min(Math.max(st.size + 1, 4096), 64 * 1024);
-    for (;;) {
-      const want = Math.min(chunkSize, cap + 1 - n);
-      const buf = Buffer.allocUnsafe(want);
-      const { bytesRead } = await fh.read(buf, 0, want, n);
-      if (bytesRead === 0) break;
+    if (!st.isFile()) throw notAFile(shown);
+    const over = (size: number | string) => tooLarge(`${shown} is ${size} bytes; the most is ${cap}.`);
+    if (st.size > cap) throw over(st.size);
+    const buf = Buffer.allocUnsafe(Math.min(Math.max(st.size + 1, 4096), 64 * 1024));
+    for (let n = 0; ;) {
+      const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, cap + 1 - n), n);
+      if (bytesRead === 0) return;
       n += bytesRead;
-      if (n > cap) throw tooLarge("more than " + cap);
-      chunks.push(buf.subarray(0, bytesRead));
+      if (n > cap) throw over(`more than ${cap}`);
+      each(buf.subarray(0, bytesRead));
     }
-    return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, n);
   } finally {
     await fh.close();
   }
 }
 
-export async function loadPublishable(file: string): Promise<{ filePath: string; content: Content }> {
-  return loadPublishableCas(file, true);
+async function readAll(path: string, shown: string, cap: number): Promise<Buffer> {
+  const pieces: Buffer[] = [];
+  await read(path, shown, cap, (piece) => pieces.push(Buffer.from(piece)));
+  return Buffer.concat(pieces);
 }
 
-const HASH_BUF_SIZE = 64 * 1024;
-const HASH_BUF = Buffer.allocUnsafe(HASH_BUF_SIZE);
-let hashBufInUse = false;
+/** What to publish. `warnings` is what in it cannot work in a Share; `scripted`, whether it may have scripts, which nothing here runs. */
+export interface Loaded { path: string; content: Content; warnings: string[]; scripted: boolean }
 
-async function hashReal(filePath: string, shown: string, cap: number): Promise<{ sha256: string; size: number }> {
-  const fh = await openReal(filePath).catch((e: unknown) => {
-    if (e instanceof CliError) throw e;
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") {
-      throw new CliError("file_not_found", `No such file: ${shown}`, { hint: "Pass an HTML file, a .zip or a folder with an index.html." });
-    }
-    throw new CliError("file_unreadable", `Cannot read ${shown}: ${code === "EACCES" || code === "EPERM" ? "permission denied" : (code ?? "unknown error")}.`, {
-      hint: "Check the file's permissions.",
-    });
-  });
-  const pooled = !hashBufInUse;
-  if (pooled) hashBufInUse = true;
-  const buf = pooled ? HASH_BUF : Buffer.allocUnsafe(HASH_BUF_SIZE);
-  try {
-    const st = await fh.stat();
-    if (st.isDirectory()) throw new CliError("unsafe_path", `${shown} changed into a folder while it was read.`);
-    if (!st.isFile()) throw new CliError("file_not_found", `No such file: ${shown}`);
-    const tooLarge = (size: number | string) => new CliError("file_too_large", `${shown} is ${size} bytes; a site's file is at most ${cap}.`, {
-      hint: "Leave out large media, or publish fewer files.",
-    });
-    if (st.size > cap) throw tooLarge(st.size);
-    const hasher = createHash("sha256");
-    let n = 0;
-    for (;;) {
-      const want = Math.min(buf.length, cap + 1 - n);
-      const { bytesRead } = await fh.read(buf, 0, want, n);
-      if (bytesRead === 0) break;
-      n += bytesRead;
-      if (n > cap) throw tooLarge("more than " + cap);
-      hasher.update(buf.subarray(0, bytesRead));
-    }
-    return { sha256: hasher.digest("hex"), size: n };
-  } finally {
-    if (pooled) hashBufInUse = false;
-    await fh.close();
+export async function loadPublishable(file: string): Promise<Loaded> {
+  const path = resolve(file);
+  const fh = await openShown(path, file);
+  if ((await fh.stat().finally(() => fh.close())).isDirectory()) {
+    const { files, ...found } = await scanFolder(path, file);
+    return { path, content: { kind: "site_cas", files }, ...found };
   }
+  if (/\.zip$/i.test(path)) return { path, content: { kind: "site", zip: new Uint8Array(await readAll(path, file, LIMITS.zipBytes)) }, warnings: [], scripted: true };
+  const bytes = await readAll(path, file, LIMITS.htmlBytes);
+  let html: string;
+  try {
+    html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch (cause) {
+    throw new CliError("invalid_arg", `${file} is not UTF-8 text.`, { hint: "Save it as UTF-8, so that no letter is lost.", cause });
+  }
+  const name = basename(path);
+  const asked = needs("html", html);
+  return { path, content: { kind: "page", html }, warnings: warningsFor([name], [[name, asked]], "Publish its folder instead of the page alone."), scripted: asked.scripted };
 }
 
-/** Streams each file through SHA-256 without retaining file bytes (O(single 64 KiB buffer)). */
-export async function scanFolderFiles(root: string, shown: string): Promise<CasFolderRef[]> {
-  const files: CasFolderRef[] = [];
+/** Lists a folder's files with their digests, holding one file's text at most. */
+async function scanFolder(root: string, shown: string): Promise<{ files: SiteFile[]; warnings: string[]; scripted: boolean }> {
+  const files: SiteFile[] = [];
+  const needed: [string, Needs][] = [];
   let total = 0;
-  const tooLarge = (message: string) => new CliError("file_too_large", message, { hint: "Leave out large media, or publish fewer files." });
   let visited = 0;
   async function sortedEntries(dir: string) {
     const entries = [];
     for await (const entry of await opendir(dir)) {
-      if (++visited > MAX_FOLDER_ENTRIES) throw tooLarge(`${shown} has more than ${MAX_FOLDER_ENTRIES} folder entries.`);
+      if (++visited > LIMITS.folderEntries) throw tooLarge(`${shown} has more than ${LIMITS.folderEntries} folder entries.`);
       if (entry.name.startsWith(".") || (dir === root && entry.name === "__MACOSX")) continue;
       entries.push(entry);
     }
@@ -182,81 +149,116 @@ export async function scanFolderFiles(root: string, shown: string): Promise<CasF
   async function walk(dir: string, prefix: string): Promise<void> {
     for (const e of await sortedEntries(dir)) {
       const path = prefix + e.name;
+      const shownPath = join(shown, path);
       if (e.isSymbolicLink()) {
-        throw new CliError("unsafe_path", `${join(shown, path)} is a symbolic link. A site is published from real files only.`, {
-          hint: "Copy the file into the folder, or remove the link.",
-        });
+        throw new CliError("unsafe_path", `${shownPath} is a symbolic link. A site is published from real files only.`, { hint: "Copy the file into the folder, or remove the link." });
       }
-      if (Buffer.byteLength(path) > SITE_LIMITS.pathBytes) {
-        throw new CliError("site_invalid", `${join(shown, path)} is too long: a path is at most ${SITE_LIMITS.pathBytes} bytes.`);
-      }
+      if (Buffer.byteLength(path) > LIMITS.pathBytes) throw new CliError("site_invalid", `${shownPath} is too long: a path is at most ${LIMITS.pathBytes} bytes.`);
       if (e.isDirectory()) {
         await walk(join(dir, e.name), path + "/");
         continue;
       }
-      if (!e.isFile()) throw new CliError("unsafe_path", `${join(shown, path)} is not a regular file.`);
-      if (files.length === SITE_LIMITS.files) throw tooLarge(`${shown} has more than ${SITE_LIMITS.files} files; a site has at most ${SITE_LIMITS.files}.`);
+      if (!e.isFile()) throw new CliError("unsafe_path", `${shownPath} is not a regular file.`);
+      if (files.length === LIMITS.files) throw tooLarge(`${shown} has more than ${LIMITS.files} files; a site has at most that.`);
       const fullPath = join(dir, e.name);
-      const shownPath = join(shown, path);
-      const { sha256, size } = await hashReal(fullPath, shownPath, SITE_LIMITS.fileBytes);
+      const type = /\.(html?|css|m?js)$/i.exec(path)?.[1]?.toLowerCase();
+      const hash = createHash("sha256");
+      const text: Buffer[] = [];
+      let size = 0;
+      await read(fullPath, shownPath, LIMITS.fileBytes, (piece) => {
+        hash.update(piece);
+        size += piece.length;
+        if (type) text.push(Buffer.from(piece));
+      });
       total += size;
-      if (total > SITE_LIMITS.totalBytes) throw tooLarge(`${shown} holds more than ${SITE_LIMITS.totalBytes} bytes; a site holds at most that.`);
-      files.push({ path, fullPath, shownPath, sha256, size });
+      if (total > LIMITS.totalBytes) throw tooLarge(`${shown} holds more than ${LIMITS.totalBytes} bytes; a site holds at most that.`);
+      files.push({ path, fullPath, shownPath, sha256: hash.digest("hex"), size });
+      if (type) needed.push([path, needs(type, DEC.decode(Buffer.concat(text)))]);
     }
   }
   await walk(root, "");
   if (!files.some((f) => f.path === "index.html")) {
     throw new CliError("site_invalid", `${shown} has no index.html at its top.`, { hint: "A site opens at its index.html." });
   }
-  return files;
+  return { files, warnings: warningsFor(files.map((f) => f.path), needed), scripted: needed.some(([, { scripted }]) => scripted) };
 }
 
-/** Re-reads one CAS blob via openReal and rejects any TOCTOU size or SHA-256 mismatch before upload. */
-export async function readVerifiedCasBlob(ref: CasFolderRef): Promise<Uint8Array> {
-  const data = await readReal(ref.fullPath, ref.shownPath, SITE_LIMITS.fileBytes, "a site's file", false);
-  if (data === "folder") throw new CliError("unsafe_path", `${ref.shownPath} changed into a folder before upload.`);
-  const actualSha = createHash("sha256").update(data).digest("hex");
-  if (data.byteLength !== ref.size || actualSha !== ref.sha256) {
-    throw new CliError("file_changed", `${ref.shownPath} changed while publishing. Run publish again.`);
+interface Needs { base: string; links: string[]; storage: string | undefined; scripted: boolean }
+
+/** What a page does not ask for by itself: what is in a comment, and what a script may write. */
+const UNREAD = /<!--[\s\S]*?(?:-->|$)|(<script\b[^<>]*>)([\s\S]*?)(?:<\/script|$)/gi;
+/** A script element that no browser runs. */
+const DATA = /\stype\s*=\s*["']?(?:[\w.+/-]*json|importmap|speculationrules)\b/i;
+/** A tag as far as its end. What is quoted in it may hold a ">", or be a whole picture. */
+const TAG = /<[a-z](?:[^<>"']+|"[^"]*"|'[^']*')*/gi;
+const ATTRIBUTE = /\s([^\s"'<>/=]+)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/g;
+const BASE = /<base\b[^<>]*?\shref\s*=\s*["']?([^"'\s<>]*)/i;
+const LINK = /(?<=[\s"'/])(?:src|href|poster)\s*=\s*(?:"([^"{]+)"|'([^'{]+)'|([^\s"'>{]+))|\burl\(\s*["']?([^"')\s]+)/gi;
+const STORAGE = /\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\.cookie\b/;
+
+/** What a page, a style or a script asks for: other files, from where its addresses start, and the browser's storage. */
+function needs(type: string, text: string): Needs {
+  let scripts = type.endsWith("js") ? text : "";
+  const markup = scripts ? "" : text.replace(UNREAD, (_, tag = "", script = "") => {
+    if (tag && !DATA.test(tag)) scripts += script + "\n";
+    return tag;
+  });
+  for (const [tag] of markup.matchAll(TAG)) {
+    for (const [, name, value] of tag.matchAll(ATTRIBUTE)) if (/^on[a-z]/i.test(name!)) scripts += value + "\n";
+  }
+  const base = BASE.exec(markup);
+  const links = [...markup.replace(base?.[0] ?? "", "").matchAll(LINK)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4])!);
+  return { base: base?.[1] ?? "", links: [...new Set(links)], storage: STORAGE.exec(scripts)?.[0], scripted: scripts !== "" };
+}
+
+/** Where the files are taken to be, so that an address that climbs out of the Share is seen to. */
+const TOP = "/~/";
+
+/** A Share is served under a path of its own in a sandbox, so an address from the top of the host and the browser's storage are out of its reach. */
+function warningsFor(paths: string[], needed: [string, Needs][], instead = ""): string[] {
+  // The Instance reads both spellings of an accented letter as one.
+  const there = new Set(paths.map((path) => path.normalize("NFC")));
+  const out: string[] = [];
+  for (const [page, { base, links, storage }] of needed) {
+    const from = URL.parse(base, `http://share${TOP}${page.split("/").map(encodeURIComponent).join("/")}`);
+    const lost = from?.host === "share" && !from.pathname.startsWith(TOP);
+    const folder = unescape(from?.pathname.slice(TOP.length) ?? "").replace(/(?<![^/])[^/]*$/, "");
+    if (lost) out.push(`${page} sets its base to ${base}, which is outside the Share: none of its relative addresses work.`);
+    for (const link of lost ? [] : links) {
+      const url = URL.parse(link, from?.href);
+      if (url?.host !== "share") continue;
+      const inside = url.pathname.startsWith(TOP);
+      const wanted = unescape(url.pathname.slice(inside ? TOP.length : 1)).replace(/(^|\/)$/, "$1index.html").normalize("NFC");
+      if (!inside) out.push(`${page} refers to ${link}, which is outside the Share.${there.has(wanted) ? ` Use ${posix.relative(folder, wanted)}.` : ""}`);
+      else if (!there.has(wanted)) out.push(`${page} refers to ${link}, which is not in the Share. ${instead}`.trimEnd());
+    }
+    if (storage) out.push(`${page} uses ${storage}. A Share has no storage or cookies: the script stops there unless it catches the error.`);
+  }
+  return out.length > MAX_WARNINGS ? [...out.slice(0, MAX_WARNINGS), `And ${out.length - MAX_WARNINGS} more like these.`] : out;
+}
+
+/** Reads a scanned file again for its upload, and refuses it if it is no longer the one that was scanned. */
+export async function readUnchanged(file: SiteFile): Promise<Uint8Array> {
+  const data = await readAll(file.fullPath, file.shownPath, LIMITS.fileBytes);
+  if (createHash("sha256").update(data).digest("hex") !== file.sha256) {
+    throw new CliError("file_changed", `${file.shownPath} changed while publishing. Run publish again.`);
   }
   return new Uint8Array(data);
 }
 
-/** Sequentially re-reads and verifies CAS refs, builds a ZIP, and enforces the site archive byte cap. */
-export async function zipCasRefs(refs: CasFolderRef[], shown: string): Promise<Uint8Array> {
-  const files: ZipFile[] = [];
-  for (const ref of refs) files.push({ path: ref.path, data: await readVerifiedCasBlob(ref) });
-  const zip = writeZip(files);
-  if (zip.length > SITE_LIMITS.zipBytes) {
-    throw new CliError("file_too_large", `${shown} zips to ${zip.length} bytes; a site's zip is at most ${SITE_LIMITS.zipBytes}.`, {
-      hint: "Leave out large media, or publish fewer files.",
-    });
-  }
-  return zip;
-}
-
-async function zipFolder(root: string, shown: string): Promise<Uint8Array> {
-  return zipCasRefs(await scanFolderFiles(root, shown), shown);
-}
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
+/** The moment a Share closes. A date alone includes that day, where this machine is. */
 export function parseExpires(raw: string, now: number): number | null {
   const s = raw.trim();
   if (s === "never") return null;
   const rel = /^([1-9][0-9]{0,4})([dh])$/.exec(s);
   if (rel) return now + Number(rel[1]) * (rel[2] === "d" ? DAY_MS : DAY_MS / 24);
-  if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s) || /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$/.test(s)) {
-    // JS Date.parse rolls invalid calendar dates over (e.g. 2026-02-31 -> Mar 3).
-    const [y, m, d] = s.slice(0, 10).split("-").map(Number) as [number, number, number];
-    const day = new Date(Date.UTC(y, m - 1, d));
-    const real = day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d;
-    const at = Date.parse(s.length === 10 ? s + "T00:00:00Z" : s);
-    if (real && Number.isFinite(at)) return at;
+  try {
+    return /^\d{4}-\d\d-\d\d$/.test(s)
+      ? Temporal.PlainDate.from(s).add({ days: 1 }).toZonedDateTime(Temporal.Now.timeZoneId()).epochMilliseconds
+      : Temporal.Instant.from(s).epochMilliseconds;
+  } catch {
+    throw new CliError("invalid_arg", `--expires "${raw}" is not a time.`, { hint: "Use never, 30d, 12h, YYYY-MM-DD (through that day) or YYYY-MM-DDT18:00:00Z." });
   }
-  throw new CliError("invalid_arg", `--expires "${raw}" is not a time.`, {
-    hint: "Use never, 30d, 12h, 2026-12-31 (00:00 UTC) or 2026-12-31T18:00:00Z.",
-  });
 }
 
 export function parseMetadata(pairs: string[]): Record<string, string> {

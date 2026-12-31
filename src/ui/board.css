@@ -1,0 +1,244 @@
+/* The boards: rows in a table on a wide screen, one card a row on a narrow one. The Worker writes every part of a board,
+   so each size here holds from the first paint through every answer the script puts in place. */
+[hidden] { display: none !important; }
+.hg-board-shell { --ctl: 2.5rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; align-content: start; container-type: inline-size; }
+@media (pointer: coarse) { .hg-board-shell { --ctl: 2.75rem; } }
+.ui-ico { display: block; flex: none; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The toolbar is a grid whose rows have one height and whose tracks do not follow what is in them: typing, choosing
+   a filter or adding a tag resizes nothing. */
+.hg-toolbar {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: var(--ctl); gap: .5rem;
+  padding: .75rem; background: var(--sunken); border: 1px solid var(--rule); border-radius: 6px;
+}
+.hg-search-group, .hg-tag-filter-chips, .hg-toolbar [name=sort] { grid-column: 1 / -1; }
+/* Three choices on a line, and then the buttons with the tags. */
+@container (min-width: 36rem) and (max-width: 55rem) {
+  .hg-toolbar { display: flex; flex-wrap: wrap; }
+  .hg-search-group { flex: 1 0 100%; }
+  .hg-toolbar > select { flex: 1 0 30%; }
+  .hg-tag-filter-chips { flex: 1; }
+}
+/* Wide enough for the table, whose headings sort it. */
+@container (min-width: 55.01rem) {
+  .hg-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)) auto auto; }
+  .hg-toolbar [name=sort] { display: none; }
+}
+@container (min-width: 60rem) {
+  .hg-toolbar { grid-template-columns: minmax(0, 1fr) 11rem 15rem auto auto; }
+  .hg-search-group { grid-column: auto; }
+}
+.hg-search-group, .hg-tag-filter-chips {
+  display: flex; align-items: center; gap: .45rem; min-width: 0; block-size: var(--ctl); padding: 0 .6rem;
+  border: 1px solid var(--field); border-radius: var(--radius); background: var(--ground); color: var(--muted);
+}
+:is(.hg-search-group, .hg-tag-filter-chips):focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.hg-search-group input {
+  flex: 1; min-width: 0; block-size: 100%; border: 0; padding: 0; background: none; color: var(--ink);
+  font: inherit; font-size: max(1rem, .9375rem); outline: none; text-overflow: ellipsis;
+}
+/* Enter in the search presses the form's first button, so this is that button. */
+.hg-apply { min-height: 1.75rem; padding: 0 .75rem; font-size: .875rem; }
+
+/* Each control fills its track and cuts a long choice short, so a new choice never moves its neighbours. */
+.hg-board-shell :is(select, .hg-columns-btn, .hg-reset) {
+  min-width: 0; min-height: 0; block-size: var(--ctl); padding-block: 0; padding-inline-start: .6rem;
+  border: 1px solid var(--field); border-radius: var(--radius); background-color: var(--ground); color: var(--ink);
+  font-size: .875rem; font-weight: 600; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+@media (pointer: coarse) { .hg-board-shell select { font-size: 1rem; } }
+.hg-board-shell .hg-reset { display: inline-flex; align-items: center; justify-content: center; padding-inline-end: .6rem; border-color: var(--rule); background: none; color: var(--muted); text-decoration: none; }
+/* With nothing asked and no column resized there is nothing to reset: the link keeps its place and is not shown. */
+.hg-board-shell:not(:has(.board:not([data-q=""]), .is-sized)) .hg-reset { visibility: hidden; }
+/* The tag field is one line high whatever is chosen: the chosen tags scroll sideways in it. Reaching its end does not
+   start the browser's swipe back to the last page. */
+.hg-tag-filter-chips { gap: .35rem; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.hg-tag-filter-chips > span { display: contents; }
+.hg-board-shell .hg-tag-filter-chips select { flex: 1 0 9rem; block-size: 100%; padding-inline-start: 0; border: 0; background-color: transparent; background-position: right .5rem center, right .2rem center; outline: none; }
+.hg-chip {
+  display: flex; align-items: center; gap: .3rem; flex: none; max-width: 14rem; padding: 0 .1rem 0 .5rem;
+  border: 1px solid var(--field); border-radius: 4px; background: var(--sunken); color: var(--ink);
+  font-family: var(--mono); font-size: .8125rem; font-weight: 600;
+}
+.hg-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hg-chip-remove { flex: none; min-width: 1.75rem; min-height: 1.75rem; padding: 0; border-radius: 3px; background: none; color: var(--muted); }
+@media (hover: hover) and (pointer: fine) {
+  .hg-board-shell :is(select, .hg-columns-btn, .hg-reset):hover { background-color: var(--sunken); }
+  .hg-chip-remove:hover { background: var(--rule); color: var(--ink); }
+  .hg-check-row:hover, .hg-page-btn:hover { background: var(--sunken); }
+}
+
+/* What a board asks or offers over the page. A popup fades in for everyone and grows from its control only where
+   motion is welcome. It leaves at once. */
+.hg-popup {
+  padding: .35rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--ground); color: var(--ink);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 8%, transparent), 0 10px 24px -8px oklch(0% 0 0 / .24), 0 2px 6px -2px oklch(0% 0 0 / .12);
+  transition: opacity .14s cubic-bezier(.23, 1, .32, 1), transform .14s cubic-bezier(.23, 1, .32, 1);
+}
+@starting-style { .hg-popup { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) { @starting-style { .hg-popup { transform: scale(.97); } } }
+.hg-popup-title { margin: 0; padding: .35rem .5rem .1rem; font-size: .9375rem; font-weight: 700; }
+.hg-popup-desc { margin: 0; padding: 0 .5rem .45rem; font-size: .8125rem; color: var(--muted); }
+/* Under its button, or over it where there is no room. A browser that cannot do that shows it in the middle. */
+.hg-columns-popup { min-width: 12rem; }
+@supports (position-area: block-end) {
+  .hg-columns-popup { inset: auto; margin: .35rem 0; position-area: block-end span-inline-start; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
+}
+.hg-check-row { display: flex; align-items: center; gap: .55rem; min-height: var(--ctl); padding: .2rem .5rem; border-radius: 4px; font-size: .875rem; font-weight: 500; cursor: pointer; }
+.hg-check-row input { width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--signal); cursor: pointer; }
+
+/* One line, whatever it says: what is shown, that it is being read again, or that it could not be. */
+.hg-board-status { display: grid; grid-template-rows: 100%; align-items: center; block-size: 1.375rem; font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hg-board-status > * { grid-area: 1 / 1; }
+.hg-fetching { justify-self: end; visibility: hidden; font-family: var(--mono); font-size: .75rem; }
+[aria-busy=true] .hg-fetching { visibility: visible; transition: visibility 0s .15s; }
+.hg-query-error { color: var(--danger); }
+.hg-query-error button { min-height: 2.75rem; padding: 0 .5rem; font-size: inherit; }
+.hg-board-status:has(#failed:not([hidden])) > :not(#failed) { visibility: hidden; }
+
+/* The pager: one height. The numbers start at the left and Previous and Next end the line, so neither end moves
+   when the number of pages changes. */
+.hg-pager { display: flex; align-items: center; gap: .75rem; block-size: var(--ctl); }
+.hg-pager nav { flex: 1; min-width: 0; }
+.hg-pager-size { display: flex; align-items: center; gap: .5rem; font-weight: 400; }
+.hg-pager-size, .hg-page-of { font-size: .875rem; color: var(--muted); }
+.hg-pager-size select { inline-size: 4.5rem; }
+.hg-pagination-list { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: .35rem; }
+.hg-pagination-list li:nth-last-child(2) { margin-inline-start: auto; }
+.hg-page-btn {
+  min-height: 0; block-size: var(--ctl); min-inline-size: var(--ctl); padding: 0 .6rem; gap: .3rem;
+  border: 1px solid var(--rule); background: var(--ground); color: var(--ink);
+  font-size: .875rem; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.hg-page-num, .hg-page-ellipsis { inline-size: 2.75rem; padding: 0; }
+.hg-page-ellipsis { display: block; text-align: center; color: var(--muted); }
+.hg-page-of { flex: 1; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hg-page-btn[aria-current] { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); font-weight: 750; }
+.hg-page-btn:disabled { opacity: .45; cursor: not-allowed; }
+/* A narrow board says "2 / 7" where a wide one has the numbers. */
+@container (min-width: 44rem) { .hg-page-of { display: none; } }
+@container (max-width: 43.99rem) { .hg-page-slot, .hg-page-step-text { display: none; } }
+
+/* Split-flap cells: one flap per character (1ch plus the letter-spacing), the hinge through the middle.
+   The trailing letter-spacing would show a sliver of a next flap, so it is clipped and its space taken back. */
+.flap {
+  --ls: .3ch;
+  display: inline-block; padding: .1em 0 .1em calc((var(--ls) - .1ch) / 2); margin-right: calc(-1 * (var(--ls) + .1ch) / 2);
+  font-family: var(--mono); line-height: 1.5; letter-spacing: var(--ls); font-variant-numeric: tabular-nums;
+  background:
+    linear-gradient(transparent calc(50% - .5px), var(--hinge) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)),
+    repeating-linear-gradient(90deg, var(--cell) 0 calc(1ch + var(--ls) - .1ch), transparent 0 calc(1ch + var(--ls)));
+  clip-path: inset(0 calc((var(--ls) + .1ch) / 2) 0 0);
+}
+.board { --focus: var(--signal); background: var(--board); color: var(--board-ink); border: 1px solid var(--board-edge); border-radius: 6px; }
+/* A board of one row is as tall as the board that says nothing matched: searching it moves nothing below. */
+.hg-table-wrap, .hg-empty-board { min-block-size: 12rem; }
+.board .empty { padding: 1.4rem 1.35rem 1.6rem; display: grid; gap: .55rem; justify-items: start; }
+.board .empty > p { color: var(--board-dim); max-width: 60ch; }
+.hg-table-wrap.is-sized { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-color: var(--board-rule) transparent; scrollbar-width: thin; }
+.hg-table { inline-size: 100%; table-layout: fixed; border-spacing: 0; }
+
+/* Headings: what they say or the button that sorts by it, and the handle that resizes the column. */
+.hg-th {
+  position: relative; block-size: var(--ctl); padding: 0 .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start;
+  font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--board-dim); border-bottom: 1px solid var(--board-rule);
+}
+.hg-th[aria-sort] { color: var(--signal); }
+/* The columns that hold a fixed kind of thing have a fixed width, in rem so it follows the reader's text size and
+   never a font's own widths. The Share or the token takes what is left. The sheet of each page has those of its board. */
+.hg-th:has(.hg-sort-btn) { padding: 0; }
+.hg-sort-btn {
+  position: relative; display: block; inline-size: 100%; min-height: var(--ctl); padding: 0 2rem 0 .85rem; overflow: hidden; text-overflow: ellipsis; text-align: start;
+  border-radius: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit;
+}
+.hg-sort-btn:focus-visible { outline-offset: -2px; }
+/* Up and down: the direction in use is the bright one. */
+.hg-sort-btn::before, .hg-sort-btn::after {
+  content: ""; position: absolute; inset-block-end: calc(50% + 1.5px); inset-inline-end: 1.2rem; inline-size: .5rem; block-size: .3rem;
+  background: currentColor; clip-path: polygon(50% 0, 100% 100%, 0 100%); opacity: .4;
+}
+.hg-sort-btn::after { inset-block: calc(50% + 1.5px) auto; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+[aria-sort=ascending] > .hg-sort-btn::before, [aria-sort=descending] > .hg-sort-btn::after { opacity: 1; }
+.hg-resizer { position: absolute; inset-block: .35rem; inset-inline-end: 0; inline-size: 10px; display: flex; justify-content: center; cursor: col-resize; touch-action: none; }
+.hg-resizer::after { content: ""; inline-size: 2px; border-radius: 1px; background: var(--board-rule); }
+.hg-resizer:is(:active, :focus-visible)::after { background: var(--signal); }
+.hg-resizer:focus-visible { outline-offset: -2px; }
+
+.hg-data-row td { padding: .75rem .85rem; border-top: 1px solid var(--board-rule); overflow-wrap: anywhere; }
+.hg-data-row:first-child td { border-top: 0; }
+.hg-group-row th { padding: 0; background: var(--cell); border-top: 1px solid var(--board-rule); }
+/* The script makes a button of each: both have one box. */
+.hg-group-toggle { display: flex; align-items: center; gap: .5rem; inline-size: 100%; min-height: var(--ctl); padding: 0 .85rem; justify-content: flex-start; border-radius: 0; background: none; color: var(--board-ink); font-size: .875rem; font-weight: 700; }
+.hg-group-toggle::before { content: ""; flex: none; inline-size: .4rem; block-size: .4rem; border: solid; border-width: 0 1.5px 1.5px 0; rotate: 45deg; translate: 0 -.1rem; }
+.hg-group-toggle[aria-expanded=false]::before { rotate: -45deg; translate: -.1rem 0; }
+.hg-group-toggle > span { overflow-wrap: anywhere; white-space: normal; text-align: start; }
+.hg-group-toggle > .hg-group-count { flex: none; margin-inline-start: auto; font-family: var(--mono); font-size: .75rem; color: var(--board-dim); font-variant-numeric: tabular-nums; }
+tbody:has([aria-expanded=false]) > .hg-data-row { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .hg-sort-btn:hover { background: var(--cell); color: var(--board-ink); }
+  .hg-resizer:hover::after { background: var(--signal); }
+  .hg-data-row:hover td { background: color-mix(in oklab, var(--cell) 55%, transparent); }
+  .hg-group-toggle:hover { background: color-mix(in oklab, var(--signal) 14%, var(--cell)); }
+  .hg-share-title:hover { text-decoration: underline; }
+  .hg-row-tag:hover { border-color: var(--signal); background: var(--cell); }
+}
+
+/* A row: the Share or the token by name, what it is, and when. */
+.hg-cell-share { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; justify-items: start; }
+.hg-share-title, .hg-token-name { font-weight: 650; unicode-bidi: isolate; }
+.hg-share-title { display: inline-flex; align-items: center; min-height: 1.5rem; min-width: 1.5rem; text-decoration: none; }
+.hg-share-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .75rem; max-width: 100%; }
+.hg-share-sub .flap { font-size: .75rem; color: var(--board-dim); }
+.hg-settings-link { display: inline-flex; align-items: center; min-height: 1.5rem; font-size: .8125rem; font-weight: 600; color: var(--signal); }
+td > time { display: inline-grid; gap: .1rem; justify-items: start; white-space: nowrap; }
+td > time .flap { font-size: .875rem; }
+.date { font-size: .75rem; color: var(--board-dim); }
+/* A 64-character name is cut after two lines; its title attribute has all of it. */
+.hg-by-cell { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: .875rem; color: var(--board-dim); unicode-bidi: isolate; }
+.hg-row-tags-inline { display: flex; flex-wrap: wrap; gap: .3rem; max-width: 100%; }
+/* A block, not a flex box: only a block can end a long tag with an ellipsis instead of cutting both of its ends. */
+.hg-row-tag {
+  display: block; min-width: 0; max-width: 100%; min-height: 1.5rem; padding: .1rem .45rem;
+  border: 1px solid var(--board-rule); border-radius: 3px; background: var(--cell); color: var(--board-ink);
+  font-family: var(--mono); font-size: .75rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis;
+}
+.hg-row-tag[aria-pressed=true] { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); font-weight: 700; }
+.hg-row-more { border-style: dashed; color: var(--board-dim); }
+@media (pointer: coarse) { .hg-row-tag, .hg-share-title, .hg-settings-link { min-height: 2.25rem; } }
+/* What only the script can do is offered only where it runs. There, the form is sent as it changes: its button is not
+   shown, but it keeps its box, without which Safari would press the next one. The fourth tag and those after it wait
+   for the row's "+N". */
+.hg-row-more, .hg-group-toggle::before { display: none; }
+@media (scripting: enabled) {
+  .live .hg-apply { position: absolute; visibility: hidden; }
+  .live .hg-row-more, .live .hg-group-toggle::before { display: block; }
+  .live :is(.hg-row-tags-inline:not(.is-open) > :nth-child(n+4):not(.hg-row-more), .is-open > .hg-row-more) { display: none; }
+}
+
+@container (max-width: 55rem) {
+  .hg-table, .hg-table tbody, .hg-data-row td, .hg-group-row, .hg-group-row th { display: block; }
+  /* The cards are as wide as the board, whatever its columns were set to. */
+  .hg-table { inline-size: 100% !important; }
+  .hg-table thead { display: none; }
+  /* Two equal tracks that a long value cannot squeeze, each label above its value. */
+  .hg-data-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; align-items: start; gap: .6rem .75rem; padding: .85rem .95rem; border-top: 1px solid var(--board-rule); }
+  .hg-data-row:first-child { border-top: 0; }
+  .hg-data-row td { padding: 0; border: 0; }
+  .hg-data-row td:is(.hg-col-title, .hg-col-name, .hg-col-actions, .hg-col-changed_by_name) { grid-column: 1 / -1; }
+  /* A card opens with its name, whichever column the table puts first. */
+  .hg-data-row td:is(.hg-col-title, .hg-col-name) { order: -1; }
+  .hg-data-row td:empty { display: none; }
+  .hg-data-row td[data-l]::before { content: attr(data-l); display: block; margin-bottom: .15rem; font-size: .6875rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--board-dim); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hg-resizer::after { transition: background-color .14s cubic-bezier(.23, 1, .32, 1); }
+  /* Only the border and the press move: a theme change must switch the text and its background in the same frame. */
+  .hg-board-shell select { transition: border-color .14s cubic-bezier(.23, 1, .32, 1); }
+  .hg-columns-btn, .hg-page-btn, .hg-row-tag { transition: border-color .14s cubic-bezier(.23, 1, .32, 1), transform .12s cubic-bezier(.23, 1, .32, 1); }
+}
+@media (forced-colors: active) {
+  .board, .hg-popup, .hg-chip, .hg-page-btn { border: 1px solid CanvasText; }
+  .flap { background: none; clip-path: none; margin-right: 0; }
+  .hg-sort-btn::before, .hg-sort-btn::after { background: ButtonText; }
+}

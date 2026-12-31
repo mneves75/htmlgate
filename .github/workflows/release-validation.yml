@@ -3,252 +3,140 @@ name: Release validation
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
-    inputs:
-      mode:
-        description: Full tagged release, or preflight on an untagged candidate
-        type: choice
-        default: release
-        options:
-          - release
-          - benchmark
-          - candidate
 
 permissions:
   contents: read
 
 concurrency:
   group: release-validation-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer push to a pull request replaces the older run. main keeps every run: each one is release evidence.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CI: "1"
+  WRANGLER_SEND_METRICS: "false"
 
 jobs:
-  checks:
-    name: checks
-    runs-on: macos-15
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    env:
-      CI: "1"
-      WRANGLER_SEND_METRICS: "false"
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-          fetch-tags: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - id: cache-ci-tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .scratch/ci-tools
-          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.31.0-${{ hashFiles('.nvmrc') }}
-      - name: Install pinned pnpm
-        id: pnpm
+      - uses: ./.github/actions/setup
+      - name: Audit, UI bundle, lint, models, mutation anchors and types
         run: |
-          if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
-            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.31.0
-          fi
-          echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
-          echo "store=$(.scratch/ci-tools/node_modules/.bin/pnpm store path)" >> "$GITHUB_OUTPUT"
-      - name: Cache pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pnpm.outputs.store }}
-          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-
-      - name: Install frozen dependencies
-        id: dependencies
-        run: |
-          pnpm install --frozen-lockfile --prefer-offline
-          echo "browser=$(node -p 'require("./node_modules/agent-browser/package.json").version')" >> "$GITHUB_OUTPUT"
-      - name: Cache agent-browser Chrome
-        id: cache-browser
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.agent-browser/browsers
-          key: ${{ runner.os }}-${{ runner.arch }}-agent-browser-${{ steps.dependencies.outputs.browser }}
-      - name: Prepare browser and PTY
-        run: |
-          if [ "${{ steps.cache-browser.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep . >/dev/null; then
-            node_modules/.bin/agent-browser install
-          fi
-          python3 -I -c 'import pty; print("Python PTY available")'
-      - name: Record source and tools
-        run: |
-          mkdir -p .scratch/ci-evidence
-          {
-            git rev-parse HEAD
-            sw_vers
-            node --version
-            pnpm --version
-            node_modules/.bin/wrangler --version
-            node_modules/.bin/vitest --version
-            node_modules/.bin/agent-browser --version
-            python3 --version
-          } | tee .scratch/ci-evidence/tools.log
-      - name: Parallel fast gates (audit, lint, formal, anchors, typecheck, oracles)
-        run: |
-          set -u
+          git fetch --quiet --depth 1 origin +refs/heads/main:refs/remotes/origin/main # the ceilings' ratchet compares with it
+          pids=()
+          pnpm audit --audit-level high & pids+=($!)
+          (pnpm run build:ui --check && pnpm run lint) & pids+=($!)
+          pnpm run verify:model & pids+=($!)
+          pnpm run mutate --check & pids+=($!)
+          pnpm typecheck & pids+=($!)
           rc=0
-          (set -o pipefail; pnpm audit --audit-level high 2>&1 | tee .scratch/ci-evidence/audit.log) & p_audit=$!
-          (set -o pipefail; (pnpm run build:ui --check && pnpm run lint) 2>&1 | tee .scratch/ci-evidence/lint.log) & p_lint=$!
-          (set -o pipefail; pnpm run verify:model 2>&1 | tee .scratch/ci-evidence/formal.log) & p_formal=$!
-          (set -o pipefail; pnpm run mutate --check 2>&1 | tee .scratch/ci-evidence/anchors.log) & p_anchors=$!
-          (set -o pipefail; pnpm typecheck 2>&1 | tee .scratch/ci-evidence/typecheck.log) & p_tc=$!
-          (set -o pipefail; pnpm run test:oracles 2>&1 | tee .scratch/ci-evidence/oracles.log) & p_oracles=$!
-          for pid in "$p_audit" "$p_lint" "$p_formal" "$p_anchors" "$p_tc" "$p_oracles"; do
-            wait "$pid" || rc=1
-          done
+          for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
           exit "$rc"
-      - name: Integration tests (tagged release)
-        if: ${{ inputs.mode != 'benchmark' && inputs.mode != 'candidate' }}
+      - name: On main, the tag that the Homebrew formula installs holds this version
+        if: github.ref == 'refs/heads/main'
         run: |
-          set -o pipefail
-          pnpm test 2>&1 | tee .scratch/ci-evidence/check.log
-      - name: Integration tests (untagged candidate)
-        if: ${{ inputs.mode == 'candidate' }}
-        run: |
-          set -o pipefail
-          (pnpm exec vitest run --exclude test/cli-release-tags.test.ts && pnpm exec vitest run test/cli-release-tags.test.ts -t "current formula archive|release validation tag policy") 2>&1 | tee .scratch/ci-evidence/check.log
-      - name: Confirm restoration and rebuild the CLI
-        if: ${{ !cancelled() }}
-        run: |
-          git diff --exit-code
-          git diff --check
-          pnpm run build:cli
-      - name: Every local page within its p95 budget (50 ms locally, 150 ms on this runner)
-        run: |
-          set -o pipefail
-          pnpm run bench 2>&1 | tee .scratch/ci-evidence/bench.log
-      - name: Keep explicit synthetic validation evidence
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ inputs.mode == 'benchmark' && 'benchmark-preflight' || inputs.mode == 'candidate' && 'candidate-preflight' || 'checks' }}-${{ github.sha }}
-          path: .scratch/ci-evidence/*.log
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 7
+          git fetch --depth 1 origin "refs/tags/v$(node -p 'require("./package.json").version')"
+          git diff --exit-code FETCH_HEAD -- Formula packages/cli/package.json
 
-  mutate:
-    name: mutate (${{ matrix.shard }}/4)
-    if: ${{ inputs.mode != 'benchmark' }}
-    runs-on: macos-15
-    timeout-minutes: 45
+  test:
+    name: test (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        # Four shards plus checks fit the five simultaneous macOS runners.
         shard: [1, 2, 3, 4]
-    defaults:
-      run:
-        shell: bash
-    env:
-      CI: "1"
-      WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-          fetch-tags: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/setup
+      - run: pnpm test --shard "${{ matrix.shard }}/4"
+        env:
+          TMPDIR: /dev/shm # the local D1 waits for each write to reach the disk, and a runner's disk stalls
+
+  # Only what a Mac does its own way: Finder's zips, bsdtar, the CLI's refusal of a link swapped in on the way to a file,
+  # and the scripts that an operator runs. Linux runs every test.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - id: cache-ci-tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm test cli operator setup smoke storage-inventory workerd
+      - run: pnpm run mutate --only "(macOS)"
+
+  # Installs the CLI on a clean Mac, as the README says. The tap is this repository: on main with the tag of the release,
+  # which is what people get, and in a pull request with this commit in its place.
+  homebrew:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: .scratch/ci-tools
-          key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-12.31.0-${{ hashFiles('.nvmrc') }}
-      - name: Install pinned pnpm
-        id: pnpm
-        run: |
-          if [ ! -x .scratch/ci-tools/node_modules/.bin/pnpm ]; then
-            npm install --prefix .scratch/ci-tools --no-package-lock --ignore-scripts pnpm@12.31.0
-          fi
-          echo "$GITHUB_WORKSPACE/.scratch/ci-tools/node_modules/.bin" >> "$GITHUB_PATH"
-          echo "store=$(.scratch/ci-tools/node_modules/.bin/pnpm store path)" >> "$GITHUB_OUTPUT"
-      - name: Cache pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          persist-credentials: false
+      - run: |
+          git switch --quiet --force-create main
+          tag="v$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then git fetch --quiet --depth 1 origin "refs/tags/$tag:refs/tags/$tag"; else git tag --force "$tag"; fi
+          brew tap mneves75/htmlgate "$PWD"
+          brew install mneves75/htmlgate/htmlgate
+          brew test mneves75/htmlgate/htmlgate
+          "$(brew --prefix)/bin/htmlgate" --help
+
+  bench:
+    name: bench (every page's p95 within 150 ms)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: ${{ steps.pnpm.outputs.store }}
-          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-12.31.0-
-      - name: Install frozen dependencies
-        id: dependencies
-        run: |
-          pnpm install --frozen-lockfile --prefer-offline
-          echo "browser=$(node -p 'require("./node_modules/agent-browser/package.json").version')" >> "$GITHUB_OUTPUT"
-      - name: Cache agent-browser Chrome
-        id: cache-browser
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm run bench
+        env:
+          TMPDIR: /dev/shm
+
+  mutate:
+    name: mutate (${{ matrix.shard }}/12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: ~/.agent-browser/browsers
-          key: ${{ runner.os }}-${{ runner.arch }}-agent-browser-${{ steps.dependencies.outputs.browser }}
-      - name: Prepare browser and PTY
-        run: |
-          if [ "${{ steps.cache-browser.outputs.cache-hit }}" != "true" ] || ! find "$HOME/.agent-browser/browsers" -maxdepth 6 -type f -perm +111 2>/dev/null | grep . >/dev/null; then
-            node_modules/.bin/agent-browser install
-          fi
-          python3 -I -c 'import pty; print("Python PTY available")'
-      - name: Record source and tools
-        run: |
-          mkdir -p .scratch/ci-evidence
-          {
-            git rev-parse HEAD
-            sw_vers
-            node --version
-            pnpm --version
-            node_modules/.bin/wrangler --version
-            node_modules/.bin/vitest --version
-            node_modules/.bin/agent-browser --version
-            python3 --version
-          } | tee .scratch/ci-evidence/tools.log
-      - name: Mutation gate shard ${{ matrix.shard }}/4
-        run: |
-          set -o pipefail
-          pnpm run mutate -- --shard "${{ matrix.shard }}/4" 2>&1 | tee ".scratch/ci-evidence/mutate-shard-${{ matrix.shard }}.log"
-      - name: Confirm source restoration
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm run mutate --shard "${{ matrix.shard }}/12"
+      - name: The source is restored
         if: ${{ !cancelled() }}
-        run: |
-          git diff --exit-code
-          git diff --check
-      - name: Keep explicit synthetic validation evidence
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mutate-shard-${{ matrix.shard }}-${{ github.sha }}
-          path: .scratch/ci-evidence/*.log
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 7
+        run: git diff --exit-code
 
   validate:
-    name: ${{ inputs.mode == 'benchmark' && 'benchmark-preflight' || inputs.mode == 'candidate' && 'candidate-preflight' || 'validate' }}
-    needs: [checks, mutate]
-    if: ${{ always() }}
+    needs: [static, test, macos, homebrew, bench, mutate]
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    defaults:
-      run:
-        shell: bash
     steps:
-      - name: Verify all required validation jobs succeeded
+      - name: Every job succeeded
         run: |
-          echo "checks=${{ needs.checks.result }} mutate=${{ needs.mutate.result }} mode=${{ inputs.mode }}"
-          if [ "${{ needs.checks.result }}" != "success" ]; then
-            echo "checks job did not succeed (${{ needs.checks.result }})" >&2
-            exit 1
-          fi
-          if [ "${{ inputs.mode }}" != "benchmark" ] && [ "${{ needs.mutate.result }}" != "success" ]; then
-            echo "mutate job did not succeed (${{ needs.mutate.result }})" >&2
-            exit 1
-          fi
+          echo '${{ toJSON(needs.*.result) }}'
+          [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = "false" ]

@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { basename, extname } from "node:path";
-import { parseArgs, type ParseArgsConfig } from "node:util";
-import { InstanceApi, isVisibility, type ShareSettings, type Share, type Fields } from "./api.js";
-import { attenuateCapability, type CapRole } from "./capability.js";
-import { checkToken, checkWritable, forget, instanceOrigin, paths, resolve, save, selectInstance, type Paths } from "./config.js";
-import { CliError, exitCodeFor } from "./errors.js";
-import { loadPublishableCas, parseExpires, parseMetadata } from "./files.js";
-import { readHidden, readStdin } from "./prompt.js";
-import { setAgent, VERSION } from "./useragent.js";
+import { parseArgs } from "node:util";
+import { InstanceApi, isVisibility, type ShareSettings, type Share, type Fields } from "./api.ts";
+import { attenuateCapability } from "./capability.ts";
+import { GLOBAL, help, isCommand, OPTIONS, PUBLIC_SCOPE } from "./commands.ts";
+import { checkToken, checkWritable, forget, instanceOrigin, paths, resolve, save, selectInstance, type Paths } from "./config.ts";
+import { CliError, exitCodeFor } from "./errors.ts";
+import { loadPublishable, parseExpires, parseMetadata, type Loaded } from "./files.ts";
+import { readHidden, readStdin } from "./prompt.ts";
+import { setAgent, VERSION } from "./useragent.ts";
 
 for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", (err: NodeJS.ErrnoException) => {
@@ -16,6 +17,7 @@ for (const stream of [process.stdout, process.stderr]) {
   });
 }
 
+// Closed on purpose: an agent that is not here sets AGENT, or passes --output json.
 const AGENT_ENV_VARS: ReadonlyArray<readonly [string, string]> = [
   ["CLAUDECODE", "claude-code"], ["CLAUDE_CODE", "claude-code"], ["CURSOR_AGENT", "cursor"], ["CODEX", "codex"],
   ["CODEX_AGENT", "codex"], ["OPENAI_CODEX", "codex"], ["OPENCODE", "opencode"], ["AIDER", "aider"], ["CLINE", "cline"],
@@ -25,46 +27,10 @@ const AGENT_ENV_VARS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 function detectAgent(env: NodeJS.ProcessEnv): string | null {
-  if (env.FORCE_AGENT_MODE) return "forced";
+  if (env.FORCE_AGENT_MODE) return "forced"; // documented until 0.9.1; AGENT does the same
   for (const [key, name] of AGENT_ENV_VARS) if (env[key]) return name;
   return null;
 }
-
-const PUBLIC_SCOPE = "Making a Share public opens every retained Version and every later Version while it stays public. To share only the current content, publish it as a new Share.";
-
-const HELP = `htmlgate ${VERSION}: publish HTML to your htmlgate Instance and get a URL.
-
-Usage:
-  htmlgate login <instance-url> [--token-stdin]
-  htmlgate logout [<instance-url>]
-  htmlgate status
-  htmlgate publish <page.html | site.zip | folder> [--title <t>] [--description <d>] [--metadata k=v]...
-                   [--upsert | --slug <slug> | --key <key>] [--if-match <v>] [--zip] [--provenance <json>]
-                   [--expires <30d|12h|2026-12-31|never>]
-  htmlgate update <slug> [--file <f>] [--title <t>] [--description <d>] [--metadata k=v]... [--clear-metadata]
-                  [--if-match <v>] [--zip] [--provenance <json>] [--expires <when>]
-  htmlgate clone <slug> [--version <n>] [--title <t>] [--description <d>] [--metadata k=v]...
-                 [--provenance <json>] [--expires <when>]
-  htmlgate diff <slug> <from-version> <to-version>
-  htmlgate list [--metadata k=v]... [--public | --gated] [-n <count>]
-  htmlgate url <slug>
-  htmlgate delete <slug>
-  htmlgate public <slug>
-  htmlgate gate <slug>
-  htmlgate settings <slug> [--visibility private|public|restricted|gated]
-                   [--metadata k=v ... | --clear-metadata] [--email <address> ... | --clear-emails]
-  htmlgate versions <slug>
-  htmlgate tokens list
-  htmlgate tokens revoke <id>
-  htmlgate tokens attenuate [--token <tok>] [--role full|publisher|slug_writer] [--slug <slug>]
-                            [--expires <7d|12h|2026-12-31>] [--max-expiry-days <n>] [--allow-public-write] [--bearer]
-
-${PUBLIC_SCOPE}
-
-Global options: --output text|json, --help, --version
-Sign-in: \`htmlgate login\`, or $HTMLGATE_URL with $HTMLGATE_TOKEN. Exit codes: 2 auth, 3 forbidden,
-4 not found, 5 limit, 6 too large, 7 bad arguments, 8 network or server.
-`;
 
 const redact = (s: string) => s.replace(/hg_[A-Za-z0-9]{40}/g, "hg_…");
 const redactSecrets = (s: string) => redact(s).replace(/hgcap1[dpb]\.[A-Za-z0-9_.-]+/g, "hgcap1…");
@@ -80,6 +46,17 @@ function emit(payload: unknown, text: () => string, stream: NodeJS.WriteStream =
   stream.write(redactSecrets(json ? safeJson(payload) + "\n" : printable(text())));
 }
 
+const NOT_RUN = 'The scripts were not run. A Share has an opaque origin and no storage: open the page in a browser inside <iframe sandbox="allow-scripts"> to see that they work.';
+
+/**
+ * What may not work once published: beside the answer in JSON, before it for a person. An agent takes a list of
+ * problems for all of them, so the JSON also says what nobody looked at.
+ */
+function warned({ warnings, scripted }: Pick<Loaded, "warnings" | "scripted">): { warnings?: string[]; unchecked?: string } {
+  if (!json) for (const w of warnings) process.stderr.write(redactSecrets(printable(`warning: ${cell(w)}\n`)));
+  return { ...(warnings.length ? { warnings } : {}), ...(scripted ? { unchecked: NOT_RUN } : {}) };
+}
+
 function die(err: unknown): never {
   const e = err instanceof CliError ? err : new CliError("unknown", err instanceof Error ? err.message : String(err));
   const body: Record<string, unknown> = { code: e.code, message: e.message };
@@ -89,48 +66,13 @@ function die(err: unknown): never {
   process.exit(exitCodeFor(e.code));
 }
 
-const GLOBAL = {
-  output: { type: "string" },
-  help: { type: "boolean", short: "h" },
-  version: { type: "boolean", short: "v" },
-} as const satisfies ParseArgsConfig["options"];
-
-const TOKEN_OPTIONS = {
-  token: { type: "string" },
-  role: { type: "string" },
-  slug: { type: "string" },
-  expires: { type: "string" },
-  "max-expiry-days": { type: "string" },
-  "allow-public-write": { type: "boolean" },
-  bearer: { type: "boolean" },
-} as const satisfies ParseArgsConfig["options"];
-
-const OPTIONS = {
-  login: { "token-stdin": { type: "boolean" } },
-  logout: {},
-  status: {},
-  publish: { title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, upsert: { type: "boolean" }, slug: { type: "string" }, key: { type: "string" }, "if-match": { type: "string" }, zip: { type: "boolean" }, provenance: { type: "string" }, expires: { type: "string" } },
-  update: { file: { type: "string" }, title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" }, "if-match": { type: "string" }, zip: { type: "boolean" }, provenance: { type: "string" }, expires: { type: "string" } },
-  clone: { version: { type: "string" }, title: { type: "string" }, description: { type: "string" }, metadata: { type: "string", multiple: true }, provenance: { type: "string" }, expires: { type: "string" } },
-  diff: {},
-  list: { metadata: { type: "string", multiple: true }, public: { type: "boolean" }, gated: { type: "boolean" }, limit: { type: "string", short: "n" } },
-  settings: {
-    visibility: { type: "string" },
-    metadata: { type: "string", multiple: true }, "clear-metadata": { type: "boolean" },
-    email: { type: "string", multiple: true }, "clear-emails": { type: "boolean" },
-  },
-  url: {}, delete: {}, public: {}, gate: {}, versions: {}, tokens: TOKEN_OPTIONS, token: TOKEN_OPTIONS,
-} as const satisfies Record<string, ParseArgsConfig["options"]>;
-
-type Command = keyof typeof OPTIONS;
 type Values = Record<string, string | boolean | string[] | undefined>;
-const isCommand = (s: string | undefined): s is Command => s !== undefined && Object.hasOwn(OPTIONS, s);
-
 function parse(argv: string[]) {
   const first = parseArgs({ args: argv, options: GLOBAL, strict: false, allowPositionals: true });
   if (first.values.output === "json" || first.values.output === "text") json = first.values.output === "json";
   const name = first.positionals[0];
-  if (first.values.version === true) return { cmd: "version" as const };
+  // `clone` has a --version of its own, which names one of the Share's.
+  if (first.values.version === true && !(isCommand(name) && "version" in OPTIONS[name])) return { cmd: "version" as const };
   if (first.values.help === true || name === undefined) return { cmd: "help" as const, error: name === undefined && first.values.help !== true };
   if (!isCommand(name)) throw new CliError("invalid_arg", `Unknown command "${name}".`, { hint: "Run `htmlgate --help`." });
   let parsed;
@@ -276,17 +218,17 @@ async function resolveUpsertTarget(api: InstanceApi, metadata: Record<string, st
 async function publish(p: Paths, args: string[], v: Values) {
   const { file, slug, publishKey, metadata, hasMeta, rawIfMatch, given, fields } = parsePublishFlags(args, v);
   const upfrontIfMatch = rawIfMatch !== undefined && slug === undefined && !v.upsert ? parseIfMatchFlag(rawIfMatch) : undefined;
-  const { filePath, content } = await loadPublishableCas(file, v.zip === true);
+  const { path, content, ...found } = await loadPublishable(file);
   const api = await connect(p);
 
   if (publishKey !== undefined) {
     const res = await api.upsertByKey(publishKey, content, {
       ...fields,
-      title: given || defaultTitle(filePath),
+      title: given || defaultTitle(path),
       ...(hasMeta ? { metadata } : {}),
     }, upfrontIfMatch);
     emit(
-      { url: res.share.url, slug: res.share.slug, key: publishKey, created: res.created, latest_version: res.share.latest_version, etag: `"${res.share.slug}-v${res.share.latest_version}"`, kind: content.kind, expires_at: res.share.expires_at },
+      { url: res.share.url, slug: res.share.slug, key: publishKey, created: res.created, latest_version: res.share.latest_version, etag: `"${res.share.slug}-v${res.share.latest_version}"`, kind: content.kind, expires_at: res.share.expires_at, ...warned(found) },
       () => cell(res.share.url) + "\n" + (process.stdout.isTTY ? `${res.created ? "created" : "updated"} v${res.share.latest_version}\n` : ""),
     );
     return;
@@ -301,8 +243,8 @@ async function publish(p: Paths, args: string[], v: Values) {
   }
   const d = target
     ? await api.replace(target, content, matched ? fields : { ...fields, ...(hasMeta ? { metadata } : {}) }, ifMatch)
-    : await api.publish(content, { ...fields, title: given || defaultTitle(filePath), ...(hasMeta ? { metadata } : {}) });
-  emit({ url: d.url, slug: d.slug, kind: content.kind, expires_at: d.expires_at, ...(matched !== undefined ? { matched } : {}) },
+    : await api.publish(content, { ...fields, title: given || defaultTitle(path), ...(hasMeta ? { metadata } : {}) });
+  emit({ url: d.url, slug: d.slug, kind: content.kind, expires_at: d.expires_at, ...(matched !== undefined ? { matched } : {}), ...warned(found) },
     () => cell(d.url) + "\n" + (process.stdout.isTTY ? `expires: ${expiresText(d.expires_at)}\n` : ""));
 }
 
@@ -325,7 +267,7 @@ async function update(p: Paths, args: string[], v: Values) {
   if (!file && Object.keys(fields).length === 0) {
     throw new CliError("invalid_arg", "update needs --file, --title, --description, --metadata, --clear-metadata or --expires.");
   }
-  const content = file ? (await loadPublishableCas(file, v.zip === true)).content : undefined;
+  const { content, ...found } = file ? await loadPublishable(file) : { content: undefined, warnings: [], scripted: false };
   if ((content?.kind === "site" || content?.kind === "site_cas") && v["clear-metadata"]) {
     throw new CliError("invalid_arg", "--clear-metadata cannot go with a site's --file.", { hint: "Run update --clear-metadata on its own first." });
   }
@@ -334,7 +276,7 @@ async function update(p: Paths, args: string[], v: Values) {
   const api = await connect(p);
   const d = content !== undefined ? await api.replace(slug, content, fields, ifMatch) : await api.patch(slug, fields);
   const mode = content !== undefined ? "put" : "patch";
-  emit({ url: d.url, slug: d.slug, mode, latest_version: d.latest_version }, () => `${mode === "put" ? "updated (new version)" : "patched"}: ${cell(d.url)}\n`);
+  emit({ url: d.url, slug: d.slug, mode, latest_version: d.latest_version, ...warned(found) }, () => `${mode === "put" ? "updated (new version)" : "patched"}: ${cell(d.url)}\n`);
 }
 
 const MAX_LIST_PAGES = 500;
@@ -397,38 +339,23 @@ async function attenuateToken(p: Paths, args: string[], v: Values) {
   if (roleRaw !== undefined && roleRaw !== "full" && roleRaw !== "publisher" && roleRaw !== "slug_writer") {
     throw new CliError("invalid_arg", `Invalid --role "${roleRaw}". Use full, publisher, or slug_writer.`);
   }
-  const role: CapRole | undefined = roleRaw;
+  const role = roleRaw;
   const slug = str(v.slug);
-  const expiresRaw = str(v.expires);
-  let exp: number | undefined;
-  if (expiresRaw !== undefined) {
-    const parsedExp = parseExpires(expiresRaw, Date.now());
-    if (parsedExp === null) throw new CliError("invalid_arg", "--expires cannot be 'never' when narrowing a capability.");
-    exp = parsedExp;
-  }
+  const { expires_at: exp } = expiresOf(v);
+  if (exp === null) throw new CliError("invalid_arg", "--expires cannot be 'never' when narrowing a capability.");
   const maxExpRaw = str(v["max-expiry-days"]);
-  let maxExpiryDays: number | undefined;
-  if (maxExpRaw !== undefined) {
-    if (!/^[1-9][0-9]{0,3}$/.test(maxExpRaw) || Number(maxExpRaw) > 3650) {
-      throw new CliError("invalid_arg", `Invalid --max-expiry-days "${maxExpRaw}". Expected 1 to 3650.`);
-    }
-    maxExpiryDays = Number(maxExpRaw);
+  if (maxExpRaw !== undefined && (!/^[1-9][0-9]{0,3}$/.test(maxExpRaw) || Number(maxExpRaw) > 3650)) {
+    throw new CliError("invalid_arg", `Invalid --max-expiry-days "${maxExpRaw}". Expected 1 to 3650.`);
   }
-  const rawParent = str(v.token);
-  const parentToken = rawParent === "-"
-    ? (await readStdin()).trim()
-    : rawParent !== undefined
-      ? rawParent.trim()
-      : (await resolve(p, process.env)).token;
-  const derived = await attenuateCapability(parentToken, {
-    ...(role !== undefined ? { role } : {}),
-    ...(slug !== undefined ? { slug } : {}),
-    ...(exp !== undefined ? { exp } : {}),
-    ...(maxExpiryDays !== undefined ? { maxExpiryDays } : {}),
-    ...(v["allow-public-write"] === true ? { allowPublicWrite: true } : {}),
-    ...(v.bearer === true ? { bearer: true } : {}),
+  const from = str(v.token);
+  if (from !== undefined && from !== "-") {
+    throw new CliError("invalid_arg", "--token takes only -, and reads the token from stdin: other programs on this machine can read an argument.");
+  }
+  const bearer = v.bearer === true;
+  const derived = attenuateCapability(from ? (await readStdin()).trim() : (await resolve(p, process.env)).token, {
+    role, slug, exp, maxExpiryDays: maxExpRaw === undefined ? undefined : Number(maxExpRaw), allowPublicWrite: v["allow-public-write"] === true || undefined, bearer,
   });
-  const out = { token: derived, kind: v.bearer === true ? "bearer" : "delegatable", ...(role ? { role } : {}), ...(slug ? { slug } : {}), ...(exp !== undefined ? { expires_at: exp } : {}) };
+  const out = { token: derived, kind: bearer ? "bearer" : "delegatable", role, slug, expires_at: exp };
   process.stdout.write(json ? safeJson(out) + "\n" : derived + "\n");
 }
 
@@ -445,7 +372,8 @@ async function tokens(p: Paths, args: string[], v: Values) {
   const api = await connect(p);
   if (sub === "list") {
     const all = await api.tokens();
-    emit(all, () => table(all.map((t) => [t.id, t.name, t.revoked_at ? "revoked" : "live", t.last_used_at ? minute(t.last_used_at) : "never"]), ["ID", "NAME", "STATE", "LAST USED"]));
+    const state = (t: (typeof all)[number]) => (t.revoked_at ? "revoked" : t.expires_at && t.expires_at <= Date.now() ? "expired" : "live");
+    emit(all, () => table(all.map((t) => [t.id, t.name, state(t), t.last_used_at ? minute(t.last_used_at) : "never"]), ["ID", "NAME", "STATE", "LAST USED"]));
   } else {
     await api.revokeToken(id);
     emit({ revoked: true, id }, () => `revoked ${id}\n`);
@@ -506,9 +434,9 @@ async function runDiff(p: Paths, args: string[]) {
   }
   const d = await (await connect(p)).diff(slug, Number(fromRaw), Number(toRaw));
   return emit(d, () => [
-    ...d.added.map((e) => `+ ${e.path} (${e.size} B)`),
-    ...d.removed.map((e) => `- ${e.path} (${e.size} B)`),
-    ...d.modified.map((e) => `~ ${e.path} (${e.old_size ?? "?"} -> ${e.size} B)`),
+    ...d.added.map((e) => `+ ${cell(e.path)} (${e.size} B)`),
+    ...d.removed.map((e) => `- ${cell(e.path)} (${e.size} B)`),
+    ...d.modified.map((e) => `~ ${cell(e.path)} (${e.old_size ?? "?"} -> ${e.size} B)`),
     `unchanged: ${d.unchangedCount}`,
   ].join("\n") + "\n");
 }
@@ -518,7 +446,7 @@ async function main(): Promise<void> {
   if (parsed.cmd === "version") return void process.stdout.write(VERSION + "\n");
   if (parsed.cmd === "help") {
     if (parsed.error && json) throw new CliError("invalid_arg", "Name a command.", { hint: "Run `htmlgate --help`." });
-    (parsed.error ? process.stderr : process.stdout).write(HELP);
+    (parsed.error ? process.stderr : process.stdout).write(help(VERSION));
     if (parsed.error) process.exit(7);
     return;
   }

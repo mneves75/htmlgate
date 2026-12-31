@@ -1,0 +1,53 @@
+{
+  "bench": {
+    "p95Ms": 50,
+    "ciP95Ms": 150
+  },
+  "landing": {
+    "site/public/index.html": {
+      "raw": 18000,
+      "gzip": 6000
+    },
+    "site/public/en/index.html": {
+      "raw": 18000,
+      "gzip": 6000
+    },
+    "site/public/privacidade/index.html": {
+      "raw": 18000,
+      "gzip": 6000
+    },
+    "site/public/en/privacy/index.html": {
+      "raw": 18000,
+      "gzip": 6000
+    },
+    "site/public/style.css": {
+      "raw": 20000,
+      "gzip": 6000
+    }
+  },
+  "pages": {
+    "GET /": 11400,
+    "GET / (Viewer)": 2300,
+    "GET /metrics": 11100,
+    "GET /tokens": 10700,
+    "GET /shares/<slug>/settings": 10000,
+    "GET /s/<slug>": 3650,
+    "GET /p/<slug>": 3100,
+    "GET /p/<missing>": 2000
+  },
+  "documents": {
+    ".github/ISSUE_TEMPLATE/bug_report.md": 264,
+    ".github/ISSUE_TEMPLATE/feature_request.md": 222,
+    ".github/PULL_REQUEST_TEMPLATE.md": 247,
+    "AGENTS.md": 220,
+    "CHANGELOG.md": 8000,
+    "CLAUDE.md": 11,
+    "CODE_OF_CONDUCT.md": 1189,
+    "CONTRIBUTING.md": 1100,
+    "README.md": 5900,
+    "SECURITY.md": 700,
+    "docs/operator.md": 10600,
+    "docs/privacy.md": 4400,
+    "packages/cli/README.md": 5300
+  }
+}

@@ -1,5 +1,6 @@
-import { EMAIL } from "./ids";
-import { isTicketKey } from "./ticket";
+import { EMAIL, foldEmail, type Email } from "./email.ts";
+import type { Store } from "./store.ts";
+import { isTicketKey } from "./ticket.ts";
 
 export interface Env {
   DB: D1Database;
@@ -17,90 +18,59 @@ export interface Env {
   EXPIRY_DAYS?: string;
   MAX_EXPIRY_DAYS?: string;
   DEFAULT_VISIBILITY?: string;
-  BODY_CACHE_ENABLED?: string;
   CONTENT_DOMAIN?: string;
   PRIMARY_DOMAIN?: string;
 }
 
 export type Language = "en" | "pt-BR";
-export type DefaultVisibility = "gated" | "private";
+type DefaultVisibility = "gated" | "private";
 
 export interface Config {
   teamUrl: string;
   aud: string;
   guestAud?: string;
-  author: string;
-  allowlist: Set<string>;
+  author: Email;
+  allowlist: Set<Email>;
   storageLimit: number;
   language: Language;
   ticketKey: string;
   expiryDays: number;
   maxExpiryDays?: number;
   defaultVisibility: DefaultVisibility;
-  bodyCacheEnabled?: boolean;
   contentDomain?: string;
   primaryDomain?: string;
 }
 
+/** One request, and what answering it takes. */
+export interface Incoming { req: Request; url: URL; env: Env; ctx: ExecutionContext; cfg: Config; store: Store }
+
 const DEFAULT_STORAGE_LIMIT = 5 * 1000 * 1000 * 1000;
 const DEFAULT_EXPIRY_DAYS = 30;
-const MAX_EXPIRY_DAYS = 3650;
+export const MAX_EXPIRY_DAYS = 3650;
 const TEAM_URL = /^(https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+|http:\/\/(127\.0\.0\.1|localhost)(:[0-9]{1,5})?)$/i;
 const HOSTNAME = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-// The fold src/access.ts applies to a sign-in's email, ASCII letters only, so both sides spell an address alike.
-const fold = (email: string) => email.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
-
-let cachedEnv: readonly [
-  string | undefined, string | undefined, string | undefined, string | undefined,
-  string | undefined, string | undefined, string | undefined, string | undefined,
-  string | undefined, string | undefined, string | undefined,
-  string | undefined, string | undefined, string | undefined,
-] | undefined;
-let cachedConfig: Config | null = null;
+// The runtime hands every request of an isolate the same env object.
+const configs = new WeakMap<Env, Config | null>();
 
 export function readConfig(env: Env): Config | null {
-  if (
-    cachedEnv !== undefined
-    && env.ACCESS_TEAM_URL === cachedEnv[0]
-    && env.ACCESS_AUD === cachedEnv[1]
-    && env.AUTHOR_EMAIL === cachedEnv[2]
-    && env.ALLOWLIST === cachedEnv[3]
-    && env.STORAGE_LIMIT_BYTES === cachedEnv[4]
-    && env.LANGUAGE === cachedEnv[5]
-    && env.TICKET_KEY === cachedEnv[6]
-    && env.EXPIRY_DAYS === cachedEnv[7]
-    && env.ACCESS_GUEST_AUD === cachedEnv[8]
-    && env.MAX_EXPIRY_DAYS === cachedEnv[9]
-    && env.DEFAULT_VISIBILITY === cachedEnv[10]
-    && env.BODY_CACHE_ENABLED === cachedEnv[11]
-    && env.CONTENT_DOMAIN === cachedEnv[12]
-    && env.PRIMARY_DOMAIN === cachedEnv[13]
-  ) {
-    return cachedConfig;
-  }
-  const parsed = parseConfig(env);
-  cachedEnv = [
-    env.ACCESS_TEAM_URL, env.ACCESS_AUD, env.AUTHOR_EMAIL, env.ALLOWLIST,
-    env.STORAGE_LIMIT_BYTES, env.LANGUAGE, env.TICKET_KEY, env.EXPIRY_DAYS, env.ACCESS_GUEST_AUD,
-    env.MAX_EXPIRY_DAYS, env.DEFAULT_VISIBILITY,
-    env.BODY_CACHE_ENABLED, env.CONTENT_DOMAIN, env.PRIMARY_DOMAIN,
-  ];
-  cachedConfig = parsed;
-  return parsed;
+  let config = configs.get(env);
+  if (config === undefined) configs.set(env, config = parseConfig(env));
+  return config;
 }
 
-function validHost(raw: string | undefined): string | null | undefined {
+/** The name of a host as it is compared, or null when it is not one. */
+export function validHost(raw: string | undefined): string | null | undefined {
   if (raw === undefined) return undefined;
   const h = raw.trim().toLowerCase();
   if (!h || h.length > 253 || !HOSTNAME.test(h)) return null;
   return h;
 }
 
-function parseAllowlist(author: string, rawList: string | undefined): Set<string> | null {
-  const allowlist = new Set<string>([author]);
+function parseAllowlist(author: Email, rawList: string | undefined): Set<Email> | null {
+  const allowlist = new Set([author]);
   for (const raw of (rawList ?? "").split(",")) {
-    const e = fold(raw);
+    const e = foldEmail(raw);
     if (!e) continue;
     if (!EMAIL.test(e)) return null;
     allowlist.add(e);
@@ -133,9 +103,9 @@ function parseDomains(env: Env): { contentDomain?: string; primaryDomain?: strin
 }
 
 function parseConfig(env: Env): Config | null {
-  const teamUrl = env.ACCESS_TEAM_URL?.trim().replace(/\/+$/, "");
+  const teamUrl = env.ACCESS_TEAM_URL?.trim().replace(/(?<!\/)\/+$/, "");
   const aud = env.ACCESS_AUD?.trim();
-  const author = env.AUTHOR_EMAIL === undefined ? undefined : fold(env.AUTHOR_EMAIL);
+  const author = env.AUTHOR_EMAIL === undefined ? undefined : foldEmail(env.AUTHOR_EMAIL);
   if (!teamUrl || !TEAM_URL.test(teamUrl) || !URL.canParse(teamUrl) || !aud || !author || !EMAIL.test(author)) return null;
   const allowlist = parseAllowlist(author, env.ALLOWLIST);
   const limit = env.STORAGE_LIMIT_BYTES ? Number(env.STORAGE_LIMIT_BYTES) : DEFAULT_STORAGE_LIMIT;
@@ -151,14 +121,12 @@ function parseConfig(env: Env): Config | null {
     if (rawDefaultVis !== "gated" && rawDefaultVis !== "private") return null;
     defaultVisibility = rawDefaultVis;
   }
-  const rawCache = env.BODY_CACHE_ENABLED?.trim();
-  if (rawCache !== undefined && rawCache !== "0" && rawCache !== "1") return null;
   const domains = parseDomains(env);
   const guestAud = env.ACCESS_GUEST_AUD?.trim();
   if (!domains) return null;
   if (guestAud === aud) return null;
   return {
     teamUrl, aud, guestAud: guestAud || undefined, author, allowlist, storageLimit: limit, language, ticketKey,
-    ...expiry, defaultVisibility, bodyCacheEnabled: rawCache === "1", ...domains,
+    ...expiry, defaultVisibility, ...domains,
   };
 }

@@ -1,0 +1,60 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
+    "eslint/no-template-curly-in-string": "error",
+    "eslint/no-control-regex": "off",
+    "eslint/no-shadow": "off",
+    "eslint/no-underscore-dangle": "off",
+    "unicorn/consistent-function-scoping": "off",
+    "unicorn/no-array-reverse": "off",
+    "unicorn/no-array-sort": "off",
+    "typescript/consistent-return": "off",
+    "typescript/no-base-to-string": "off",
+    "typescript/no-meaningless-void-operator": "off",
+    "typescript/no-misused-spread": "off",
+    "typescript/no-unnecessary-type-parameters": "off",
+    "typescript/no-unsafe-class-instance-assignment": "off",
+    "typescript/no-unsafe-type-assertion": "off",
+    "typescript/require-array-sort-compare": "off",
+    "typescript/restrict-template-expressions": "off",
+    "typescript/unbound-method": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/**", "packages/cli/src/**", "scripts/**"],
+      "rules": {
+        "eslint/no-restricted-globals": ["error",
+          { "name": "fetch", "message": "Use send() from scripts/lib.ts: it never follows a redirect and always has a deadline." }]
+      }
+    },
+    {
+      "files": ["src/**"],
+      "plugins": ["import"],
+      "rules": {
+        "import/extensions": ["error", "ignorePackages", { "checkTypeImports": true }],
+        "eslint/no-restricted-imports": ["error",
+          { "patterns": [{ "regex": "^\\..*\\.m?js$", "message": "Name the .ts file: Node runs the source as it is." }] }],
+        "eslint/no-restricted-globals": ["error",
+          { "name": "fetch", "message": "The Worker makes no requests of its own; jose fetches the Access keys." },
+          { "name": "Response", "message": "Build it in src/http.ts, which adds the hardening headers." }],
+        "eslint/no-restricted-properties": ["error",
+          { "object": "ctx", "property": "access", "message": "Access sets it on public paths too. Only person() in src/access.ts proves who signed in." }]
+      }
+    },
+    { "files": ["src/http.ts", "packages/cli/src/api.ts"], "rules": { "eslint/no-restricted-globals": "off" } },
+    { "files": ["scripts/mutate.mjs"], "rules": { "eslint/no-template-curly-in-string": "off" } },
+    {
+      "files": ["src/ui/**"],
+      "rules": {
+        "eslint/no-restricted-globals": "off",
+        "eslint/no-restricted-properties": ["error",
+          { "property": "toFixed", "message": "Format with Intl.NumberFormat(lang): pt-BR writes 1,5 and not 1.5." }]
+      }
+    },
+    { "files": ["test/**", "formal/**"], "rules": { "typescript/no-explicit-any": "off", "typescript/ban-ts-comment": "off" } }
+  ],
+  "ignorePatterns": ["src/ui/generated-assets.ts"]
+}

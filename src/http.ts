@@ -1,24 +1,61 @@
-export const BASE: Record<string, string> = {
-  "cache-control": "no-store",
+const BASE: Record<string, string> = {
+  // no-transform: a zone with Cloudflare's Web Analytics on adds its script to every page a browser opens, Shares included.
+  "cache-control": "no-store, no-transform",
   "x-content-type-options": "nosniff",
   // Our own pages send their address to themselves only. A form POST under no-referrer carries
   // Origin: null, which the token page would refuse (found in a real browser on staging).
   "referrer-policy": "same-origin",
+  // Without includeSubDomains: the domain can have other hosts that answer on plain http.
   "strict-transport-security": "max-age=31536000",
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-resource-policy": "same-origin",
   "permissions-policy": "camera=(), geolocation=(), microphone=(), payment=(), usb=(), focus-without-user-activation=()",
 };
 
+/** The policy of an answer that is not a document. */
+export const SEALED = "default-src 'none'; frame-ancestors 'none'";
+
+const TEXT = /^text\/|[/+](?:json|xml)\b/;
+
+/** Text goes compressed: the runtime does it for the header alone, and no-transform keeps the edge from doing it. */
+export function compressed(req: Request, res: Response): Response {
+  // The edge replaces the client's header, and keeps what it said here. A weight of 0 refuses a coding.
+  const accepts = String(req.cf?.clientAcceptEncoding ?? req.headers.get("accept-encoding")).split(",").filter((one) => !/;\s*q=0(?:\.0*)?\s*$/.test(one)).join();
+  const coding = ["br", "gzip"].find((name) => accepts.includes(name));
+  if (coding && res.body && req.method !== "HEAD" && TEXT.test(res.headers.get("content-type") ?? "")) res.headers.set("content-encoding", coding);
+  return res;
+}
+
 export function json(status: number, body: unknown, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...BASE, "content-type": "application/json; charset=utf-8", "content-security-policy": "default-src 'none'; frame-ancestors 'none'", "x-frame-options": "DENY", ...extra },
+    headers: { ...BASE, "content-type": "application/json; charset=utf-8", "content-security-policy": SEALED, "x-frame-options": "DENY", ...extra },
   });
 }
 
-export function fail(status: number, code: string, message: string, extra: Record<string, string> = {}): Response {
+/** Every code the API answers with. The CLI needs an exit code for each (test/error-codes.ts). */
+export type ErrorCode =
+  | "unauthorized" | "forbidden" | "not_found" | "version_not_found"
+  | "rate_limited" | "quota_exceeded" | "precondition_failed" | "busy"
+  | "html_too_large" | "body_too_large" | "site_too_large" | "title_too_long" | "description_too_long"
+  | "invalid_arg" | "invalid_json" | "html_required" | "title_required" | "metadata_only_on_patch" | "site_invalid" | "invalid_expiry"
+  | "blob_missing" | "sha256_mismatch" | "version_not_cas"
+  | "https_required" | "server_misconfigured" | "internal_error";
+/** What only the Author's own pages can get. */
+type PageErrorCode = "refused" | "stale_sign_in";
+
+export function fail(status: number, code: ErrorCode | PageErrorCode, message: string, extra: Record<string, string> = {}): Response {
   return json(status, { error: { code, message } }, extra);
+}
+
+/** One of our own pages, or the parts of one: those load and run nothing by themselves. */
+export function page(status: number, { body, csp = SEALED }: { body: string; csp?: string }): Response {
+  return new Response(body, { status, headers: { ...BASE, "content-type": "text/html; charset=utf-8", "content-security-policy": csp, "x-frame-options": "DENY" } });
+}
+
+/** A body that is neither JSON nor one of our pages. */
+export function ok(body: BodyInit | null, contentType: string, extra: Record<string, string> = {}, status: 200 | 304 = 200): Response {
+  return new Response(body, { status, headers: { ...BASE, "content-type": contentType, ...extra } });
 }
 
 export function redirect(location: string, status: 301 | 303 = 303): Response {
@@ -29,24 +66,15 @@ export function noContent(): Response {
   return new Response(null, { status: 204, headers: BASE });
 }
 
-export function notModified(extra: Record<string, string> = {}): Response {
-  return new Response(null, { status: 304, headers: { ...BASE, ...extra } });
-}
-
-export function text(status: number, body: string, contentType: string, extra: Record<string, string> = {}): Response {
-  return new Response(body, { status, headers: { ...BASE, "content-type": contentType, ...extra } });
-}
-
-export function stream(body: ReadableStream<Uint8Array>, contentType: string, extra: Record<string, string> = {}): Response {
-  return new Response(body, { status: 200, headers: { ...BASE, "content-type": contentType, ...extra } });
-}
-
-export function bytes(body: Uint8Array | ArrayBuffer, contentType: string, extra: Record<string, string> = {}): Response {
-  return new Response(body, { status: 200, headers: { ...BASE, "content-type": contentType, ...extra } });
-}
-
-export function copyResponse(res: Response, headers: Headers): Response {
-  return new Response(res.body, { status: res.status, headers });
+/**
+ * A change made with the person's sign-in must come from this Instance's own page.
+ * Browsers set Sec-Fetch-Site and no page can forge it, so it decides when present: a Share runs in an
+ * opaque origin and its requests are "cross-site". Without it, the Origin must be exactly ours.
+ */
+export function sameOrigin(req: Request, url: URL): boolean {
+  const site = req.headers.get("sec-fetch-site");
+  if (site !== null) return site === "same-origin";
+  return req.headers.get("origin") === url.origin;
 }
 
 const TYPES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
@@ -74,7 +102,7 @@ export async function readCapped(req: Request, max: number): Promise<string | nu
   return data === null ? null : DEC.decode(data);
 }
 
-function concatChunks(chunks: Uint8Array[], size: number): Uint8Array {
+export function concatChunks(chunks: Uint8Array[], size: number): Uint8Array {
   if (chunks.length === 0) return new Uint8Array(0);
   if (chunks.length === 1) return chunks[0]!;
   const all = new Uint8Array(size);
@@ -126,7 +154,7 @@ export async function readStreamText(body: ReadableStream<Uint8Array>, max: numb
 }
 
 export class HttpError extends Error {
-  constructor(public status: number, public code: string, message: string) {
+  constructor(public status: number, public code: ErrorCode, message: string) {
     super(message);
   }
 }

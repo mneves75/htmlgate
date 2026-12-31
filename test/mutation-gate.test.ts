@@ -63,7 +63,7 @@ afterAll(() => rmSync(fixture, { recursive: true, force: true }));
 function start(args: string[], env: Record<string, string> = {}) {
   const logFile = join(mkdtempSync(join(tmpdir(), "htmlgate-gate-log-")), "runs");
   const child = spawn(process.execPath, ["scripts/mutate.mjs", ...args], {
-    cwd: fixture, env: { ...process.env, CI: "1", ...env, FAKE_LOG: logFile, FIXTURE: fixture }, stdio: ["ignore", "pipe", "pipe"],
+    cwd: fixture, env: { ...process.env, CI: "1", ...env, TMPDIR: dirname(logFile), FAKE_LOG: logFile, FIXTURE: fixture }, stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
   child.stdout.on("data", (d) => { out += d; });

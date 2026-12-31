@@ -76,6 +76,7 @@ const planted: [file: string, text: string | ((was: string) => string), findings
   [".github/workflows/release-validation.yml", replace(/actions\/checkout@[0-9a-f]{40}/, "actions/checkout@v7"), [/^\.github\/workflows\/release-validation\.yml pins actions\/checkout@v7 to a tag/]],
   ["site/public/style.css", replace(/--signal:\s*[^;]+/, "--signal:red"), [/^site\/public\/style\.css --signal is red, but src\/ui\/base\.css has/]],
   ["site/public/404.html", replace(/<span class="version">[^<]+/, '<span class="version">0.0.0'), [/^site\/public\/404\.html does not spell version/]],
+  ["CHANGELOG.md", replace(/ - \d{4}-\d{2}-\d{2}$/m, " - 2030-01-02"), [/^CHANGELOG\.md does not spell version/]],
 ];
 
 test("the repository linter reports each planted violation, and nothing else", () => {
@@ -136,9 +137,11 @@ test("oxlint refuses what the types cannot: raw responses, unbounded requests, u
   expect(found.sort()).toEqual(code.flatMap(([file, , rules]) => rules.map((rule) => `${file} ${rule}`)).sort());
 });
 
-test("a new version is written everywhere or nowhere", () => {
+test("a new version is written everywhere or nowhere, and has its section in the changelog first", () => {
+  expect(() => outdated(root, "9.9.9", "2030-01-02")).toThrow(/^CHANGELOG\.md must match/);
+  plant("CHANGELOG.md", replace("## [", "## [9.9.9] - unreleased\n\n## ["));
   const files = outdated(root, "9.9.9", "2030-01-02").map(([file]: [string]) => file);
-  expect(files).toHaveLength(9);
+  expect(files).toHaveLength(10);
   for (const [file, text] of outdated(root, "9.9.9", "2030-01-02")) plant(file, text);
   expect(outdated(root, "9.9.9", "2030-01-02")).toEqual([]);
   plant("site/public/404.html", "<!doctype html>");

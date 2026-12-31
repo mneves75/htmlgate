@@ -19,6 +19,8 @@ const places = (version, date) => [
     [page, /(<time class="release-date" datetime=")[^"]+(">)/g, date],
     [page, /(<time class="release-date"[^>]*>)[^<]+(<\/time>)/g, date],
   ]),
+  // A version gets its section in the changelog before it is released.
+  ["CHANGELOG.md", new RegExp(`^(## \\[${version.replaceAll(".", "\\.")}\\] - )\\S+()$`, "gm"), date],
 ];
 
 export const current = (root) => ({

@@ -278,6 +278,7 @@ const MUTATIONS = [
   ["revoke-all ignores the option that would have narrowed it", "scripts/token.mjs", "if (limit && cmd !== \"create\")", "if (false)", "test/operator.test.ts"],
   ["the operator's token takes a limit in another notation", "scripts/token.mjs", "POSITIVE.test(days) && ", "", "test/operator.test.ts"],
   ["the operator's token takes a Share its role does not use", "scripts/token.mjs", " : slug !== undefined) throw new Error(\"--role", " : false) throw new Error(\"--role", "test/operator.test.ts"],
+  ["the changelog may carry another day than the release", "scripts/sync-version.mjs", "  [\"CHANGELOG.md\", new RegExp(`^(## \\\\[${version.replaceAll(\".\", \"\\\\.\")}\\\\] - )\\\\S+()$`, \"gm\"), date],\n", "", "test/lint.test.ts"],
   ["a document may show a flag that is only a word in the script", "scripts/lint.mjs", "!taken(read(root, source)).has(`--${flag}`)", "!read(root, source).includes(`--${flag}`)", "test/lint.test.ts"],
   ["a ceiling may become null", "scripts/lint.mjs", "!(typeof now?.[key] === \"number\" && now[key] <= value)", "!(now?.[key] <= value)", "test/lint.test.ts"],
   ["a file with an accent in its name is not searched for secrets", "scripts/lint.mjs", "\"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\").split(\"\\0\").filter(Boolean)", "\"ls-files\", \"--cached\", \"--others\", \"--exclude-standard\").trim().split(\"\\n\")", "test/lint.test.ts"],

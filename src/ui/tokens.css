@@ -9,6 +9,9 @@
 @starting-style { .reveal { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) { @starting-style { .reveal { translate: 0 6px; } } }
 .list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+.hg-th:is(.hg-col-created_at, .hg-col-last_used_at) { inline-size: 9rem; }
+.hg-th.hg-col-status { inline-size: 10.5rem; }
+.hg-th.hg-col-actions { inline-size: 9.5rem; }
 .is-revoked .hg-token-name { color: var(--board-dim); text-decoration: line-through; }
 .hg-token-scope { max-width: 100%; padding: .1rem .4rem; border: 1px solid var(--board-rule); border-radius: 3px; background: var(--cell); color: var(--board-dim); font-family: var(--mono); font-size: .75rem; overflow-wrap: anywhere; }
 .on { display: inline-flex; align-items: center; gap: .4rem; font-weight: 650; }

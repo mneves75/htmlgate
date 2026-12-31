@@ -134,10 +134,7 @@ const time = (ms: number): Safe => {
   const iso = new Date(ms).toISOString();
   return html`<time datetime="${iso.slice(0, 16)}Z"><span class="flap">${iso.slice(11, 16)}</span> <span class="date">${iso.slice(0, 10)} UTC</span></time>`;
 };
-const day = (ms: number): Safe => {
-  const date = new Date(ms).toISOString().slice(0, 10);
-  return html`<time datetime="${date}">${date}</time>`;
-};
+const day = (ms: number): Safe => html`<time>${new Date(ms).toISOString().slice(0, 10)}</time>`;
 /** A text that may not fit ends in an ellipsis, and its title has all of it. */
 const titled = (text: string, room: number) => text.length > room && html` title="${text}"`;
 

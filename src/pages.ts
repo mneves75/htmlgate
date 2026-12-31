@@ -215,7 +215,7 @@ const STRINGS: Record<Language, typeof en> = { en, "pt-BR": ptBR };
 
 const MARK = html`<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 20.5V10a6.5 6.5 0 0 1 13 0v10.5"/><path d="M3 20.5h18"/><path d="M12 12.5v4"/></svg>`;
 const ARROW = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg>`;
-const RELEASE = html`${VERSION} · <time datetime="${RELEASE_DATE}">${RELEASE_DATE}</time>`;
+const RELEASE = html`${VERSION} · <time>${RELEASE_DATE}</time>`;
 /* The phone's status bar takes the colour of what is under it: the graphite of the header and of the viewer's bar,
    which is --board. Light and dark differ by three steps in 255, so one value serves both. */
 const TOP_COLOR = "#191d23";

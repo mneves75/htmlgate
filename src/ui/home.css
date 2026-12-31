@@ -15,3 +15,12 @@ pre { --focus: var(--signal); margin: .45rem 0 0; padding: .65rem .9rem; backgro
 .board pre, .board :not(pre) > code { background: var(--cell); }
 /* The home asks which Share a pasted link names before erasing it: the danger button, and a quiet way back. */
 .notice .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .75rem; }
+/* The columns of the boards of Shares, here and in the metrics. */
+.hg-th.hg-col-visibility { inline-size: 9.75rem; }
+.hg-th:is(.hg-col-latest_version, .hg-col-views_recent, .hg-col-views_total) { inline-size: 7.25rem; }
+.hg-th.hg-col-updated_at { inline-size: 9rem; }
+.hg-th.hg-col-changed_by_name { inline-size: 8.5rem; }
+.hg-col-latest_version .flap { font-size: .875rem; }
+.hg-views-num { font-size: .9375rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+/* A Share with no opening yet: the zero is there, quieter, so the column never looks broken. */
+.hg-zero { color: var(--board-dim); font-weight: 500; }

@@ -145,13 +145,7 @@
 }
 .hg-th[aria-sort] { color: var(--signal); }
 /* The columns that hold a fixed kind of thing have a fixed width, in rem so it follows the reader's text size and
-   never a font's own widths. The Share or the token takes what is left. */
-.hg-th.hg-col-visibility { inline-size: 9.75rem; }
-.hg-th:is(.hg-col-latest_version, .hg-col-views_recent, .hg-col-views_total) { inline-size: 7.25rem; }
-.hg-th:is(.hg-col-updated_at, .hg-col-created_at, .hg-col-last_used_at) { inline-size: 9rem; }
-.hg-th.hg-col-changed_by_name { inline-size: 8.5rem; }
-.hg-th.hg-col-status { inline-size: 10.5rem; }
-.hg-th.hg-col-actions { inline-size: 9.5rem; }
+   never a font's own widths. The Share or the token takes what is left. The sheet of each page has those of its board. */
 .hg-th:has(.hg-sort-btn) { padding: 0; }
 .hg-sort-btn {
   position: relative; display: block; inline-size: 100%; min-height: var(--ctl); padding: 0 2rem 0 .85rem; overflow: hidden; text-overflow: ellipsis; text-align: start;
@@ -197,11 +191,8 @@ tbody:has([aria-expanded=false]) > .hg-data-row { display: none; }
 .hg-share-sub .flap { font-size: .75rem; color: var(--board-dim); }
 .hg-settings-link { display: inline-flex; align-items: center; min-height: 1.5rem; font-size: .8125rem; font-weight: 600; color: var(--signal); }
 td > time { display: inline-grid; gap: .1rem; justify-items: start; white-space: nowrap; }
-td > time .flap, .hg-col-latest_version .flap { font-size: .875rem; }
+td > time .flap { font-size: .875rem; }
 .date { font-size: .75rem; color: var(--board-dim); }
-.hg-views-num { font-size: .9375rem; font-weight: 650; font-variant-numeric: tabular-nums; }
-/* A Share with no opening yet: the zero is there, quieter, so the column never looks broken. */
-.hg-zero { color: var(--board-dim); font-weight: 500; }
 /* A 64-character name is cut after two lines; its title attribute has all of it. */
 .hg-by-cell { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: .875rem; color: var(--board-dim); unicode-bidi: isolate; }
 .hg-row-tags-inline { display: flex; flex-wrap: wrap; gap: .3rem; max-width: 100%; }

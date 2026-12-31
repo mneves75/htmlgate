@@ -4,7 +4,8 @@ import { notFoundPage, readerPage, viewerPage } from "../src/pages";
 import { RELEASE_DATE } from "../src/version";
 
 const { version } = JSON.parse(readFileSync("package.json", "utf8")) as { version: string };
-const release = `${version} · <time datetime="${RELEASE_DATE}">${RELEASE_DATE}</time>`;
+// The text is the date as machines read it, so no attribute has to say it again.
+const release = `${version} · <time>${RELEASE_DATE}</time>`;
 
 test.each(["en", "pt-BR"] as const)("every page of an Instance shows its version and release date once (%s)", (lang) => {
   const share = { slug: "AAAAAAAAAAAA", title: "Report", description: null, public: 1, read_scope: null, updated_at: 0, expires_at: null, latest_version: 1 };
@@ -16,6 +17,6 @@ test.each(["en", "pt-BR"] as const)("every page of an Instance shows its version
   ] as const;
   for (const [{ body }, text] of pages) {
     expect(body).toContain(text);
-    expect(body.split(RELEASE_DATE)).toHaveLength(3);
+    expect(body.split(RELEASE_DATE)).toHaveLength(2);
   }
 });

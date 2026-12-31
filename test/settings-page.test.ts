@@ -286,7 +286,7 @@ describe("the page in a browser", () => {
     expect((await patch(path, { tags: { team: "design" } })).status).toBe(200);
     await recipients.fill("no address");
     await save();
-    expect(await said()).toBe("Invalid email address: no address. Use format name@domain.com.");
+    expect(await said()).toBe("Invalid email address: no address.");
     // The form was filled before the tag was there, so what it says of the tags is old, however often it is sent.
     await recipients.fill("bob@example.test");
     for (const _ of [1, 2]) {
@@ -321,7 +321,7 @@ describe("the page in a browser", () => {
     await page.route(`**${path}`, (route) => route.fulfill(route.request().isNavigationRequest() ? { contentType: "text/html", body: "<h1>Sign in</h1>" } : answer));
     await tags().fill("edited");
     await button("Save settings").click();
-    await says("Your sign-in expired after a token revocation.");
+    await says("Every token was revoked. Sign in again to save.");
     await says("edited");
     answer = { status: 302, headers: { location: "https://login.example.com/" } };
     await button("Save settings").click();

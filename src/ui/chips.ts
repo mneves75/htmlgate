@@ -13,7 +13,7 @@ export const ICO_TAG = ico(html`<path d="M12 2H2v10l9.3 9.3a2.1 2.1 0 0 0 3 0l6.
 
 /** Why nothing was saved. After a change made elsewhere, `latest` is where the settings are as they are now. */
 export const refused = (t: SettingsDict, why: string, latest?: string | false): Safe =>
-  html`<div class="notice err" role="alert"><p><strong>${why}</strong></p>${latest && html`<a class="button quiet" href="${latest}">${t.reloadLatest}</a>`}</div>`;
+  html`${why}${latest && html` <a href="${latest}">${t.reloadLatest}</a>`}`;
 
 /** One value with the button that takes it out. `key` is what the button hands back when pressed. */
 const chips = (label: string, empty: string, kind: string, all: { key: string; text: Part; remove: string }[]): Safe =>

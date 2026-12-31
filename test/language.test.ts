@@ -2,8 +2,14 @@
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { asked, board, BOARDS } from "../src/board";
 import { readConfig, type Env, type Language } from "../src/config";
-import { homePage, metricsPage, notFoundPage, readerPage, shareSettingsPage, tokensPage, viewerPage, type Page, type View, type Visitor } from "../src/pages";
+import { MAX_RECIPIENTS } from "../src/email";
+import { html } from "../src/html";
+import { homePage, metricsPage, notFoundPage, readerPage, shareSettingsPage, tokensPage, viewerPage, type Page, type SettingsNote, type View, type Visitor } from "../src/pages";
 import type { TokenListItem, UiShare } from "../src/store";
+import { MAX_TAGS, MAX_TAG_VALUE } from "../src/tags";
+import { parseEmailInputDraft, parseTagInputDraft } from "../src/ui/email-tag";
+import { UI_ASSETS } from "../src/ui/generated-assets";
+import { SETTINGS_STRINGS } from "../src/ui/settings-i18n";
 import { accessJwt, api, asPerson, base, mintToken, page, signedIn } from "./helpers";
 import { AUD, AUTHOR, TICKET_KEY, VIEWER, settings, startInstance, type Instance } from "./instance";
 import { axe, newPage, sideways, still } from "./pw";
@@ -156,6 +162,47 @@ describe("every page, rendered from src/pages.ts in every state and both languag
       over.remove();
       return taller.length ? [name + ", " + (fontFamily || "the page's letters") + ": " + taller.join(" ")] : [];
     }))`)).toEqual([]);
+  });
+
+  test("what a save or a field of the settings answers fits in its place too: no field moves, and neither does the card below", async () => {
+    const wrong = ["no key", "MARIA.FERNANDA@EMPRESA,COM.BR", "long-name.".repeat(30), "W".repeat(65)];
+    const found = await Promise.all((["en", "pt-BR"] as const).flatMap((lang) => [true, false].map(async (javaScriptEnabled) => {
+      const f = SETTINGS_STRINGS[lang], now = { title: "ZQ", settings: { visibility: "gated" as const, emails: [], tags: {} }, revision: "1" };
+      const tagError = (typed: string) => { const read = parseTagInputDraft(typed, {}); return read.ok ? null : read.error(f); };
+      const errors = {
+        emails: [...wrong.map((typed) => parseEmailInputDraft(typed, [], f).error), f.emailLimit(MAX_RECIPIENTS)],
+        tags: [...wrong.map(tagError), f.tagInvalidValue(MAX_TAG_VALUE), f.tagLimit(MAX_TAGS)],
+      };
+      const answer = (note?: SettingsNote, why?: string | null) => shareSettingsPage(visitor(lang), "ZQviewer0001", now, note, undefined, why ? () => why : undefined).body
+        .replace(/<link rel="stylesheet" href="([^"]+)">/, (_, path: string) => `<style>${UI_ASSETS[path]!.body}</style>`);
+      // Where no script runs, only the answer to the whole form can say which value is wrong.
+      const answers = [answer(), ...(["saved", "conflict", "stale", "large", "invalid"] as const).map((note) => answer(note)), ...(javaScriptEnabled ? [] : Object.values(errors).flat().map((why) => answer("invalid", why)))];
+      const tab = await newPage({ javaScriptEnabled });
+      await tab.setContent(html`<!doctype html>${answers.map((srcdoc) => html`<iframe srcdoc="${srcdoc}"></iframe>`)}`.s);
+      return tab.evaluate<string[]>(`["", "Verdana, 'DejaVu Sans'"].flatMap((fontFamily) => {
+        const frames = [...document.querySelectorAll("iframe")], [rest] = frames, moved = {};
+        const at = (frame, part) => frame.contentDocument.querySelector(part).getBoundingClientRect();
+        const note = (what, width) => (moved[what] ??= []).push(width);
+        for (const frame of frames) frame.contentDocument.body.style.fontFamily = fontFamily;
+        for (let width = 320; width <= 1280; width += 8) {
+          for (const frame of frames) frame.style.width = width + "px";
+          for (const frame of frames) {
+            const reason = frame.contentDocument.querySelector("#settings-banner");
+            if (at(frame, ".settings-danger").top !== at(rest, ".settings-danger").top || reason.offsetHeight > reason.parentElement.offsetHeight) note(reason.textContent, width);
+          }
+          for (const [list, all] of Object.entries(${JSON.stringify(javaScriptEnabled ? errors : {})})) {
+            const error = rest.contentDocument.querySelector("#settings-" + list + "-err"), before = at(rest, "#settings-" + list + "-input").top;
+            for (const why of all) {
+              error.textContent = why;
+              if (at(rest, "#settings-" + list + "-input").top !== before) note(why, width);
+            }
+            error.textContent = "";
+          }
+        }
+        return Object.entries(moved).map(([what, widths]) => ["${lang}", "${javaScriptEnabled ? "script" : "no script"}", fontFamily || "the page's letters", what, widths.join(" ")].join(", "));
+      })`);
+    })));
+    expect(found.flat()).toEqual([]);
   });
 
   test("only the Author's app pages run a script; every page escapes its data, loads nothing remote and is one well-formed document", async () => {

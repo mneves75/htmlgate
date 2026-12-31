@@ -26,4 +26,4 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .over { display: grid; }
 .over > * { grid-area: 1 / 1; }
 .over > strong { color: var(--danger); }
-.over > strong + * { visibility: hidden; }
+.over > strong:not(:empty) + * { visibility: hidden; }

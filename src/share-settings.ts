@@ -6,7 +6,7 @@ import { foldEmail, isRecipient, MAX_RECIPIENTS } from "./email.ts";
 import { fail, HttpError, json, page, readCappedBytes, redirect, sameOrigin } from "./http.ts";
 import { shareSettingsPage, type SettingsNote, type Visitor } from "./pages.ts";
 import type { SettingsNow } from "./store.ts";
-import { parseTagInputDraft, typedEmails } from "./ui/email-tag.ts";
+import { parseTagInputDraft, shown, typedEmails } from "./ui/email-tag.ts";
 import type { SettingsDict } from "./ui/settings-i18n.ts";
 
 /** The number of the change that made the settings what the page shows, or null when that is not what this is. */
@@ -28,7 +28,7 @@ function parseForm(fields: URLSearchParams): { visibility: string; emails: strin
   const lines = fields.get("emails")!.split(/\r\n|\r|\n/).filter((line) => /[^ \t]/.test(line));
   const emails = [...lines, ...typedEmails(fields.get("email") ?? "")].map(foldEmail);
   const bad = emails.find((email) => !isRecipient(email));
-  if (bad !== undefined) return (t) => t.emailInvalid(bad);
+  if (bad !== undefined) return (t) => t.emailInvalid(shown(bad));
   if (emails.length > MAX_RECIPIENTS) return (t) => t.emailLimit(MAX_RECIPIENTS);
   const listed = parseTagInputDraft(fields.get("tags")!, {});
   const tags = listed.ok ? parseTagInputDraft(fields.get("tag") ?? "", listed.next) : listed;

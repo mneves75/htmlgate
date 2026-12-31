@@ -27,7 +27,7 @@ The same features with less than half the code. There is no migration.
 
 - **A Share opens sooner.** The Worker reads the body from R2 while D1 decides who may see it. The optional cache of bodies is gone: it made the first open slower.
 - **Home, Metrics and Tokens are complete pages.** What they show is in the address, so it can be reloaded, linked and printed, and it works without script. A first visit sends 42 to 48% fewer bytes. A later visit or a search can send up to 0.8 kB more, because the Worker now writes the rows.
-- Nothing moves while a page loads, or on a search, a sort or a filter. A form that is refused comes back where it was, with what was typed and the reason on the screen. One thing still moves: the notice of a refused save of a Share's settings pushes the Erase card down.
+- Nothing moves while a page loads, or on a search, a sort or a filter. A form that is refused comes back where it was, with what was typed and the reason on the screen, and nothing around it moves.
 - The Worker compresses its answers with Brotli, or gzip. A browser that kept a Public page gets it again only when it changed.
 - The CLI sends pages and text files in gzip: a report of 30 kB goes up in 8 to 12 kB, depending on what it says. Older Instances get them as before.
 - The CLI runs from its source, with nothing to build. Homebrew installs it from the release's tag, on Linux too. Without Homebrew, link it: `cd packages/cli && npm link`.

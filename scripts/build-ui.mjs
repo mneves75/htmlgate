@@ -14,7 +14,7 @@ const OUT = resolve(UI, "generated-assets.ts");
 const FILES = {
   home: ["base", "chrome", "state", "button", "form", "notice", "board", "home"],
   tokens: ["base", "chrome", "state", "button", "form", "board", "tokens"],
-  settings: ["base", "chrome", "state", "button", "form", "notice", "settings"],
+  settings: ["base", "chrome", "state", "button", "form", "settings"],
   author: ["base", "state", "button", "viewer", "erase"],
 };
 const INLINE = {

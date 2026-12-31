@@ -6,6 +6,9 @@ import type { SettingsDict } from "./settings-i18n.ts";
 /** The Worker takes an address without a dot in its domain. Typed by hand, one is a slip. */
 const isWhole = (email: string) => email.includes(".", email.indexOf("@"));
 
+/** A wrong value is named by its start: all of it is still in its field, and a reason has little room. */
+export const shown = (typed: string) => ([...typed].length > 16 ? `${[...typed].slice(0, 15).join("")}…` : typed);
+
 export const typedEmails = (raw: string) => raw.split(/[\s,;]+/).map(foldEmail).filter(Boolean);
 
 /** What could not be added stays in the field: `remainingDraft`. */
@@ -17,7 +20,7 @@ export function parseEmailInputDraft(raw: string, current: string[], dict: Setti
     else if (next.includes(part)) duplicate = part;
     else (next.length < MAX_RECIPIENTS ? next : over).push(part);
   }
-  const error = over.length > 0 ? dict.emailLimit(MAX_RECIPIENTS) : invalid[0] ? dict.emailInvalid(invalid[0]) : duplicate && parts.length === 1 ? dict.emailDuplicate(duplicate) : null;
+  const error = over.length > 0 ? dict.emailLimit(MAX_RECIPIENTS) : invalid[0] ? dict.emailInvalid(shown(invalid[0])) : duplicate && parts.length === 1 ? dict.emailDuplicate(shown(duplicate)) : null;
   return { next, remainingDraft: [...invalid, ...over].join(", "), error };
 }
 
@@ -36,7 +39,7 @@ export function parseTagInputDraft(
     try {
       entries = Object.entries(JSON.parse(typed) as object);
     } catch {
-      return { ok: false, error: (t) => t.tagInvalidKey(typed) };
+      return { ok: false, error: (t) => t.tagInvalidKey(shown(typed)) };
     }
   } else {
     entries = typed.split(/[,;\n]+/).map((token) => token.trim()).filter(Boolean).map((token) => {
@@ -47,7 +50,7 @@ export function parseTagInputDraft(
   // Without a prototype, so that a tag may be called "__proto__".
   const next: Record<string, string> = Object.assign(Object.create(null), current);
   for (const [key, value] of entries) {
-    if (!TAG_KEY.test(key)) return { ok: false, error: (t) => t.tagInvalidKey(key) };
+    if (!TAG_KEY.test(key)) return { ok: false, error: (t) => t.tagInvalidKey(shown(key)) };
     if (typeof value !== "string" || value.length > MAX_TAG_VALUE) return { ok: false, error: (t) => t.tagInvalidValue(MAX_TAG_VALUE) };
     if (!Object.hasOwn(next, key) && Object.keys(next).length >= MAX_TAGS) return { ok: false, error: (t) => t.tagLimit(MAX_TAGS) };
     next[key] = value;

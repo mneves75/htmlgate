@@ -463,7 +463,7 @@ ${field({
     plain: html`<textarea id="settings-tags" name="tags" rows="5" spellcheck="false" autocomplete="off" aria-label="${s.tags}" aria-describedby="settings-tag-hint">
 ${typed?.get("tags") ?? JSON.stringify(tags, null, 2)}</textarea><p id="settings-tag-hint" class="hint">${s.tagHint}</p>`,
   })}
-<div id="save" class="hg-settings-actions"><button class="button hg-save-btn">${f.save}</button><span id="settings-status" role="status"${note === "saved" && html` class="hg-notice-ok"`}>${note === "saved" && f.saved}</span><div id="settings-banner" class="hg-banner">${note && note !== "saved" && refused(f, refusals[note], note === "conflict" && `/shares/${slug}/settings`)}</div></div>
+<div id="save" class="hg-settings-actions"><button class="button hg-save-btn">${f.save}</button><div class="over"><strong id="settings-banner" role="alert">${note && note !== "saved" && refused(f, refusals[note], note === "conflict" && `/shares/${slug}/settings`)}</strong><span id="settings-status" role="status"${note === "saved" && html` class="hg-notice-ok"`}>${note === "saved" && f.saved}</span></div></div>
 </form>
 <section class="panel settings-danger" aria-labelledby="erase-settings">
 <h2 id="erase-settings">${t.eraseTitle}</h2>

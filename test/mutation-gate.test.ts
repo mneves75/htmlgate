@@ -1,7 +1,7 @@
 // The mutation gate must never certify a violation it did not see fail: the real scripts/mutate.mjs over a fixture
 // repository with a stand-in Vitest, and the real reporter and classifier over the installed one.
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -20,6 +20,7 @@ planted=$(diff -rq src "$FIXTURE/src" >/dev/null && echo pristine || echo plante
 printf '%s %s %s\n' "$2" "$planted" "$(pwd -P)" >> "$FAKE_LOG"
 [ "$planted$CI" = pristine ] && exit $FAKE_CONTROL
 [ -n "$FAKE_SECONDS" ] && sleep "$FAKE_SECONDS"
+: > "$TMPDIR/left by the run"
 state=failed; status=1; unhandled='[]'; errors='[{"name":"AssertionError","message":"expected sandbox"}]'
 case "$FAKE_OUTCOME" in
   green) state=passed; status=0; errors='[]' ;;
@@ -70,9 +71,9 @@ function start(args: string[], env: Record<string, string> = {}) {
   child.stderr.on("data", (d) => { out += d; });
   const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean) : []);
   const log = () => lines(logFile);
-  const done = new Promise<{ exit: number | null; out: string; log: string[]; pids: number[] }>((resolve) => {
+  const done = new Promise<{ exit: number | null; out: string; log: string[]; pids: number[]; temporary: string[] }>((resolve) => {
     child.on("close", (exit) => {
-      resolve({ exit, out, log: log(), pids: lines(`${logFile}.pids`).map(Number) });
+      resolve({ exit, out, log: log(), pids: lines(`${logFile}.pids`).map(Number), temporary: readdirSync(dirname(logFile)) });
       rmSync(dirname(logFile), { recursive: true, force: true });
     });
   });
@@ -99,6 +100,8 @@ describe("the gate", () => {
     expect(r.log[0]).toMatch(/^test\/viewer\.test\.ts planted .*\/\.scratch\/mutate\/\d+-1$/);
     expect(pristine()).toBe(true);
     expect(left()).toBe(false);
+    // A run is stopped at its first failure, before its own clean-up.
+    expect(r.temporary.sort()).toEqual(["runs", "runs.pids"]);
   });
 
   test("a run by hand starts with the tests as they are, and certifies nothing when they fail already", async () => {

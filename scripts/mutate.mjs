@@ -260,6 +260,7 @@ const MUTATIONS = [
   ["the reporter forgets a hook that failed before the assertion", "scripts/mutation-reporter.mjs", "stopped ? this.suites.get(s.id) : s.errors()", "stopped ? [] : s.errors()", "test/mutation-gate.test.ts"],
   ["a test that skips itself passes for one that the stop left", "scripts/mutation-reporter.mjs", " && \x21this.skipped.has(t.id)", "", "test/mutation-gate.test.ts"],
   ["of two --only, the first is dropped without a word", "scripts/mutate.mjs", "if (twice) \x74hrow", "if (false) throw", "test/mutation-gate.test.ts"],
+  ["what a stopped run made stays in the temporary folder", "scripts/mutate.mjs", "\x54MPDIR: directory, ", "", "test/mutation-gate.test.ts"],
   ["a run by hand certifies tests that fail already", "scripts/mutate.mjs", "if (control.status \x21== 0 && !interrupt.signal.aborted) throw", "if (false) throw", "test/mutation-gate.test.ts"],
   ["setup creates a database before R2 safety discovery","scripts/setup.mjs","  step(\"finding or creating the R2 bucket\");","  if (freshDb) sh(WRANGLER, [\"d1\", \"create\", dbName]);\n  step(\"finding or creating the R2 bucket\");","test/setup-ownership.test.ts"],
   ["setup ignores malformed competing Access destinations","scripts/setup.mjs","if (!validDestinations) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","if (false) throw new Error(\"Malformed Access destinations; cannot establish Instance ownership.\");","test/setup-ownership.test.ts"],
@@ -722,8 +723,9 @@ async function runMutation(copy, [, file, from, to, testFile]) {
       const types = await execute("node_modules/.bin/tsc", ["-p", "packages/cli", "--noUnusedLocals", "false"], copy, process.env);
       if (types.status !== 0) return broken(`the mutated CLI does not type-check: ${(types.stdout + types.stderr).trim().slice(0, 1000)}`);
     }
+    // The reporter stops the run at its first failure, before the tests remove what they made.
     const run = await execute("node_modules/.bin/vitest", ["run", testFile, "--reporter", "./scripts/mutation-reporter.mjs"], copy,
-      { ...process.env, HTMLGATE_MUTATION_REPORT: reportFile, HTMLGATE_MUTATION_TEARDOWN: teardownFile });
+      { ...process.env, TMPDIR: directory, HTMLGATE_MUTATION_REPORT: reportFile, HTMLGATE_MUTATION_TEARDOWN: teardownFile });
     let report;
     try { report = JSON.parse(readFileSync(reportFile, "utf8")); } catch {}
     const result = classifyMutation(report, run.status, run.signal, testFile, run.stderr);

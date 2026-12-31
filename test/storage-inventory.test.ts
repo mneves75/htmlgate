@@ -55,11 +55,12 @@ test("reads an Instance with more files than one page or a child process's usual
   let stuck = false;
   const r2 = await standIn((req, res) => {
     const asked = new URL(req.url!, "http://r2").searchParams, per_page = Number(asked.get("per_page"));
-    const rest = stored.filter((key) => key > (asked.get("start_after") ?? ""));
+    const rest = stored.filter((key) => key > (asked.get("start_after") ?? asked.get("cursor") ?? ""));
     const page = rest.slice(0, stuck && asked.has("start_after") ? 0 : per_page);
     answerJson(res, 200, {
       success: true, errors: [], messages: [], result: page.map((key) => ({ key, size: 2, etag: "e".repeat(32) })),
-      ...(rest.length > page.length && { result_info: { cursor: "next", is_truncated: true, per_page } }),
+      // As R2 does it: only a page that is not the last one says anything about paging.
+      ...(rest.length > page.length && { result_info: { cursor: page.at(-1) ?? "stuck", is_truncated: true, per_page } }),
     });
   });
   const inventory = () => promisify(execFile)(process.execPath, ["scripts/storage-inventory.mjs", "--json"], { cwd: dir, env: cfEnv(r2.url) })

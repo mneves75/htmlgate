@@ -1,5 +1,5 @@
-// `pnpm run token revoke-all`: one command for a leaked token, and for a lost laptop once its owner's sign-in to the
-// Cloudflare team has ended. It first checks that Wrangler and cf act on the same account and match the Instance's
+// `pnpm run token revoke-all`: one command for a leaked token, and the last step for a lost laptop (docs/operator.md
+// says what comes before it). It first checks that Wrangler and cf act on the same account and match the Instance's
 // Worker and Access application, then ends every Access sign-in, so a stolen session cannot make a token while the rest
 // runs, then every token, then every open ticket (a new TICKET_KEY). One step that fails keeps none of the others from
 // ending what they end. Each is safe to repeat, so a failure is recovered by running the command again.

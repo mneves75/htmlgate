@@ -65,7 +65,7 @@ A token can make 60 changes a minute per Cloudflare location, and repeated views
 
 The Worker logs only errors, to Workers Logs, and each line says what failed and what happens next. Nothing sends an alert. An external monitor can watch `/api/onboard` (200; 503 when the settings are lost) and `/p/aaaaaaaaaaaa` (404; 500 when the database is down).
 
-**To stop someone**, act from a device you trust. If the attacker has your email or identity provider, secure that first, or they simply sign in again.
+**To stop someone**, act from a device you trust. If the attacker has your email or identity provider, secure that first, or they simply sign in again. The same goes for your Cloudflare account, which nothing below protects: in your Cloudflare profile, revoke the device's session and the OAuth authorizations of Wrangler and cf, and delete every API token it held.
 
 - A lost device: first `pnpm exec cf zero-trust access users revoke --email <email> --force`, with its owner's email, then `revoke-all`. A browser still signed in to your Cloudflare team gets in again without being asked who it is, and the first command ends that. It signs the person out of your other Access applications too.
 - Everything at once: `pnpm run token revoke-all`. It says what each step did. When it cannot tell whose Instance it is, it ends nothing. Otherwise every step runs, even after one that failed: run it again until all are done. Do not deploy while it runs.

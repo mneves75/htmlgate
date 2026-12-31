@@ -394,6 +394,11 @@ function checkVersionBindings(inst, db, app, version, requireAppAudience, guestA
     if (audience?.type !== "plain_text" || audience.text !== app.aud) {
       throw new Error("Active Worker audience does not match its Access application.");
     }
+    // Cloudflare accepts any address, so a wrong one would be reported as ended.
+    const author = one("AUTHOR_EMAIL");
+    if (author?.type !== "plain_text" || foldEmail(author.text) !== inst.author) {
+      throw new Error(`The deployed Worker does not match this config: its Author is ${author?.text}, not ${inst.author}. Correct authorEmail, or run setup first.`);
+    }
   }
 }
 

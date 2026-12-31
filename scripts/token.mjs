@@ -109,13 +109,15 @@ function activeDeployment(inst) {
 }
 
 /**
- * When Cloudflare accepts this, cf prints `true` for a person, even one who never signed in, and for an application an
- * answer with nothing in it: an empty object, or no text at all. A refusal makes cf fail. Accepted is all this knows: no
+ * What cf prints when Cloudflare accepts: `true` for a person, even one who never signed in, and for an application an
+ * answer with nothing in it, no text at all or an empty object. A refusal makes cf fail. Accepted is all this knows: no
  * record shows later that a sign-in ended.
  */
-function endAccess(...whose) {
-  const answer = sh(CF, cfArgs(["zero-trust", "access", ...whose])).trim();
-  if (!["", "{}", "true"].includes(answer)) throw new Error("cf did not confirm that it ended");
+const ACCEPTED = { users: ["true"], applications: ["", "{}"] };
+
+function endAccess(kind, ...whose) {
+  const answer = sh(CF, cfArgs(["zero-trust", "access", kind, ...whose])).trim();
+  if (!ACCEPTED[kind].includes(answer)) throw new Error("cf did not confirm that it ended");
 }
 
 /** The new token, and its row: what it may do is decided here. */
@@ -223,8 +225,8 @@ async function main() {
         },
         rotateTicketKey: () => rotateInstanceTicketKey(inst, targetConfig),
         endTeamSession: () => {
-          endAccess("users", "revoke", "--email", inst.author);
-          return "Cloudflare accepted that it ends. Your other Access applications ask you to sign in again too, and Cloudflare can refuse that for a minute";
+          endAccess("users", "revoke", `--email=${inst.author}`);
+          return `Cloudflare accepted that it ends, for ${inst.author}. Your other Access applications ask you to sign in again too, and Cloudflare can refuse that for a minute`;
         },
         revokeSessions: () => {
           const refused = [];

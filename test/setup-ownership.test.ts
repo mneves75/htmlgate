@@ -23,6 +23,7 @@ const bindings = [
   { name: "BODIES", type: "r2_bucket", bucket_name: `${NAME}-bodies` },
 ];
 const audience = { name: "ACCESS_AUD", type: "plain_text", text: app.aud };
+const author = { name: "AUTHOR_EMAIL", type: "plain_text", text: "author@example.com" };
 const marker = { name: "HTMLGATE_INSTANCE", type: "plain_text", text: NAME };
 const deployment = { deployments: [{ versions: [{ version_id: "serving", percentage: 100 }] }] };
 type Scenario = {
@@ -57,7 +58,7 @@ async function setup(change: Scenario = {}) {
       r2_buckets: [{ binding: "BODIES", bucket_name: bucket.name }], ...change.generated,
     }));
     writeFileSync(join(dir, "scenario.json"), JSON.stringify({ workers: [worker], apps: [app], dbs: [{ name: `${NAME}-db`, uuid: DB }], deployment,
-      versions: { serving: { resources: { bindings: [...bindings, audience] } } }, managed: { enabled: false }, custom: { domains: [] },
+      versions: { serving: { resources: { bindings: [...bindings, audience, author] } } }, managed: { enabled: false }, custom: { domains: [] },
       buckets: { buckets: [bucket] }, d1Result: [{ success: true, results: [], meta: { changes: 1 } }], accessResult: "", teamResult: "true",
       ticketResult: "✨ Success! Uploaded secret TICKET_KEY", accessAccount: ACCOUNT,
       createdDb: { name: `${NAME}-db`, uuid: DB }, createdBucket: bucket, ...change }));
@@ -447,8 +448,10 @@ test.each([
   ["a different provider account", { accessAccount: "foreign" }],
   ["a foreign Access destination", { apps: [{ ...app, destinations: [{ type: "worker", worker_id: "foreign" }] }] }],
   ["another app attached to the Worker", { apps: [app, { ...app, name: "duplicate", id: "foreign" }] }],
-  ["another active database", { versions: { serving: { resources: { bindings: [{ ...bindings[0], id: "foreign" }, bindings[1], audience] } } } }],
-  ["another active audience", { versions: { serving: { resources: { bindings: [...bindings, { ...audience, text: "foreign" }] } } } }],
+  ["another active database", { versions: { serving: { resources: { bindings: [{ ...bindings[0], id: "foreign" }, bindings[1], audience, author] } } } }],
+  ["another active audience", { versions: { serving: { resources: { bindings: [...bindings, { ...audience, text: "foreign" }, author] } } } }],
+  // The config was edited and setup did not run since: Cloudflare would say of any address that its session ends.
+  ["another active Author", { versions: { serving: { resources: { bindings: [...bindings, audience, { ...author, text: "before@example.com" }] } } } }],
   ["different generated Worker", { generated: { name: "foreign" } }],
   ["different generated account", { generated: { account_id: "foreign" } }],
   ["different generated database", { generated: { d1_databases: [{ binding: "DB", database_name: `${NAME}-db`, database_id: "foreign" }] } }],
@@ -458,14 +461,14 @@ test.each([
   const r = await setup({ ...scenario, token: true });
   expect(r.writes).toEqual([]);
   expect(r.code, r.stdout + r.stderr).toBe(1);
-  expect(r.stderr).toMatch(/ownership|bindings|target|audience|does not uniquely belong|log both in to the same account/i);
+  expect(r.stderr).toMatch(/ownership|bindings|target|audience|does not uniquely belong|log both in to the same account|its Author is before@example\.com/i);
 });
 
 test("revoke-all uses the verified Access application and reports returned results in order", async () => {
   const r = await setup({ token: true });
   expect(r.code, r.stdout + r.stderr).toBe(0);
   expect(r.writes.map(c => c.args?.[0] === "zero-trust" ? c.args.slice(2) : c.args?.slice(0, 2))).toEqual([
-    ["users", "revoke", "--email", "author@example.com", "--force"], ["applications", "revoke-tokens", app.id, "--force"],
+    ["users", "revoke", "--email=author@example.com", "--force"], ["applications", "revoke-tokens", app.id, "--force"],
     ["d1", "execute"], ["d1", "execute"], ["d1", "execute"], ["secret", "put"],
   ]);
   // The deployed database gets the table, then the revocation time, then the token UPDATE, each in its own call.
@@ -478,7 +481,7 @@ test("revoke-all uses the verified Access application and reports returned resul
     expect.stringMatching(/^INSERT INTO revocations \(id, at\) VALUES \(1, CAST\(unixepoch\('subsec'\) \* 1000 AS INTEGER\)\)/),
     expect.stringMatching(/^UPDATE tokens SET revoked_at = \d+ WHERE revoked_at IS NULL$/),
   ]);
-  expect(r.stdout).toMatch(/Your team session: .*\nAccess sign-ins: .*\nTokens: 1 revoked\.\nTicket key:.*replaced/);
+  expect(r.stdout).toMatch(/Your team session: .*author@example\.com.*\nAccess sign-ins: .*\nTokens: 1 revoked\.\nTicket key:.*replaced/);
   // What someone else's lost device needs besides. The linter checks the guide's commands against the real cf.
   const besides = /`(pnpm exec cf [^`]+)`/.exec(r.stdout)?.[1] ?? "nothing";
   expect(besides).toContain(" users revoke ");
@@ -504,9 +507,12 @@ async function cloudflareEnds(team: object, signIns: object, refused?: string) {
 
 test.each([
   ["ends both, as Cloudflare does", TEAM, SIGN_INS, ""],
-  ["ends both and says so with an empty object", { result: {} }, { result: {} }, ""],
+  ["says so with an empty object about the sign-ins", TEAM, { result: {} }, ""],
   ["refuses to end the team session", refusal, SIGN_INS, "Your team session: "],
   ["says that the team session did not end", { result: false }, SIGN_INS, "Your team session: cf did not confirm that it ended"],
+  // Each of these is an answer Cloudflare gives about the other kind, and was never seen to give about this one.
+  ["says nothing about the team session", SIGN_INS, SIGN_INS, "Your team session: cf did not confirm that it ended"],
+  ["says true about the sign-ins", TEAM, TEAM, `Access sign-ins: ${app.name}: cf did not confirm that it ended`],
   ["refuses to end the sign-ins", TEAM, refusal, `Access sign-ins: ${app.name}: `],
   ["answers something else about the sign-ins", TEAM, { result: { error: "unconfirmed" } }, `Access sign-ins: ${app.name}: cf did not confirm that it ended`],
 ])("revoke-all knows, through the real cf, what an API that %s has ended", async (_what, team, signIns, why) => {
@@ -525,7 +531,7 @@ test("revoke-all accepts configured EU R2 bucket jurisdiction", async () => {
     instance: { r2Jurisdiction: "eu" },
     buckets: { buckets: [{ ...bucket, jurisdiction: "eu" }] },
     generated: { r2_buckets: [{ binding: "BODIES", bucket_name: bucket.name, jurisdiction: "eu" }] },
-    versions: { serving: { resources: { bindings: [{ name: "DB", type: "d1", id: DB }, { name: "BODIES", type: "r2_bucket", bucket_name: bucket.name, jurisdiction: "eu" }, audience] } } },
+    versions: { serving: { resources: { bindings: [{ name: "DB", type: "d1", id: DB }, { name: "BODIES", type: "r2_bucket", bucket_name: bucket.name, jurisdiction: "eu" }, audience, author] } } },
   });
   expect(r.code, r.stdout + r.stderr).toBe(0);
 });
@@ -536,14 +542,14 @@ const guestsConfigured: Scenario = {
   generated: { vars: { ACCESS_AUD: app.aud, ACCESS_GUEST_AUD: guest.aud, HTMLGATE_INSTANCE: NAME } },
 };
 const guestsDeployed: Scenario = { ...guestsConfigured, versions: { serving: { resources: { bindings: [
-  ...bindings, audience, { name: "ACCESS_GUEST_AUD", type: "plain_text", text: guest.aud },
+  ...bindings, audience, author, { name: "ACCESS_GUEST_AUD", type: "plain_text", text: guest.aud },
 ] } } } };
 
 test("revoke-all fences both guest and management Access sessions against the serving audiences", async () => {
   const r = await setup(guestsDeployed);
   expect(r.code, r.stdout + r.stderr).toBe(0);
   expect(r.writes.slice(0, 3).map(c => c.args?.slice(3, 5))).toEqual([
-    ["revoke", "--email"], ["revoke-tokens", app.id], ["revoke-tokens", guest.id],
+    ["revoke", "--email=author@example.com"], ["revoke-tokens", app.id], ["revoke-tokens", guest.id],
   ]);
 
   const mismatch = await setup(guestsConfigured);

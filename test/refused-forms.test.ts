@@ -149,38 +149,42 @@ describe("the settings of a Share", () => {
 
   test("take along what is still in a field when Save is pressed, or bring the person back to it with the reason", async () => {
     const slug = await share();
-    const emails = ["maria.fernanda.silva@example.com", "joao.pedro.souza@example.com"];
+    const listed = "maria.fernanda.silva@example.com", other = "joao.pedro.souza@example.com";
     const stored = async () => (await call("GET", `/api/shares/${slug}/settings`)).json.emails as string[];
-    await call("PATCH", `/api/shares/${slug}/settings`, { visibility: "restricted", emails: emails.slice(0, 1) });
     // As tall as a large phone: with the list off the screen, Chrome holds still what is under it, and nothing shows.
     await page.setViewportSize({ width: 375, height: 900 });
-    await page.goto(`${base}/shares/${slug}/settings`);
-    await expect.poll(() => page.locator(".hg-nojs").count()).toBe(0);
     const field = page.locator("#settings-emails-input"), reason = page.locator("#settings-emails-err");
     // Held as long as a finger rests on it: a list that grows meanwhile takes the button away, and the press comes to nothing.
     const save = page.getByRole("button", { name: "Save settings" });
     const press = () => save.click({ delay: 80 });
     const onScreen = async () => (await save.boundingBox())!.y;
+    const tag = page.locator("#settings-tags-input"), saved = page.getByRole("status"), wrongTag = page.locator("#settings-tags-err");
+    const again = "maria.fernanda.… is already in the list.";
 
-    await field.fill(emails[1]!);
-    // At the foot of the screen, where a person who scrolls down to it meets it.
-    await save.evaluate((el) => el.scrollIntoView({ block: "end" }));
-    const pressedAt = await onScreen();
-    await press();
-    await expect.poll(() => page.getByRole("status").innerText()).toBe("Settings saved.");
-    expect(await stored()).toEqual(emails);
-    // A page scrolls by whole pixels, and a row need not be as many high.
-    expect(Math.abs(await onScreen() - pressedAt), "the button stays under the finger, though the list above it has a row more").toBeLessThan(1);
-
-    // One that is in the list already is no reason to stop.
-    await field.fill(emails[0]!.toUpperCase());
-    await press();
-    await expect.poll(() => page.getByRole("status").innerText()).toBe("Settings saved.");
-    expect(await reason.innerText()).toBe("maria.fernanda.… is already in the list.");
+    // An address that is in the list already is no reason to stop. A wrong tag is one, after the address beside it was taken along.
+    for (const [typed, label, answer, said, about, kept] of [
+      [other, "", saved, "Settings saved.", "", [listed, other]],
+      [listed.toUpperCase(), "", saved, "Settings saved.", again, [listed]],
+      [listed, "a b:c", wrongTag, /^Invalid tag "a b"\./, again, [listed]],
+      [other, "a b:c", wrongTag, /^Invalid tag "a b"\./, "", [listed]],
+    ] as const) for (const block of ["end", "center"] as const) {
+      await call("PATCH", `/api/shares/${slug}/settings`, { visibility: "restricted", emails: [listed] });
+      await page.goto(`${base}/shares/${slug}/settings`);
+      await expect.poll(() => page.locator(".hg-nojs").count()).toBe(0);
+      await field.fill(typed);
+      await tag.fill(label);
+      // At the foot of the screen, where a person who scrolls down to it meets it, or in the middle.
+      await save.evaluate((el, block) => el.scrollIntoView({ block }), block);
+      const pressedAt = await onScreen();
+      await press();
+      await expect.poll(() => answer.innerText()).toMatch(said);
+      expect([await reason.innerText(), await stored()]).toEqual([about, kept]);
+      // A page scrolls by whole pixels, and a row need not be as many high.
+      expect(Math.abs(await onScreen() - pressedAt), `"${typed}" and "${label}", the button at the ${block}: it stays under the finger, whatever was taken along or refused`).toBeLessThan(1);
+    }
 
     // Its field can be anywhere: off the screen, or at the very top of it, where the reason that stands above it is not in view.
     await page.setViewportSize({ width: 375, height: 640 });
-    const tag = page.locator("#settings-tags-input");
     for (const [input, typed, why] of [[field, "maria@empresa", "Invalid email address: maria@empresa."], [tag, "a b:c", /^Invalid tag "a b"\./]] as const) {
       const said = page.locator(`#${(await input.getAttribute("id"))!.replace("input", "err")}`);
       // A mouse takes the focus to the button. A finger on an iPhone leaves it in the field.
@@ -195,7 +199,7 @@ describe("the settings of a Share", () => {
           const { y, height } = (await part.boundingBox())!;
           expect(y >= 0 && y + height <= 640, `${how}, the field at ${top}: ${name} is on the screen, at ${y}`).toBe(true);
         }
-        expect([await input.inputValue(), await stored()]).toEqual([typed, emails]);
+        expect([await input.inputValue(), await stored()]).toEqual([typed, [listed]]);
       }
       await input.fill("");
     }

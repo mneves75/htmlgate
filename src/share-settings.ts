@@ -9,7 +9,7 @@ import type { SettingsNow } from "./store.ts";
 import { parseTagInputDraft, shown, typedEmails } from "./ui/email-tag.ts";
 import type { SettingsDict } from "./ui/settings-i18n.ts";
 
-/** Room for the largest settings there are, twice: the new ones, and the ones they are to replace. */
+/** Room for the settings twice, the new ones and the ones they replace: 100 addresses of 254 letters, where those are Latin. */
 const MAX_BYTES = 102_400;
 
 const FIELDS = ["visibility", "emails", "tags", "revision"];

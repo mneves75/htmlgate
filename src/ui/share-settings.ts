@@ -161,13 +161,14 @@ form.addEventListener("submit", async (e) => {
   if (busy) return;
   say(null);
   // What is still in a field is taken along here, and not when the field is left: the list would grow under the press on
-  // Save and take the button away from it. What is wrong stays in its field, and the person is brought to it.
-  const { top } = status.getBoundingClientRect();
-  for (const [f, add] of [[E, addEmails], [T, addTags]] as const) if (f.input.value.trim() && !add()) return f.input.focus();
-  // The list may have a row more now, and the button stays under the finger.
-  scrollBy(0, status.getBoundingClientRect().top - top);
-  // The answer is beside the button or above it, which can be over the top of a low screen.
-  status.parentElement!.scrollIntoView({ block: "nearest" });
+  // Save and take the button away from it. What is wrong stays in its field.
+  const place = status.parentElement!, { top } = place.getBoundingClientRect();
+  const wrong = E.input.value.trim() && !addEmails() ? E : T.input.value.trim() && !addTags() ? T : null;
+  // The list may have a row more now, or the page may have gone to a reason: the button comes back under the finger.
+  scrollBy(0, place.getBoundingClientRect().top - top);
+  // The person is brought to what is wrong, or to the answer: beside the button or above it, it can be over the top of a low screen.
+  (wrong?.err ?? place).scrollIntoView({ block: "nearest" });
+  if (wrong) return wrong.input.focus();
   const at = document.activeElement as HTMLElement;
   saved = false;
   busy = true;

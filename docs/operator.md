@@ -48,7 +48,7 @@ From then on you change that policy yourself whenever the Allowlist changes, bef
 | Add or remove a person | Change `allowlist` and run setup. A removed person is out on their next request, open pages included. With guests on, change the policy first and take them off each Restricted Share |
 | Create or revoke a token | `/tokens`, or `pnpm run token create <name>`, `list` and `revoke <id>` |
 | End every open ticket | `pnpm run setup --rotate-ticket-key` |
-| End every token, ticket and sign-in | `pnpm run token revoke-all` |
+| End every token, ticket and sign-in | `pnpm run token revoke-all`. For a lost device, see [To stop someone](#when-something-breaks) |
 | Update | Read the [CHANGELOG](../CHANGELOG.md), `git pull`, `pnpm install`, `pnpm run setup`, and update the CLI. If there is a migration, the Instance can answer with errors for about a minute |
 | Check what is stored | `pnpm run storage:inventory` |
 
@@ -65,10 +65,11 @@ A token can make 60 changes a minute per Cloudflare location, and repeated views
 
 The Worker logs only errors, to Workers Logs, and each line says what failed and what happens next. Nothing sends an alert. An external monitor can watch `/api/onboard` (200; 503 when the settings are lost) and `/p/aaaaaaaaaaaa` (404; 500 when the database is down).
 
-**To stop someone**, act from a device you trust. If the attacker has your email or identity provider, secure that first, or they simply sign in again.
+**To stop someone**, act from a device you trust. If the attacker has your email or identity provider, secure that first, or they simply sign in again. The same goes for your Cloudflare account, which nothing below protects: in your Cloudflare profile, revoke the device's session and the OAuth authorizations of Wrangler and cf, and delete every API token it held.
 
-- Everything at once: `pnpm run token revoke-all`. It says what each step did; do not deploy while it runs.
-- One token: `pnpm run token revoke <id>`. One person: see the table above. One sign-in: revoke it in Zero Trust.
+- A lost device: first `pnpm exec cf zero-trust access users revoke --email <email> --force`, with its owner's email, then `revoke-all`. A browser still signed in to your Cloudflare team gets in again without being asked who it is, and the first command ends that. It signs the person out of your other Access applications too.
+- Everything at once: `pnpm run token revoke-all`. It says what each step did. When it cannot tell whose Instance it is, it ends nothing. Otherwise every step runs, even after one that failed: run it again until all are done. Do not deploy while it runs.
+- One token: `pnpm run token revoke <id>`. One person: see the table above.
 - Someone hammering a public link: `htmlgate gate <slug>`, or block their address with a WAF rule.
 
 ## Recovery
@@ -93,8 +94,6 @@ pnpm exec cf zero-trust access applications delete <id> --force   # the pages, r
 pnpm exec wrangler r2 bucket delete <name>-bodies
 pnpm exec wrangler d1 delete <name>-db
 ```
-
-Without `--force`, `cf ... delete` deletes nothing and still exits 0.
 
 ## Decisions
 

@@ -16,7 +16,7 @@ import { readArgs, send } from "./lib.ts";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
 // The project pins cf like Wrangler: a global cf of another version may lack renamed commands.
-const CF = join(ROOT, "node_modules/.bin/cf");
+export const CF = join(ROOT, "node_modules/.bin/cf");
 const PUBLIC_PATHS = ["/api/*", "/p/*", "/f/*"];
 const CRONS = ["17 * * * *"];
 const LOCATION_HINTS = ["wnam", "enam", "weur", "eeur", "apac", "oc"];
@@ -163,7 +163,7 @@ export function d1(sql, inst, { local, "persist-to": kept }, config = generatedC
   return results.at(-1);
 }
 
-/** cf answers a list with its first page and says nothing about the rest, and asks before it destroys, which no one can answer here. */
+/** cf answers a list with its first page and mentions the rest only on stderr, and asks before it destroys, which no one can answer here. */
 export function cfArgs(args) {
   if (args.includes("list") && !["--per-page", "--name", "--bucket-name"].some((flag) => args.includes(flag))) {
     throw new Error(`cf ${args.join(" ")} may return only the first page. Read every page, or ask for one name.`);

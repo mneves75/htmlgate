@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readArgs } from "./lib.ts";
-import { bodiesBucket, d1, readInstance } from "./setup.mjs";
+import { bodiesBucket, CF, cfArgs, d1, readInstance } from "./setup.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STATUS = readFileSync(join(ROOT, "scripts/storage-status.sql"), "utf8");
@@ -36,35 +36,30 @@ export function reconcileInventory(before, objects, after, listAgain) {
   };
 }
 
-export function listRemoteR2Objects(inst, run = spawnSync) {
-  const base = ["r2", "objects", "list", "--bucket-name", bodiesBucket(inst), "--per-page", "1000"];
-  if (inst.r2Jurisdiction) base.push("--cf-r2-jurisdiction", inst.r2Jurisdiction);
+/** One page of a list, and whether more comes after it, which cf says on stderr. */
+function cfPage(...args) {
+  const { status, stdout, stderr, error } = spawnSync(CF, cfArgs(args), { cwd: ROOT, encoding: "utf8", env: { ...process.env, CI: "1" }, maxBuffer: 2 ** 28 });
+  if (status !== 0) throw new Error(`cf could not list the bucket:\n${(stderr || stdout || error?.message || `exit ${status}`).slice(0, 2000)}`);
+  return { page: JSON.parse(stdout), more: stderr.includes('"is_truncated":true') };
+}
+
+/** Every object in the bucket. This asks for what comes after the last one until nothing does. */
+export function listRemoteR2Objects(inst, ask = cfPage) {
+  const args = ["r2", "objects", "list", "--bucket-name", bodiesBucket(inst), "--per-page", "1000"];
+  if (inst.r2Jurisdiction) args.push("--cf-r2-jurisdiction", inst.r2Jurisdiction);
   const objects = [];
-  const cursors = new Set();
-  let cursor;
+  const seen = new Set();
   for (;;) {
-    const args = cursor === undefined ? base : [...base, `--cursor=${cursor}`];
-    const { error, status, stdout, stderr } = run(join(ROOT, "node_modules/.bin/cf"), args, { cwd: ROOT, encoding: "utf8", env: { ...process.env, CI: "1" }, maxBuffer: 2 ** 28 });
-    if (status !== 0) throw new Error(`R2 inventory listing failed: ${error?.message ?? (stderr?.trim() || `exit status ${status}`)}`);
-    // cf prints the object array on stdout and the API's result_info on stderr.
-    const pagination = /^result_info: (.+)$/m.exec(stderr);
-    const info = pagination ? JSON.parse(pagination[1]) : null;
-    if (typeof info?.is_truncated !== "boolean") throw new Error("R2 inventory is missing pagination metadata.");
-    const batch = JSON.parse(stdout);
-    if (!Array.isArray(batch)) throw new Error("R2 inventory returned an invalid object list.");
-    for (const object of batch) {
-      if (typeof object?.key !== "string" || !Number.isSafeInteger(object.size) || object.size < 0) {
-        throw new Error("R2 inventory returned invalid object metadata.");
-      }
-      objects.push({ key: object.key, size: object.size });
+    const { page, more } = ask(...args, ...objects.slice(-1).map(({ key }) => `--start-after=${key}`));
+    if (!Array.isArray(page)) throw new Error("R2 inventory returned an invalid object list.");
+    if (!page.length && more) throw new Error("R2 inventory returned an empty page and says that more comes after it.");
+    if (!page.length) return objects;
+    for (const { key, size } of page) {
+      if (typeof key !== "string" || !Number.isSafeInteger(size) || size < 0) throw new Error("R2 inventory returned invalid object metadata.");
+      if (seen.has(key)) throw new Error("R2 inventory returned an object twice.");
+      seen.add(key);
+      objects.push({ key, size });
     }
-    if (!info.is_truncated) return objects;
-    const next = info.cursor;
-    if (typeof next !== "string" || next.length === 0 || cursors.has(next)) {
-      throw new Error("R2 inventory returned a missing or repeated cursor.");
-    }
-    cursors.add(next);
-    cursor = next;
   }
 }
 

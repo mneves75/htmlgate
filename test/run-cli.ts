@@ -78,5 +78,14 @@ export async function standIn(handler: (req: IncomingMessage, res: ServerRespons
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits };
 }
 
+/**
+ * Where the real `cf` runs with a stand-in for Cloudflare's API: a made-up token, and no settings of this computer. A
+ * stand-in for `cf` itself prints what its author expects, and two commands that never worked passed every test with one.
+ */
+export const cfEnv = (url: string) => ({
+  PATH: process.env.PATH!, HOME: tempDir("cf"), DO_NOT_TRACK: "1",
+  CLOUDFLARE_API_BASE_URL: `${url}/client/v4`, CLOUDFLARE_API_TOKEN: "made-up", CLOUDFLARE_ACCOUNT_ID: "0".repeat(32),
+});
+
 /** One that has no Shares. */
 export const emptyInstance = () => standIn((req, res) => { req.resume(); answerJson(res, 200, { data: [], pagination: { page: 1, page_size: 200, total: 0, total_pages: 1 } }); });

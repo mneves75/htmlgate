@@ -9,7 +9,7 @@ Only the operator's commands change: `git pull` is enough, and no Instance has t
 ### Fixed
 
 - **`pnpm run token revoke-all` left the tokens and the open tickets alive.** Cloudflare ends the sign-ins and answers with nothing, and the command took that for a failure and stopped there. It ends all three now, each even when another fails.
-- **After a lost device, `revoke-all` is not enough by itself, and nothing said so.** A browser still signed in to your Cloudflare team gets in again without being asked. The command and [the operator's guide](docs/operator.md#when-something-breaks) now say how to end that first.
+- **For a lost device, `revoke-all` is not enough by itself, and nothing said so.** A browser still signed in to your Cloudflare team gets in again without being asked who it is. The command and [the operator's guide](docs/operator.md#when-something-breaks) now say how to end that first.
 - `pnpm run storage:inventory` stopped with "R2 inventory is missing pagination metadata." It reads the whole bucket again.
 
 ## [0.10.0] - 2026-12-31

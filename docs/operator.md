@@ -67,7 +67,7 @@ The Worker logs only errors, to Workers Logs, and each line says what failed and
 
 **To stop someone**, act from a device you trust. If the attacker has your email or identity provider, secure that first, or they simply sign in again.
 
-- A lost device: first `pnpm exec cf zero-trust access users revoke --email <email> --force`, with its owner's email, then `revoke-all`. A browser still signed in to your Cloudflare team gets in again without being asked, and the first command ends that. It signs the person out of your other Access applications too.
+- A lost device: first `pnpm exec cf zero-trust access users revoke --email <email> --force`, with its owner's email, then `revoke-all`. A browser still signed in to your Cloudflare team gets in again without being asked who it is, and the first command ends that. It signs the person out of your other Access applications too.
 - Everything at once: `pnpm run token revoke-all`. It says what each step did. When it cannot tell whose Instance it is, it ends nothing. Otherwise every step runs, even after one that failed: run it again until all are done. Do not deploy while it runs.
 - One token: `pnpm run token revoke <id>`. One person: see the table above.
 - Someone hammering a public link: `htmlgate gate <slug>`, or block their address with a WAF rule.

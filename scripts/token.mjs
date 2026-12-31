@@ -108,8 +108,8 @@ function activeDeployment(inst) {
 }
 
 /**
- * When Cloudflare accepts this, cf prints an answer with nothing in it: an empty object, or no text at all. When it does not, cf fails.
- * Accepted is all that can be known: nothing Cloudflare can be asked later shows that a sign-in ended.
+ * When Cloudflare accepts this, cf prints an answer with nothing in it: an empty object, or no text at all. A refusal makes cf fail.
+ * Accepted is all this knows: the application's record does not show later that its sign-ins ended.
  */
 function revokeSession(appId) {
   const result = sh(CF, cfArgs(["zero-trust", "access", "applications", "revoke-tokens", appId])).trim();
@@ -230,7 +230,7 @@ async function main() {
             }
           }
           if (refused.length) throw new Error(refused.join("\n"));
-          return "Cloudflare accepted the revocation. A browser still signed in to your Cloudflare team gets in again without being asked, so for a lost device run `pnpm exec cf zero-trust access users revoke --email <email> --force`, and then this again";
+          return "Cloudflare accepted the revocation. A browser still signed in to your Cloudflare team gets in again without being asked who it is, so for a lost device run `pnpm exec cf zero-trust access users revoke --email <email> --force`, and then this again";
         },
       }, { local: flags.local, config: flags.config, persistTo: flags["persist-to"], say: (line) => console.log(line) });
     } finally {

@@ -168,7 +168,7 @@ export function cfArgs(args) {
   if (args.includes("list") && !["--per-page", "--name", "--bucket-name"].some((flag) => args.includes(flag))) {
     throw new Error(`cf ${args.join(" ")} may return only the first page. Read every page, or ask for one name.`);
   }
-  return ["delete", "revoke-tokens"].some((verb) => args.includes(verb)) && !args.includes("--force") ? [...args, "--force"] : args;
+  return ["delete", "revoke", "revoke-tokens"].some((verb) => args.includes(verb)) && !args.includes("--force") ? [...args, "--force"] : args;
 }
 
 export const cf = (...args) => JSON.parse(sh(CF, cfArgs(args)));
@@ -393,6 +393,11 @@ function checkVersionBindings(inst, db, app, version, requireAppAudience, guestA
     const audience = one("ACCESS_AUD");
     if (audience?.type !== "plain_text" || audience.text !== app.aud) {
       throw new Error("Active Worker audience does not match its Access application.");
+    }
+    // Cloudflare accepts any address, so a wrong one would be reported as ended.
+    const author = one("AUTHOR_EMAIL");
+    if (author?.type !== "plain_text" || foldEmail(author.text) !== inst.author) {
+      throw new Error(`The deployed Worker does not match this config: its Author is ${author?.text}, not ${inst.author}. Correct authorEmail, or run setup first.`);
     }
   }
 }

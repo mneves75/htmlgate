@@ -2,14 +2,18 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.10.1] - 2026-12-31
 
-Only the operator's commands change: `git pull` is enough, and no Instance has to be updated.
+For the Operator's commands and the CLI from Homebrew. The Worker is that of 0.10.0 with another version number, so an Instance can stay as it is: `git pull` and `pnpm install` bring the commands.
+
+### Changed
+
+- **`pnpm run token revoke-all` also ends your own session with the Cloudflare team.** With that session, a lost device got in again without being asked who it is. Your other Access applications ask you to sign in again too, and Cloudflare can refuse that for a minute. When `authorEmail` is not the deployed Instance's Author, it stops before it ends anything. [The operator's guide](docs/operator.md#when-something-breaks) says what to secure before it, what someone else's lost device needs, and where to look afterwards.
+- The CLI from Homebrew starts in about two thirds of the time and takes 28 MB less memory. Node keeps what it compiled, in `~/.cache/htmlgate`.
 
 ### Fixed
 
-- **`pnpm run token revoke-all` left the tokens and the open tickets alive.** Cloudflare ends the sign-ins and answers with nothing, and the command took that for a failure and stopped there. It ends all three now, each even when another fails.
-- **For a lost device, `revoke-all` is not enough by itself, and nothing said so.** A browser still signed in to your Cloudflare team gets in again without being asked who it is. The command and [the operator's guide](docs/operator.md#when-something-breaks) now say how to end that first.
+- **`pnpm run token revoke-all` left the tokens and the open tickets alive.** Cloudflare ends the sign-ins and answers with nothing, and the command took that for a failure and stopped there. Every release since 0.1.19 has that check. It ends all of them now, each even when another fails.
 - `pnpm run storage:inventory` stopped with "R2 inventory is missing pagination metadata." It reads the whole bucket again.
 
 ## [0.10.0] - 2026-12-31

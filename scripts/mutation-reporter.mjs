@@ -67,7 +67,7 @@ export function classifyMutation(report, status, signal, testFile, stderr = "") 
   const cut = report.reason === "interrupted";
   const ended = (x, ...unfinished) => object(x) && ["passed", "failed", ...(cut ? unfinished : [])].includes(x.state) && validErrors(x.errors);
   const m = report.modules[0];
-  if (!ended(m, "pending", "skipped") || m.name !== testFile || m.errors.length || !Array.isArray(m.suites) || !Array.isArray(m.tests) || !m.tests.length) return broken("missing test control or module/startup failure");
+  if (!ended(m, "pending", "skipped") || m.name !== testFile || m.errors.length || !Array.isArray(m.suites) || !Array.isArray(m.tests) || !m.tests.length) return broken(`missing test control or module/startup failure: ${m?.errors?.[0]?.message.slice(0, 2000) ?? "no error recorded"}`);
   const bad = m.suites.findIndex((s) => !ended(s, "pending", "skipped") || s.errors.length);
   if (bad >= 0) return broken(`suite/hook failure or an invalid control: ${m.suites[bad]?.errors?.[0]?.message ?? "no error recorded"}`);
   if (m.tests.some((t) => !ended(t, "pending") || typeof t.name !== "string")) return broken("invalid, skipped or pending test control");

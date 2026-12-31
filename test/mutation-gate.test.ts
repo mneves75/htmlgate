@@ -263,7 +263,7 @@ test.concurrent.each([
   ["pending", "test.todo('missing control'); test('assertion control', () => expect(1).toBe(2))", "BROKEN", null],
   ["timeout", "test('control', () => new Promise(() => {}), 20)", "BROKEN", /Test timed out in 20ms/],
   ["runtime", "test('control', () => { const d = undefined as unknown as { slug: number }; expect(d.slug).toBe(1) })", "BROKEN", /TypeError/],
-  ["hook", "beforeAll(() => { throw new Error('hook failed') }); test('control', () => expect(1).toBe(1))", "BROKEN", null],
+  ["hook", "beforeAll(() => { throw new Error('hook failed') }); test('control', () => expect(1).toBe(1))", "BROKEN", /hook failed/],
   ["unhandled", "test('control', () => { Promise.reject(new Error('unhandled')); expect(1).toBe(1) })", "BROKEN", null],
   ["hook, then an assertion", "describe('guard', () => { afterAll(() => { throw new Error('hook failed') }); test('done', () => {}) }); test('control', () => expect(1).toBe(2))", "BROKEN", null],
   ["unhandled, then an assertion", "test('guard', async () => { void Promise.reject(new Error('unhandled')); await new Promise((r) => setTimeout(r, 50)) }); test('control', () => expect(1).toBe(2))", "BROKEN", null],
@@ -295,10 +295,8 @@ test.concurrent.each([
     });
     const verdict: unknown = classifyMutation(JSON.parse(readFileSync(reportFile, "utf8")), result.status, result.signal, file, result.stderr);
     expect(verdict).toMatchObject({ state: expected });
-    if (keeps) {
-      // The reason stays as it was: logs are searched for it.
-      expect(verdict).toMatchObject({ reason: "test timeout or runtime failure, not an assertion", failed: [{ name: "control" }] });
-      expect(JSON.stringify(verdict)).toMatch(keeps);
-    }
+    if (keeps) expect(JSON.stringify(verdict)).toMatch(keeps);
+    // The reason stays as it was: logs are searched for it.
+    if (name === "timeout" || name === "runtime") expect(verdict).toMatchObject({ reason: "test timeout or runtime failure, not an assertion", failed: [{ name: "control" }] });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

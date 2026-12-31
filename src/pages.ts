@@ -85,7 +85,7 @@ const en = {
     title: "Link settings", link: "Settings", open: "Open link",
     emails: "Recipient email addresses", emailHint: "One exact email address per line. Used only for restricted links. Leave blank to clear the list.",
     tags: "Tags", tagHint: 'Use a JSON object with text keys and values, for example {"project":"design"}. Leave blank to clear tags.',
-    tooLarge: "The form is too large.",
+    tooLarge: "The form is too large.", invalid: "Check the visibility, email addresses, and tags.",
   },
 
   versions: "Versions",
@@ -177,7 +177,7 @@ const ptBR: typeof en = {
     title: "Configurações do link", link: "Configurações", open: "Abrir link",
     emails: "E-mails dos destinatários", emailHint: "Um endereço de e-mail exato por linha. Usado somente em links restritos. Deixe em branco para limpar a lista.",
     tags: "Tags", tagHint: 'Use um objeto JSON com chaves e valores de texto, por exemplo {"projeto":"design"}. Deixe em branco para limpar as tags.',
-    tooLarge: "O formulário é grande demais.",
+    tooLarge: "O formulário é grande demais.", invalid: "Confira a visibilidade, os endereços de e-mail e as tags.",
   },
 
   versions: "Versões",
@@ -428,7 +428,7 @@ ${total > 0 ? board : html`<p class="empty">${t.noTokens}</p>`}
 /** `typed` is a refused form as it was filled, and `why` what is wrong with it where that is known. */
 export function shareSettingsPage(v: Visitor, slug: string, now: SettingsNow, note?: SettingsNote, typed?: URLSearchParams, why?: (t: SettingsDict) => string): Page {
   const t = STRINGS[v.lang], s = t.settings, f = SETTINGS_STRINGS[v.lang];
-  const refusals = { invalid: why?.(f) ?? f.saveError, large: s.tooLarge, stale: f.staleError, conflict: f.conflictError };
+  const refusals = { invalid: why?.(f) ?? s.invalid, large: s.tooLarge, stale: f.staleError, conflict: f.conflictError };
   const { title, revision, suggestedTags = [], settings: { visibility, emails, tags } } = now;
   const modes = ["private", "restricted", "gated", "public"] as const;
   const chosen = modes.find((m) => m === typed?.get("visibility")) ?? visibility;

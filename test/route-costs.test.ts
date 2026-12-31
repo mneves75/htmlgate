@@ -92,7 +92,7 @@ describe("every route", async () => {
   type Asked = RequestInit & { as?: string };
   const page = { headers: { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" } };
   const api = (method: string, body?: unknown): Asked => ({ method, headers: { authorization: `Bearer ${i.token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const revision = () => String(i.fake.one<{ changed_at: number }>("SELECT changed_at FROM shares WHERE slug = ?", gated).changed_at);
+  const revision = () => i.fake.one<{ now: string }>("SELECT public || COALESCE(read_scope, '') || recipient_emails || tags AS now FROM shares WHERE slug = ?", gated).now;
   const form = (fields: Record<string, string>): Asked => ({ as: AUTHOR, method: "POST", headers: { origin: i.HOST }, body: new URLSearchParams({ emails: "", tags: "{}", ...fields }) });
   const change = (fields: Record<string, unknown>): Asked => ({ as: AUTHOR, method: "PATCH", headers: { origin: i.HOST, "content-type": "application/json" }, body: JSON.stringify(fields) });
   const share = `/api/shares/${gated}`;

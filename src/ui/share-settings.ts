@@ -47,8 +47,7 @@ const changes = () => ({
   emails: emails.join() === base.emails?.join() ? undefined : emails,
   tags: base.tags && tagsKey(tags) === tagsKey(base.tags) ? undefined : tags,
 });
-const some = (sent: object) => Object.values(sent).some(Boolean);
-const dirty = () => some(changes()) || E.input.value.trim() !== "" || T.input.value.trim() !== "";
+const dirty = () => Object.values(changes()).some(Boolean) || E.input.value.trim() !== "" || T.input.value.trim() !== "";
 const fail = (f: typeof E, message: string | null) => {
   f.err.textContent = message ?? "";
   f.input.ariaInvalid = String(message !== null);
@@ -167,21 +166,19 @@ form.addEventListener("submit", async (e) => {
   for (const [f, add] of [[E, addEmails], [T, addTags]] as const) if (f.input.value.trim() && !add()) return f.input.focus();
   // The list may have a row more now, and the button stays under the finger.
   scrollBy(0, status.getBoundingClientRect().top - top);
-  const sent = changes();
-  // On a narrow screen the answer is under the button, which can be at the foot of the screen.
+  // The answer is beside the button or above it, which can be over the top of a low screen.
   status.parentElement!.scrollIntoView({ block: "nearest" });
-  saved = !some(sent);
-  if (saved) return sync();
   const at = document.activeElement as HTMLElement;
+  saved = false;
   busy = true;
   sync();
   const res = await fetch(location.pathname, {
     method: "PATCH", headers: { "content-type": "application/json" }, redirect: "manual", signal: AbortSignal.timeout(15_000),
-    // It names the settings it was made to; what is undefined is not sent.
-    body: JSON.stringify({ ...sent, expectedRevision: base.revision }),
+    // It names the settings it was made to; what is undefined is not sent. With nothing changed it asks if they still hold.
+    body: JSON.stringify({ ...changes(), expectedRevision: base.revision }),
   }).catch(() => null);
-  // Signed out: the private values leave the page with everything else on it.
-  if (res?.type === "opaqueredirect" || res?.status === 401) return location.assign(location.pathname);
+  // Signed out, or the Share is gone: the private values leave the page with everything else on it.
+  if (res && (res.type === "opaqueredirect" || res.status === 401 || res.status === 404)) return location.assign(location.pathname);
   const answer = await res?.json().catch(() => null) as SettingsAnswer & { error?: { code: string } } | null | undefined;
   busy = false;
   if (res?.ok && answer) {

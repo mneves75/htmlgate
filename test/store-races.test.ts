@@ -81,16 +81,16 @@ test("a publish whose upload outlives its reservation is refused, and its body g
 test("erase and settings outcomes: a stale sign-in is told before a conflict or a missing Share", async () => {
   const env = storeEnv();
   const SIGNED_IN = 1_000;
-  const revision = (slug: string) => env.rows<{ changed_at: number }>(`SELECT changed_at FROM shares WHERE slug = '${slug}'`)[0]?.changed_at ?? 0;
-  const save = async (slug: string, expected: number) => (await env.store.saveSettings(AUTHOR, slug, { visibility: "private" }, Date.now(), SIGNED_IN, expected)).status;
+  const revision = async (slug: string) => (await env.store.settings(AUTHOR, slug))!.revision;
+  const save = async (slug: string, expected: string) => (await env.store.saveSettings(AUTHOR, slug, { visibility: "private" }, Date.now(), SIGNED_IN, expected)).status;
   await env.store.createShare({ ...aPage("Settings0001"), title: "t" });
-  expect(await save("Settings0001", -1)).toBe("conflict");
-  expect(await save("Missing00001", 0)).toBe("missing");
-  expect(await save("Settings0001", revision("Settings0001"))).toBe("saved");
+  expect(await save("Settings0001", "")).toBe("conflict");
+  expect(await save("Missing00001", "")).toBe("missing");
+  expect(await save("Settings0001", await revision("Settings0001"))).toBe("saved");
   expect(await env.store.eraseShare(AUTHOR, "Missing00001", SIGNED_IN)).toBe("not-found");
 
   env.sqlite.prepare("INSERT INTO revocations (id, at) VALUES (1, ?)").run(SIGNED_IN);
-  for (const [slug, expected] of [["Settings0001", -1], ["Settings0001", revision("Settings0001")], ["Missing00001", 0]] as const) expect(await save(slug, expected)).toBe("stale");
+  for (const [slug, expected] of [["Settings0001", ""], ["Settings0001", await revision("Settings0001")], ["Missing00001", ""]] as const) expect(await save(slug, expected)).toBe("stale");
   for (const slug of ["Settings0001", "Missing00001"]) expect(await env.store.eraseShare(AUTHOR, slug, SIGNED_IN)).toBe("stale-sign-in");
 });
 

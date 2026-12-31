@@ -114,7 +114,7 @@ export interface ShareReader { email: Email; member: boolean }
 /** Where a body is in R2: an object of its own, whose size is known when it may be empty, or a slice of a site's zip. */
 export interface StoredBody { key: string; size?: number; entry?: SiteEntry }
 
-type SettingsRow = ShareScope & { title: string; changed_at: number; recipient_emails: string; tags: string };
+type SettingsRow = ShareScope & { title: string; revision: string; recipient_emails: string; tags: string };
 /** A Share's settings as they are now, with what the page that edits them shows beside them. */
 export interface SettingsNow { title: string; settings: ShareSettings; revision: string; suggestedTags?: TagFacet[] }
 
@@ -130,7 +130,9 @@ const VALID = sql`k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at
 const CHANGED_BY = "(SELECT name FROM tokens WHERE id = changed_by)";
 // No column has a prefix, because RETURNING knows no alias.
 const SHARE = raw(`slug, title, description, tags, public, read_scope, latest_version, created_at, updated_at, changed_by, ${CHANGED_BY} AS changed_by_name, changed_at, expires_at`);
-const SETTINGS = raw("title, changed_at, public, read_scope, recipient_emails, tags");
+/** The settings as text. A save names the ones it was made to: no new Version or title comes between, and no change of them is missed. */
+const HELD = raw("public || COALESCE(read_scope, '') || recipient_emails || tags");
+const SETTINGS = sql`title, public, read_scope, recipient_emails, tags, ${HELD} AS revision`;
 const VERSION = raw("v.n, v.kind, v.body_key, v.files, v.size, v.created_at, v.token_id, v.provenance");
 const TOKEN = raw("id, author, name, role, expires_at, share_slug, max_expiry_days, allow_public_write, public_key, last_used_at");
 const LISTED_TOKEN = raw("id, name, role, expires_at, share_slug, max_expiry_days, allow_public_write, public_key IS NOT NULL AS attenuatable, created_at, last_used_at, revoked_at");
@@ -181,10 +183,13 @@ const readableBy = (reader: ShareReader | null) => reader
 /** Notes that a token was used, once a minute at most. */
 const touch = (which: Sql, now: number) => sql`UPDATE tokens AS k SET last_used_at = ${now} WHERE ${which} AND ${VALID} AND (k.last_used_at IS NULL OR k.last_used_at < ${now - 60_000})`;
 
-/** `changed_at` only goes up, so it also numbers the changes. */
+/** `changed_at` only goes up, even where the clock does not. */
 const changedBy = (who: string, now: number) => sql`changed_by = ${who}, changed_at = MAX(${now}, changed_at + 1)`;
-const change = (author: string, slug: string, who: string, now: number, allowed: Sql, set: Sql[]) =>
-  sql`UPDATE shares AS d SET ${join([...set, changedBy(who, now)], ", ")} WHERE ${ours(author, slug)} AND ${allowed} RETURNING ${SHARE}, recipient_emails`;
+/** A change of nothing is only asked about: it is not noted as a change. */
+const change = (author: string, slug: string, who: string, now: number, allowed: Sql, set: Sql[]) => {
+  const which = sql`WHERE ${ours(author, slug)} AND ${allowed}`, all = sql`${SHARE}, recipient_emails`;
+  return set.length ? sql`UPDATE shares AS d SET ${join([...set, changedBy(who, now)], ", ")} ${which} RETURNING ${all}` : sql`SELECT ${all} FROM shares d ${which}`;
+};
 
 const fieldsSet = ({ title, description, tags }: Fields) => assign({ title, description, tags });
 
@@ -321,7 +326,7 @@ const ordered = ([column, equals = ""]: Order, q: PageQuery<unknown>, last: stri
 const settingsOf = (row: Pick<SettingsRow, "public" | "read_scope" | "recipient_emails" | "tags">): ShareSettings =>
   ({ visibility: shareVisibility(row), emails: JSON.parse(row.recipient_emails) as string[], tags: JSON.parse(row.tags) as Record<string, string> });
 const settingsRow = (author: string, slug: string) => sql`SELECT ${SETTINGS} FROM shares d WHERE ${ours(author, slug)}`;
-const settingsNow = (row: SettingsRow): SettingsNow => ({ title: row.title, settings: settingsOf(row), revision: String(row.changed_at) });
+const settingsNow = (row: SettingsRow): SettingsNow => ({ title: row.title, settings: settingsOf(row), revision: row.revision });
 
 const listed = (tokens: ListedToken[]): TokenListItem[] => tokens.map((t) => ({ ...t, attenuatable: t.attenuatable === 1 }));
 
@@ -677,17 +682,16 @@ export class Store {
   }
 
   /** The Author's own change, made to the settings they saw. */
-  async saveSettings(author: string, slug: string, settings: Partial<ShareSettings>, now: number, signedInAt: number, revision: number): Promise<{ status: "saved" | "conflict" } & SettingsNow | { status: "stale" } | { status: "missing" }> {
-    const [[saved], stale, [current]] = await this.batch<[SettingsRow, unknown, SettingsRow]>(
+  async saveSettings(author: string, slug: string, settings: Partial<ShareSettings>, now: number, signedInAt: number, revision: string): Promise<{ status: "saved" | "conflict" } & SettingsNow | { status: "stale" } | { status: "missing" }> {
+    const [saved, stale, [current]] = await this.batch<[unknown, unknown, SettingsRow]>(
       // A token's id is hex, so "author" is none.
-      change(author, slug, "author", now, every(signedIn(signedInAt), sql`d.changed_at = ${revision}`), settingsSet(settings, now)),
+      change(author, slug, "author", now, every(signedIn(signedInAt), sql`${HELD} = ${revision}`), settingsSet(settings, now)),
       ended(signedInAt),
       settingsRow(author, slug),
     );
     // This comes before a conflict or a missing Share, so that a revoked session learns nothing about one.
     if (stale.length) return { status: "stale" };
-    const row = saved ?? current;
-    return row ? { status: saved ? "saved" : "conflict", ...settingsNow(row) } : { status: "missing" };
+    return current ? { status: saved.length ? "saved" : "conflict", ...settingsNow(current) } : { status: "missing" };
   }
 
   async settings(author: string, slug: string): Promise<SettingsNow | null> {

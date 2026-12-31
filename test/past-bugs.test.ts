@@ -216,7 +216,7 @@ test("no answer to a visitor who is not signed in holds anything of a Share that
     fc.property(fc.constantFrom<ShareVisibility>("private", "restricted", "gated"), fc.constantFrom("/p/S", "/p/S/raw", "/p/S/pdf", "/p/S/1", "/s/S", "/s/S/raw", "/s/S/pdf", "/p/S/card.jpg", "/api/shares/S", "/"), async (visibility, route) => {
       const world = await instance();
       await publish(world.store, "Share0000001", { title: "SECRET-TITLE", body: "<p>SECRET-BODY" });
-      await world.store.saveSettings(AUTHOR, "Share0000001", { visibility, emails: [VIEWER] }, Date.now(), Date.now(), (world.rows("SELECT changed_at FROM shares")[0] as { changed_at: number }).changed_at);
+      await world.store.saveSettings(AUTHOR, "Share0000001", { visibility, emails: [VIEWER] }, Date.now(), Date.now(), (await world.store.settings(AUTHOR, "Share0000001"))!.revision);
       const res = await world.call(route.replace("S", "Share0000001"));
       expect(await res.text()).not.toMatch(/SECRET/);
     }),
@@ -284,28 +284,36 @@ test("accepted emails are trimmed, folded in ASCII only and unique; controls, em
 });
 
 // f044238, 9263641, a9e5dc7, 2982c6d
-test("an edit keeps what it does not name, moves updated_at for tags only, and needs the revision it saw", async () => {
+test("an edit keeps what it does not name, moves updated_at for tags only, and is made to the settings it saw, whatever else has changed", async () => {
   const emails = fc.uniqueArray(fc.constantFrom("alice@example.com", "bob@example.com"), { maxLength: 2 });
   const tags = fc.dictionary(fc.constantFrom("env", "note"), fc.constantFrom("prod", 'say "hi" \\ test', ""), { maxKeys: 2 });
   const edit = fc.record({ visibility, emails, tags }, { requiredKeys: [] }).filter((e) => Object.keys(e).length > 0);
+  const key = (s: ShareSettings) => JSON.stringify([s.visibility, s.emails, Object.entries(s.tags)]);
   await fc.assert(
-    fc.property(fc.array(edit, { minLength: 1, maxLength: 5 }), async (edits) => {
+    fc.property(fc.array(fc.tuple(edit, fc.boolean()), { minLength: 1, maxLength: 5 }), async (edits) => {
       const { store } = storeEnv();
       const NOW = 1_700_000_000_000;
       await publish(store, "Share0000001", { now: NOW });
       const want: ShareSettings = { visibility: "gated", emails: [], tags: {} };
       let updated = NOW;
-      let revision = NOW;
-      const save = (patch: Partial<ShareSettings>, at: number, saw: number) => store.saveSettings(AUTHOR, "Share0000001", patch, at, NOW, saw);
-      for (const [i, patch] of edits.entries()) {
+      let revision = (await store.settings(AUTHOR, "Share0000001"))!.revision;
+      /** Every page that is still open: the settings it shows, and what it names them by. */
+      const seen = new Map([[key(want), revision]]);
+      const save = (patch: Partial<ShareSettings>, at: number, saw: string) => store.saveSettings(AUTHOR, "Share0000001", patch, at, NOW, saw);
+      for (const [i, [patch, publishes]] of edits.entries()) {
         const at = NOW + (i + 1) * 1000;
+        if (publishes) {
+          await store.addVersion(aPage("Share0000001", { now: at }));
+          updated = at;
+        }
+        for (const [shown, saw] of seen) if (shown !== key(want)) expect((await save(patch, at, saw)).status).toBe("conflict");
         Object.assign(want, patch);
         if (want.visibility === "public") want.emails = [];
         if (patch.tags) updated = at;
-        expect((await save(patch, at, revision - 1)).status).toBe("conflict");
         const result = await save(patch, at, revision);
         expect(result).toMatchObject({ status: "saved", settings: want });
-        revision = Number((result as { revision: string }).revision);
+        revision = (result as { revision: string }).revision;
+        seen.set(key(want), revision);
         expect((await store.share(AUTHOR, "Share0000001", full()))!.updated_at).toBe(updated);
       }
     }),

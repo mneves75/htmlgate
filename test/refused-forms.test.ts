@@ -163,7 +163,8 @@ describe("the settings of a Share", () => {
     const onScreen = async () => Math.round((await save.boundingBox())!.y);
 
     await field.fill(emails[1]!);
-    await save.scrollIntoViewIfNeeded();
+    // At the foot of the screen, where a person who scrolls down to it meets it.
+    await save.evaluate((el) => el.scrollIntoView({ block: "end" }));
     const pressedAt = await onScreen();
     await press();
     await expect.poll(() => page.getByRole("status").innerText()).toBe("Settings saved.");
@@ -206,16 +207,25 @@ describe("the settings of a Share", () => {
     await page.goto(`${base}/shares/${slug}/settings`);
     await expect.poll(() => page.locator(".hg-nojs").count()).toBe(0);
     await page.getByRole("radio", { name: /^Public/ }).check();
-    // The button is at the foot of the screen, and on a narrow one the answer is under it.
+    // The button is at the foot of the screen: were the answer under it on a narrow one, showing it would move the button.
     await save.evaluate((el) => el.scrollIntoView({ block: "end" }));
-    const before = (await places(page)).filter((place) => !place.startsWith("button  "));
+    const before = (await places(page)).filter((place) => !place.startsWith("button  ")), { y: pressedAt } = (await save.boundingBox())!;
     await save.press("Enter");
     const said = page.getByRole("status");
+    const seen = async (screen: number) => {
+      const { y, height } = (await said.boundingBox())!;
+      expect(y >= 0 && Math.floor(y + height) <= screen, `the answer is on the screen, at ${y}`).toBe(true);
+    };
     await expect.poll(() => said.innerText()).toBe("Settings saved.");
     expect(await page.locator("#settings-emails-list").innerText()).toBe("No recipient emails added yet.");
     expect(await places(page)).toEqual(before);
-    const { y, height } = (await said.boundingBox())!;
-    expect(y >= 0 && Math.floor(y + height) <= 640, `the answer is on the screen, at ${y}`).toBe(true);
+    expect((await save.boundingBox())!.y, "the button is where it was on the screen").toBeCloseTo(pressedAt, 0);
+    await seen(640);
     expect(await page.evaluate("document.activeElement.textContent"), "the button still has the focus").toBe("Save settings");
+    // On a screen so low that the button can be at the top of it, the answer above it comes into view.
+    await page.setViewportSize({ width, height: 300 });
+    await save.evaluate((el) => el.ownerDocument.defaultView!.scrollBy(0, el.getBoundingClientRect().top));
+    await save.press("Enter");
+    await seen(300);
   });
 });

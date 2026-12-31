@@ -9,8 +9,8 @@ import type { SettingsNow } from "./store.ts";
 import { parseTagInputDraft, shown, typedEmails } from "./ui/email-tag.ts";
 import type { SettingsDict } from "./ui/settings-i18n.ts";
 
-/** The number of the change that made the settings what the page shows, or null when that is not what this is. */
-const revisionOf = (raw: unknown) => (typeof raw === "string" && /^[0-9]{1,16}$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null);
+/** Room for the largest settings there are, twice: the new ones, and the ones they are to replace. */
+const MAX_BYTES = 102_400;
 
 const FIELDS = ["visibility", "emails", "tags", "revision"];
 /** What is typed beside the two lists. The page's script adds it before it saves; where that never came, it is added here. */
@@ -20,11 +20,9 @@ const TYPED = ["email", "tag"];
 type Why = (t: SettingsDict) => string;
 
 /** What the form asks for, which parseSettings has yet to check, or why not: in words where the reader can mend it. */
-function parseForm(fields: URLSearchParams): { visibility: string; emails: string[]; tags: Record<string, string>; revision: number } | 400 | Why {
+function parseForm(fields: URLSearchParams): { visibility: string; emails: string[]; tags: Record<string, string>; revision: string } | 400 | Why {
   const names = [...fields.keys()];
   if (names.length !== new Set(names).size || names.some((name) => !FIELDS.includes(name) && !TYPED.includes(name)) || FIELDS.some((name) => !fields.has(name))) return 400;
-  const revision = revisionOf(fields.get("revision"));
-  if (revision === null) return 400;
   const lines = fields.get("emails")!.split(/\r\n|\r|\n/).filter((line) => /[^ \t]/.test(line));
   const emails = [...lines, ...typedEmails(fields.get("email") ?? "")].map(foldEmail);
   const bad = emails.find((email) => !isRecipient(email));
@@ -32,13 +30,13 @@ function parseForm(fields: URLSearchParams): { visibility: string; emails: strin
   if (emails.length > MAX_RECIPIENTS) return (t) => t.emailLimit(MAX_RECIPIENTS);
   const listed = parseTagInputDraft(fields.get("tags")!, {});
   const tags = listed.ok ? parseTagInputDraft(fields.get("tag") ?? "", listed.next) : listed;
-  return tags.ok ? { visibility: fields.get("visibility")!, emails, tags: tags.next, revision } : tags.error;
+  return tags.ok ? { visibility: fields.get("visibility")!, emails, tags: tags.next, revision: fields.get("revision")! } : tags.error;
 }
 
 /** `typed` is what a page that refuses the form gives back. */
 export async function readShareSettingsForm(req: Request): Promise<{ wants: ReturnType<typeof parseForm> | 413; typed?: URLSearchParams }> {
   if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") return { wants: 400 };
-  const raw = await readCappedBytes(req, 102_400);
+  const raw = await readCappedBytes(req, MAX_BYTES);
   if (raw === null) return { wants: 413 };
   let encoded: string;
   try {
@@ -82,15 +80,14 @@ async function save({ req, cfg, store }: Incoming, slug: string, issuedAt: numbe
   }
 }
 
-/** Changes only what is named, and only in the settings it was made to. */
+/** Changes only what is named, and only in the settings it was made to. One that names nothing asks if they still hold. */
 async function patch({ req, url, cfg, store }: Incoming, slug: string, issuedAt: number): Promise<Response> {
   if (!sameOrigin(req, url)) return fail(403, "refused", "This change did not come from this Instance's own page.");
   try {
-    const { expectedRevision, ...named } = await readBody(req, true);
-    const fields = parseSettings(named);
-    const revision = revisionOf(expectedRevision);
-    if (revision === null) return fail(400, "invalid_arg", "A change needs the expectedRevision it was made to.");
-    const answer = await store.saveSettings(cfg.author, slug, fields, Date.now(), issuedAt, revision);
+    const { expectedRevision, ...named } = await readBody(req, true, undefined, MAX_BYTES);
+    const fields = Object.keys(named).length ? parseSettings(named) : {};
+    if (typeof expectedRevision !== "string") return fail(400, "invalid_arg", "A change needs the expectedRevision it was made to.");
+    const answer = await store.saveSettings(cfg.author, slug, fields, Date.now(), issuedAt, expectedRevision);
     if (answer.status === "missing") return fail(404, "not_found", "No such Share.");
     if (answer.status === "stale") return fail(403, "stale_sign_in", "Sign in again to save settings.");
     return json(answer.status === "saved" ? 200 : 409, { ...answer.settings, revision: answer.revision });

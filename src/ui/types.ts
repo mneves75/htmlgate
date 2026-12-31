@@ -7,7 +7,7 @@ export interface TagFacet {
   count: number;
 }
 
-/** The settings as they are now, and the number of the change that made them so. */
+/** The settings as they are now, and the text that a save names them by. */
 export interface SettingsAnswer extends ShareSettings {
   revision: string;
 }

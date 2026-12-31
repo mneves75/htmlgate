@@ -339,11 +339,11 @@ function checkJsonShape(raw: string, maxStruct = MAX_JSON_STRUCT): void {
   }
 }
 
-export async function readBody(req: Request, fieldsOnly = false, maxStruct = MAX_JSON_STRUCT): Promise<Record<string, unknown>> {
-  const raw = await readCapped(req, fieldsOnly ? MAX_FIELDS_BYTES : MAX_REQUEST_BYTES);
+export async function readBody(req: Request, fieldsOnly = false, maxStruct = MAX_JSON_STRUCT, maxBytes = fieldsOnly ? MAX_FIELDS_BYTES : MAX_REQUEST_BYTES): Promise<Record<string, unknown>> {
+  const raw = await readCapped(req, maxBytes);
   if (raw === null) {
     throw fieldsOnly
-      ? new HttpError(413, "body_too_large", `This request is at most ${MAX_FIELDS_BYTES} bytes.`)
+      ? new HttpError(413, "body_too_large", `This request is at most ${maxBytes} bytes.`)
       : new HttpError(413, "html_too_large", `A Share is at most ${MAX_HTML_BYTES} bytes.`);
   }
   return parseJsonBody(raw, fieldsOnly, maxStruct);

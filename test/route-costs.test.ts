@@ -58,8 +58,10 @@ function farAway(env: { DB: D1Database; BODIES: R2Bucket }, calls: Call[]) {
 const sent = (text: string) => brotliCompressSync(text, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }).length;
 
 describe("every route", async () => {
-  // The same slugs and ids every time, and a millisecond between two Shares, so that they always come in the same order:
-  // without this the bytes of a page differ by eighty from run to run.
+  // The same slugs, ids and dates every time, and a millisecond between two Shares, so that they always come in the same
+  // order: without this the bytes of a page differ by eighty from run to run, and by a few from day to day. The database
+  // has the same clock, or every Share here has ended a week from now.
+  vi.setSystemTime(new Date("2026-12-31T12:00:00Z"));
   let seed = 1;
   vi.spyOn(crypto, "getRandomValues").mockImplementation((into) => {
     const bytes = into as unknown as Uint8Array;
@@ -67,6 +69,7 @@ describe("every route", async () => {
     return into;
   });
   const i = await inProcess({ ALLOWLIST: VIEWER });
+  i.fake.sqlite.function("unixepoch", { varargs: true }, () => Date.now() / 1000);
   const publish = async (body: unknown, path = "/api/shares", headers?: Record<string, string>) => {
     vi.setSystemTime(Date.now() + 1);
     const made = await i.api("POST", path, body, headers);

@@ -1,20 +1,13 @@
 // scripts/storage-inventory.mjs, which reads what an Instance stores and changes none of it.
-import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { execFile } from "node:child_process";
+import { cpSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 import { expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { listRemoteR2Objects, reconcileInventory } from "../scripts/storage-inventory.mjs";
-
-function page(keys: string[], truncated: boolean, cursor?: string) {
-  return {
-    status: 0,
-    stdout: JSON.stringify(keys.map((key) => ({ key, size: 1 }))),
-    stderr: `result_info: ${JSON.stringify({ is_truncated: truncated, cursor })}\n`,
-  };
-}
+import { answerJson, cfEnv, standIn, tempDir } from "./run-cli";
 
 test("names the objects nobody owns and the bodies that are gone, and not what was published or cleaned up meanwhile", () => {
   // Not listed, and no fault: a body to delete, one that a Share stopped using in between, one that a Share began to use.
@@ -28,63 +21,47 @@ test("names the objects nobody owns and the bodies that are gone, and not what w
   });
 });
 
-test("follows cf from page to page", () => {
-  const responses = [page(["first"], true, "cursor-a"), page([], true, "cursor-b"), page(["last"], false)];
-  const cursors: (string | undefined)[] = [];
-  const objects = listRemoteR2Objects({ name: "inventory", r2Jurisdiction: "eu" }, (_command: string, args: string[]) => {
-    expect(args.join(" ")).toContain("--cf-r2-jurisdiction eu");
-    cursors.push(args.find((arg) => arg.startsWith("--cursor="))?.slice("--cursor=".length));
-    return responses.shift();
-  });
-  expect(cursors).toEqual([undefined, "cursor-a", "cursor-b"]);
-  expect(objects.map((o: { key: string }) => o.key)).toEqual(["first", "last"]);
-});
-
 test.each([
-  ["missing cursor", [page(["first"], true)], "missing or repeated cursor"],
-  ["repeated cursor", [page(["first"], true, "cursor-a"), page(["second"], true, "cursor-a")], "missing or repeated cursor"],
-  ["cyclic cursor", [page(["first"], true, "cursor-a"), page(["second"], true, "cursor-b"), page(["third"], true, "cursor-a")], "missing or repeated cursor"],
-  ["missing result_info", [{ ...page(["first"], false), stderr: "" }], "missing pagination metadata"],
-  ["failed request", [{ status: 1, stdout: "", stderr: "list unavailable\n" }], "list unavailable"],
-] as const)("refuses to report a partial inventory after a %s", (_name, responses, message) => {
-  const pending = [...responses];
-  let calls = 0;
-  expect(() => listRemoteR2Objects({ name: "inventory" }, () => {
-    calls++;
-    return pending.shift();
-  })).toThrow(message);
-  expect(calls).toBe(responses.length);
+  ["a page that is no list", { key: "b", size: 1 }, "invalid object list"],
+  ["an object without a size", [{ key: "b" }], "invalid object metadata"],
+  ["an object it had already", [{ key: "a", size: 1 }], "an object twice"],
+])("refuses to report a partial inventory after %s", (_what, second, why) => {
+  const pages = [[{ key: "a", size: 1 }], second];
+  expect(() => listRemoteR2Objects({ name: "inventory" }, () => pages.shift())).toThrow(why);
+  expect(pages).toEqual([]);
 });
 
-test("reads an Instance with more files than fit in a child process's usual buffer, and only reads", () => {
-  const dir = mkdtempSync(join(tmpdir(), "htmlgate-inventory-"));
-  try {
-    for (const file of ["storage-inventory.mjs", "storage-status.sql", "setup.mjs", "lib.ts"]) cpSync(`scripts/${file}`, join(dir, "scripts", file));
-    symlinkSync(join(process.cwd(), "src"), join(dir, "src"));
-    writeFileSync(join(dir, "instance.json"), JSON.stringify({ name: "stored", authorEmail: "author@example.com", allowlist: [] }));
-    // 12,000 files are about 1.5 MB of JSON. The last one's object is gone; so are one nothing uses any more and an upload that never came, which nobody misses.
-    const db = new DatabaseSync(join(dir, "d1.sqlite"));
-    for (const name of readdirSync("migrations").sort()) db.exec(readFileSync(join("migrations", name), "utf8"));
-    db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12000)
-      INSERT INTO blobs (author, sha256, r2_key, size, ref_count, created_at) SELECT 'a', printf('%064d', i), printf('blobs/%096d', i), 2, 1, 0 FROM n;
-      INSERT INTO blobs (author, sha256, r2_key, size, ref_count, created_at) VALUES ('a', 'unused', 'blobs/unused', 2, 0, 0);
-      INSERT INTO trash (body_key, size, due_at, nonce) VALUES ('bodies/never-came', 5, 0, 'n');`);
-    db.close();
-    mkdirSync(join(dir, "node_modules/.bin"), { recursive: true });
-    const bin = (name: string, code: string) => writeFileSync(join(dir, "node_modules/.bin", name), `#!${process.execPath}\n${code}`, { mode: 0o755 });
-    bin("wrangler", `const { DatabaseSync } = require("node:sqlite");
-      const results = new DatabaseSync("d1.sqlite", { readOnly: true }).prepare(process.argv[process.argv.indexOf("--command") + 1]).all();
-      console.log(JSON.stringify([{ success: true, results }]));`);
-    bin("cf", `if (process.argv[4] !== "list") process.exit(1);
-      console.error('result_info: {"is_truncated":false}');
-      console.log(JSON.stringify(Array.from({ length: 11999 }, (_, i) => ({ key: "blobs/" + String(i + 1).padStart(96, "0"), size: 2, etag: "e".repeat(32) }))));`);
-    const run = spawnSync(process.execPath, ["scripts/storage-inventory.mjs", "--json"], { cwd: dir, encoding: "utf8" });
-    expect([run.status, run.stderr]).toEqual([0, ""]);
-    expect(JSON.parse(run.stdout)).toMatchObject({
-      status: { tracked_bytes: 24_005, blob_count: 12_000, due_trash_count: 1 },
-      d1Count: 12_002, r2Count: 11_999, orphanObjects: [], danglingKeys: [`blobs/${"12000".padStart(96, "0")}`],
-    });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("reads an Instance with more files than one page or a child process's usual buffer takes, and only reads", async () => {
+  const dir = tempDir("inventory");
+  for (const file of ["storage-inventory.mjs", "storage-status.sql", "setup.mjs", "lib.ts"]) cpSync(`scripts/${file}`, join(dir, "scripts", file));
+  symlinkSync(join(process.cwd(), "src"), join(dir, "src"));
+  writeFileSync(join(dir, "instance.json"), JSON.stringify({ name: "stored", authorEmail: "author@example.com", allowlist: [], r2Jurisdiction: "eu" }));
+  // 1,500 names of 1,000 bytes are about 1.5 MB of JSON. The last one's object is gone; so are one nothing uses any more and an upload that never came, which nobody misses.
+  const name = (i: number) => `blobs/${String(i).padStart(994, "0")}`;
+  const db = new DatabaseSync(join(dir, "d1.sqlite"));
+  for (const file of readdirSync("migrations").sort()) db.exec(readFileSync(join("migrations", file), "utf8"));
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+    INSERT INTO blobs (author, sha256, r2_key, size, ref_count, created_at) SELECT 'a', printf('%064d', i), printf('blobs/%0994d', i), 2, 1, 0 FROM n;
+    INSERT INTO blobs (author, sha256, r2_key, size, ref_count, created_at) VALUES ('a', 'unused', 'blobs/unused', 2, 0, 0);
+    INSERT INTO trash (body_key, size, due_at, nonce) VALUES ('bodies/never-came', 5, 0, 'n');`);
+  db.close();
+  mkdirSync(join(dir, "node_modules/.bin"), { recursive: true });
+  symlinkSync(join(process.cwd(), "node_modules/.bin/cf"), join(dir, "node_modules/.bin/cf"));
+  writeFileSync(join(dir, "node_modules/.bin/wrangler"), `#!${process.execPath}
+    const { DatabaseSync } = require("node:sqlite");
+    const results = new DatabaseSync("d1.sqlite", { readOnly: true }).prepare(process.argv[process.argv.indexOf("--command") + 1]).all();
+    console.log(JSON.stringify([{ success: true, results }]));`, { mode: 0o755 });
+  const stored = Array.from({ length: 1499 }, (_, i) => name(i + 1));
+  const r2 = await standIn((req, res) => {
+    const asked = new URL(req.url!, "http://r2").searchParams;
+    const page = stored.filter((key) => key > (asked.get("start_after") ?? "")).slice(0, Number(asked.get("per_page")));
+    answerJson(res, 200, { success: true, errors: [], messages: [], result: page.map((key) => ({ key, size: 2, etag: "e".repeat(32) })) });
+  });
+  const { stdout } = await promisify(execFile)(process.execPath, ["scripts/storage-inventory.mjs", "--json"], { cwd: dir, env: cfEnv(r2.url) });
+  expect(JSON.parse(stdout)).toMatchObject({
+    status: { tracked_bytes: 3_005, blob_count: 1_500, due_trash_count: 1 },
+    d1Count: 1_502, r2Count: 1_499, totalR2Bytes: 2_998, orphanObjects: [], danglingKeys: [name(1500)],
+  });
+  const bucket = `/client/v4/accounts/${"0".repeat(32)}/r2/buckets/stored-bodies/objects`;
+  expect(r2.hits.map(({ method, url, headers }) => [method, url!.split("?")[0], headers["cf-r2-jurisdiction"]])).toEqual(Array.from({ length: 3 }, () => ["GET", bucket, "eu"]));
 });

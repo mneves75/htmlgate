@@ -6,7 +6,7 @@ import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs } from "../src/capabil
 import { MAX_EXPIRY_DAYS } from "../src/config.ts";
 import { newToken, POSITIVE, randomHex, sha256Hex, SLUG, TOKEN_ID } from "../src/ids.ts";
 import { readArgs } from "./lib.ts";
-import { bodiesBucket, cf, checkOwnership, checkSameAccount, d1, findDatabase, findGuestApp, generatedConfig, listApplications, listWorkers, matchesBucketJurisdiction, putTicketKey, readInstance, wranglerWho } from "./setup.mjs";
+import { bodiesBucket, CF, cf, cfArgs, checkOwnership, checkSameAccount, d1, findDatabase, findGuestApp, generatedConfig, listApplications, listWorkers, matchesBucketJurisdiction, putTicketKey, readInstance, sh, wranglerWho } from "./setup.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -57,15 +57,20 @@ export function revokeAll({ checkAccount, revokeSessions, revokeTokens, rotateTi
   const steps = local
     ? [["Tokens", revokeTokens]]
     : [["Account", checkAccount], ["Access sign-ins", revokeSessions], ["Tokens", revokeTokens], ["Ticket key", rotateTicketKey]];
+  const failed = [];
   for (const [name, step] of steps) {
-    let result;
     try {
-      result = step();
+      say(`${name}: ${step()}.`);
     } catch (e) {
-      throw new Error(`${name}: ${e.message}\nThe steps after it did not run. Every step is safe to repeat: run ${retry} again.`, { cause: e });
+      failed.push(`${name}: ${e.message}`);
+      // The others each end something by themselves, but without this one it is not known whose.
+      if (step === checkAccount) {
+        failed.push("No other step ran.");
+        break;
+      }
     }
-    say(`${name}: ${result}.`);
   }
+  if (failed.length) throw new Error(`${failed.join("\n")}\nEvery step is safe to repeat: run ${retry} again.`);
   if (local) say("--local: the ticket key and Access sign-ins belong to a deployed Instance and were not touched.");
 }
 
@@ -102,10 +107,10 @@ function activeDeployment(inst) {
   return { versions, trigger: deployment.annotations?.["workers/triggered_by"] };
 }
 
+/** cf fails unless Cloudflare reports success. It then prints a result with nothing in it: an empty object, or no text at all. */
 function revokeSession(appId) {
-  const result = cf("zero-trust", "access", "applications", "revoke-tokens", appId, "--force");
-  // cf prints the result of Cloudflare's successful response, an empty object.
-  if (!result || typeof result !== "object" || Array.isArray(result) || Object.keys(result).length !== 0) throw new Error("cf did not confirm the session revocation");
+  const result = sh(CF, cfArgs(["zero-trust", "access", "applications", "revoke-tokens", appId])).trim();
+  if (result !== "" && result !== "{}") throw new Error("cf did not confirm the session revocation");
 }
 
 /** The new token, and its row: what it may do is decided here. */

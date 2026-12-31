@@ -1,16 +1,17 @@
 // `pnpm run token revoke-all`: one command for a lost laptop or a leaked token. It first checks that Wrangler and cf act
 // on the same account and match the Instance's Worker and Access application, then ends every Access
 // sign-in, so a stolen session cannot make a token while the rest runs, then every token, then every open ticket (a
-// new TICKET_KEY). Each step is safe to repeat, so a failure is recovered by running the command again.
+// new TICKET_KEY). One step that fails keeps none of the others from ending what they end. Each is safe to repeat, so a
+// failure is recovered by running the command again.
 import { describe, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { revokeAll } from "../scripts/token.mjs";
 
-const steps = (log: string[], fail?: string) => ({
-  checkAccount: () => { log.push("account"); if (fail === "account") throw new Error("Wrangler and cf use different accounts"); return "Wrangler and cf use the same one"; },
-  revokeSessions: () => { log.push("sign-ins"); if (fail === "sign-ins") throw new Error("cf down"); return "revoked"; },
-  revokeTokens: () => { log.push("tokens"); if (fail === "tokens") throw new Error("d1 down"); return "3 revoked"; },
-  rotateTicketKey: () => { log.push("ticket key"); if (fail === "ticket key") throw new Error("wrangler down"); return "replaced"; },
+const steps = (log: string[], ...fail: string[]) => ({
+  checkAccount: () => { log.push("account"); if (fail.includes("account")) throw new Error("Wrangler and cf use different accounts"); return "Wrangler and cf use the same one"; },
+  revokeSessions: () => { log.push("sign-ins"); if (fail.includes("sign-ins")) throw new Error("cf down"); return "revoked"; },
+  revokeTokens: () => { log.push("tokens"); if (fail.includes("tokens")) throw new Error("d1 down"); return "3 revoked"; },
+  rotateTicketKey: () => { log.push("ticket key"); if (fail.includes("ticket key")) throw new Error("wrangler down"); return "replaced"; },
 });
 
 describe("revoke-all", () => {
@@ -24,14 +25,17 @@ describe("revoke-all", () => {
 
   test("on two accounts it touches nothing", () => {
     const log: string[] = [];
-    expect(() => revokeAll(steps(log, "account"), { local: false, say: () => {} })).toThrow(/Account.*different accounts/s);
+    expect(() => revokeAll(steps(log, "account"), { local: false, say: () => {} })).toThrow(/^Account: .*different accounts\nNo other step ran\.\n/);
     expect(log).toEqual(["account"]);
   });
 
-  test("a failed step stops the rest and says to run it again", () => {
+  test("a failed step stops none of the others, and every failure is told with how to run it again", () => {
     const log: string[] = [];
-    expect(() => revokeAll(steps(log, "tokens"), { local: false, say: () => {} })).toThrow(/Tokens.*d1 down.*revoke-all --config instance\.json again/s);
-    expect(log).toEqual(["account", "sign-ins", "tokens"]);
+    const out: string[] = [];
+    expect(() => revokeAll(steps(log, "sign-ins", "ticket key"), { local: false, say: (l: string) => out.push(l) }))
+      .toThrow(/^Access sign-ins: cf down\nTicket key: wrangler down\n.*revoke-all --config instance\.json again/);
+    expect(log).toEqual(["account", "sign-ins", "tokens", "ticket key"]);
+    expect(out).toEqual(["Account: Wrangler and cf use the same one.", "Tokens: 3 revoked."]);
   });
 
   test("the retry names the Instance's config, so following it verbatim targets the same Instance", () => {

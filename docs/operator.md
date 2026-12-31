@@ -67,7 +67,7 @@ The Worker logs only errors, to Workers Logs, and each line says what failed and
 
 **To stop someone**, act from a device you trust. If the attacker has your email or identity provider, secure that first, or they simply sign in again.
 
-- Everything at once: `pnpm run token revoke-all`. It says what each step did; do not deploy while it runs.
+- Everything at once: `pnpm run token revoke-all`. It says what each step did. A step that fails stops none of the others: run it again until all are done. Do not deploy while it runs.
 - One token: `pnpm run token revoke <id>`. One person: see the table above. One sign-in: revoke it in Zero Trust.
 - Someone hammering a public link: `htmlgate gate <slug>`, or block their address with a WAF rule.
 

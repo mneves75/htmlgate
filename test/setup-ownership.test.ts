@@ -6,7 +6,8 @@ import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
-import { cfArgs } from "../scripts/setup.mjs";
+import { CF, cfArgs } from "../scripts/setup.mjs";
+import { answerJson, cfEnv, standIn } from "./run-cli";
 
 const run = promisify(execFile);
 const NAME = "ownership-control";
@@ -33,6 +34,8 @@ type Scenario = {
   instance?: Record<string, unknown>;
   appGet?: Record<string, unknown>;
   token?: boolean; rotatedDeployment?: unknown; generated?: Record<string, unknown>; d1Result?: unknown; d1FailAt?: number; accessResult?: string; ticketResult?: string; accessAccount?: string;
+  /** With this environment the real cf ends the sign-ins. */
+  realCf?: Record<string, string>;
 };
 
 async function setup(change: Scenario = {}) {
@@ -55,7 +58,7 @@ async function setup(change: Scenario = {}) {
     }));
     writeFileSync(join(dir, "scenario.json"), JSON.stringify({ workers: [worker], apps: [app], dbs: [{ name: `${NAME}-db`, uuid: DB }], deployment,
       versions: { serving: { resources: { bindings: [...bindings, audience] } } }, managed: { enabled: false }, custom: { domains: [] },
-      buckets: { buckets: [bucket] }, d1Result: [{ success: true, results: [], meta: { changes: 1 } }], accessResult: "{}",
+      buckets: { buckets: [bucket] }, d1Result: [{ success: true, results: [], meta: { changes: 1 } }], accessResult: "",
       ticketResult: "✨ Success! Uploaded secret TICKET_KEY", accessAccount: ACCOUNT,
       createdDb: { name: `${NAME}-db`, uuid: DB }, createdBucket: bucket, ...change }));
     writeFileSync(join(dir, "provider.mjs"), String.raw`
@@ -65,7 +68,8 @@ import { readFileSync, appendFileSync } from 'node:fs';
 const s = JSON.parse(readFileSync(new URL('./scenario.json', import.meta.url)));
 let created = false, createdDb = false, d1Calls = 0, rotated = false;
 const log = v => appendFileSync(new URL('./calls.jsonl', import.meta.url), JSON.stringify(v) + '\n');
-cp.execFileSync = (bin, args) => {
+const { execFileSync } = cp;
+cp.execFileSync = (bin, args, opts) => {
   const raw = bin;
   bin = bin.endsWith('/wrangler') ? 'wrangler' : bin.endsWith('/node_modules/.bin/cf') ? 'cf' : bin;
   log({ bin, raw, args });
@@ -96,7 +100,7 @@ const page = pageAt < 0 ? 1 : Number(args[pageAt + 1]);
   if (args[0] === 'workers' && args[1] === 'list') return json(s.endlessWorkers || page === 1 ? (created ? [{ name: 'ownership-control', id: 'worker-control' }] : s.workers) : []);
   if (args[0] === 'workers' && args[1] === 'deployments') return json(rotated && s.token ? (s.rotatedDeployment ?? { deployments: [{ annotations: { 'workers/triggered_by': 'secret' }, versions: [{ version_id: 'rotated', percentage: 100 }] }] }) : s.deployment);
   if (args[2] === 'applications') {
-    if (args[3] === 'revoke-tokens') return s.accessResult;
+    if (args[3] === 'revoke-tokens') return s.realCf ? execFileSync('${CF}', args, { ...opts, env: s.realCf }) : s.accessResult;
     if (args[3] === 'get' && s.appGet) return json(s.appGet);
     if (args[3] === 'list') return json(s.lateApp
       ? (page === 1 ? [{ id: 'unrelated', name: 'unrelated', destinations: [] }] : page === 2 ? s.apps : [])
@@ -475,6 +479,19 @@ test("revoke-all uses the verified Access application and reports returned resul
   expect(r.stdout).toMatch(/Access sign-ins:.*revoked.*\nTokens: 1 revoked\.\nTicket key:.*replaced/);
 });
 
+test.each([
+  ["ends them and has nothing to add, as Cloudflare does", { success: true, result: null }, ""],
+  ["ends them and says so with an empty object", { success: true, result: {} }, ""],
+  ["refuses", { success: false, errors: [{ code: 10000, message: "Authentication error" }], result: null }, "Authentication error"],
+  ["answers something else", { success: true, result: { error: "unconfirmed" } }, "Access sign-ins: cf did not confirm the session revocation"],
+])("revoke-all knows, through the real cf, whether an API that %s has ended the sign-ins", async (_what, answer, why) => {
+  const cloudflare = await standIn((_req, res) => answerJson(res, 200, { errors: [], messages: [], ...answer }));
+  const r = await setup({ token: true, realCf: cfEnv(cloudflare.url) });
+  expect(r.code, r.stdout + r.stderr).toBe(why ? 1 : 0);
+  expect(r.stderr).toContain(why);
+  expect(cloudflare.hits.map(({ method, url }) => `${method} ${url}`)).toEqual([`POST /client/v4/accounts/${"0".repeat(32)}/access/apps/${app.id}/revoke_tokens`]);
+});
+
 test("revoke-all accepts configured EU R2 bucket jurisdiction", async () => {
   const r = await setup({
     token: true,
@@ -508,26 +525,26 @@ test("revoke-all fences both guest and management Access sessions against the se
 });
 
 test.each([
-  ["unconfirmed Access result", { accessResult: "Aborted." }, ["zero-trust"]],
-  ["unexpected Access acknowledgement", { accessResult: '{"error":"unconfirmed"}' }, ["zero-trust"]],
-  ["unconfirmed D1 result", { d1Result: [{ success: false, results: [] }] }, ["zero-trust", "d1"]],
-  ["unconfirmed revocation time", { d1FailAt: 2 }, ["zero-trust", "d1", "d1"]],
-  ["missing D1 changes count", { d1Result: [{ success: true, results: [] }] }, ["zero-trust", "d1", "d1", "d1"]],
-  ["unconfirmed ticket result", { ticketResult: "" }, ["zero-trust", "d1", "d1", "d1", "secret"]],
+  ["unconfirmed Access result", { accessResult: "Aborted." }, "Access sign-ins", 3],
+  ["unconfirmed D1 result", { d1Result: [{ success: false, results: [] }] }, "Tokens", 1],
+  ["unconfirmed revocation time", { d1FailAt: 2 }, "Tokens", 2],
+  ["missing D1 changes count", { d1Result: [{ success: true, results: [] }] }, "Tokens", 3],
+  ["unconfirmed ticket result", { ticketResult: "" }, "Ticket key", 3],
   // A version left in the active deployment, even at 0%, still answers a version override with the old key.
-  ["a ticket key that no new version serves", { rotatedDeployment: { deployments: [{ annotations: { "workers/triggered_by": "secret" }, versions: [{ version_id: "serving", percentage: 100 }] }] } }, ["zero-trust", "d1", "d1", "d1", "secret"]],
-  ["an old version kept at 0% after the new key", { rotatedDeployment: { deployments: [{ annotations: { "workers/triggered_by": "secret" }, versions: [{ version_id: "rotated", percentage: 100 }, { version_id: "serving", percentage: 0 }] }] } }, ["zero-trust", "d1", "d1", "d1", "secret"]],
-  ["a split between the new key and an old version", { rotatedDeployment: { deployments: [{ annotations: { "workers/triggered_by": "secret" }, versions: [{ version_id: "rotated", percentage: 60 }, { version_id: "serving", percentage: 40 }] }] } }, ["zero-trust", "d1", "d1", "d1", "secret"]],
+  ["a ticket key that no new version serves", { rotatedDeployment: { deployments: [{ annotations: { "workers/triggered_by": "secret" }, versions: [{ version_id: "serving", percentage: 100 }] }] } }, "Ticket key", 3],
+  ["an old version kept at 0% after the new key", { rotatedDeployment: { deployments: [{ annotations: { "workers/triggered_by": "secret" }, versions: [{ version_id: "rotated", percentage: 100 }, { version_id: "serving", percentage: 0 }] }] } }, "Ticket key", 3],
+  ["a split between the new key and an old version", { rotatedDeployment: { deployments: [{ annotations: { "workers/triggered_by": "secret" }, versions: [{ version_id: "rotated", percentage: 60 }, { version_id: "serving", percentage: 40 }] }] } }, "Ticket key", 3],
   // A rollout racing the rotation can put a version that was inactive before it, with the old key, at 100%.
-  ["a rollout of an older version right after the new key", { rotatedDeployment: { deployments: [{ annotations: { "workers/triggered_by": "deployment" }, versions: [{ version_id: "older", percentage: 100 }] }] } }, ["zero-trust", "d1", "d1", "d1", "secret"]],
-  ["a new version serving less than all traffic", { rotatedDeployment: { deployments: [{ annotations: { "workers/triggered_by": "secret" }, versions: [{ version_id: "rotated", percentage: 60 }] }] } }, ["zero-trust", "d1", "d1", "d1", "secret"]],
-  ["an active deployment with no trigger", { rotatedDeployment: { deployments: [{ versions: [{ version_id: "rotated", percentage: 100 }] }] } }, ["zero-trust", "d1", "d1", "d1", "secret"]],
-] as const)("revoke-all stops after %s and reports the unconfirmed step", async (_name, scenario, commands) => {
+  ["a rollout of an older version right after the new key", { rotatedDeployment: { deployments: [{ annotations: { "workers/triggered_by": "deployment" }, versions: [{ version_id: "older", percentage: 100 }] }] } }, "Ticket key", 3],
+  ["a new version serving less than all traffic", { rotatedDeployment: { deployments: [{ annotations: { "workers/triggered_by": "secret" }, versions: [{ version_id: "rotated", percentage: 60 }] }] } }, "Ticket key", 3],
+  ["an active deployment with no trigger", { rotatedDeployment: { deployments: [{ versions: [{ version_id: "rotated", percentage: 100 }] }] } }, "Ticket key", 3],
+] as const)("revoke-all after %s reports that step as failed, and does the others", async (_name, scenario, failed, statements) => {
   const r = await setup({ ...scenario, token: true });
   expect(r.code).toBe(1);
-  expect(r.writes.map(c => c.args?.[0])).toEqual(commands);
-  expect(r.stderr).toMatch(/Access sign-ins|Tokens|Ticket key/);
-  expect(r.stdout).not.toContain("Ticket key:");
+  expect(r.writes.map(c => c.args?.[0])).toEqual(["zero-trust", ...Array(statements).fill("d1"), "secret"]);
+  const STEPS = ["Access sign-ins", "Tokens", "Ticket key"];
+  expect(STEPS.filter((step) => r.stderr.includes(`${step}: `))).toEqual([failed]);
+  expect(STEPS.filter((step) => r.stdout.includes(`${step}: `))).toEqual(STEPS.filter((step) => step !== failed));
 });
 
 test("setup on existing non-guest Instance fetches Access app and preserves allowed_idps and custom policies on update", async () => {

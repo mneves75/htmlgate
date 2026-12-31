@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { lintRepo } from "../scripts/lint.mjs";
 // @ts-expect-error plain JavaScript module
-import { outdated } from "../scripts/sync-version.mjs";
+import { current, outdated } from "../scripts/sync-version.mjs";
 
 let root: string;
 const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" });
@@ -142,11 +142,16 @@ test("a new version is written everywhere or nowhere, and has its section in the
   plant("CHANGELOG.md", replace("## [", "## [9.9.9] - unreleased\n\n## ["));
   const files = outdated(root, "9.9.9", "2030-01-02").map(([file]: [string]) => file);
   expect(files).toHaveLength(10);
-  for (const [file, text] of outdated(root, "9.9.9", "2030-01-02")) plant(file, text);
-  expect(outdated(root, "9.9.9", "2030-01-02")).toEqual([]);
+  // The command itself, in two places that are never on the same day.
+  const [west, east] = ["Etc/GMT+12", "Pacific/Kiritimati"].map((TZ) => {
+    execFileSync(process.execPath, ["scripts/sync-version.mjs", "9.9.9"], { cwd: root, env: { ...process.env, TZ } });
+    return current(root).date;
+  });
+  expect(west < east, `${west} and ${east}`).toBe(true);
+  expect(outdated(root, "9.9.9", east)).toEqual([]);
   plant("site/public/404.html", "<!doctype html>");
   expect(() => outdated(root, "10.0.0", "2030-01-02")).toThrow(/site\/public\/404\.html must match/);
   // The tag is v<version>, and Homebrew reads the version from it.
   for (const version of ["10.0", "v10.0.0", "10.0.0-beta.1", "10.0.01", "10.0.0\n"]) expect(() => outdated(root, version, "2030-01-02"), version).toThrow(/is not a version/);
-  for (const day of ["02/01/2030", "2030-02-31", "20300102", "2030-01-02T12:00"]) expect(() => outdated(root, "10.0.0", day), day).toThrow(/is not a version/);
+  for (const day of ["02/01/2030", "2030-02-31", "2030-01-02[u-ca=gregory]"]) expect(() => outdated(root, "10.0.0", day), day).toThrow(/is not a version/);
 });

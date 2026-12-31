@@ -28,7 +28,7 @@ export const current = (root) => ({
   date: /RELEASE_DATE = "([^"]+)"/.exec(readFileSync(join(root, "src/version.ts"), "utf8"))?.[1],
 });
 
-const isDay = (text) => { try { return Temporal.PlainDate.from(text).toString() === text; } catch { return false; } };
+const isDay = (text) => { try { return /^\d{4}-\d{2}-\d{2}$/.test(text) && Temporal.PlainDate.from(text).toString() === text; } catch { return false; } };
 
 /** The files that do not spell this version and date, each with the text it should have. Throws before it returns a partial list. */
 export function outdated(root, version, date) {

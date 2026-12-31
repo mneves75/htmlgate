@@ -279,6 +279,8 @@ const MUTATIONS = [
   ["the operator's token takes a limit in another notation", "scripts/token.mjs", "POSITIVE.test(days) && ", "", "test/operator.test.ts"],
   ["the operator's token takes a Share its role does not use", "scripts/token.mjs", " : slug !== undefined) throw new Error(\"--role", " : false) throw new Error(\"--role", "test/operator.test.ts"],
   ["a release may be of a day that does not exist", "scripts/sync-version.mjs", " || !isDay(date)", "", "test/lint.test.ts"],
+  ["the day of a release may be spelled in another way", "scripts/sync-version.mjs", "/^\\d{4}-\\d{2}-\\d{2}$/.test(text) && ", "", "test/lint.test.ts"],
+  ["a release without a day is of the day in UTC", "scripts/sync-version.mjs", "Temporal.Now.plainDateISO().toString()", "new Date().toISOString().slice(0, 10)", "test/lint.test.ts"],
   ["the changelog may carry another day than the release", "scripts/sync-version.mjs", "  [\"CHANGELOG.md\", new RegExp(`^(## \\\\[${version.replaceAll(\".\", \"\\\\.\")}\\\\] - )\\\\S+()$`, \"gm\"), date],\n", "", "test/lint.test.ts"],
   ["a document may show a flag that is only a word in the script", "scripts/lint.mjs", "!taken(read(root, source)).has(`--${flag}`)", "!read(root, source).includes(`--${flag}`)", "test/lint.test.ts"],
   ["a ceiling may become null", "scripts/lint.mjs", "!(typeof now?.[key] === \"number\" && now[key] <= value)", "!(now?.[key] <= value)", "test/lint.test.ts"],

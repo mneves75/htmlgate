@@ -31,6 +31,7 @@ async function bounded<T>(check: Promise<T>) {
   }
 }
 const dir = mkdtempSync(join(tmpdir(), "htmlgate-op-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const file = (name: string, body: unknown) => {
   const p = join(dir, name);
   writeFileSync(p, JSON.stringify(body));
@@ -336,7 +337,7 @@ describe("the account check: Wrangler and cf must act on one and the same accoun
 
   test("a logged-out Wrangler, which exits 1, gets the login hint rather than a generic failure", () => {
     const { CLOUDFLARE_API_TOKEN: _t, CLOUDFLARE_ACCOUNT_ID: _a, ...env } = process.env;
-    const noLogin = mkdtempSync(join(tmpdir(), "htmlgate-nologin-"));
+    const noLogin = mkdtempSync(join(dir, "nologin-"));
     const who = wranglerWho({ ...env, HOME: noLogin, XDG_CONFIG_HOME: noLogin });
     expect(who).toEqual({ loggedIn: false });
     expect(() => checkSameAccount(who, cfw(A), {})).toThrow(/wrangler login/);

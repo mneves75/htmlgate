@@ -168,7 +168,7 @@ export function cfArgs(args) {
   if (args.includes("list") && !["--per-page", "--name", "--bucket-name"].some((flag) => args.includes(flag))) {
     throw new Error(`cf ${args.join(" ")} may return only the first page. Read every page, or ask for one name.`);
   }
-  return ["delete", "revoke-tokens"].some((verb) => args.includes(verb)) && !args.includes("--force") ? [...args, "--force"] : args;
+  return ["delete", "revoke", "revoke-tokens"].some((verb) => args.includes(verb)) && !args.includes("--force") ? [...args, "--force"] : args;
 }
 
 export const cf = (...args) => JSON.parse(sh(CF, cfArgs(args)));

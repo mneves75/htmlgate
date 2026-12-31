@@ -33,8 +33,8 @@ type Scenario = {
   createdDb?: unknown; createdBucket?: unknown;
   instance?: Record<string, unknown>;
   appGet?: Record<string, unknown>;
-  token?: boolean; rotatedDeployment?: unknown; generated?: Record<string, unknown>; d1Result?: unknown; d1FailAt?: number; accessResult?: string; ticketResult?: string; accessAccount?: string;
-  /** With this environment the real cf ends the sign-ins. */
+  token?: boolean; rotatedDeployment?: unknown; generated?: Record<string, unknown>; d1Result?: unknown; d1FailAt?: number; accessResult?: string; teamResult?: string; ticketResult?: string; accessAccount?: string;
+  /** With this environment the real cf ends the team session and the sign-ins. */
   realCf?: Record<string, string>;
 };
 
@@ -58,7 +58,7 @@ async function setup(change: Scenario = {}) {
     }));
     writeFileSync(join(dir, "scenario.json"), JSON.stringify({ workers: [worker], apps: [app], dbs: [{ name: `${NAME}-db`, uuid: DB }], deployment,
       versions: { serving: { resources: { bindings: [...bindings, audience] } } }, managed: { enabled: false }, custom: { domains: [] },
-      buckets: { buckets: [bucket] }, d1Result: [{ success: true, results: [], meta: { changes: 1 } }], accessResult: "",
+      buckets: { buckets: [bucket] }, d1Result: [{ success: true, results: [], meta: { changes: 1 } }], accessResult: "", teamResult: "true",
       ticketResult: "✨ Success! Uploaded secret TICKET_KEY", accessAccount: ACCOUNT,
       createdDb: { name: `${NAME}-db`, uuid: DB }, createdBucket: bucket, ...change }));
     writeFileSync(join(dir, "provider.mjs"), String.raw`
@@ -99,8 +99,8 @@ const page = pageAt < 0 ? 1 : Number(args[pageAt + 1]);
   if (args[1] === 'organization' && args[2] === 'get') return json({ auth_domain: 'team.cloudflareaccess.com' });
   if (args[0] === 'workers' && args[1] === 'list') return json(s.endlessWorkers || page === 1 ? (created ? [{ name: 'ownership-control', id: 'worker-control' }] : s.workers) : []);
   if (args[0] === 'workers' && args[1] === 'deployments') return json(rotated && s.token ? (s.rotatedDeployment ?? { deployments: [{ annotations: { 'workers/triggered_by': 'secret' }, versions: [{ version_id: 'rotated', percentage: 100 }] }] }) : s.deployment);
+  if (args[3] === 'revoke' || args[3] === 'revoke-tokens') return s.realCf ? execFileSync('${CF}', args, { ...opts, env: s.realCf }) : args[2] === 'users' ? s.teamResult : s.accessResult;
   if (args[2] === 'applications') {
-    if (args[3] === 'revoke-tokens') return s.realCf ? execFileSync('${CF}', args, { ...opts, env: s.realCf }) : s.accessResult;
     if (args[3] === 'get' && s.appGet) return json(s.appGet);
     if (args[3] === 'list') return json(s.lateApp
       ? (page === 1 ? [{ id: 'unrelated', name: 'unrelated', destinations: [] }] : page === 2 ? s.apps : [])
@@ -143,7 +143,7 @@ globalThis.fetch = async url => {
       return { code: e.code, stdout: e.stdout, stderr: e.stderr };
     });
     const calls = readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { bin?: string; raw?: string; args?: string[]; deployed?: Record<string, unknown> });
-    const writes = calls.filter(c => c.args && (c.args.includes("create") || c.args.includes("update") || c.args.includes("apply") || c.args.includes("revoke-tokens")
+    const writes = calls.filter(c => c.args && (c.args.includes("create") || c.args.includes("update") || c.args.includes("apply") || c.args.includes("revoke-tokens") || c.args.includes("revoke")
       || c.args[0] === "deploy" || (c.args[0] === "secret" && c.args[1] === "put") || (c.args[0] === "d1" && c.args[1] === "execute")));
     let receipt, receiptMode;
     try {
@@ -464,8 +464,10 @@ test.each([
 test("revoke-all uses the verified Access application and reports returned results in order", async () => {
   const r = await setup({ token: true });
   expect(r.code, r.stdout + r.stderr).toBe(0);
-  expect(r.writes.map(c => c.args?.[0] === "zero-trust" ? c.args.slice(3, 5) : c.args?.slice(0, 2)))
-    .toEqual([["revoke-tokens", app.id], ["d1", "execute"], ["d1", "execute"], ["d1", "execute"], ["secret", "put"]]);
+  expect(r.writes.map(c => c.args?.[0] === "zero-trust" ? c.args.slice(2) : c.args?.slice(0, 2))).toEqual([
+    ["users", "revoke", "--email", "author@example.com", "--force"], ["applications", "revoke-tokens", app.id, "--force"],
+    ["d1", "execute"], ["d1", "execute"], ["d1", "execute"], ["secret", "put"],
+  ]);
   // The deployed database gets the table, then the revocation time, then the token UPDATE, each in its own call.
   const sql = r.writes.filter(c => c.args?.[0] === "d1").map(c => {
     expect(c.args).toContain("--remote");
@@ -476,24 +478,45 @@ test("revoke-all uses the verified Access application and reports returned resul
     expect.stringMatching(/^INSERT INTO revocations \(id, at\) VALUES \(1, CAST\(unixepoch\('subsec'\) \* 1000 AS INTEGER\)\)/),
     expect.stringMatching(/^UPDATE tokens SET revoked_at = \d+ WHERE revoked_at IS NULL$/),
   ]);
-  expect(r.stdout).toMatch(/Access sign-ins: .*\nTokens: 1 revoked\.\nTicket key:.*replaced/);
-  // What a lost device needs besides. The linter checks the guide's commands against the real cf.
+  expect(r.stdout).toMatch(/Your team session: .*\nAccess sign-ins: .*\nTokens: 1 revoked\.\nTicket key:.*replaced/);
+  // What someone else's lost device needs besides. The linter checks the guide's commands against the real cf.
   const besides = /`(pnpm exec cf [^`]+)`/.exec(r.stdout)?.[1] ?? "nothing";
   expect(besides).toContain(" users revoke ");
   expect(readFileSync("docs/operator.md", "utf8")).toContain(`\`${besides}\``);
 });
 
+/** What Cloudflare answered on 2026-12-31: true for a person, even one it never saw, and nothing for an application. */
+const TEAM = { result: true }, SIGN_INS = { result: null };
+const refusal = { success: false, errors: [{ code: 10000, message: "Authentication error" }], result: null };
+const authorEnds = 'POST organizations/revoke_user {"email":"author@example.com"}';
+
+/** Cloudflare's API as the real cf meets it, and what it was asked to end. `refused` is an application it says no to. */
+async function cloudflareEnds(team: object, signIns: object, refused?: string) {
+  const asked: string[] = [];
+  const server = await standIn(async (req, res) => {
+    const path = req.url!.replace(`/client/v4/accounts/${"0".repeat(32)}/access/`, "");
+    asked.push(`${req.method} ${path} ${Buffer.concat(await req.toArray()).toString()}`.trim());
+    const answer = path === "organizations/revoke_user" ? team : refused && path.includes(refused) ? refusal : signIns;
+    answerJson(res, 200, { success: true, errors: [], messages: [], ...answer });
+  });
+  return { asked, env: cfEnv(server.url) };
+}
+
 test.each([
-  ["ends them and has nothing to add, as Cloudflare does", { success: true, result: null }, ""],
-  ["ends them and says so with an empty object", { success: true, result: {} }, ""],
-  ["refuses", { success: false, errors: [{ code: 10000, message: "Authentication error" }], result: null }, "Authentication error"],
-  ["answers something else", { success: true, result: { error: "unconfirmed" } }, `Access sign-ins: ${app.name}: cf did not confirm the session revocation`],
-])("revoke-all knows, through the real cf, whether an API that %s has ended the sign-ins", async (_what, answer, why) => {
-  const cloudflare = await standIn((_req, res) => answerJson(res, 200, { errors: [], messages: [], ...answer }));
-  const r = await setup({ token: true, realCf: cfEnv(cloudflare.url) });
+  ["ends both, as Cloudflare does", TEAM, SIGN_INS, ""],
+  ["ends both and says so with an empty object", { result: {} }, { result: {} }, ""],
+  ["refuses to end the team session", refusal, SIGN_INS, "Your team session: "],
+  ["says that the team session did not end", { result: false }, SIGN_INS, "Your team session: cf did not confirm that it ended"],
+  ["refuses to end the sign-ins", TEAM, refusal, `Access sign-ins: ${app.name}: `],
+  ["answers something else about the sign-ins", TEAM, { result: { error: "unconfirmed" } }, `Access sign-ins: ${app.name}: cf did not confirm that it ended`],
+])("revoke-all knows, through the real cf, what an API that %s has ended", async (_what, team, signIns, why) => {
+  const cloudflare = await cloudflareEnds(team, signIns);
+  // The Reader's session with the team stays: this ends the Author's, and the guide has the command for someone else's.
+  const r = await setup({ token: true, realCf: cloudflare.env, instance: { allowlist: ["reader@example.com"] } });
   expect(r.code, r.stdout + r.stderr).toBe(why ? 1 : 0);
   expect(r.stderr).toContain(why);
-  expect(cloudflare.hits.map(({ method, url }) => `${method} ${url}`)).toEqual([`POST /client/v4/accounts/${"0".repeat(32)}/access/apps/${app.id}/revoke_tokens`]);
+  expect(r.stderr.includes("Authentication error")).toBe(team === refusal || signIns === refusal);
+  expect(cloudflare.asked).toEqual([authorEnds, `POST apps/${app.id}/revoke_tokens`]);
 });
 
 test("revoke-all accepts configured EU R2 bucket jurisdiction", async () => {
@@ -519,8 +542,8 @@ const guestsDeployed: Scenario = { ...guestsConfigured, versions: { serving: { r
 test("revoke-all fences both guest and management Access sessions against the serving audiences", async () => {
   const r = await setup(guestsDeployed);
   expect(r.code, r.stdout + r.stderr).toBe(0);
-  expect(r.writes.slice(0, 2).map(c => c.args?.slice(3, 5))).toEqual([
-    ["revoke-tokens", app.id], ["revoke-tokens", guest.id],
+  expect(r.writes.slice(0, 3).map(c => c.args?.slice(3, 5))).toEqual([
+    ["revoke", "--email"], ["revoke-tokens", app.id], ["revoke-tokens", guest.id],
   ]);
 
   const mismatch = await setup(guestsConfigured);
@@ -530,17 +553,17 @@ test("revoke-all fences both guest and management Access sessions against the se
 });
 
 test("revoke-all ends the guests' sign-ins when the others are refused, and names the application that was", async () => {
-  const refusal = { success: false, errors: [{ code: 10000, message: "Authentication error" }] };
-  const cloudflare = await standIn((req, res) => answerJson(res, 200, { success: true, errors: [], messages: [], result: null, ...(req.url!.includes(app.id) && refusal) }));
-  const r = await setup({ ...guestsDeployed, realCf: cfEnv(cloudflare.url) });
+  const cloudflare = await cloudflareEnds(TEAM, SIGN_INS, app.id);
+  const r = await setup({ ...guestsDeployed, realCf: cloudflare.env });
   expect(r.code).toBe(1);
-  expect(cloudflare.hits.map(({ url }) => url!.split("/").at(-2))).toEqual([app.id, guest.id]);
+  expect(cloudflare.asked).toEqual([authorEnds, `POST apps/${app.id}/revoke_tokens`, `POST apps/${guest.id}/revoke_tokens`]);
   expect(r.stderr).toContain(`Access sign-ins: ${app.name}: `);
   expect(r.stderr).toContain("Authentication error");
   expect(r.stderr).not.toContain(guest.name);
 });
 
 test.each([
+  ["unconfirmed team result", { teamResult: "Aborted." }, "Your team session", 3],
   ["unconfirmed Access result", { accessResult: "Aborted." }, "Access sign-ins", 3],
   ["unconfirmed D1 result", { d1Result: [{ success: false, results: [] }] }, "Tokens", 1],
   ["unconfirmed revocation time", { d1FailAt: 2 }, "Tokens", 2],
@@ -557,8 +580,8 @@ test.each([
 ] as const)("revoke-all after %s reports that step as failed, and does the others", async (_name, scenario, failed, statements) => {
   const r = await setup({ ...scenario, token: true });
   expect(r.code).toBe(1);
-  expect(r.writes.map(c => c.args?.[0])).toEqual(["zero-trust", ...Array(statements).fill("d1"), "secret"]);
-  const STEPS = ["Access sign-ins", "Tokens", "Ticket key"];
+  expect(r.writes.map(c => c.args?.[0])).toEqual(["zero-trust", "zero-trust", ...Array(statements).fill("d1"), "secret"]);
+  const STEPS = ["Your team session", "Access sign-ins", "Tokens", "Ticket key"];
   expect(STEPS.filter((step) => r.stderr.includes(`${step}: `))).toEqual([failed]);
   expect(STEPS.filter((step) => r.stdout.includes(`${step}: `))).toEqual(STEPS.filter((step) => step !== failed));
 });
@@ -595,7 +618,7 @@ test("cf is refused a list that may be one page only, and given --force for what
   for (const flag of ["--per-page", "--name", "--bucket-name"]) {
     expect(cfArgs(["d1", "database", "list", flag, "x"])).toEqual(["d1", "database", "list", flag, "x"]);
   }
-  for (const verb of ["delete", "revoke-tokens"]) {
+  for (const verb of ["delete", "revoke", "revoke-tokens"]) {
     expect(cfArgs(["thing", verb, "x"])).toEqual(["thing", verb, "x", "--force"]);
     expect(cfArgs(["thing", verb, "x", "--force"])).toEqual(["thing", verb, "x", "--force"]);
   }

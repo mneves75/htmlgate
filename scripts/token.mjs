@@ -50,13 +50,14 @@ export function revokeTokenStatements(now) {
   ];
 }
 
-export function revokeAll({ checkAccount, revokeSessions, revokeTokens, rotateTicketKey }, { local, config = "instance.json", persistTo, say }) {
+export function revokeAll({ checkAccount, endTeamSession, revokeSessions, revokeTokens, rotateTicketKey }, { local, config = "instance.json", persistTo, say }) {
   // The retry repeats this run's own target: dropping --local would send it to the deployed Instance.
   const quote = (s) => (/^[\w./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
   const retry = `pnpm run token revoke-all --config ${quote(config)}${local ? ` --local --persist-to ${quote(persistTo)}` : ""}`;
   const steps = local
     ? [["Tokens", revokeTokens]]
-    : [["Account", checkAccount], ["Access sign-ins", revokeSessions], ["Tokens", revokeTokens], ["Ticket key", rotateTicketKey]];
+    // The team's session first: while it lives, Access gives its browser a new sign-in for each one that is ended.
+    : [["Account", checkAccount], ["Your team session", endTeamSession], ["Access sign-ins", revokeSessions], ["Tokens", revokeTokens], ["Ticket key", rotateTicketKey]];
   const failed = [];
   for (const [name, step] of steps) {
     try {
@@ -108,12 +109,13 @@ function activeDeployment(inst) {
 }
 
 /**
- * When Cloudflare accepts this, cf prints an answer with nothing in it: an empty object, or no text at all. A refusal makes cf fail.
- * Accepted is all this knows: the application's record does not show later that its sign-ins ended.
+ * When Cloudflare accepts this, cf prints `true` for a person, even one who never signed in, and for an application an
+ * answer with nothing in it: an empty object, or no text at all. A refusal makes cf fail. Accepted is all this knows: no
+ * record shows later that a sign-in ended.
  */
-function revokeSession(appId) {
-  const result = sh(CF, cfArgs(["zero-trust", "access", "applications", "revoke-tokens", appId])).trim();
-  if (result !== "" && result !== "{}") throw new Error("cf did not confirm the session revocation");
+function endAccess(...whose) {
+  const answer = sh(CF, cfArgs(["zero-trust", "access", ...whose])).trim();
+  if (!["", "{}", "true"].includes(answer)) throw new Error("cf did not confirm that it ended");
 }
 
 /** The new token, and its row: what it may do is decided here. */
@@ -220,17 +222,21 @@ async function main() {
           return `${count} revoked`;
         },
         rotateTicketKey: () => rotateInstanceTicketKey(inst, targetConfig),
+        endTeamSession: () => {
+          endAccess("users", "revoke", "--email", inst.author);
+          return "Cloudflare accepted that it ends. Your other Access applications ask you to sign in again too, and Cloudflare can refuse that for a minute";
+        },
         revokeSessions: () => {
           const refused = [];
           for (const { id, name } of signedInTo) {
             try {
-              revokeSession(id);
+              endAccess("applications", "revoke-tokens", id);
             } catch (e) {
               refused.push(`${name}: ${e.message}`);
             }
           }
           if (refused.length) throw new Error(refused.join("\n"));
-          return "Cloudflare accepted the revocation. A browser still signed in to your Cloudflare team gets in again without being asked who it is, so for a lost device run `pnpm exec cf zero-trust access users revoke --email <email> --force`, and then this again";
+          return "Cloudflare accepted the revocation. Someone else's browser that is still signed in to your Cloudflare team gets in again without being asked who it is, so for their lost device run `pnpm exec cf zero-trust access users revoke --email <email> --force`, and then this again";
         },
       }, { local: flags.local, config: flags.config, persistTo: flags["persist-to"], say: (line) => console.log(line) });
     } finally {

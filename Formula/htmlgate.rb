@@ -13,7 +13,8 @@ class Htmlgate < Formula
     # Node reads the TypeScript as it is. It keeps what it made of it, so the next start takes two thirds of the time.
     (bin/"htmlgate").write <<~SH
       #!/bin/sh
-      export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/htmlgate}"
+      cache="${XDG_CACHE_HOME:-${HOME:+$HOME/.cache}}"
+      [ -z "$cache" ] || export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE-$cache/htmlgate}"
       exec "#{Formula["node"].opt_bin}/node" "#{libexec}/src/bin.ts" "$@"
     SH
   end

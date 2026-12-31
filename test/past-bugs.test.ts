@@ -288,7 +288,7 @@ test("an edit keeps what it does not name, moves updated_at for tags only, and i
   const emails = fc.uniqueArray(fc.constantFrom("alice@example.com", "bob@example.com"), { maxLength: 2 });
   const tags = fc.dictionary(fc.constantFrom("env", "note"), fc.constantFrom("prod", 'say "hi" \\ test', ""), { maxKeys: 2 });
   const edit = fc.record({ visibility, emails, tags }, { requiredKeys: [] }).filter((e) => Object.keys(e).length > 0);
-  const key = (s: ShareSettings) => JSON.stringify([s.visibility, s.emails, Object.entries(s.tags)]);
+  const key = (s: Partial<ShareSettings>) => JSON.stringify([s.visibility, s.emails, s.tags && Object.entries(s.tags)]);
   await fc.assert(
     fc.property(fc.array(fc.tuple(edit, fc.boolean()), { minLength: 1, maxLength: 5 }), async (edits) => {
       const { store } = storeEnv();
@@ -306,7 +306,14 @@ test("an edit keeps what it does not name, moves updated_at for tags only, and i
           await store.addVersion(aPage("Share0000001", { now: at }));
           updated = at;
         }
-        for (const [shown, saw] of seen) if (shown !== key(want)) expect((await save(patch, at, saw)).status).toBe("conflict");
+        // A save sent twice asks for all of the settings as they are stored already: that is no conflict, and no change.
+        const again = key({ ...patch, ...(patch.visibility === "public" && { emails: [] }) }) === key(want);
+        for (const [shown, saw] of seen) {
+          if (shown === key(want)) continue;
+          expect((await save(patch, at, saw)).status).toBe(again ? "saved" : "conflict");
+          expect(await save(want, at, saw)).toMatchObject({ status: "saved", revision });
+          expect((await store.share(AUTHOR, "Share0000001", full()))!.updated_at).toBe(updated);
+        }
         Object.assign(want, patch);
         if (want.visibility === "public") want.emails = [];
         if (patch.tags) updated = at;

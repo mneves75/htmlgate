@@ -160,7 +160,7 @@ describe("the settings of a Share", () => {
     // Held as long as a finger rests on it: a list that grows meanwhile takes the button away, and the press comes to nothing.
     const save = page.getByRole("button", { name: "Save settings" });
     const press = () => save.click({ delay: 80 });
-    const onScreen = async () => Math.round((await save.boundingBox())!.y);
+    const onScreen = async () => (await save.boundingBox())!.y;
 
     await field.fill(emails[1]!);
     // At the foot of the screen, where a person who scrolls down to it meets it.
@@ -169,7 +169,8 @@ describe("the settings of a Share", () => {
     await press();
     await expect.poll(() => page.getByRole("status").innerText()).toBe("Settings saved.");
     expect(await stored()).toEqual(emails);
-    expect(await onScreen(), "the button stays under the finger, though the list above it has a row more").toBe(pressedAt);
+    // A page scrolls by whole pixels, and a row need not be as many high.
+    expect(Math.abs(await onScreen() - pressedAt), "the button stays under the finger, though the list above it has a row more").toBeLessThan(1);
 
     // One that is in the list already is no reason to stop.
     await field.fill(emails[0]!.toUpperCase());

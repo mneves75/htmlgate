@@ -193,8 +193,8 @@ form.addEventListener("submit", async (e) => {
     say(answer?.error?.code === "stale_sign_in" ? t.staleError : res?.status === 409 ? t.conflictError : t.saveError, res?.status === 409);
     sync();
   }
-  // Disabled while it saved, what had the focus has lost it.
-  at.focus({ preventScroll: true });
+  // Disabled while it saved, what had the focus has lost it. Where the person has gone on, it stays with them.
+  if (document.activeElement === document.body) at.focus({ preventScroll: true });
 });
 
 // The lists of a page that gives back a refused form have what is stored, and its fields what was sent.

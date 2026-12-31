@@ -46,7 +46,7 @@ The same features with less than half the code. There is no migration.
 ### Fixed
 
 - Settings: a form that was refused lost what was typed and, without script, did not say which address or tag was wrong, a save after a conflict said it was saved and sent nothing, a late save of the tags alone wrote over another session's, a long paste of recipients lost those over 100, and a suggested tag with a comma in it was saved as two.
-- Settings: Save asks the Instance every time. With nothing changed on the page it said "Settings saved." without asking, even if another session had made the Share public since. Only a change of the settings themselves is a conflict now: a new version published meanwhile used to count as one. A save that gets no answer says so, and no longer points at the values.
+- Settings: Save asks the Instance every time. With nothing changed on the page it said "Settings saved." without asking, even if another session had made the Share public since. Only another change of the settings is a conflict now: a new version published meanwhile used to count as one, and so did the same save sent twice, by a double click without JavaScript or after an answer got lost. A save that gets no answer says so, and no longer points at the values.
 - Boards: a search missed a word whose accented letters were in the other case, a long name or tag broke a row on a phone, and the first Tab moved the page so that the next click missed.
 - CLI: `clone --version` cloned nothing, a page that is not UTF-8 was published broken, and an ended token was listed as active.
 - API: a token derived from one that is limited to a Share could write that Share and not read it, and a token with limits could learn that the Author already had a file.

@@ -691,7 +691,11 @@ export class Store {
     );
     // This comes before a conflict or a missing Share, so that a revoked session learns nothing about one.
     if (stale.length) return { status: "stale" };
-    return current ? { status: saved.length ? "saved" : "conflict", ...settingsNow(current) } : { status: "missing" };
+    if (!current) return { status: "missing" };
+    const found = settingsNow(current), { visibility, emails, tags } = settings;
+    // Sent twice, by a double click or because its answer was lost, a save finds all that it asks for there already.
+    const there = JSON.stringify(found.settings) === JSON.stringify({ visibility, emails: visibility === "public" ? [] : emails, tags });
+    return { status: saved.length || there ? "saved" : "conflict", ...found };
   }
 
   async settings(author: string, slug: string): Promise<SettingsNow | null> {

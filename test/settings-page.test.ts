@@ -147,6 +147,22 @@ describe("a change made on the page", () => {
     expect(await settings(slug)).toMatchObject({ visibility: "gated", emails: [], tags: {} });
   });
 
+  test("that is sent twice, by a double click or after its answer was lost, is saved and no conflict, unless another came between", async () => {
+    const { slug, path } = await share({ visibility: "restricted", emails: ["alice@example.test"], tags: { team: "design" } });
+    const expectedRevision = await revisionOf(path);
+    // A Public Share keeps no recipients, though the form that made it one still names them.
+    const all = { visibility: "public", emails: ["alice@example.test"], tags: { team: "ops", urgent: "" } };
+    const byForm = async () => (await post(path, { ...all, emails: all.emails.join("\r\n"), tags: JSON.stringify(all.tags), revision: expectedRevision })).status;
+    const byScript = async (body: Record<string, unknown> = all) => (await patch(path, { ...body, expectedRevision })).status;
+    expect([await byForm(), await byForm(), await byScript()]).toEqual([303, 303, 200]);
+    expect(await settings(slug)).toMatchObject({ ...all, emails: [] });
+    // One that names some of the settings does not say what its page shows of the others.
+    expect([await byScript({ visibility: "public" }), await byScript({ tags: all.tags })]).toEqual([409, 409]);
+    await call("PATCH", `/api/shares/${slug}/settings`, { tags: { team: "ops" } });
+    expect([await byForm(), await byScript()]).toEqual([409, 409]);
+    expect((await settings(slug)).tags).toEqual({ team: "ops" });
+  });
+
   test("can take the largest settings there are to the largest there are, by the script and by the form", async () => {
     const most = (letter: string) => ({
       emails: Array.from({ length: MAX_RECIPIENTS }, (_, i) => `${letter}${String(i).padStart(3, "0")}${"x".repeat(60)}@${`${"y".repeat(60)}.`.repeat(3)}zz.com`),
@@ -364,6 +380,30 @@ describe("the page in a browser", () => {
     await button("Add").click();
     await says("At most 100 recipient email addresses per link.");
     expect(await emails().inputValue()).toBe("p100@example.test, p101@example.test");
+  });
+
+  test("a save whose answer was lost is confirmed by the next press, and the focus stays where the person has gone meanwhile", async () => {
+    const { slug, path } = await share({ visibility: "private" });
+    await page.goto(base + path);
+    await page.route(`**${path}`, async (route) => {
+      await route.fetch();
+      await route.abort();
+    }, { times: 1 });
+    await tags().fill("team:design");
+    await button("Save settings").click();
+    await says("Could not confirm the save. Try again.");
+    expect((await settings(slug)).tags).toEqual({ team: "design" });
+    await button("Save settings").click();
+    await says("Settings saved.");
+
+    const focused = () => page.evaluate<string>("document.activeElement.textContent.trim()");
+    await page.route(`**${path}`, async (route) => {
+      await page.keyboard.press("Tab");
+      await route.continue();
+    }, { times: 1 });
+    await button("Save settings").press("Enter");
+    await says("Settings saved.");
+    expect(await focused()).toBe("Review and erase");
   });
 
   test("a refused save keeps what was typed, and a signed-out one leaves the page with everything on it", async () => {

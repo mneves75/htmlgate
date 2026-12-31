@@ -57,8 +57,10 @@ test("reads an Instance with more files than one page or a child process's usual
     const page = stored.filter((key) => key > (asked.get("start_after") ?? "")).slice(0, Number(asked.get("per_page")));
     answerJson(res, 200, { success: true, errors: [], messages: [], result: page.map((key) => ({ key, size: 2, etag: "e".repeat(32) })) });
   });
-  const { stdout } = await promisify(execFile)(process.execPath, ["scripts/storage-inventory.mjs", "--json"], { cwd: dir, env: cfEnv(r2.url) });
-  expect(JSON.parse(stdout)).toMatchObject({
+  const run = await promisify(execFile)(process.execPath, ["scripts/storage-inventory.mjs", "--json"], { cwd: dir, env: cfEnv(r2.url) })
+    .catch((e: { stdout: string; stderr: string }) => e);
+  expect(run.stderr).toBe("");
+  expect(JSON.parse(run.stdout)).toMatchObject({
     status: { tracked_bytes: 3_005, blob_count: 1_500, due_trash_count: 1 },
     d1Count: 1_502, r2Count: 1_499, totalR2Bytes: 2_998, orphanObjects: [], danglingKeys: [name(1500)],
   });

@@ -148,5 +148,5 @@ test("a new version is written everywhere or nowhere, and has its section in the
   expect(() => outdated(root, "10.0.0", "2030-01-02")).toThrow(/site\/public\/404\.html must match/);
   // The tag is v<version>, and Homebrew reads the version from it.
   for (const version of ["10.0", "v10.0.0", "10.0.0-beta.1", "10.0.01", "10.0.0\n"]) expect(() => outdated(root, version, "2030-01-02"), version).toThrow(/is not a version/);
-  expect(() => outdated(root, "10.0.0", "02/01/2030")).toThrow(/is not a version/);
+  for (const day of ["02/01/2030", "2030-02-31", "20300102", "2030-01-02T12:00"]) expect(() => outdated(root, "10.0.0", day), day).toThrow(/is not a version/);
 });

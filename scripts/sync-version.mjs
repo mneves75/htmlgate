@@ -28,9 +28,11 @@ export const current = (root) => ({
   date: /RELEASE_DATE = "([^"]+)"/.exec(readFileSync(join(root, "src/version.ts"), "utf8"))?.[1],
 });
 
+const isDay = (text) => { try { return Temporal.PlainDate.from(text).toString() === text; } catch { return false; } };
+
 /** The files that do not spell this version and date, each with the text it should have. Throws before it returns a partial list. */
 export function outdated(root, version, date) {
-  if (!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`"${version}" of "${date}" is not a version and its release date.`);
+  if (!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version) || !isDay(date)) throw new Error(`"${version}" of "${date}" is not a version and its release date.`);
   const files = new Map();
   for (const [file, pattern, value] of places(version, date)) {
     const { was, now } = files.get(file) ?? { was: readFileSync(join(root, file), "utf8") };
@@ -43,7 +45,8 @@ export function outdated(root, version, date) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [version = "", date = new Date().toISOString().slice(0, 10)] = process.argv.slice(2);
+  // Today where the person is. In UTC an evening in Brazil is tomorrow already.
+  const [version = "", date = Temporal.Now.plainDateISO().toString()] = process.argv.slice(2);
   try {
     for (const [file, text] of outdated(ROOT, version, date)) {
       writeFileSync(join(ROOT, file), text);

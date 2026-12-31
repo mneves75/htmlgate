@@ -19,7 +19,6 @@ const part = (name: string) => ({
 });
 const E = part("emails"), T = part("tags");
 const status = $("status"), banner = $("banner"), offer = $<HTMLDataListElement>("offer");
-const save = form.querySelector<HTMLButtonElement>(".hg-save-btn")!;
 const radios = [...form.querySelectorAll<HTMLInputElement>("[name=visibility]")];
 const visibility = () => radios.find((r) => r.checked)!.value as ShareVisibility;
 
@@ -61,9 +60,8 @@ const sync = () => {
   for (const c of form.elements) (c as HTMLInputElement).disabled = busy;
   E.clear.disabled = busy || emails.length === 0;
   T.clear.disabled = busy || Object.keys(tags).length === 0;
-  save.textContent = busy ? t.saving : t.save;
   status.className = saved ? "hg-notice-ok" : "";
-  status.textContent = saved ? t.saved : dirty() && !busy ? t.unsavedChanges : "";
+  status.textContent = busy ? t.saving : saved ? t.saved : dirty() ? t.unsavedChanges : "";
 };
 /** The lists are written again from what is held. The values come escaped from `html`, never as markup. */
 const draw = () => {
@@ -148,7 +146,6 @@ E.input.addEventListener("paste", (e) => {
   e.preventDefault();
   addEmails(`${E.input.value} ${pasted}`);
 });
-E.input.addEventListener("blur", () => { if (E.input.value.trim()) addEmails(); });
 T.input.addEventListener("keydown", (e) => {
   if (e.isComposing) return;
   const v = T.input.value;
@@ -162,7 +159,9 @@ form.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (busy) return;
   say(null);
-  if ((E.input.value.trim() && !addEmails()) || (T.input.value.trim() && !addTags())) return;
+  // What is still in a field is taken along here, and not when the field is left: the list would grow under the press on
+  // Save and take the button away from it. What is wrong stays in its field, and the person is brought to it.
+  for (const [f, add] of [[E, addEmails], [T, addTags]] as const) if (f.input.value.trim() && !add()) return f.input.focus();
   const sent = changes();
   saved = !some(sent);
   if (saved) return sync();

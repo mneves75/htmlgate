@@ -75,14 +75,13 @@
 .hg-chip-remove { order: -1; display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; min-height: 1.5rem; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); cursor: pointer; }
 
 .hg-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding-top: .5rem; }
-.hg-save-btn { min-inline-size: 10rem; }
 /* What is said of a save has a place of its own, two lines of it, beside the button or under it. Every answer fits in
    that place, so none of them moves the card below. */
 .hg-settings-actions .over { flex: 1 1 16rem; min-block-size: 2lh; font-size: .8125rem; color: var(--muted); overflow-wrap: anywhere; }
 .hg-settings-actions [role=status] { font-weight: 600; }
 .hg-settings-actions .hg-notice-ok { color: var(--ink); }
-/* Easier to press than its letters are tall, without a taller line. */
-.hg-settings-actions a { padding-block: .6rem; }
+/* Easier to press than its letters are tall. The room is below it: above it the reason may have a line of its own. */
+.hg-settings-actions a { padding-block-end: .9rem; }
 @media (min-width: 32rem) { .hg-settings-actions .over { align-items: center; } }
 /* Where no script runs, the reason names what is wrong in the fields, and is longer. */
 @media (scripting: none) and (max-width: 48rem) { .hg-settings-actions .over { min-block-size: 4lh; } }

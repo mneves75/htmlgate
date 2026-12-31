@@ -164,7 +164,7 @@ describe("every page, rendered from src/pages.ts in every state and both languag
     }))`)).toEqual([]);
   });
 
-  test("what a save or a field of the settings answers fits in its place too: no field moves, and neither does the card below", async () => {
+  test("what a save or a field of the settings answers fits in its place too: no field moves, neither does the card below, and a press on the words does not open their link", async () => {
     const wrong = ["no key", "MARIA.FERNANDA@EMPRESA,COM.BR", "long-name.".repeat(30), "W".repeat(65)];
     const found = await Promise.all((["en", "pt-BR"] as const).flatMap((lang) => [true, false].map(async (javaScriptEnabled) => {
       const f = SETTINGS_STRINGS[lang], now = { title: "ZQ", settings: { visibility: "gated" as const, emails: [], tags: {} }, revision: "1" };
@@ -189,6 +189,11 @@ describe("every page, rendered from src/pages.ts in every state and both languag
           for (const frame of frames) {
             const reason = frame.contentDocument.querySelector("#settings-banner");
             if (at(frame, ".settings-danger").top !== at(rest, ".settings-danger").top || reason.offsetHeight > reason.parentElement.offsetHeight) note(reason.textContent, width);
+            const link = reason.querySelector("a");
+            if (!link) continue;
+            const words = frame.contentDocument.createRange();
+            words.selectNode(link.previousSibling);
+            if ([...words.getClientRects()].some((r) => [...link.getClientRects()].some((to) => r.bottom > to.top && r.top < to.bottom && r.right > to.left && r.left < to.right))) note("a press on the words opens " + link.textContent, width);
           }
           for (const [list, all] of Object.entries(${JSON.stringify(javaScriptEnabled ? errors : {})})) {
             const error = rest.contentDocument.querySelector("#settings-" + list + "-err"), before = at(rest, "#settings-" + list + "-input").top;

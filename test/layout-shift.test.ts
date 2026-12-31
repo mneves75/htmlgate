@@ -427,7 +427,7 @@ async function author(width: number, height: number): Promise<void> {
       await s.step("tag: one too many", async () => { await tag.fill("extra:1"); await tag.press("Enter"); });
       await s.step("tag: remove", () => p.locator(".hg-chip-tag .hg-chip-remove").last().click(), tags);
       await s.step("tag: add", async () => { await tag.fill("extra:1"); await tag.press("Enter"); }, tags);
-      await s.step("save", () => p.locator(".hg-save-btn").click());
+      await s.step("save", () => p.getByRole("button", { name: "Save settings" }).click());
       await s.step("email: remove", () => p.locator(".hg-chip-email .hg-chip-remove").first().click(), emails);
       await s.step("public", () => p.locator("label.hg-mode-card:has([value=public])").click());
     }),

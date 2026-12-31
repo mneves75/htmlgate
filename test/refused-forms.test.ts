@@ -69,9 +69,19 @@ describe("the settings of a Share", () => {
     await page.setViewportSize({ width, height: 640 });
     await page.goto(path);
     await expect.poll(() => page.locator(".hg-nojs").count()).toBe(0);
+    // A screen reader announces what changes in a region that it already knows: each one is there before it says anything.
+    expect([await page.getByRole("alert").count(), await page.getByRole("status").count()]).toEqual([3, 1]);
     await page.getByRole("radio", { name: /^Private/ }).check();
     await elsewhere();
+    const before = await places(page);
+    let during: string[] = [];
+    await page.route(path, async (route) => {
+      if (route.request().method() === "PATCH") during = await places(page);
+      await route.continue();
+    });
     await refused(page, "Save settings", late, {});
+    expect(during, "while the save is on its way").toEqual(before);
+    await page.unroute(path);
 
     await plain.setViewportSize({ width, height: 640 });
     await plain.goto(path);
@@ -83,5 +93,33 @@ describe("the settings of a Share", () => {
       await plain.locator(field).fill(typed);
       await refused(plain, "Save settings", why, { [field]: typed });
     }
+  });
+
+  test("take along what is still in a field when Save is pressed, or bring the person back to it with the reason", async () => {
+    const { slug } = (await call("POST", "/api/shares", { title: "Settings", html: html("settings") })).json as { slug: string };
+    const emails = ["maria.fernanda.silva@example.com", "joao.pedro.souza@example.com"];
+    const stored = async () => (await call("GET", `/api/shares/${slug}/settings`)).json.emails as string[];
+    await call("PATCH", `/api/shares/${slug}/settings`, { visibility: "restricted", emails: emails.slice(0, 1) });
+    // As tall as a large phone: with the list off the screen, Chrome holds still what is under it, and nothing shows.
+    await page.setViewportSize({ width: 375, height: 900 });
+    await page.goto(`${base}/shares/${slug}/settings`);
+    await expect.poll(() => page.locator(".hg-nojs").count()).toBe(0);
+    const field = page.locator("#settings-emails-input"), reason = page.locator("#settings-emails-err");
+    // Held as long as a finger rests on it: a list that grows meanwhile takes the button away, and the press comes to nothing.
+    const press = () => page.getByRole("button", { name: "Save settings" }).click({ delay: 80 });
+
+    await field.fill(emails[1]!);
+    await press();
+    await expect.poll(() => page.getByRole("status").innerText()).toBe("Settings saved.");
+    expect(await stored()).toEqual(emails);
+
+    await page.setViewportSize({ width: 375, height: 640 });
+    await field.fill("maria@empresa");
+    await press();
+    await expect.poll(() => reason.innerText()).toBe("Invalid email address: maria@empresa.");
+    expect(await page.evaluate("document.activeElement.id")).toBe("settings-emails-input");
+    const { y, height } = (await reason.boundingBox())!;
+    expect(y >= 0 && y + height <= 640, `the reason is on the screen, at ${y}`).toBe(true);
+    expect([await field.inputValue(), await stored()]).toEqual(["maria@empresa", emails]);
   });
 });

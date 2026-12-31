@@ -2,7 +2,7 @@
 
 All notable changes to htmlgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.10.0] - 2026-12-30
+## [0.10.0] - 2026-12-31
 
 The same features with less than half the code. There is no migration.
 
@@ -13,6 +13,7 @@ The same features with less than half the code. There is no migration.
 - `htmlgate publish --zip` is gone: give it the `.zip` itself. `tokens attenuate --token` takes only `-`, for stdin, because other programs can read arguments.
 - `--expires 2027-01-15` now includes that day, where you are. It ended at 00:00 UTC, as the day began.
 - The CLI exits 9, not 1, when a publish fails its `--if-match`, and 7, not 1, when the Instance refuses a file or cannot compare two versions.
+- Load a page again that was open during the update. Its forms still have the addresses of the old version.
 
 ### Security and privacy
 

@@ -27,7 +27,7 @@ test.each([
   ["an object it had already", [{ key: "a", size: 1 }], "an object twice"],
 ])("refuses to report a partial inventory after %s", (_what, second, why) => {
   const pages = [[{ key: "a", size: 1 }], second];
-  expect(() => listRemoteR2Objects({ name: "inventory" }, () => pages.shift())).toThrow(why);
+  expect(() => listRemoteR2Objects({ name: "inventory" }, () => ({ page: pages.shift() }))).toThrow(why);
   expect(pages).toEqual([]);
 });
 
@@ -52,13 +52,19 @@ test("reads an Instance with more files than one page or a child process's usual
     const results = new DatabaseSync("d1.sqlite", { readOnly: true }).prepare(process.argv[process.argv.indexOf("--command") + 1]).all();
     console.log(JSON.stringify([{ success: true, results }]));`, { mode: 0o755 });
   const stored = Array.from({ length: 1499 }, (_, i) => name(i + 1));
+  let stuck = false;
   const r2 = await standIn((req, res) => {
-    const asked = new URL(req.url!, "http://r2").searchParams;
-    const page = stored.filter((key) => key > (asked.get("start_after") ?? "")).slice(0, Number(asked.get("per_page")));
-    answerJson(res, 200, { success: true, errors: [], messages: [], result: page.map((key) => ({ key, size: 2, etag: "e".repeat(32) })) });
+    const asked = new URL(req.url!, "http://r2").searchParams, per_page = Number(asked.get("per_page"));
+    const rest = stored.filter((key) => key > (asked.get("start_after") ?? ""));
+    const page = rest.slice(0, stuck && asked.has("start_after") ? 0 : per_page);
+    answerJson(res, 200, {
+      success: true, errors: [], messages: [], result: page.map((key) => ({ key, size: 2, etag: "e".repeat(32) })),
+      ...(rest.length > page.length && { result_info: { cursor: "next", is_truncated: true, per_page } }),
+    });
   });
-  const run = await promisify(execFile)(process.execPath, ["scripts/storage-inventory.mjs", "--json"], { cwd: dir, env: cfEnv(r2.url) })
+  const inventory = () => promisify(execFile)(process.execPath, ["scripts/storage-inventory.mjs", "--json"], { cwd: dir, env: cfEnv(r2.url) })
     .catch((e: { stdout: string; stderr: string }) => e);
+  const run = await inventory();
   expect(run.stderr).toBe("");
   expect(JSON.parse(run.stdout)).toMatchObject({
     status: { tracked_bytes: 3_005, blob_count: 1_500, due_trash_count: 1 },
@@ -66,4 +72,8 @@ test("reads an Instance with more files than one page or a child process's usual
   });
   const bucket = `/client/v4/accounts/${"0".repeat(32)}/r2/buckets/stored-bodies/objects`;
   expect(r2.hits.map(({ method, url, headers }) => [method, url!.split("?")[0], headers["cf-r2-jurisdiction"]])).toEqual(Array.from({ length: 3 }, () => ["GET", bucket, "eu"]));
+
+  // An empty page that says more comes after it: what the list lacks may well be there.
+  stuck = true;
+  expect(await inventory()).toMatchObject({ stdout: "", stderr: "R2 inventory returned an empty page and says that more comes after it.\n" });
 });

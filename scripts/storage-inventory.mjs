@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // What an Instance stores, changing none of it: what counts toward its cap, what waits for the hourly cleanup, the R2
 // objects that D1 does not name, and the bodies that a Share needs and R2 does not have.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readArgs } from "./lib.ts";
-import { bodiesBucket, cf, d1, readInstance } from "./setup.mjs";
+import { bodiesBucket, CF, cfArgs, d1, readInstance } from "./setup.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STATUS = readFileSync(join(ROOT, "scripts/storage-status.sql"), "utf8");
@@ -35,15 +36,23 @@ export function reconcileInventory(before, objects, after, listAgain) {
   };
 }
 
-/** Every object in the bucket. A page does not say whether it is the last, so this asks for what comes after until nothing does. */
-export function listRemoteR2Objects(inst, ask = cf) {
+/** One page of a list, and whether more comes after it, which cf says on stderr. */
+function cfPage(...args) {
+  const { status, stdout, stderr, error } = spawnSync(CF, cfArgs(args), { cwd: ROOT, encoding: "utf8", env: { ...process.env, CI: "1" }, maxBuffer: 2 ** 28 });
+  if (status !== 0) throw new Error(`cf could not list the bucket:\n${(stderr || stdout || error?.message || `exit ${status}`).slice(0, 2000)}`);
+  return { page: JSON.parse(stdout), more: stderr.includes('"is_truncated":true') };
+}
+
+/** Every object in the bucket. This asks for what comes after the last one until nothing does. */
+export function listRemoteR2Objects(inst, ask = cfPage) {
   const args = ["r2", "objects", "list", "--bucket-name", bodiesBucket(inst), "--per-page", "1000"];
   if (inst.r2Jurisdiction) args.push("--cf-r2-jurisdiction", inst.r2Jurisdiction);
   const objects = [];
   const seen = new Set();
   for (;;) {
-    const page = ask(...args, ...objects.slice(-1).map(({ key }) => `--start-after=${key}`));
+    const { page, more } = ask(...args, ...objects.slice(-1).map(({ key }) => `--start-after=${key}`));
     if (!Array.isArray(page)) throw new Error("R2 inventory returned an invalid object list.");
+    if (!page.length && more) throw new Error("R2 inventory returned an empty page and says that more comes after it.");
     if (!page.length) return objects;
     for (const { key, size } of page) {
       if (typeof key !== "string" || !Number.isSafeInteger(size) || size < 0) throw new Error("R2 inventory returned invalid object metadata.");

@@ -95,7 +95,7 @@ function revocationTarget(inst, accountId) {
     || generated.vars?.ACCESS_AUD !== app.aud || (Object.hasOwn(generated.vars, "HTMLGATE_INSTANCE") && generated.vars.HTMLGATE_INSTANCE !== inst.name)) {
     throw new Error("The generated configuration does not match the verified Instance target. Check the config and run setup before retrying.");
   }
-  return { appIds: guest ? [app.id, guest.id] : [app.id], config: { account_id: accountId, name: worker.name, d1_databases: [{ binding: "DB", database_name: db.name, database_id: db.uuid }] } };
+  return { apps: guest ? [app, guest] : [app], config: { account_id: accountId, name: worker.name, d1_databases: [{ binding: "DB", database_name: db.name, database_id: db.uuid }] } };
 }
 
 function activeDeployment(inst) {
@@ -107,7 +107,10 @@ function activeDeployment(inst) {
   return { versions, trigger: deployment.annotations?.["workers/triggered_by"] };
 }
 
-/** cf fails unless Cloudflare reports success. It then prints a result with nothing in it: an empty object, or no text at all. */
+/**
+ * When Cloudflare accepts this, cf prints an answer with nothing in it: an empty object, or no text at all. When it does not, cf fails.
+ * Accepted is all that can be known: nothing Cloudflare can be asked later shows that a sign-in ended.
+ */
 function revokeSession(appId) {
   const result = sh(CF, cfArgs(["zero-trust", "access", "applications", "revoke-tokens", appId])).trim();
   if (result !== "" && result !== "{}") throw new Error("cf did not confirm the session revocation");
@@ -193,13 +196,13 @@ async function main() {
   else if (cmd === "list") listTokensCmd(inst, flags);
   else if (cmd === "revoke") revokeSingleTokenCmd(inst, flags, arg);
   else {
-    let directory, targetConfig, appIds;
+    let directory, targetConfig, signedInTo;
     try {
       revokeAll({
         checkAccount: () => {
           const accountId = checkSameAccount(wranglerWho(), cf("auth", "whoami"), process.env);
           const target = revocationTarget(inst, accountId);
-          appIds = target.appIds;
+          signedInTo = target.apps;
           directory = mkdtempSync(join(dirname(generatedConfig(inst)), ".revoke-"));
           targetConfig = join(directory, "wrangler.json");
           writeFileSync(targetConfig, JSON.stringify(target.config), { mode: 0o600 });
@@ -218,8 +221,16 @@ async function main() {
         },
         rotateTicketKey: () => rotateInstanceTicketKey(inst, targetConfig),
         revokeSessions: () => {
-          for (const id of appIds) revokeSession(id);
-          return "revoked; everyone signs in again";
+          const refused = [];
+          for (const { id, name } of signedInTo) {
+            try {
+              revokeSession(id);
+            } catch (e) {
+              refused.push(`${name}: ${e.message}`);
+            }
+          }
+          if (refused.length) throw new Error(refused.join("\n"));
+          return "Cloudflare accepted the revocation. A browser still signed in to your Cloudflare team gets in again without being asked, so for a lost device run `pnpm exec cf zero-trust access users revoke --email <email> --force`, and then this again";
         },
       }, { local: flags.local, config: flags.config, persistTo: flags["persist-to"], say: (line) => console.log(line) });
     } finally {

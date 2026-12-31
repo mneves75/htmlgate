@@ -476,14 +476,18 @@ test("revoke-all uses the verified Access application and reports returned resul
     expect.stringMatching(/^INSERT INTO revocations \(id, at\) VALUES \(1, CAST\(unixepoch\('subsec'\) \* 1000 AS INTEGER\)\)/),
     expect.stringMatching(/^UPDATE tokens SET revoked_at = \d+ WHERE revoked_at IS NULL$/),
   ]);
-  expect(r.stdout).toMatch(/Access sign-ins:.*revoked.*\nTokens: 1 revoked\.\nTicket key:.*replaced/);
+  expect(r.stdout).toMatch(/Access sign-ins: .*\nTokens: 1 revoked\.\nTicket key:.*replaced/);
+  // What a lost device needs besides. The linter checks the guide's commands against the real cf.
+  const besides = /`(pnpm exec cf [^`]+)`/.exec(r.stdout)?.[1] ?? "nothing";
+  expect(besides).toContain(" users revoke ");
+  expect(readFileSync("docs/operator.md", "utf8")).toContain(`\`${besides}\``);
 });
 
 test.each([
   ["ends them and has nothing to add, as Cloudflare does", { success: true, result: null }, ""],
   ["ends them and says so with an empty object", { success: true, result: {} }, ""],
   ["refuses", { success: false, errors: [{ code: 10000, message: "Authentication error" }], result: null }, "Authentication error"],
-  ["answers something else", { success: true, result: { error: "unconfirmed" } }, "Access sign-ins: cf did not confirm the session revocation"],
+  ["answers something else", { success: true, result: { error: "unconfirmed" } }, `Access sign-ins: ${app.name}: cf did not confirm the session revocation`],
 ])("revoke-all knows, through the real cf, whether an API that %s has ended the sign-ins", async (_what, answer, why) => {
   const cloudflare = await standIn((_req, res) => answerJson(res, 200, { errors: [], messages: [], ...answer }));
   const r = await setup({ token: true, realCf: cfEnv(cloudflare.url) });
@@ -503,25 +507,37 @@ test("revoke-all accepts configured EU R2 bucket jurisdiction", async () => {
   expect(r.code, r.stdout + r.stderr).toBe(0);
 });
 
+const guest = { id: "guest-app", name: `htmlgate: ${NAME} guests`, type: "self_hosted", domain: "guest.example.com/s/*", aud: "guest-aud" };
+const guestsConfigured: Scenario = {
+  token: true, instance: { domain: "guest.example.com", guestAccess: true }, apps: [app, guest],
+  generated: { vars: { ACCESS_AUD: app.aud, ACCESS_GUEST_AUD: guest.aud, HTMLGATE_INSTANCE: NAME } },
+};
+const guestsDeployed: Scenario = { ...guestsConfigured, versions: { serving: { resources: { bindings: [
+  ...bindings, audience, { name: "ACCESS_GUEST_AUD", type: "plain_text", text: guest.aud },
+] } } } };
+
 test("revoke-all fences both guest and management Access sessions against the serving audiences", async () => {
-  const domain = "guest.example.com";
-  const guest = { id: "guest-app", name: `htmlgate: ${NAME} guests`, type: "self_hosted", domain: domain + "/s/*", aud: "guest-aud" };
-  const vars = { ACCESS_AUD: app.aud, ACCESS_GUEST_AUD: guest.aud, HTMLGATE_INSTANCE: NAME };
-  const scenario = {
-    token: true, instance: { domain, guestAccess: true }, apps: [app, guest], generated: { vars },
-  };
-  const r = await setup({ ...scenario, versions: { serving: { resources: { bindings: [
-    ...bindings, audience, { name: "ACCESS_GUEST_AUD", type: "plain_text", text: guest.aud },
-  ] } } } });
+  const r = await setup(guestsDeployed);
   expect(r.code, r.stdout + r.stderr).toBe(0);
   expect(r.writes.slice(0, 2).map(c => c.args?.slice(3, 5))).toEqual([
     ["revoke-tokens", app.id], ["revoke-tokens", guest.id],
   ]);
 
-  const mismatch = await setup(scenario);
+  const mismatch = await setup(guestsConfigured);
   expect(mismatch.code).toBe(1);
   expect(mismatch.stderr).toMatch(/Active Worker guest audience/);
   expect(mismatch.writes).toEqual([]);
+});
+
+test("revoke-all ends the guests' sign-ins when the others are refused, and names the application that was", async () => {
+  const refusal = { success: false, errors: [{ code: 10000, message: "Authentication error" }] };
+  const cloudflare = await standIn((req, res) => answerJson(res, 200, { success: true, errors: [], messages: [], result: null, ...(req.url!.includes(app.id) && refusal) }));
+  const r = await setup({ ...guestsDeployed, realCf: cfEnv(cloudflare.url) });
+  expect(r.code).toBe(1);
+  expect(cloudflare.hits.map(({ url }) => url!.split("/").at(-2))).toEqual([app.id, guest.id]);
+  expect(r.stderr).toContain(`Access sign-ins: ${app.name}: `);
+  expect(r.stderr).toContain("Authentication error");
+  expect(r.stderr).not.toContain(guest.name);
 });
 
 test.each([

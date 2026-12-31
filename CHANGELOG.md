@@ -8,7 +8,7 @@ For the Operator's commands and the CLI from Homebrew. The Worker is that of 0.1
 
 ### Changed
 
-- **`pnpm run token revoke-all` also ends your own session with the Cloudflare team.** With that session, a lost device got in again without being asked who it is. Your other Access applications ask you to sign in again too, and Cloudflare can refuse that for a minute. [The operator's guide](docs/operator.md#when-something-breaks) says what to secure before it, and what someone else's lost device needs.
+- **`pnpm run token revoke-all` also ends your own session with the Cloudflare team.** With that session, a lost device got in again without being asked who it is. Your other Access applications ask you to sign in again too, and Cloudflare can refuse that for a minute. [The operator's guide](docs/operator.md#when-something-breaks) says what to secure before it, what someone else's lost device needs, and where to look afterwards.
 - The CLI from Homebrew starts in about two thirds of the time and takes 28 MB less memory. Node keeps what it compiled, in `~/.cache/htmlgate`.
 
 ### Fixed

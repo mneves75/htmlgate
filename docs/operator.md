@@ -48,7 +48,7 @@ From then on you change that policy yourself whenever the Allowlist changes, bef
 | Add or remove a person | Change `allowlist` and run setup. A removed person is out on their next request, open pages included. With guests on, change the policy first and take them off each Restricted Share |
 | Create or revoke a token | `/tokens`, or `pnpm run token create <name>`, `list` and `revoke <id>` |
 | End every open ticket | `pnpm run setup --rotate-ticket-key` |
-| End every token, ticket and sign-in | `pnpm run token revoke-all`. Your other Access applications ask you to sign in again too |
+| End every token, ticket and sign-in | `pnpm run token revoke-all`. Your other Access applications sign you out too. Lost a device? See [To stop someone](#when-something-breaks) |
 | Update | Read the [CHANGELOG](../CHANGELOG.md), `git pull`, `pnpm install`, `pnpm run setup`, and update the CLI. If there is a migration, the Instance can answer with errors for about a minute |
 | Check what is stored | `pnpm run storage:inventory` |
 
@@ -65,10 +65,11 @@ A token can make 60 changes a minute per Cloudflare location, and repeated views
 
 The Worker logs only errors, to Workers Logs, and each line says what failed and what happens next. Nothing sends an alert. An external monitor can watch `/api/onboard` (200; 503 when the settings are lost) and `/p/aaaaaaaaaaaa` (404; 500 when the database is down).
 
-**To stop someone**, act from a device you trust. If the attacker has your email or identity provider, secure that first, or they simply sign in again. The same goes for your Cloudflare account, which nothing below protects: in your Cloudflare profile, revoke the device's session and the OAuth authorizations of Wrangler and cf, and delete every API token it held.
+**To stop someone**, act from a device you trust. If the attacker has your email or identity provider, secure that first, or they simply sign in again. Secure your Cloudflare account too, which nothing below protects: in your profile, revoke the device's session and the OAuth authorizations of Wrangler and cf, and delete every API token it held.
 
-- Your lost device, or everything at once: `pnpm run token revoke-all`. It says what each step did. When it cannot tell whose Instance it is, it ends nothing. Otherwise every step runs, even after one that failed: run it again until all are done. After a `wrangler rollback`, the ticket key cannot change until `pnpm run setup` deploys again; an open ticket lasts an hour at most. Do not deploy while it runs.
-- Someone else's lost device: first `pnpm exec cf zero-trust access users revoke --email <email> --force`, with their email, then `revoke-all`, which ends only your own session with the Cloudflare team. A browser that still has one gets in again without being asked who it is. It signs them out of your other Access applications too.
+- Your lost device, or everything at once: `pnpm run token revoke-all`. Run it until every step is done. After a `wrangler rollback`, the ticket key cannot change until `pnpm run setup` deploys again; an open ticket lasts an hour at most. Do not deploy while it runs.
+- Someone else's lost device: first `pnpm exec cf zero-trust access users revoke --email <email> --force` with their email, then `revoke-all`, which ends only your own session with the Cloudflare team. Theirs would let that browser in again without asking who it is. They are signed out of your other Access applications too.
+- Then `pnpm exec cf zero-trust access logs access-requests list` shows the latest sign-ins, and `pnpm run token list` each token's last use.
 - One token: `pnpm run token revoke <id>`. One person: see the table above.
 - Someone hammering a public link: `htmlgate gate <slug>`, or block their address with a WAF rule.
 

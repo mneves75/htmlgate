@@ -1,6 +1,7 @@
 // The Publisher API, through the real entry point. Decisions: issues #9, #11, #13 and #14.
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import worker from "../src/index";
+import { sha256HexBytes } from "../src/ids";
 import { VERSION } from "../src/version";
 import { fakeEnv } from "./fake-env";
 import { AUTHOR, settings } from "./instance";
@@ -58,7 +59,16 @@ describe("shares", () => {
   });
 
   test("a list pages, sorts by update and filters by every given Tag and by who may read", async () => {
-    const [a, b] = [(await publish({ metadata: { run: "one", pr: "7" } })).json.slug, (await publish({ metadata: { run: "one", pr: "8" } })).json.slug];
+    const baseTime = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(baseTime);
+    let a: string, b: string;
+    try {
+      a = (await publish({ metadata: { run: "one", pr: "7" } })).json.slug;
+      clock.mockReturnValue(baseTime + 1);
+      b = (await publish({ metadata: { run: "one", pr: "8" } })).json.slug;
+    } finally {
+      clock.mockRestore();
+    }
     const both = await call("GET", "/api/shares?page=1&pageSize=100&sortBy=updated_at&metadata.run=one");
     expect([slugs(both), both.json.pagination]).toEqual([[b, a], expect.objectContaining({ page: 1, total: 2, total_pages: 1 })]);
     expect(slugs(await call("GET", "/api/shares?pageSize=1&metadata.run=one&metadata.pr=7"))).toEqual([a]);
@@ -94,7 +104,12 @@ describe("shares", () => {
     ] as const) await refused(code, "/api/shares", { html: page("x"), title: "Hello", ...over });
     expect(await outcome("/api/shares", { html: page("x"), title: "Hello", description: "Line 1\nLine 2\tindented" })).toEqual([201, undefined]);
     // Refused before it is parsed: too deep, too many values.
-    for (const body of ["{", deep, '{"a":[' + "[],".repeat(600) + "[]]}", '{"a":[' + "0,".repeat(1200) + "0]}"]) await refused("invalid_json", "/api/shares", body);
+    // Escaped quotes, literal backslashes, and unterminated strings in the single-pass JSON shape check.
+    expect(await outcome("/api/shares", '{"html":"<p>\\\\\\"ok\\\\\\"</p>","title":"Escaped"}')).toEqual([201, undefined]);
+    for (const body of ["{", '{"html":"unterminated', deep, '{"a":[' + "[],".repeat(600) + "[]]}", '{"a":[' + "0,".repeat(1200) + "0]}"]) await refused("invalid_json", "/api/shares", body);
+    const backing = new Uint8Array([0, 1, 2, 3, 4, 104, 101, 108, 108, 111, 9, 9]);
+    const slice = backing.subarray(5, 10);
+    expect(await sha256HexBytes(slice)).toBe(await sha256HexBytes(Uint8Array.from(slice)));
     await refused("invalid_json", "/api/shares/AnySlug00001/clone", deep);
     // Numbers D1 cannot use.
     for (const q of ["page=1e21", "page=0x10", "page=1.0", "pageSize=1e3", "page=0"]) await refused("invalid_arg", `/api/shares?${q}`);

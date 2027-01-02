@@ -1,6 +1,6 @@
 // Entry point. Routes are matched exactly: Access matches its public paths loosely (issue #18),
 // so anything that is not one of these exact shapes gets the same not-found answer.
-import { guest, person } from "./access.ts";
+import { person, viewer } from "./access.ts";
 import { handleApi } from "./api.ts";
 import { address, asked, board, BOARDS, pageCount, type Ask } from "./board.ts";
 import { isTokenRole, mintCapabilityRoot, parseTokenTtlMs } from "./capability.ts";
@@ -151,15 +151,15 @@ const mode = (suffix: string | undefined) => (suffix === "/pdf" ? "pdf" : suffix
 async function people(q: Incoming): Promise<Response> {
   const { req, url, cfg } = q;
   const path = url.pathname;
-  const signedIn = await person(req, cfg);
   const view = VIEW.exec(path);
   if (view && req.method === "GET") {
-    const viewer = signedIn ?? await guest(req, cfg);
-    const reader = viewer && { email: viewer.email, member: signedIn !== null || cfg.allowlist.has(viewer.email), own: signedIn !== null };
+    const signed = await viewer(req, cfg);
+    const reader = signed && { email: signed.email, member: signed.own || cfg.allowlist.has(signed.email), own: signed.own };
     return (reader && await serveShare(q, view[2]!, mode(view[3]), reader))
-      ?? page(404, notFoundPage(cfg.language, { home: viewer?.email === cfg.author ? "author" : "viewer" }));
+      ?? page(404, notFoundPage(cfg.language, { home: signed?.email === cfg.author ? "author" : "viewer" }));
   }
 
+  const signedIn = await person(req, cfg);
   const isAuthor = signedIn?.email === cfg.author;
   const lost = () => page(404, notFoundPage(cfg.language, { home: isAuthor ? "author" : "viewer" }));
   if (!signedIn) return lost();
@@ -197,19 +197,28 @@ const asks = (req: Request, url: URL, path: string) => {
 };
 
 /** Reads the page that is asked for, or the last one when there are not so many. */
-async function listed<L extends { filteredTotal: number }>(ask: Ask, read: () => Promise<L>): Promise<L> {
-  const list = await read();
+async function listed<L extends { filteredTotal: number }>(ask: Ask, read: (clamped?: boolean) => Promise<L>): Promise<L> {
+  const list = await read(false);
   const last = pageCount(ask, list.filteredTotal);
   if (ask.page <= last) return list;
   ask.page = last;
-  return read();
+  return read(true);
 }
 
 async function sharesBoard({ req, url, cfg, store }: Incoming, name: "home" | "metrics") {
   const b = BOARDS[cfg.language][name];
   const ask = asked(b, asks(req, url, b.path));
-  const list = await listed(ask, () => store.uiSharesPage(cfg.author, { ...ask, visibility: ask.filter || "all", tags: ask.tags.map(tagOf), sinceDay: dayFrom(Date.now(), -29) }));
-  return { ...list, query: address(b, ask), board: board(b, ask, list.shares, list.filteredTotal, list.allTags, !inParts(req)) };
+  const whole = !inParts(req);
+  let keptTags: Awaited<ReturnType<Store["uiSharesPage"]>>["allTags"] | undefined;
+  const list = await listed(ask, async (clamped) => {
+    const got = await store.uiSharesPage(cfg.author, {
+      ...ask, visibility: ask.filter || "all", tags: ask.tags.map(tagOf), sinceDay: dayFrom(Date.now(), -29),
+      withTags: whole && !clamped, withTotalViews: name === "metrics",
+    });
+    if (!clamped) keptTags = got.allTags;
+    return clamped && keptTags ? { ...got, allTags: keptTags } : got;
+  });
+  return { ...list, query: address(b, ask), board: board(b, ask, list.shares, list.filteredTotal, list.allTags, whole) };
 }
 
 async function home(q: Incoming, visitor: Visitor): Promise<Response> {

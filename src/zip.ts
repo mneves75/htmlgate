@@ -251,22 +251,39 @@ function withoutTopFolder(files: Entry[]): Entry[] {
   return files.every((e) => e.path.startsWith(top)) ? files.map((e) => ({ ...e, path: e.path.slice(top.length) })) : files;
 }
 
-/** Unzips an entry and keeps nothing: its bytes must be as many as its record says, with its checksum. */
-async function verify(zip: Uint8Array, e: Entry): Promise<void> {
+/** Checks a stored entry directly without allocating a stream or Promise. */
+function verifyStored(zip: Uint8Array, e: Entry): void {
+  const stored = zip.subarray(e.offset, e.offset + e.csize);
+  if (stored.length !== e.size) throw invalid(`${quoted(e.path)} says it is ${e.size} bytes but is not.`);
+  if (crc32(stored) !== e.crc) throw invalid(`${quoted(e.path)} is damaged: its checksum does not match.`);
+}
+
+/** Unzips a deflated entry and keeps nothing: its bytes must be as many as its record says, with its checksum. */
+async function verifyDeflated(zip: Uint8Array, e: Entry): Promise<void> {
   const stored = zip.subarray(e.offset, e.offset + e.csize);
   let size = 0, sum = 0;
+  const reader = inflateUpload(stored, "deflate-raw").getReader();
   try {
-    for await (const chunk of e.method === 0 ? [stored] : inflateUpload(stored, "deflate-raw")) {
-      size += chunk.length;
-      if (size > e.size) break;
-      sum = crc32(chunk, sum);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > e.size) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      sum = crc32(value, sum);
     }
   } catch {
     throw invalid(`${quoted(e.path)} is damaged: it does not inflate.`);
+  } finally {
+    reader.releaseLock();
   }
   if (size !== e.size) throw invalid(`${quoted(e.path)} says it is ${e.size} bytes but is not.`);
   if (sum !== e.crc) throw invalid(`${quoted(e.path)} is damaged: its checksum does not match.`);
 }
+
+const VERIFY_CONCURRENCY = 8;
 
 /** The files of a zip, once all of it was checked, what a site leaves out of it included. */
 export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
@@ -284,7 +301,29 @@ export async function readSite(zip: Uint8Array): Promise<SiteEntry[]> {
   checkSizes(entries);
   const files = withoutTopFolder(entries.filter((e) => !e.isDir && !EXTRAS.test(e.path)));
   checkFiles(files.map((e) => e.path), "zip");
-  for (const e of entries) if (!e.isDir || e.csize > 0) await verify(zip, e);
+  const deflated: Entry[] = [];
+  for (const e of entries) {
+    if (!e.isDir || e.csize > 0) {
+      if (e.method === 0) verifyStored(zip, e);
+      else deflated.push(e);
+    }
+  }
+  if (deflated.length === 1) {
+    await verifyDeflated(zip, deflated[0]!);
+  } else if (deflated.length > 1) {
+    let next = 0, firstError: unknown;
+    const workers = Math.min(VERIFY_CONCURRENCY, deflated.length);
+    await Promise.all(Array.from({ length: workers }, async () => {
+      while (firstError === undefined && next < deflated.length) {
+        try {
+          await verifyDeflated(zip, deflated[next++]!);
+        } catch (err) {
+          firstError ??= err;
+        }
+      }
+    }));
+    if (firstError !== undefined) throw firstError;
+  }
   return files.map(({ path, offset, csize, size, method }) => ({ path, offset, csize, size, method }));
 }
 
@@ -316,8 +355,9 @@ export function entryStream(stored: ReadableStream<Uint8Array>, e: SiteEntry): R
   }));
 }
 
-/** CRC-32, four bytes a step: a table for each place that a byte can have among the four. */
-const CRC = [0, 1, 2, 3].map(() => new Uint32Array(256)) as [Uint32Array, Uint32Array, Uint32Array, Uint32Array];
+/** CRC-32, sixteen bytes a step (slice-by-16) with aligned 32-bit word loads on little-endian hosts. */
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+const CRC = Array.from({ length: 16 }, () => new Uint32Array(256));
 for (let n = 0; n < 256; n++) {
   let c = n;
   for (const table of CRC) {
@@ -325,15 +365,29 @@ for (let n = 0; n < 256; n++) {
     table[n] = c;
   }
 }
+const [T0, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15] = CRC as [
+  Uint32Array, Uint32Array, Uint32Array, Uint32Array, Uint32Array, Uint32Array, Uint32Array, Uint32Array,
+  Uint32Array, Uint32Array, Uint32Array, Uint32Array, Uint32Array, Uint32Array, Uint32Array, Uint32Array,
+];
 
 function crc32(bytes: Uint8Array, before = 0): number {
-  const [t0, t1, t2, t3] = CRC;
   let c = ~before, i = 0;
-  for (const whole = bytes.length - 3; i < whole; i += 4) {
-    c ^= bytes[i]! | (bytes[i + 1]! << 8) | (bytes[i + 2]! << 16) | (bytes[i + 3]! << 24);
-    c = t3[c & 0xff]! ^ t2[(c >>> 8) & 0xff]! ^ t1[(c >>> 16) & 0xff]! ^ t0[c >>> 24]!;
+  if (LITTLE_ENDIAN && bytes.length >= 20) {
+    const pre = (4 - (bytes.byteOffset & 3)) & 3;
+    for (; i < pre; i++) c = T0[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
+    const words = (bytes.length - i) >>> 2;
+    const u32 = new Uint32Array(bytes.buffer, bytes.byteOffset + i, words);
+    let w = 0;
+    for (const end = words - 3; w < end; w += 4) {
+      const w0 = c ^ u32[w]!, w1 = u32[w + 1]!, w2 = u32[w + 2]!, w3 = u32[w + 3]!;
+      c = T15[w0 & 0xff]! ^ T14[(w0 >>> 8) & 0xff]! ^ T13[(w0 >>> 16) & 0xff]! ^ T12[w0 >>> 24]!
+        ^ T11[w1 & 0xff]! ^ T10[(w1 >>> 8) & 0xff]! ^ T9[(w1 >>> 16) & 0xff]! ^ T8[w1 >>> 24]!
+        ^ T7[w2 & 0xff]! ^ T6[(w2 >>> 8) & 0xff]! ^ T5[(w2 >>> 16) & 0xff]! ^ T4[w2 >>> 24]!
+        ^ T3[w3 & 0xff]! ^ T2[(w3 >>> 8) & 0xff]! ^ T1[(w3 >>> 16) & 0xff]! ^ T0[w3 >>> 24]!;
+    }
+    i += w * 4;
   }
-  for (; i < bytes.length; i++) c = t0[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
+  for (; i < bytes.length; i++) c = T0[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
   return ~c >>> 0;
 }
 
@@ -361,15 +415,52 @@ function header(name: Uint8Array, crc: number, size: number, start?: number): Ui
   return out;
 }
 
-/** A zip of these files, stored as they are and read one at a time, with the length it will have. */
-export function buildZip<T extends { path: string; size: number }>(files: readonly T[], read: (file: T) => Promise<Uint8Array | null>): { contentLength: number; stream: ReadableStream<Uint8Array> } {
+const ZIP_PREFETCH_FILES = 6;
+const ZIP_PREFETCH_BYTES = 8 * 1024 * 1024;
+
+/** The exact byte length of the stored zip that buildZip will emit for these files. */
+export const zipLength = (files: readonly { path: string; size: number }[]): number =>
+  files.reduce((sum, file) => sum + 76 + 2 * ENC.encode(file.path).length + file.size, 22);
+
+/** A zip of these files, stored as they are with bounded read-ahead, with the length it will have. */
+export function buildZip<T extends { path: string; size: number }>(
+  files: readonly T[],
+  read: (file: T, signal: AbortSignal) => Promise<Uint8Array | null>,
+): { contentLength: number; stream: ReadableStream<Uint8Array> } {
   const names = files.map((file) => ENC.encode(file.path));
   const records: Uint8Array[] = [];
-  let i = 0, at = 0;
+  const pending: { file: T; name: Uint8Array; body: Promise<Uint8Array | null> }[] = [];
+  const stop = new AbortController();
+  let queued = 0, active = 0, queuedBytes = 0, at = 0, closed = false, failed = false;
+  let failure: unknown;
+
+  const abortAll = (err?: unknown) => {
+    if (!closed && !failed && err !== undefined) {
+      failed = true;
+      failure = err;
+    }
+    closed = true;
+    stop.abort();
+  };
+
+  const prefetch = () => {
+    if (closed) return;
+    while (queued < files.length && active + pending.length < ZIP_PREFETCH_FILES
+      && (active + pending.length === 0 || queuedBytes + files[queued]!.size <= ZIP_PREFETCH_BYTES)) {
+      const file = files[queued]!, name = names[queued++]!;
+      const body = read(file, stop.signal);
+      body.catch((err) => { abortAll(err); });
+      queuedBytes += file.size;
+      pending.push({ file, name, body });
+    }
+  };
+
   const stream = new ReadableStream<Uint8Array>({
     async pull(out) {
-      const file = files[i], name = names[i++];
-      if (!file || !name) {
+      if (failed) throw failure;
+      prefetch();
+      const next = pending.shift();
+      if (!next) {
         const size = records.reduce((sum, record) => sum + record.length, 0);
         const end = new DataView(new ArrayBuffer(22));
         end.setUint32(0, END, true);
@@ -380,13 +471,34 @@ export function buildZip<T extends { path: string; size: number }>(files: readon
         out.enqueue(concatChunks([...records, new Uint8Array(end.buffer)], size + 22));
         return out.close();
       }
-      const body = await read(file);
-      if (body?.length !== file.size) throw new Error("a stored site file is missing or has another size");
+      const { file, name } = next;
+      active++;
+      let body: Uint8Array | null;
+      try {
+        body = await next.body;
+      } catch (e) {
+        abortAll(e);
+        throw e;
+      } finally {
+        active--;
+        queuedBytes -= file.size;
+      }
+      if (failed) throw failure;
+      if (closed) return;
+      if (body?.length !== file.size) {
+        abortAll();
+        throw new Error("a stored site file is missing or has another size");
+      }
+      prefetch();
       const crc = crc32(body), own = header(name, crc, body.length);
       records.push(header(name, crc, body.length, at));
       at += own.length + body.length;
       out.enqueue(own);
       if (body.length > 0) out.enqueue(body);
+    },
+    cancel() {
+      abortAll();
+      pending.length = 0;
     },
   });
   return { contentLength: names.reduce((sum, name, k) => sum + 76 + 2 * name.length + files[k]!.size, 22), stream };

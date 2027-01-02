@@ -93,7 +93,7 @@ export interface VersionRow {
 export interface Expiry { at: number | null; set: boolean; maxAt?: number }
 
 /** What a publish puts in a Version: a body of its own, or an index of files that were uploaded before it. */
-export interface Content { kind: Kind; files: string | null; size: number; body?: string | Uint8Array | ReadableStream }
+export interface Content { kind: Kind; files: string | null; casFiles?: CasFileEntry[]; size: number; body?: string | Uint8Array | ReadableStream }
 
 type Fields = { title?: string; description?: string | null; tags?: string };
 export interface Publish extends Content, Fields {
@@ -106,7 +106,7 @@ export interface Publish extends Content, Fields {
   provenance?: string | null;
 }
 /** The Share as published; "full" when the cap leaves no room; "gone" when what it needed went while it ran. */
-export type Published = ShareRow | "full" | "gone";
+export type Published = ShareRow | "full" | "gone" | { missing: string[] };
 
 /** A person who signed in, and whether they are on the Allowlist. Where a reader is null anyone may be asking, so only a Public Share answers. */
 export interface ShareReader { email: Email; member: boolean }
@@ -139,6 +139,7 @@ const LISTED_TOKEN = raw("id, name, role, expires_at, share_slug, max_expiry_day
 
 const byAuthor = (author: string) => sql`d.author = ${author} AND ${LIVE}`;
 const ours = (author: string, slug: string) => sql`d.slug = ${slug} AND ${byAuthor(author)}`;
+const byKeyWhere = (author: string, key: string) => sql`WHERE ${byAuthor(author)} AND d.slug = (SELECT slug FROM share_keys WHERE author = ${author} AND publish_key = ${key})`;
 
 const names = (t: TokenLookup) => "digest" in t
   ? sql`k.digest IN (${t.digest}, ${`scoped:${t.digest}`})`
@@ -220,7 +221,7 @@ const FLOOR = raw(String(VERSION_FLOOR));
 /** As the index in migration 0014 has it. */
 const COST = sql`MAX(size + LENGTH(CAST(COALESCE(files, '') AS BLOB)), ${FLOOR})`;
 const costOf = (size: number, files: string | null) => Math.max(size + new TextEncoder().encode(files ?? "").length, VERSION_FLOOR);
-const room = (cost: number, limit: number) => sql`(SELECT COALESCE(SUM(${COST}), 0) FROM versions) + (SELECT COALESCE(SUM(size), 0) FROM trash)
+const room = (cost: number | Sql, limit: number) => sql`(SELECT COALESCE(SUM(${COST}), 0) FROM versions) + (SELECT COALESCE(SUM(size), 0) FROM trash)
   + (SELECT COALESCE(SUM(size), 0) FROM blobs WHERE ref_count > 0) + ${cost} <= ${limit}`;
 
 /** Puts objects in line to be deleted. A new nonce tells `emptyTrash` that a row it already read was written again. */
@@ -317,6 +318,8 @@ interface UiSharesQuery extends PageQuery<ShareOrder> {
   visibility: "all" | ShareVisibility;
   tags: [string, string | null][];
   sinceDay: string;
+  withTags?: boolean;
+  withTotalViews?: boolean;
 }
 interface UiTokensQuery extends PageQuery<TokenOrder> { status: "all" | TokenState }
 
@@ -351,6 +354,18 @@ function located(kind: Kind, key: string, path: string, entry: string): StoredBo
   if (kind === "site") return { key, entry: decodeEntry(path, entry) };
   const [object, size, contentType] = JSON.parse(entry) as [string, number, string];
   return { key: object, size, contentType };
+}
+
+const authorPrefixes = new Map<string, string>();
+
+async function authorPrefix(author: string): Promise<string> {
+  let prefix = authorPrefixes.get(author);
+  if (!prefix) {
+    prefix = (await sha256Hex(author)).slice(0, 16);
+    if (authorPrefixes.size >= 64) authorPrefixes.delete(authorPrefixes.keys().next().value!);
+    authorPrefixes.set(author, prefix);
+  }
+  return prefix;
 }
 
 type Rows<T extends unknown[]> = { [K in keyof T]: T[K][] };
@@ -407,6 +422,25 @@ export class Store {
   async useTokenWithShare(t: TokenLookup, author: string, slug: string, now: number) {
     const { token, found: [shares] } = await this.use<[ShareRow]>(t, now, sql`SELECT ${SHARE} FROM shares d WHERE ${ours(author, slug)} AND ${sees(t)}`);
     return { token, share: shares[0] ?? null };
+  }
+
+  async useTokenWithShareByKey(t: TokenLookup, author: string, key: string, now: number) {
+    type Row = ShareRow & { created_by_token_id: string | null };
+    const { token, found: [shares] } = await this.use<[Row]>(t, now, sql`SELECT ${SHARE}, created_by_token_id FROM shares d ${byKeyWhere(author, key)}
+      AND EXISTS (SELECT 1 FROM tokens k WHERE ${names(t)} AND ${VALID} AND k.author = d.author)`);
+    return { token, share: shares[0] ?? null };
+  }
+
+  async useTokenWithVersionFiles(t: TokenLookup, author: string, slug: string, a: number, b: number, now: number) {
+    const files = (n: number) => sql`SELECT path, sha256, size, content_type FROM version_blobs WHERE slug = ${slug} AND n = ${n} ORDER BY path`;
+    type File = { path: string; sha256: string; size: number; content_type: string };
+    const { token, found: [versions, before, after] } = await this.use<[{ n: number; kind: Kind }, File, File]>(t, now,
+      sql`SELECT v.n, v.kind FROM shares d JOIN versions v ON v.slug = d.slug WHERE ${ours(author, slug)} AND ${sees(t)} AND v.n IN (${a}, ${b})`,
+      files(a), files(b));
+    const found = ![a, b].every((n) => versions.some((v) => v.n === n))
+      ? null
+      : versions.every((v) => v.kind === "site_cas") ? { before, after } : "not-cas" as const;
+    return { token, files: found };
   }
 
   async useTokenWithSettings(t: TokenLookup, author: string, slug: string, now: number) {
@@ -475,25 +509,20 @@ export class Store {
   /** The live Share a publish key names; "forbidden" when this token does not reach it. */
   async shareByKey(author: string, key: string, by: EffectiveToken): Promise<ShareRow | "forbidden" | null> {
     const share = await this.first<ShareRow & { reached: number }>(sql`SELECT ${SHARE}, ${reach(by)} AS reached FROM shares d
-      WHERE ${byAuthor(author)} AND d.slug = (SELECT slug FROM share_keys WHERE author = ${author} AND publish_key = ${key})`);
+      ${byKeyWhere(author, key)}`);
     return share && (share.reached ? share : "forbidden");
   }
 
-  /** One Version; the latest when no number is given. */
-  async version(author: string, slug: string, n: number | null, by: EffectiveToken): Promise<VersionRow | null> {
-    return this.first(sql`SELECT ${VERSION} FROM shares d JOIN versions v ON v.slug = d.slug AND v.n = COALESCE(${n}, d.latest_version) WHERE ${ours(author, slug)} AND ${reach(by)}`);
-  }
-
-  /** The files of two of a Share's folder Versions; null when it lacks one of them, "not-cas" when one is not a folder. */
-  async versionFiles(author: string, slug: string, a: number, b: number, by: EffectiveToken) {
-    const files = (n: number) => sql`SELECT path, sha256, size, content_type FROM version_blobs WHERE slug = ${slug} AND n = ${n} ORDER BY path`;
-    type File = { path: string; sha256: string; size: number; content_type: string };
-    const [versions, before, after] = await this.batch<[{ n: number; kind: Kind }, File, File]>(
-      sql`SELECT v.n, v.kind FROM shares d JOIN versions v ON v.slug = d.slug WHERE ${ours(author, slug)} AND ${reach(by)} AND v.n IN (${a}, ${b})`,
-      files(a), files(b),
-    );
-    if (![a, b].every((n) => versions.some((v) => v.n === n))) return null;
-    return versions.every((v) => v.kind === "site_cas") ? { before, after } : "not-cas";
+  /** One Share with one of its Versions (the latest when no number is given) in a single read. */
+  async shareWithVersion(author: string, slug: string, n: number | null, by: EffectiveToken) {
+    type Row = Pick<ShareRow, "title" | "description" | "tags"> & { v_n: number | null } & Omit<VersionRow, "n">;
+    const row = await this.first<Row>(sql`SELECT d.title, d.description, d.tags, v.n AS v_n, v.kind, v.body_key, v.files, v.size, v.created_at, v.token_id, v.provenance
+      FROM shares d LEFT JOIN versions v ON v.slug = d.slug AND v.n = COALESCE(${n}, d.latest_version) WHERE ${ours(author, slug)} AND ${reach(by)}`);
+    if (!row) return { share: null, version: null };
+    return {
+      share: { title: row.title, description: row.description, tags: row.tags },
+      version: row.v_n === null ? null : { n: row.v_n, kind: row.kind, body_key: row.body_key, files: row.files, size: row.size, created_at: row.created_at, token_id: row.token_id, provenance: row.provenance },
+    };
   }
 
   /** What a Share's page needs: the Share, and the Versions that are kept, newest first. */
@@ -514,10 +543,19 @@ export class Store {
   }
 
   async siteFile(author: string, slug: string, n: number, path: string, reader: ShareReader | null) {
-    const row = await this.first<{ kind: Kind; body_key: string; entry: string }>(sql`
-      SELECT v.kind, v.body_key, f.value AS entry
-      FROM shares d JOIN versions v ON v.slug = d.slug AND v.n = ${n} JOIN json_each(v.files) f ON f.key = ${path} WHERE ${ours(author, slug)} AND ${readableBy(reader)}`);
-    return row && located(row.kind, row.body_key, path, row.entry);
+    const zipEntry = path.includes('"')
+      ? sql`(SELECT f.value FROM json_each(v.files) f WHERE f.key = ${path})`
+      : sql`v.files ->> ${`$."${path}"`}`;
+    const row = await this.first<{ kind: Kind; body_key: string; cas_key: string | null; cas_size: number | null; cas_type: string | null; zip_entry: string | null }>(sql`
+      SELECT v.kind, v.body_key, b.r2_key AS cas_key, vb.size AS cas_size, vb.content_type AS cas_type,
+        CASE WHEN v.kind = 'site' THEN ${zipEntry} END AS zip_entry
+      FROM shares d JOIN versions v ON v.slug = d.slug AND v.n = ${n}
+      LEFT JOIN version_blobs vb ON v.kind = 'site_cas' AND vb.slug = d.slug AND vb.n = v.n AND vb.path = ${path}
+      LEFT JOIN blobs b ON b.author = d.author AND b.sha256 = vb.sha256
+      WHERE ${ours(author, slug)} AND ${readableBy(reader)}`);
+    if (!row) return null;
+    if (row.kind === "site_cas") return row.cas_key === null ? null : { key: row.cas_key, size: row.cas_size!, contentType: row.cas_type! };
+    return row.kind === "site" && row.zip_entry !== null ? located("site", row.body_key, path, row.zip_entry) : null;
   }
 
   private async object(key: string, options?: { range: { offset: number; length: number } }): Promise<R2ObjectBody | null> {
@@ -572,13 +610,35 @@ export class Store {
    * The other statements only act once that Version is there, which `wrote` says.
    */
   private async publish(p: Publish, target: Sql, share: (wrote: Sql) => Sql, after: (wrote: Sql) => Sql[]): Promise<Published> {
-    const { kind, files, size, body, by, limit } = p;
-    const cost = costOf(size, files);
+    const { kind, files, casFiles, size, body, by, limit } = p;
     const key = `${body === undefined ? "cas" : "bodies"}/${p.slug}/${randomHex(16)}`;
+    const wrote = sql`EXISTS (SELECT 1 FROM versions WHERE body_key = ${key})`;
+    if (casFiles) {
+      const manifest = JSON.stringify(casFiles.map((f) => [f.path, f.sha256, f.size, f.contentType]));
+      const [, [published]] = await this.batch<[unknown, ShareRow]>(
+        sql`WITH resolved AS (
+            SELECT json_group_object(f.value ->> 0, json_array(b.r2_key, b.size, f.value ->> 3)) AS files_json
+            FROM json_each(${manifest}) f
+            JOIN blobs b ON b.sha256 = f.value ->> 1 AND ${usable(p.author, by)} AND b.size = CAST(f.value ->> 2 AS INTEGER)
+            HAVING COUNT(*) = ${casFiles.length}
+          )
+          INSERT INTO versions (slug, n, body_key, size, created_at, token_id, kind, files, provenance)
+          SELECT t.slug, t.n, ${key}, 0, ${p.now}, ${by.id}, 'site_cas', r.files_json, ${p.provenance ?? null}
+          FROM (${target}) t JOIN resolved r
+          WHERE ${room(raw(`MAX(LENGTH(CAST(r.files_json AS BLOB)), ${VERSION_FLOOR})`), limit)}`,
+        share(wrote),
+        ...hold(sql`(v.slug, v.n) IN (SELECT slug, n FROM versions WHERE body_key = ${key})`),
+        ...after(wrote),
+      );
+      if (published) return published;
+      const index = await this.folderIndex(p.author, casFiles, by);
+      if ("missing" in index) return index;
+      return this.fullOrGone(costOf(0, index.files), limit);
+    }
+    const cost = costOf(size, files);
     if (body !== undefined && !(await this.upload(key, body, kind === "site" ? "application/zip" : "text/html; charset=utf-8", cost, limit, by))) return this.fullOrGone(cost, limit);
     const ready = body !== undefined ? reserved(key) : sql`${room(cost, limit)} AND NOT EXISTS (
       SELECT 1 FROM json_each(${files}) f WHERE NOT EXISTS (SELECT 1 FROM blobs b WHERE b.r2_key = f.value ->> 0 AND ${usable(p.author, by)}))`;
-    const wrote = sql`EXISTS (SELECT 1 FROM versions WHERE body_key = ${key})`;
     const [, [published]] = await this.batch<[unknown, ShareRow]>(
       sql`INSERT INTO versions (slug, n, body_key, size, created_at, token_id, kind, files, provenance)
         SELECT t.slug, t.n, ${key}, ${size}, ${p.now}, ${by.id}, ${kind}, ${files}, ${p.provenance ?? null} FROM (${target}) t WHERE ${ready}`,
@@ -648,12 +708,22 @@ export class Store {
       sql`SELECT b.r2_key ${find}`,
       ...(scope === null ? [] : [sql`INSERT OR IGNORE INTO blob_grants (author, scope_key, sha256, created_at) SELECT b.author, ${scope}, b.sha256, ${now} ${find} RETURNING 1`]),
     ];
+    const key = `blobs/${await authorPrefix(author)}/${sha256}/${randomHex(8)}`;
+    const reserve = sql`INSERT INTO trash (body_key, size, due_at, nonce) SELECT ${key}, ${size}, ${CLOCK} + ${RESERVED_MS}, ${NONCE}
+      WHERE NOT EXISTS (SELECT 1 FROM blobs b WHERE b.author = ${author} AND b.sha256 = ${sha256} AND ${KEPT}) AND ${room(size, limit)} AND ${alive(by)} RETURNING body_key`;
     // A limited token's first upload is "created" whatever the Author has: that is not for it to know.
-    const [[kept], first] = await this.batch<[unknown, unknown?]>(...look);
+    const begin = await this.batch(...look, reserve);
+    const kept = begin[0]![0];
+    const first = scope === null ? undefined : begin[1];
     if (kept) return first?.length ? "created" : "exists";
+    if (!begin[look.length]![0]) return this.fullOrGone(size, limit);
 
-    const key = `blobs/${(await sha256Hex(author)).slice(0, 16)}/${sha256}/${randomHex(8)}`;
-    if (!(await this.upload(key, bytes, "application/octet-stream", size, limit, by))) return this.fullOrGone(size, limit);
+    try {
+      await this.bodies.put(key, bytes, { httpMetadata: { contentType: "application/octet-stream" } });
+    } catch (e) {
+      await this.dueNow(key, size);
+      throw e;
+    }
     const [, [winner], granted] = await this.batch<[unknown, { r2_key: string }, unknown?]>(
       sql`INSERT INTO blobs AS b (author, sha256, r2_key, size, ref_count, created_at) SELECT ${author}, ${sha256}, ${key}, ${size}, 0, ${now} WHERE ${reserved(key)} AND ${alive(by)}
         ON CONFLICT (author, sha256) DO UPDATE SET r2_key = excluded.r2_key, size = excluded.size, created_at = excluded.created_at WHERE NOT ${KEPT}`,
@@ -711,22 +781,25 @@ export class Store {
 
   async uiSharesPage(author: string, q: UiSharesQuery) {
     const text = q.q.trim();
+    const withTags = q.withTags ?? true;
+    const withTotalViews = (q.withTotalViews ?? true) || q.sortBy === "views_total";
     const asked = every(
       q.visibility !== "all" && sql`${raw(AUDIENCE)} = ${AUDIENCES[q.visibility]}`,
       ...q.tags.map(tagged),
       text !== "" && sql`(${holds(text, "d.title", "d.slug", CHANGED_BY)} OR EXISTS (SELECT 1 FROM json_each(d.tags) j WHERE ${holds(text, "j.key", "j.value")}))`,
     );
     type Row = Omit<UiShare, "visibility" | "tags"> & ShareScope & { tags: string };
-    const [[counts], shares, allTags] = await this.batch<[{ total: number; publicTotal: number; filteredTotal: number }, Row, TagFacet]>(
+    const totalViews = withTotalViews ? raw("COALESCE((SELECT SUM(views) FROM share_views WHERE slug = d.slug), 0)") : raw("0");
+    const [[counts], shares, allTags = []] = await this.batch<[{ total: number; publicTotal: number; filteredTotal: number }, Row, TagFacet?]>(
       sql`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE d.public = 1) AS publicTotal, COUNT(*) FILTER (WHERE ${asked}) AS filteredTotal FROM shares d WHERE ${byAuthor(author)}`,
       sql`SELECT slug, title, tags, public, read_scope, latest_version, updated_at, ${raw(CHANGED_BY)} AS changed_by_name,
-          COALESCE((SELECT SUM(views) FROM share_views WHERE slug = d.slug), 0) AS views_total,
+          ${totalViews} AS views_total,
           COALESCE((SELECT SUM(views) FROM share_views WHERE slug = d.slug AND day >= ${q.sinceDay}), 0) AS views_recent
         FROM shares d WHERE ${byAuthor(author)} AND ${asked} ${ordered(SHARE_ORDER[q.sortBy], q, "d.slug")}`,
-      tagsInUse(author),
+      ...(withTags ? [tagsInUse(author)] : []),
     );
     return {
-      ...counts!, allTags,
+      ...counts!, allTags: allTags as TagFacet[],
       shares: shares.map(({ public: isPublic, read_scope, tags, ...share }): UiShare =>
         ({ ...share, visibility: shareVisibility({ public: isPublic, read_scope }), tags: JSON.parse(tags) as Record<string, string> })),
     };

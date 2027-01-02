@@ -48,6 +48,7 @@ const framed = (headers: Record<string, string>, cfg: Config) =>
 const audience = (cfg: Config, own: boolean) => (own ? cfg.aud : `${cfg.aud} guest ${cfg.guestAud}`);
 
 const objectsOf = (slug: string) => `bodies/${slug}/`;
+const OBJECT_NAME = /^[0-9a-f]{32}$/;
 
 /** Where a browser loads a Version from: a Share's own address, or a ticket only this reader was given. */
 async function bodyUrl(cfg: Config, slug: string, { n, kind, key }: { n: number; kind: Kind; key: string }, reader: Reader | null, ttlMs = TICKET_TTL_MS): Promise<string> {
@@ -66,9 +67,14 @@ async function bodyUrl(cfg: Config, slug: string, { n, kind, key }: { n: number;
  */
 function early({ req, url, env }: Incoming, slug: string): { key: string; body: Promise<ReadableStream | null> } | null {
   const name = url.searchParams.get("o");
-  if (!name || req.headers.has("if-none-match")) return null;
+  if (!name || req.headers.has("if-none-match") || !OBJECT_NAME.test(name)) return null;
   const key = objectsOf(slug) + name;
   return { key, body: env.BODIES.get(key).then((object) => object?.body ?? null, () => null) };
+}
+
+/** Releases an early R2 stream that was not served, so the isolate never leaks an unconsumed body. */
+function dropEarly(ctx: ExecutionContext, begun: ReturnType<typeof early>): void {
+  if (begun) ctx.waitUntil(begun.body.then((body) => body?.cancel()).catch(() => {}));
 }
 
 /** What a ticket opens and for whom. One sealed at the Instance's own gate ends with its reader's place on the Allowlist. */
@@ -103,15 +109,35 @@ export async function serveShare(q: Incoming, slug: string, mode: "viewer" | "ra
   }
 
   const begun = mode === "raw" ? early(q, slug) : null;
-  const version = await store.viewableVersion(cfg.author, slug, asked, reader);
-  if (!version) return null;
+  let version: Awaited<ReturnType<typeof store.viewableVersion>>;
+  try {
+    version = await store.viewableVersion(cfg.author, slug, asked, reader);
+  } catch (e) {
+    dropEarly(q.ctx, begun);
+    throw e;
+  }
+  if (!version) {
+    dropEarly(q.ctx, begun);
+    return null;
+  }
   const isPage = version.kind === "page";
   const address = { ...version, key: version.at.key };
-  if (mode === "raw") return isPage ? stored(q, { ...version, type: HTML }, RAW_HEADERS, reader, begun) : redirect(await bodyUrl(cfg, slug, address, reader));
+  if (mode === "raw") {
+    if (isPage) return stored(q, { ...version, type: HTML }, RAW_HEADERS, reader, begun);
+    dropEarly(q.ctx, begun);
+    return redirect(await bodyUrl(cfg, slug, address, reader));
+  }
 
   // A site's print view answers here, not at the ticket's address, which browsers print in the page's footer.
-  const base = isPage ? undefined : await bodyUrl(cfg, slug, address, reader, PRINT_TICKET_TTL_MS);
-  const body = await store.siteBytes(version.at);
+  const [baseRes, bodyRes] = await Promise.allSettled([
+    isPage ? Promise.resolve(undefined) : bodyUrl(cfg, slug, address, reader, PRINT_TICKET_TTL_MS),
+    store.siteBytes(version.at),
+  ]);
+  if (baseRes.status === "rejected" || bodyRes.status === "rejected") {
+    if (bodyRes.status === "fulfilled" && bodyRes.value) q.ctx.waitUntil(bodyRes.value.cancel().catch(() => {}));
+    throw baseRes.status === "rejected" ? baseRes.reason : (bodyRes as PromiseRejectedResult).reason;
+  }
+  const base = baseRes.value, body = bodyRes.value;
   const doc = body && await readStreamText(body, SITE_LIMITS.fileBytes);
   return doc === null ? null : ok(withPrintHelper(doc, base), HTML, PRINT_HEADERS);
 }
@@ -125,8 +151,14 @@ async function stored(
 ): Promise<Response | null> {
   const etag = `"${n}"`;
   const all = framed(reader ? headers : { ...headers, "cache-control": "private, no-cache, no-transform", etag }, q.cfg);
-  if (!reader && q.req.headers.get("if-none-match")?.includes(etag)) return ok(null, type, all, 304);
-  const body = (begun?.key === at.key && await begun.body) || await q.store.siteBytes(at);
+  if (!reader && q.req.headers.get("if-none-match")?.includes(etag)) {
+    dropEarly(q.ctx, begun);
+    return ok(null, type, all, 304);
+  }
+  let body: ReadableStream<Uint8Array> | null = null;
+  if (begun?.key === at.key) body = await begun.body;
+  else dropEarly(q.ctx, begun);
+  body ??= await q.store.siteBytes(at);
   return body && ok(body, type, all);
 }
 
@@ -158,8 +190,16 @@ export async function serveTicketRaw(q: Incoming, sealed: string): Promise<Respo
   if (!opened || opened.t.exp <= Date.now()) return null;
   const { t, reader } = opened;
   const begun = early(q, t.slug);
-  const version = await q.store.viewableVersion(q.cfg.author, t.slug, t.n, reader);
-  return version?.kind === "page" ? stored(q, { ...version, type: HTML }, RAW_HEADERS, reader, begun) : null;
+  let version: Awaited<ReturnType<typeof q.store.viewableVersion>>;
+  try {
+    version = await q.store.viewableVersion(q.cfg.author, t.slug, t.n, reader);
+  } catch (e) {
+    dropEarly(q.ctx, begun);
+    throw e;
+  }
+  if (version?.kind === "page") return stored(q, { ...version, type: HTML }, RAW_HEADERS, reader, begun);
+  dropEarly(q.ctx, begun);
+  return null;
 }
 
 /** Counts a person who opened a Share's page: once a minute per network, and never a prefetch, a frame or a script. */

@@ -13,6 +13,8 @@ const SITE = {
   "docs/index.html": "<!doctype html><title>docs</title>",
   "img/dot.svg": '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>',
   "a b.txt": "spaced",
+  "dir/$a.b'c-é.txt": "special-json-path",
+  "dir/$a.b'c\"d-é.txt": "quoted-json-path",
   "empty.txt": "",
 };
 const zipOf = (files: Record<string, string>) => writeZip(Object.entries(files).map(([path, data]) => ({ path, data })));
@@ -117,7 +119,10 @@ test("a Public site serves its files under its Version, with the sandbox on ever
   await call("POST", `/api/shares/${slug}/visibility`, { public: true });
   for (const [path, type, body] of [
     ["", "text/html; charset=utf-8", SITE["index.html"]], ["css/style.css", "text/css; charset=utf-8", SITE["css/style.css"]], ["img/dot.svg", "image/svg+xml; charset=utf-8", SITE["img/dot.svg"]],
-    ["docs/", "text/html; charset=utf-8", SITE["docs/index.html"]], ["a%20b.txt", "text/plain; charset=utf-8", "spaced"], ["empty.txt", "text/plain; charset=utf-8", ""],
+    ["docs/", "text/html; charset=utf-8", SITE["docs/index.html"]], ["a%20b.txt", "text/plain; charset=utf-8", "spaced"],
+    ["dir/%24a.b'c-%C3%A9.txt", "text/plain; charset=utf-8", "special-json-path"],
+    ["dir/%24a.b'c%22d-%C3%A9.txt", "text/plain; charset=utf-8", "quoted-json-path"],
+    ["empty.txt", "text/plain; charset=utf-8", ""],
   ] as const) {
     const r = await get(`/p/${slug}/1/${path}`);
     expect([r.status, r.headers.get("content-type"), await r.text()], path).toEqual([200, type, body]);

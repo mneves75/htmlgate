@@ -131,10 +131,25 @@ function narrow(parent: TokenScope, link: LinkBody, now: number): TokenScope | n
   return { role, expiresAt, shareSlug, maxExpiryDays, allowPublicWrite, ownerTokenOnly: parent.ownerTokenOnly || role === "publisher" };
 }
 
-async function signedBy(publicKey: string, sig: Uint8Array<ArrayBuffer>, message: string): Promise<boolean> {
+const MAX_CACHED_KEYS = 64;
+const keyCache = new Map<string, Promise<CryptoKey | null>>();
+
+function importVerifyKey(publicKey: string): Promise<CryptoKey | null> {
+  const cached = keyCache.get(publicKey);
+  if (cached) return cached;
   const raw = fromBase64url(publicKey);
-  if (raw?.length !== 32) return false;
-  const key = await crypto.subtle.importKey("raw", raw, { name: "Ed25519" }, false, ["verify"]).catch(() => null);
+  if (raw?.length !== 32) return Promise.resolve(null);
+  const imported = crypto.subtle.importKey("raw", raw, { name: "Ed25519" }, false, ["verify"]).catch(() => {
+    keyCache.delete(publicKey);
+    return null;
+  });
+  if (keyCache.size >= MAX_CACHED_KEYS) keyCache.delete(keyCache.keys().next().value!);
+  keyCache.set(publicKey, imported);
+  return imported;
+}
+
+async function signedBy(publicKey: string, sig: Uint8Array<ArrayBuffer>, message: string): Promise<boolean> {
+  const key = await importVerifyKey(publicKey);
   return key !== null && crypto.subtle.verify({ name: "Ed25519" }, key, sig, ENC.encode(message));
 }
 
@@ -143,18 +158,24 @@ export async function verifyCapability(cap: Capability, rootKey: string | null, 
   let key = rootKey;
   let before = "root";
   let scope: TokenScope | null = root;
+  const checks: [publicKey: string, sig: Uint8Array<ArrayBuffer>, message: string][] = [];
   for (const [i, link] of cap.chain.entries()) {
-    if (!key || !(await signedBy(key, link.sig, `htmlgate-link-v1\n${cap.id}\n${i}\n${before}\n${link.d}`))) return null;
+    if (!key) return null;
     scope = narrow(scope, link.body, now);
     if (!scope) return null;
+    checks.push([key, link.sig, `htmlgate-link-v1\n${cap.id}\n${i}\n${before}\n${link.d}`]);
     key = link.body.pk;
     before = link.s;
   }
-  if ((scope.expiresAt !== null && scope.expiresAt <= now) || (scope.role === "slug_writer" && scope.shareSlug === null)) return null;
+  if (!key || (scope.expiresAt !== null && scope.expiresAt <= now) || (scope.role === "slug_writer" && scope.shareSlug === null)) return null;
   const message = cap.kind === "pop"
     ? `htmlgate-pop-v1\n${cap.id}\n${cap.chainB64}\n${method.toUpperCase()}\n${pathname}\n${cap.ts}`
     : `htmlgate-bearer-v1\n${cap.id}\n${cap.chainB64}`;
-  return key && (await signedBy(key, cap.sig, message)) ? scope : null;
+  const [leaf, links] = await Promise.all([
+    signedBy(key, cap.sig, message),
+    Promise.all(checks.map(([pk, sig, msg]) => signedBy(pk, sig, msg))),
+  ]);
+  return leaf && links.every(Boolean) ? scope : null;
 }
 
 export async function mintCapabilityRoot(id: string): Promise<{ token: string; publicKey: string; digest: string }> {

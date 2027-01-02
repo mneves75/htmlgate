@@ -2,7 +2,7 @@ class Htmlgate < Formula
   desc "Publish HTML pages and sites to your own htmlgate Instance and get a URL"
   homepage "https://github.com/mneves75/htmlgate"
   # The tap is this repository, so the tagged source is already on this machine.
-  url "file://#{Pathname(__FILE__).realpath.dirname.parent}", using: :git, tag: "v0.10.1"
+  url "file://#{Pathname(__FILE__).realpath.dirname.parent}", using: :git, tag: "v0.10.2"
   license "MIT"
 
   depends_on "node"

@@ -81,31 +81,38 @@ async function openShown(path: string, shown: string): Promise<FileHandle> {
   });
 }
 
-/** Hands a real file over in pieces of one buffer. `each` keeps a copy of what it needs after it returns. */
-async function read(path: string, shown: string, cap: number, each: (piece: Buffer) => void): Promise<void> {
+const SCAN_CONCURRENCY = 8;
+
+/** Reads a real file into a single pre-sized buffer (no intermediate chunk copies), handling growth up to `cap`. */
+async function readAll(path: string, shown: string, cap: number): Promise<Buffer> {
   const fh = await openShown(path, shown);
   try {
     const st = await fh.stat();
     if (!st.isFile()) throw notAFile(shown);
     const over = (size: number | string) => tooLarge(`${shown} is ${size} bytes; the most is ${cap}.`);
     if (st.size > cap) throw over(st.size);
-    const buf = Buffer.allocUnsafe(Math.min(Math.max(st.size + 1, 4096), 64 * 1024));
-    for (let n = 0; ;) {
-      const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, cap + 1 - n), n);
-      if (bytesRead === 0) return;
+    const initial = Math.min(Math.max(st.size + 1, 1), cap + 1);
+    const buf = Buffer.allocUnsafe(initial);
+    let n = 0;
+    while (n < buf.length) {
+      const { bytesRead } = await fh.read(buf, n, buf.length - n, n);
+      if (bytesRead === 0) return buf.subarray(0, n);
       n += bytesRead;
       if (n > cap) throw over(`more than ${cap}`);
-      each(buf.subarray(0, bytesRead));
+    }
+    // File grew after stat(): stream any remaining bytes up to cap + 1.
+    const extra: Buffer[] = [buf];
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, cap + 1 - n));
+      const { bytesRead } = await fh.read(chunk, 0, chunk.length, n);
+      if (bytesRead === 0) return Buffer.concat(extra, n);
+      n += bytesRead;
+      if (n > cap) throw over(`more than ${cap}`);
+      extra.push(chunk.subarray(0, bytesRead));
     }
   } finally {
     await fh.close();
   }
-}
-
-async function readAll(path: string, shown: string, cap: number): Promise<Buffer> {
-  const pieces: Buffer[] = [];
-  await read(path, shown, cap, (piece) => pieces.push(Buffer.from(piece)));
-  return Buffer.concat(pieces);
 }
 
 /** What to publish. `warnings` is what in it cannot work in a Share; `scripted`, whether it may have scripts, which nothing here runs. */
@@ -131,11 +138,9 @@ export async function loadPublishable(file: string): Promise<Loaded> {
   return { path, content: { kind: "page", html }, warnings: warningsFor([name], [[name, asked]], "Publish its folder instead of the page alone."), scripted: asked.scripted };
 }
 
-/** Lists a folder's files with their digests, holding one file's text at most. */
+/** Lists a folder's files with their digests, hashing files with bounded concurrency while keeping deterministic order. */
 async function scanFolder(root: string, shown: string): Promise<{ files: SiteFile[]; warnings: string[]; scripted: boolean }> {
-  const files: SiteFile[] = [];
-  const needed: [string, Needs][] = [];
-  let total = 0;
+  const pending: { path: string; fullPath: string; shownPath: string; type: string | undefined }[] = [];
   let visited = 0;
   async function sortedEntries(dir: string) {
     const entries = [];
@@ -159,27 +164,38 @@ async function scanFolder(root: string, shown: string): Promise<{ files: SiteFil
         continue;
       }
       if (!e.isFile()) throw new CliError("unsafe_path", `${shownPath} is not a regular file.`);
-      if (files.length === LIMITS.files) throw tooLarge(`${shown} has more than ${LIMITS.files} files; a site has at most that.`);
-      const fullPath = join(dir, e.name);
-      const type = /\.(html?|css|m?js)$/i.exec(path)?.[1]?.toLowerCase();
-      const hash = createHash("sha256");
-      const text: Buffer[] = [];
-      let size = 0;
-      await read(fullPath, shownPath, LIMITS.fileBytes, (piece) => {
-        hash.update(piece);
-        size += piece.length;
-        if (type) text.push(Buffer.from(piece));
-      });
-      total += size;
-      if (total > LIMITS.totalBytes) throw tooLarge(`${shown} holds more than ${LIMITS.totalBytes} bytes; a site holds at most that.`);
-      files.push({ path, fullPath, shownPath, sha256: hash.digest("hex"), size });
-      if (type) needed.push([path, needs(type, DEC.decode(Buffer.concat(text)))]);
+      if (pending.length === LIMITS.files) throw tooLarge(`${shown} has more than ${LIMITS.files} files; a site has at most that.`);
+      pending.push({ path, fullPath: join(dir, e.name), shownPath, type: /\.(html?|css|m?js)$/i.exec(path)?.[1]?.toLowerCase() });
     }
   }
   await walk(root, "");
-  if (!files.some((f) => f.path === "index.html")) {
+  if (!pending.some((f) => f.path === "index.html")) {
     throw new CliError("site_invalid", `${shown} has no index.html at its top.`, { hint: "A site opens at its index.html." });
   }
+  const files = Array.from<SiteFile>({ length: pending.length });
+  const inspected = Array.from<[string, Needs] | undefined>({ length: pending.length });
+  let total = 0, next = 0, firstError: unknown;
+  const workers = Math.min(SCAN_CONCURRENCY, pending.length);
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (firstError === undefined && next < pending.length) {
+      const index = next++;
+      const entry = pending[index]!;
+      try {
+        const data = await readAll(entry.fullPath, entry.shownPath, LIMITS.fileBytes);
+        total += data.byteLength;
+        if (total > LIMITS.totalBytes) throw tooLarge(`${shown} holds more than ${LIMITS.totalBytes} bytes; a site holds at most that.`);
+        files[index] = {
+          path: entry.path, fullPath: entry.fullPath, shownPath: entry.shownPath,
+          sha256: createHash("sha256").update(data).digest("hex"), size: data.byteLength,
+        };
+        if (entry.type) inspected[index] = [entry.path, needs(entry.type, DEC.decode(data))];
+      } catch (err) {
+        firstError ??= err;
+      }
+    }
+  }));
+  if (firstError !== undefined) throw firstError;
+  const needed = inspected.filter((x): x is [string, Needs] => x !== undefined);
   return { files, warnings: warningsFor(files.map((f) => f.path), needed), scripted: needed.some(([, { scripted }]) => scripted) };
 }
 

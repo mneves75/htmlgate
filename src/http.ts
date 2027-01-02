@@ -15,14 +15,20 @@ const BASE: Record<string, string> = {
 /** The policy of an answer that is not a document. */
 export const SEALED = "default-src 'none'; frame-ancestors 'none'";
 
-const TEXT = /^text\/|[/+](?:json|xml)\b/;
+const TEXT = /^text\/|[/+](?:json|xml|wasm)\b/;
 
 /** Text goes compressed: the runtime does it for the header alone, and no-transform keeps the edge from doing it. */
 export function compressed(req: Request, res: Response): Response {
   // The edge replaces the client's header, and keeps what it said here. A weight of 0 refuses a coding.
-  const accepts = String(req.cf?.clientAcceptEncoding ?? req.headers.get("accept-encoding")).split(",").filter((one) => !/;\s*q=0(?:\.0*)?\s*$/.test(one)).join();
-  const coding = ["br", "gzip"].find((name) => accepts.includes(name));
-  if (coding && res.body && req.method !== "HEAD" && TEXT.test(res.headers.get("content-type") ?? "")) res.headers.set("content-encoding", coding);
+  const accepts = new Set(String(req.cf?.clientAcceptEncoding ?? req.headers.get("accept-encoding") ?? "")
+    .toLowerCase()
+    .split(",")
+    .filter((one) => !/;\s*q=0(?:\.0*)?\s*$/.test(one))
+    .map((one) => one.split(";")[0]!.trim()));
+  const coding = ["br", "gzip"].find((name) => accepts.has(name));
+  if (coding && res.body && req.method !== "HEAD" && TEXT.test(res.headers.get("content-type") ?? "")) {
+    res.headers.set("content-encoding", coding);
+  }
   return res;
 }
 
@@ -127,14 +133,21 @@ export async function readCappedBytes(req: Request, max: number): Promise<Uint8A
   return concatChunks(chunks, size);
 }
 
-export async function readStreamBytes(body: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array | null> {
+export async function readStreamBytes(body: ReadableStream<Uint8Array>, max: number, signal?: AbortSignal): Promise<Uint8Array | null> {
+  if (signal?.aborted) {
+    await body.cancel().catch(() => {});
+    return null;
+  }
   const reader = body.getReader();
+  const onAbort = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener("abort", onAbort, { once: true });
   const chunks: Uint8Array[] = [];
   let size = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (signal?.aborted) return null;
       size += value.byteLength;
       if (size > max) {
         await reader.cancel();
@@ -142,10 +155,11 @@ export async function readStreamBytes(body: ReadableStream<Uint8Array>, max: num
       }
       chunks.push(value);
     }
+    return signal?.aborted ? null : concatChunks(chunks, size);
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     reader.releaseLock();
   }
-  return concatChunks(chunks, size);
 }
 
 export async function readStreamText(body: ReadableStream<Uint8Array>, max: number): Promise<string | null> {

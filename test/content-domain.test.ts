@@ -62,24 +62,47 @@ test("the object that an address names changes nothing about the answer", async 
   expect((await i.api("PUT", `/api/shares/${a}`, { html: "<p>a2</p>" })).status).toBe(200);
   await open(i, a);
   const [a1, a2, b1] = [[a, 1], [a, 2], [b, 1]].map(([slug, n]) => i.fake.one<{ body_key: string }>("SELECT body_key FROM versions WHERE slug = ? AND n = ?", slug!, n!).body_key.split("/")[2]!);
-  let reads = 0, failing = false;
+  let reads = 0, cancelled = 0, failing = false;
   const { BODIES } = i.env;
   i.env.BODIES = { ...BODIES, get: async (...args: Parameters<R2Bucket["get"]>) => {
     reads++;
     if (failing && reads === 1) throw new Error("R2 is down for a moment");
-    return BODIES.get(...args);
+    const got = await BODIES.get(...args);
+    if (!got) return null;
+    const raw = got.body;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(out) {
+        const r = raw.getReader();
+        const { done, value } = await r.read();
+        r.releaseLock();
+        if (done) out.close();
+        else out.enqueue(value);
+      },
+      async cancel() {
+        cancelled++;
+        await raw.cancel();
+      },
+    });
+    return { ...got, body } as R2ObjectBody;
   } };
   const read = async (path: string, init?: Parameters<InProcess["call"]>[1]) => {
     reads = 0;
+    cancelled = 0;
     const r = await i.call(path, init);
     return { status: r.status, text: await r.text() };
   };
 
   for (const name of [a1, a2, b1, `../${b}/${b1}`, "x", "", "\0", "é".repeat(2000)]) {
     expect(await read(`/p/${a}/raw?v=1&o=${encodeURIComponent(name!)}`), name).toEqual({ status: 200, text: "<p>a1</p>" });
+    if (name === a2) expect([reads, cancelled], "mismatched valid object cancels unused R2 stream").toEqual([2, 1]);
+    else if (name !== a1 && name !== b1) expect(reads, `malformed o=${name} skips early R2 GET`).toBe(1);
   }
   for (const init of [{}, { as: "stranger@example.net" }]) {
-    for (const path of [`/p/${b}/raw?o=${b1}`, `/s/${b}/raw?o=${b1}`]) expect((await read(path, init)).status, path).toBe(404);
+    for (const path of [`/p/${b}/raw?o=${b1}`, `/s/${b}/raw?o=${b1}`]) {
+      expect((await read(path, init)).status, path).toBe(404);
+      if (path.startsWith("/p/")) expect(cancelled, `${path} cancels unused early R2 stream on 404`).toBe(1);
+    }
+    expect([(await read(`/p/${b}/raw?o=../../etc/passwd`, init)).status, reads]).toEqual([404, 0]);
   }
 
   // The right name costs one read, a page that the browser kept costs none, and a failed head start costs only time.

@@ -1,13 +1,16 @@
-import { gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { sealCapabilityPop } from "./capability.ts";
 import { CliError, known, type Code } from "./errors.ts";
 import { readUnchanged, type Content, type SiteFile } from "./files.ts";
 import { userAgent } from "./useragent.ts";
 
+const gzipAsync = promisify(gzip);
+const INCOMPRESSIBLE_EXT = /\.(?:png|jpe?g|webp|avif|gif|woff2?|mp4|webm|mp3|ogg|m4a|gz|br|zst|zip|7z|rar|pdf)$/i;
 const TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const MAX_META_HEADER_BYTES = 8192;
-const UPLOADS_AT_ONCE = 4;
+const UPLOADS_AT_ONCE = 6;
 const RATE_LIMIT_RETRIES = 4;
 /** Lists of files go as digests in a row, and come back as positions in that row. */
 const COMPACT = { "x-htmlgate-compact-cas": "1" };
@@ -170,10 +173,29 @@ function retryAfterMs(res: Response): number {
   return Math.min(120, /^[0-9]+$/.test(seconds) ? Number(seconds) : 60) * 1000;
 }
 
-/** A body in gzip, when that saves a tenth of it or more: a picture or a font does not get smaller. */
-function smaller(body: string | Uint8Array): Uint8Array | null {
-  const packed = gzipSync(body);
-  return packed.length < 0.9 * Buffer.byteLength(body) ? packed : null;
+/** True when a binary buffer starts with an already-compressed container header. */
+function alreadyCompressed(b: Uint8Array): boolean {
+  if (b.length < 4) return false;
+  const b0 = b[0]!, b1 = b[1]!, b2 = b[2]!, b3 = b[3]!;
+  return (b0 === 0x89 && b1 === 0x50 && b2 === 0x4e && b3 === 0x47) // PNG
+    || (b0 === 0xff && b1 === 0xd8 && b2 === 0xff) // JPEG
+    || (b0 === 0x47 && b1 === 0x49 && b2 === 0x46 && b3 === 0x38) // GIF
+    || (b0 === 0x77 && b1 === 0x4f && b2 === 0x46 && (b3 === 0x32 || b3 === 0x46)) // WOFF/WOFF2
+    || (b0 === 0x1f && b1 === 0x8b) // gzip
+    || (b0 === 0x50 && b1 === 0x4b && b2 === 0x03 && b3 === 0x04) // zip
+    || (b0 === 0x28 && b1 === 0xb5 && b2 === 0x2f && b3 === 0xfd) // zstd
+    || (b.length >= 12 && b0 === 0x52 && b1 === 0x49 && b2 === 0x46 && b3 === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) // WebP
+    || (b.length >= 8 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70); // MP4/AVIF ftyp
+}
+
+/** A body in gzip, when that saves a tenth of it or more: skips tiny and already-compressed assets, and runs off the main thread. */
+async function smaller(body: string | Uint8Array, path?: string): Promise<Uint8Array | null> {
+  const size = typeof body === "string" ? Buffer.byteLength(body) : body.byteLength;
+  if (size < 128) return null;
+  if (path && INCOMPRESSIBLE_EXT.test(path)) return null;
+  if (body instanceof Uint8Array && alreadyCompressed(body)) return null;
+  const packed = await gzipAsync(body, { level: 5 });
+  return packed.length < 0.9 * size ? packed : null;
 }
 
 interface Sending {
@@ -288,11 +310,11 @@ export class InstanceApi {
       body = fits ? content.html : { html: content.html, ...fields };
       if (fits) {
         Object.assign(headers, { "content-type": "text/html; charset=utf-8", "x-htmlgate-meta": meta.toString("base64url") });
-        packed = smaller(content.html);
+        packed = await smaller(content.html);
       }
     } else if (content.kind === "site_cas") {
       await this.upload(content.files);
-      body = gzipSync(JSON.stringify({ kind: "site_cas", files: content.files.map((f) => [f.path, f.sha256, f.size]), ...fields }));
+      body = await gzipAsync(JSON.stringify({ kind: "site_cas", files: content.files.map((f) => [f.path, f.sha256, f.size]), ...fields }), { level: 5 });
       Object.assign(headers, COMPACT, { "content-type": "application/gzip" });
     } else {
       const qs = fieldsQuery(fields);
@@ -316,7 +338,8 @@ export class InstanceApi {
       for (const i of queue) {
         const file = distinct[i]!;
         const bytes = await readUnchanged(file);
-        await this.call("PUT", `/api/shares/blobs/${file.sha256}`, bytes, { headers: { "content-type": "application/octet-stream" }, packed: smaller(bytes), patient: true });
+        const packed = this.readsGzip ? await smaller(bytes, file.path) : null;
+        await this.call("PUT", `/api/shares/blobs/${file.sha256}`, bytes, { headers: { "content-type": "application/octet-stream" }, packed, patient: true });
       }
     }));
   }

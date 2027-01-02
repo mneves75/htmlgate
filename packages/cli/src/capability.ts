@@ -1,6 +1,6 @@
 // Narrows a token without asking the Instance, and signs each request with one, so that the token itself is never sent.
 // The Instance checks every link: src/capability.ts has the format.
-import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
+import { createPrivateKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { CliError } from "./errors.ts";
 
 interface Caveats {
@@ -49,17 +49,26 @@ export function isValidCapabilityToken(token: string): boolean {
   return token.length <= MAX_TOKEN && !rest.length && TOKEN_ID.test(id) && isChain(json(chain)) && decode(seal)?.length === 64;
 }
 
-function signed(key: string, ...lines: (string | number)[]): string {
-  const privateKey = createPrivateKey({ key: Buffer.concat([PKCS8, Buffer.from(key, "base64url")]), format: "der", type: "pkcs8" });
+function privateKeyOf(key: string): KeyObject {
+  return createPrivateKey({ key: Buffer.concat([PKCS8, Buffer.from(key, "base64url")]), format: "der", type: "pkcs8" });
+}
+
+function signed(key: string | KeyObject, ...lines: (string | number)[]): string {
+  const privateKey = typeof key === "string" ? privateKeyOf(key) : key;
   return encode(sign(null, Buffer.from(lines.join("\n")), privateKey));
 }
 
+let cachedPop: { token: string; id: string; chain: string; key: KeyObject } | undefined;
+
 /** What a request carries: this token's signature of that one request, good for a few minutes, or a token that cannot sign as it is. */
 export function sealCapabilityPop(token: string, method: string, pathname: string, now = Date.now()): string {
-  const held = delegatable(token);
-  if (!held) return token;
-  const chain = encode(JSON.stringify(held.chain));
-  return `hgcap1p.${held.id}.${chain}.${now}.${signed(held.sk, "htmlgate-pop-v1", held.id, chain, method, pathname, now)}`;
+  let prepared = cachedPop?.token === token ? cachedPop : undefined;
+  if (!prepared) {
+    const held = delegatable(token);
+    if (!held) return token;
+    prepared = cachedPop = { token, id: held.id, chain: encode(JSON.stringify(held.chain)), key: privateKeyOf(held.sk) };
+  }
+  return `hgcap1p.${prepared.id}.${prepared.chain}.${now}.${signed(prepared.key, "htmlgate-pop-v1", prepared.id, prepared.chain, method, pathname, now)}`;
 }
 
 export function attenuateCapability(parent: string, { bearer = false, ...caveats }: Caveats & { bearer?: boolean }): string {

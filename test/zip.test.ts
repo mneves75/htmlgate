@@ -2,8 +2,8 @@
 // tools (Info-ZIP, macOS ditto, Python's zipfile) from one folder, so the reader is not only tested against our own writer.
 import { readFileSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
-import { HttpError } from "../src/http";
-import { buildZip, entryStream, readManifest, readSite, SITE_LIMITS, type SiteEntry } from "../src/zip";
+import { HttpError, readStreamBytes } from "../src/http";
+import { buildZip, entryStream, readManifest, readSite, SITE_LIMITS, zipLength, type SiteEntry } from "../src/zip";
 import { writeZip, type ZipFile } from "./fixtures/zip";
 
 const INDEX = { path: "index.html", data: "<!doctype html><title>t</title>" };
@@ -164,10 +164,80 @@ test("the zip an Instance builds from a site's files reads back unchanged, has t
   const files: Record<string, string> = { "index.html": INDEX.data, "assets/app.js": "console.log('ok');", "\u00e9/vazio.txt": "" };
   const bytes = (path: string) => new TextEncoder().encode(files[path]);
   const { contentLength, stream } = buildZip(Object.keys(files).map((path) => ({ path, size: bytes(path).length })), async ({ path }) => bytes(path));
+  expect(contentLength).toBe(zipLength(Object.keys(files).map((path) => ({ path, size: bytes(path).length }))));
   const zip = new Uint8Array(await new Response(stream).arrayBuffer());
   expect(zip.byteLength).toBe(contentLength);
   expect(Object.fromEntries(await Promise.all((await readSite(zip)).map(async (e) => [e.path, await served(zip, e)])))).toEqual(files);
   for (const read of [async () => null, async () => new Uint8Array(2)]) {
     await expect(new Response(buildZip([{ path: "a.txt", size: 3 }], read).stream).arrayBuffer()).rejects.toThrow("missing or has another size");
   }
+
+  // Prefetch never exceeds 6 concurrent files or 8 MiB of buffered bytes, and cancellation aborts & cancels active readers.
+  let live = 0, peakLive = 0, liveBytes = 0, peakBytes = 0;
+  const bigFiles = Array.from({ length: 12 }, (_, i) => ({ path: `f${i}.bin`, size: 3 * 1024 * 1024 }));
+  await new Response(buildZip(bigFiles, async (file) => {
+    live++; liveBytes += file.size;
+    peakLive = Math.max(peakLive, live);
+    peakBytes = Math.max(peakBytes, liveBytes);
+    await new Promise((r) => setTimeout(r, 1));
+    live--; liveBytes -= file.size;
+    return new Uint8Array(file.size);
+  }).stream).arrayBuffer();
+  expect(peakLive).toBeLessThanOrEqual(6);
+  expect(peakBytes).toBeLessThanOrEqual(8 * 1024 * 1024);
+
+  let smallLive = 0, smallPeak = 0;
+  const tinyFiles = Array.from({ length: 20 }, (_, i) => ({ path: `t${i}.txt`, size: 4 }));
+  await new Response(buildZip(tinyFiles, async () => {
+    smallLive++;
+    smallPeak = Math.max(smallPeak, smallLive);
+    await new Promise((r) => setTimeout(r, 2));
+    smallLive--;
+    return new Uint8Array(4);
+  }).stream).arrayBuffer();
+  expect(smallPeak).toBe(6);
+
+  let cancelledStreams = 0;
+  const cancellable = buildZip(tinyFiles.slice(0, 10), async (file, signal) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new ReadableStream<Uint8Array>({
+      pull(out) { return new Promise((r) => { timer = setTimeout(() => { out.enqueue(new Uint8Array(file.size)); out.close(); r(); }, 40); }); },
+      cancel() { clearTimeout(timer); cancelledStreams++; },
+    });
+    return readStreamBytes(slow, file.size, signal);
+  });
+  const reader = cancellable.stream.getReader();
+  const pendingRead = reader.read();
+  await new Promise((r) => setTimeout(r, 4));
+  await reader.cancel();
+  await pendingRead;
+  expect(cancelledStreams).toBeGreaterThan(0);
+
+  let rejectedAborts = 0;
+  const failing = buildZip(tinyFiles.slice(0, 6), async (file, signal) => {
+    if (file.path === "t0.txt") throw new Error("r2 read failed");
+    signal.addEventListener("abort", () => rejectedAborts++, { once: true });
+    await new Promise((r) => setTimeout(r, 20));
+    return new Uint8Array(file.size);
+  });
+  await expect(new Response(failing.stream).arrayBuffer()).rejects.toThrow("r2 read failed");
+  expect(rejectedAborts).toBeGreaterThan(0);
+
+  // Out-of-order rejection immediately cancels locked sibling streams, preserves the error, and starts no further reads.
+  let outOfOrderStarted = 0, outOfOrderCancelled = 0;
+  const outOfOrder = buildZip(tinyFiles.slice(0, 10), async (file, signal) => {
+    outOfOrderStarted++;
+    if (file.path === "t1.txt") {
+      await new Promise((r) => setTimeout(r, 2));
+      throw new Error("second read failed");
+    }
+    const pending = new ReadableStream<Uint8Array>({
+      pull() { return new Promise(() => {}); },
+      cancel() { outOfOrderCancelled++; },
+    });
+    return readStreamBytes(pending, file.size, signal);
+  });
+  await expect(new Response(outOfOrder.stream).arrayBuffer()).rejects.toThrow("second read failed");
+  expect(outOfOrderStarted).toBe(6);
+  expect(outOfOrderCancelled).toBe(5);
 });

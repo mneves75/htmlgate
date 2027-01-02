@@ -29,9 +29,10 @@ export function fromBase64url(s: string): Uint8Array<ArrayBuffer> | null {
 }
 
 export async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
-  const buf = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(buf).set(bytes);
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", buf)).toHex();
+  const input = bytes.buffer instanceof ArrayBuffer
+    ? (bytes as Uint8Array<ArrayBuffer>)
+    : Uint8Array.from(bytes);
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", input)).toHex();
 }
 
 export async function sha256Hex(value: string): Promise<string> {
